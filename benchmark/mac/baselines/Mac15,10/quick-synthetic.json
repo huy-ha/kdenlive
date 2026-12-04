@@ -1,0 +1,5628 @@
+{
+ "schema": "kdenlive-mac-media-bench",
+ "schema_version": 2,
+ "suite": "quick",
+ "benches": [
+  "decode",
+  "seek",
+  "proxy",
+  "filter",
+  "export"
+ ],
+ "label": "harness-fix provisional",
+ "source_kind": "synthetic",
+ "started_utc": "2026-12-04T10:23:57+00:00",
+ "duration_s": 999.1,
+ "env": {
+  "hw_model": "Mac15,10",
+  "chip": "Apple M3 Max",
+  "cores_physical": 14,
+  "cores_logical": 14,
+  "cores_performance": 10,
+  "cores_efficiency": 4,
+  "memory_gb": 36.0,
+  "macos": "27.2.1 (26B131)",
+  "python": "3.13.7",
+  "ffmpeg_version": "ffmpeg version 8.1.3 Copyright (c) 2000-2026 the FFmpeg developers",
+  "ffmpeg_libs": [
+   "libavutil      60. 26.103 / 60. 26.103",
+   "libavcodec     62. 28.103 / 62. 28.103",
+   "libavformat    62. 12.103 / 62. 12.103",
+   "libavdevice    62.  3.103 / 62.  3.103",
+   "libavfilter    11. 14.103 / 11. 14.103"
+  ],
+  "power_source": "AC Power",
+  "low_power_mode": "powermode=0",
+  "low_power_active": false,
+  "thermal": "nominal",
+  "loadavg_start": [
+   43.67,
+   68.1,
+   107.77
+  ],
+  "loadavg_end": [
+   67.17,
+   53.74,
+   68.84
+  ],
+  "busy_threshold": 2.1,
+  "note_loadavg_end": "includes the benchmark's own load"
+ },
+ "provisional": true,
+ "provisional_reasons": [
+  "load average at start 43.67/68.10 > 2.1"
+ ],
+ "cases_under_load": 115,
+ "results": [
+  {
+   "id": "source/h264-8bit-420-lgop",
+   "group": "source",
+   "info": {
+    "codec": "h264",
+    "profile": "High",
+    "pix_fmt": "yuvj420p",
+    "color_range": "pc",
+    "width": 3840,
+    "height": 2160,
+    "fps": 23.976,
+    "duration_s": 6.006,
+    "bit_rate_mbps": 100.72,
+    "size_bytes": 75616412,
+    "gop": {
+     "pict_types_first_s": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBP",
+     "gop_lengths": [
+      12
+     ],
+     "open_gop": true,
+     "b_frames": 30,
+     "p_frames": 12
+    },
+    "desc": "XAVC S 4K stand-in: H.264 High L5.1, open GOP 12, M=3 (IBBP), 100 Mb/s, 8-bit 4:2:0 full range"
+   }
+  },
+  {
+   "id": "decode/h264-8bit-420-lgop/sw",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 69.97084548104957,
+    "min": 65.93406593406593,
+    "max": 78.1334780249593,
+    "mean": 71.34612981335827,
+    "q1": 67.95245570755775,
+    "q3": 74.05216175300444,
+    "iqr": 6.099706045446695,
+    "p90": 76.50095151617735,
+    "samples": [
+     69.9708,
+     65.9341,
+     78.1335
+    ]
+   },
+   "loadavg_1m": 40.01,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -t 6 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.72,
+     "size_bytes": 75616412,
+     "gop": {
+      "pict_types_first_s": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBP",
+      "gop_lengths": [
+       12
+      ],
+      "open_gop": true,
+      "b_frames": 30,
+      "p_frames": 12
+     },
+     "desc": "XAVC S 4K stand-in: H.264 High L5.1, open GOP 12, M=3 (IBBP), 100 Mb/s, 8-bit 4:2:0 full range"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "decode/h264-8bit-420-lgop/vt-readback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 62.122519413287314,
+    "min": 60.75949367088607,
+    "max": 63.04728546409808,
+    "mean": 61.97643284942382,
+    "q1": 61.4410065420867,
+    "q3": 62.584902438692694,
+    "iqr": 1.143895896605997,
+    "p90": 62.862332253935925,
+    "samples": [
+     60.7595,
+     62.1225,
+     63.0473
+    ]
+   },
+   "loadavg_1m": 39.48,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -t 6 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.72,
+     "size_bytes": 75616412,
+     "gop": {
+      "pict_types_first_s": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBP",
+      "gop_lengths": [
+       12
+      ],
+      "open_gop": true,
+      "b_frames": 30,
+      "p_frames": 12
+     },
+     "desc": "XAVC S 4K stand-in: H.264 High L5.1, open GOP 12, M=3 (IBBP), 100 Mb/s, 8-bit 4:2:0 full range"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "h264",
+     "sw_pix_fmt": "yuvj420p",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "decode/h264-8bit-420-lgop/vt-noreadback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 64.98194945848375,
+    "min": 63.91478029294274,
+    "max": 67.13286713286713,
+    "mean": 65.34319896143121,
+    "q1": 64.44836487571325,
+    "q3": 66.05740829567544,
+    "iqr": 1.609043419962191,
+    "p90": 66.70268359799046,
+    "samples": [
+     64.9819,
+     67.1329,
+     63.9148
+    ]
+   },
+   "loadavg_1m": 37.26,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -hwaccel_output_format videotoolbox_vld -t 6 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.72,
+     "size_bytes": 75616412,
+     "gop": {
+      "pict_types_first_s": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBP",
+      "gop_lengths": [
+       12
+      ],
+      "open_gop": true,
+      "b_frames": 30,
+      "p_frames": 12
+     },
+     "desc": "XAVC S 4K stand-in: H.264 High L5.1, open GOP 12, M=3 (IBBP), 100 Mb/s, 8-bit 4:2:0 full range"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "h264",
+     "sw_pix_fmt": "yuvj420p",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/random/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 781.2245,
+    "min": 260.232,
+    "max": 1097.73,
+    "mean": 722.9490000000001,
+    "q1": 471.68725,
+    "q3": 962.9565,
+    "iqr": 491.26925,
+    "p90": 1043.8035,
+    "samples": [
+     1049.268,
+     570.025,
+     452.929,
+     1097.73,
+     315.546,
+     910.461,
+     985.359,
+     1031.053,
+     877.519,
+     1028.609,
+     477.94,
+     955.489,
+     952.795,
+     260.232,
+     297.845,
+     800.888,
+     326.016,
+     684.35,
+     761.561,
+     1066.376,
+     896.662,
+     679.193,
+     262.09,
+     610.84
+    ]
+   },
+   "loadavg_1m": 39.81,
+   "cmd": "seekprobe --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 192.029,
+     "decoder_init_ms": 0.287,
+     "first_frame_ms": 201.932,
+     "total_ms": 394.248,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuvj420p",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 49.0,
+    "packets_sent_median": 66.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/backward-1f/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 775.454,
+    "min": 586.208,
+    "max": 1184.946,
+    "mean": 846.2270416666667,
+    "q1": 675.92025,
+    "q3": 1008.4830000000001,
+    "iqr": 332.56275000000005,
+    "p90": 1130.2187000000001,
+    "samples": [
+     967.363,
+     1007.71,
+     1123.512,
+     897.395,
+     980.73,
+     1100.759,
+     1133.093,
+     1151.06,
+     1184.946,
+     1010.802,
+     856.392,
+     749.646,
+     677.46,
+     603.673,
+     586.208,
+     620.359,
+     626.076,
+     786.437,
+     688.998,
+     657.831,
+     671.301,
+     764.471,
+     732.285,
+     730.942
+    ]
+   },
+   "loadavg_1m": 42.44,
+   "cmd": "seekprobe --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 185.015,
+     "decoder_init_ms": 0.303,
+     "first_frame_ms": 186.244,
+     "total_ms": 371.562,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuvj420p",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 52.5,
+    "packets_sent_median": 70.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/open/sw",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 371.562,
+    "min": 350.262,
+    "max": 394.248,
+    "mean": 372.02400000000006,
+    "q1": 360.91200000000003,
+    "q3": 382.905,
+    "iqr": 21.992999999999938,
+    "p90": 389.7108,
+    "samples": [
+     394.248,
+     371.562,
+     350.262
+    ]
+   },
+   "loadavg_1m": 42.44,
+   "extra": {
+    "open_ms": [
+     192.029,
+     185.015,
+     174.652
+    ],
+    "decoder_init_ms": [
+     0.287,
+     0.303,
+     0.337
+    ],
+    "first_frame_ms": [
+     201.932,
+     186.244,
+     175.273
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/random/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 981.895,
+    "min": 305.669,
+    "max": 1252.09,
+    "mean": 819.9144583333333,
+    "q1": 461.019,
+    "q3": 1041.52925,
+    "iqr": 580.51025,
+    "p90": 1109.8246,
+    "samples": [
+     1036.656,
+     313.226,
+     452.922,
+     1148.449,
+     463.718,
+     1005.7,
+     1081.098,
+     982.088,
+     1043.595,
+     822.936,
+     340.626,
+     980.998,
+     981.702,
+     305.669,
+     441.455,
+     1028.797,
+     472.382,
+     1041.433,
+     1122.136,
+     1009.366,
+     1252.09,
+     953.35,
+     355.737,
+     1041.818
+    ]
+   },
+   "loadavg_1m": 38.91,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 178.154,
+     "decoder_init_ms": 0.349,
+     "first_frame_ms": 408.147,
+     "total_ms": 586.65,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "nv12",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 49.0,
+    "packets_sent_median": 66.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/backward-1f/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 1011.932,
+    "min": 925.206,
+    "max": 1141.044,
+    "mean": 1012.5372916666666,
+    "q1": 965.1975,
+    "q3": 1046.15125,
+    "iqr": 80.9537499999999,
+    "p90": 1099.7447,
+    "samples": [
+     925.206,
+     968.669,
+     1059.903,
+     952.81,
+     985.452,
+     1059.262,
+     1141.044,
+     1017.904,
+     1011.367,
+     1012.497,
+     1019.482,
+     985.866,
+     968.698,
+     954.202,
+     1140.311,
+     950.682,
+     928.035,
+     1041.781,
+     1087.634,
+     1104.935,
+     1039.014,
+     1019.013,
+     960.297,
+     966.831
+    ]
+   },
+   "loadavg_1m": 44.39,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 175.986,
+     "decoder_init_ms": 0.334,
+     "first_frame_ms": 426.052,
+     "total_ms": 602.372,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "nv12",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 52.5,
+    "packets_sent_median": 70.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/open/vt",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 602.372,
+    "min": 586.65,
+    "max": 738.983,
+    "mean": 642.6683333333333,
+    "q1": 594.511,
+    "q3": 670.6775,
+    "iqr": 76.16650000000004,
+    "p90": 711.6608,
+    "samples": [
+     586.65,
+     602.372,
+     738.983
+    ]
+   },
+   "loadavg_1m": 44.39,
+   "extra": {
+    "open_ms": [
+     178.154,
+     175.986,
+     275.9
+    ],
+    "decoder_init_ms": [
+     0.349,
+     0.334,
+     0.279
+    ],
+    "first_frame_ms": [
+     408.147,
+     426.052,
+     462.804
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/random/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 2935.683,
+    "min": 401.804,
+    "max": 4194.728,
+    "mean": 2454.8752083333334,
+    "q1": 1098.1045,
+    "q3": 3311.791,
+    "iqr": 2213.6865000000003,
+    "p90": 3939.2952999999998,
+    "samples": [
+     3618.194,
+     401.804,
+     1098.78,
+     3922.671,
+     1096.078,
+     2959.621,
+     3112.887,
+     2680.79,
+     3125.797,
+     2411.616,
+     499.493,
+     3003.595,
+     4052.185,
+     581.064,
+     895.888,
+     3946.42,
+     1505.992,
+     4194.728,
+     3541.237,
+     2911.745,
+     3187.684,
+     2394.871,
+     538.556,
+     3235.309
+    ]
+   },
+   "loadavg_1m": 40.41,
+   "cmd": "seekprobe --threads 1 --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 184.373,
+     "decoder_init_ms": 0.016,
+     "first_frame_ms": 598.292,
+     "total_ms": 782.681,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuvj420p",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 49.0,
+    "packets_sent_median": 52.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/backward-1f/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 3400.1625000000004,
+    "min": 2741.835,
+    "max": 4552.919,
+    "mean": 3410.6142916666668,
+    "q1": 2986.32125,
+    "q3": 3633.39475,
+    "iqr": 647.0735,
+    "p90": 4129.9227,
+    "samples": [
+     3391.324,
+     3882.768,
+     3159.254,
+     3247.814,
+     3353.767,
+     4177.158,
+     4177.214,
+     4552.919,
+     3717.553,
+     3605.342,
+     3472.016,
+     3411.491,
+     3530.276,
+     2882.486,
+     2770.193,
+     2801.653,
+     3218.996,
+     3591.427,
+     4019.707,
+     3409.001,
+     3020.933,
+     2880.223,
+     2839.393,
+     2741.835
+    ]
+   },
+   "loadavg_1m": 31.33,
+   "cmd": "seekprobe --threads 1 --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 182.849,
+     "decoder_init_ms": 0.019,
+     "first_frame_ms": 331.57,
+     "total_ms": 514.438,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuvj420p",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 52.5,
+    "packets_sent_median": 56.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/open/sw-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 514.438,
+    "min": 441.12,
+    "max": 782.681,
+    "mean": 579.413,
+    "q1": 477.779,
+    "q3": 648.5595000000001,
+    "iqr": 170.78050000000007,
+    "p90": 729.0324,
+    "samples": [
+     782.681,
+     514.438,
+     441.12
+    ]
+   },
+   "loadavg_1m": 31.33,
+   "extra": {
+    "open_ms": [
+     184.373,
+     182.849,
+     157.37
+    ],
+    "decoder_init_ms": [
+     0.016,
+     0.019,
+     0.028
+    ],
+    "first_frame_ms": [
+     598.292,
+     331.57,
+     283.722
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/random/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 733.2470000000001,
+    "min": 86.334,
+    "max": 920.759,
+    "mean": 578.4263333333333,
+    "q1": 252.50625000000002,
+    "q3": 805.4965,
+    "iqr": 552.99025,
+    "p90": 858.5079,
+    "samples": [
+     799.177,
+     87.441,
+     228.127,
+     875.213,
+     255.538,
+     753.503,
+     819.343,
+     713.956,
+     832.414,
+     677.172,
+     122.042,
+     787.443,
+     869.691,
+     86.334,
+     243.411,
+     920.759,
+     264.663,
+     752.538,
+     800.881,
+     687.331,
+     831.554,
+     593.121,
+     115.145,
+     765.435
+    ]
+   },
+   "loadavg_1m": 29.37,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 159.861,
+     "decoder_init_ms": 0.02,
+     "first_frame_ms": 173.571,
+     "total_ms": 333.452,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "nv12",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 49.0,
+    "packets_sent_median": 52.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/backward-1f/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 846.2745,
+    "min": 768.078,
+    "max": 901.389,
+    "mean": 845.0800416666666,
+    "q1": 812.0229999999999,
+    "q3": 881.84,
+    "iqr": 69.81700000000012,
+    "p90": 889.3213999999999,
+    "samples": [
+     825.074,
+     797.836,
+     787.299,
+     839.662,
+     768.078,
+     890.276,
+     882.257,
+     860.039,
+     870.074,
+     882.503,
+     847.31,
+     798.169,
+     813.704,
+     790.728,
+     845.239,
+     839.713,
+     806.98,
+     900.155,
+     887.094,
+     901.389,
+     873.454,
+     841.577,
+     851.61,
+     881.701
+    ]
+   },
+   "loadavg_1m": 32.35,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 245.701,
+     "decoder_init_ms": 0.04,
+     "first_frame_ms": 253.079,
+     "total_ms": 498.82,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuvj420p",
+     "readback_pix_fmt": "nv12",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 2,
+     "preseek_s": 2.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 52.5,
+    "packets_sent_median": 56.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-8bit-420-lgop/open/vt-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 384.479,
+    "min": 333.452,
+    "max": 498.82,
+    "mean": 405.58366666666666,
+    "q1": 358.9655,
+    "q3": 441.6495,
+    "iqr": 82.68399999999997,
+    "p90": 475.9518,
+    "samples": [
+     333.452,
+     498.82,
+     384.479
+    ]
+   },
+   "loadavg_1m": 32.35,
+   "extra": {
+    "open_ms": [
+     159.861,
+     245.701,
+     191.065
+    ],
+    "decoder_init_ms": [
+     0.02,
+     0.04,
+     0.039
+    ],
+    "first_frame_ms": [
+     173.571,
+     253.079,
+     193.375
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "source/h264-10bit-422-intra",
+   "group": "source",
+   "info": {
+    "codec": "h264",
+    "profile": "High 4:2:2 Intra",
+    "pix_fmt": "yuv422p10le",
+    "color_range": "tv",
+    "width": 3840,
+    "height": 2160,
+    "fps": 23.976,
+    "duration_s": 6.006,
+    "bit_rate_mbps": 297.57,
+    "size_bytes": 223400388,
+    "gop": {
+     "pict_types_first_s": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+     "gop_lengths": [
+      1
+     ],
+     "open_gop": false,
+     "b_frames": 0,
+     "p_frames": 0
+    },
+    "desc": "XAVC S-I stand-in: H.264 High 4:2:2 all-intra, ~300 Mb/s, 10-bit"
+   }
+  },
+  {
+   "id": "decode/h264-10bit-422-intra/sw",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 32.12134731206781,
+    "min": 28.886659979939818,
+    "max": 32.967032967032964,
+    "mean": 31.3250134196802,
+    "q1": 30.504003646003817,
+    "q3": 32.54419013955039,
+    "iqr": 2.040186493546571,
+    "p90": 32.797895836039935,
+    "samples": [
+     32.1213,
+     32.967,
+     28.8867
+    ]
+   },
+   "loadavg_1m": 49.53,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -t 6 -i $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High 4:2:2 Intra",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 297.57,
+     "size_bytes": 223400388,
+     "gop": {
+      "pict_types_first_s": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+      "gop_lengths": [
+       1
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 0
+     },
+     "desc": "XAVC S-I stand-in: H.264 High 4:2:2 all-intra, ~300 Mb/s, 10-bit"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "decode/h264-10bit-422-intra/vt-readback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 29.950083194675543,
+    "min": 29.83837546622462,
+    "max": 30.334948388455867,
+    "mean": 30.04113568311868,
+    "q1": 29.89422933045008,
+    "q3": 30.142515791565707,
+    "iqr": 0.2482864611156259,
+    "p90": 30.2579753496998,
+    "samples": [
+     29.8384,
+     30.3349,
+     29.9501
+    ]
+   },
+   "loadavg_1m": 57.81,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -t 6 -i $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High 4:2:2 Intra",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 297.57,
+     "size_bytes": 223400388,
+     "gop": {
+      "pict_types_first_s": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+      "gop_lengths": [
+       1
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 0
+     },
+     "desc": "XAVC S-I stand-in: H.264 High 4:2:2 all-intra, ~300 Mb/s, 10-bit"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "h264",
+     "sw_pix_fmt": "yuv422p10le",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "decode/h264-10bit-422-intra/vt-noreadback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 30.36053130929791,
+    "min": 29.807493272614362,
+    "max": 30.835117773019274,
+    "mean": 30.334380784977185,
+    "q1": 30.08401229095614,
+    "q3": 30.597824541158595,
+    "iqr": 0.5138122502024558,
+    "p90": 30.740200480275,
+    "samples": [
+     30.3605,
+     30.8351,
+     29.8075
+    ]
+   },
+   "loadavg_1m": 56.73,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -hwaccel_output_format videotoolbox_vld -t 6 -i $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "h264",
+     "profile": "High 4:2:2 Intra",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 297.57,
+     "size_bytes": 223400388,
+     "gop": {
+      "pict_types_first_s": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+      "gop_lengths": [
+       1
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 0
+     },
+     "desc": "XAVC S-I stand-in: H.264 High 4:2:2 all-intra, ~300 Mb/s, 10-bit"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "h264",
+     "sw_pix_fmt": "yuv422p10le",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/random/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 599.548,
+    "min": 363.592,
+    "max": 808.109,
+    "mean": 596.3684166666667,
+    "q1": 471.26925,
+    "q3": 705.5954999999999,
+    "iqr": 234.3262499999999,
+    "p90": 746.2485,
+    "samples": [
+     724.006,
+     671.397,
+     695.44,
+     788.418,
+     476.636,
+     602.319,
+     402.713,
+     415.676,
+     700.93,
+     432.639,
+     363.592,
+     695.287,
+     455.169,
+     726.792,
+     754.587,
+     808.109,
+     579.738,
+     498.729,
+     385.556,
+     596.777,
+     719.592,
+     540.993,
+     580.362,
+     697.385
+    ]
+   },
+   "loadavg_1m": 64.4,
+   "cmd": "seekprobe --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 242.935,
+     "decoder_init_ms": 0.365,
+     "first_frame_ms": 451.061,
+     "total_ms": 694.361,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv422p10le",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 15.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/backward-1f/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 563.715,
+    "min": 360.587,
+    "max": 874.571,
+    "mean": 587.47775,
+    "q1": 525.6195,
+    "q3": 637.02075,
+    "iqr": 111.40125,
+    "p90": 735.3006999999999,
+    "samples": [
+     559.576,
+     360.587,
+     404.146,
+     502.526,
+     521.607,
+     747.877,
+     548.811,
+     527.504,
+     549.393,
+     567.854,
+     796.006,
+     705.956,
+     874.571,
+     615.39,
+     548.733,
+     605.624,
+     588.161,
+     635.804,
+     526.957,
+     519.302,
+     640.671,
+     609.367,
+     482.053,
+     660.99
+    ]
+   },
+   "loadavg_1m": 75.02,
+   "cmd": "seekprobe --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 230.767,
+     "decoder_init_ms": 0.493,
+     "first_frame_ms": 404.627,
+     "total_ms": 635.887,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv422p10le",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 15.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/open/sw",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 694.361,
+    "min": 635.887,
+    "max": 776.708,
+    "mean": 702.3186666666667,
+    "q1": 665.124,
+    "q3": 735.5345,
+    "iqr": 70.41049999999996,
+    "p90": 760.2386,
+    "samples": [
+     694.361,
+     635.887,
+     776.708
+    ]
+   },
+   "loadavg_1m": 75.02,
+   "extra": {
+    "open_ms": [
+     242.935,
+     230.767,
+     337.407
+    ],
+    "decoder_init_ms": [
+     0.365,
+     0.493,
+     0.302
+    ],
+    "first_frame_ms": [
+     451.061,
+     404.627,
+     438.999
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/random/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 472.8605,
+    "min": 434.982,
+    "max": 529.238,
+    "mean": 472.0545833333333,
+    "q1": 455.55925,
+    "q3": 485.53,
+    "iqr": 29.970749999999953,
+    "p90": 495.7332,
+    "samples": [
+     485.102,
+     493.986,
+     485.992,
+     462.54,
+     460.718,
+     449.119,
+     485.376,
+     496.482,
+     473.958,
+     529.238,
+     434.982,
+     477.137,
+     474.5,
+     479.673,
+     486.248,
+     461.316,
+     440.815,
+     456.07,
+     450.964,
+     511.574,
+     449.561,
+     454.027,
+     458.169,
+     471.763
+    ]
+   },
+   "loadavg_1m": 70.96,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 347.776,
+     "decoder_init_ms": 0.313,
+     "first_frame_ms": 683.13,
+     "total_ms": 1031.219,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "p210le",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 15.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/backward-1f/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 458.375,
+    "min": 409.501,
+    "max": 485.498,
+    "mean": 456.789125,
+    "q1": 446.0525,
+    "q3": 466.6,
+    "iqr": 20.547500000000014,
+    "p90": 473.12309999999997,
+    "samples": [
+     455.843,
+     463.004,
+     447.973,
+     446.365,
+     466.103,
+     457.281,
+     441.343,
+     485.498,
+     469.265,
+     465.892,
+     469.299,
+     464.14,
+     483.201,
+     409.501,
+     440.196,
+     462.247,
+     449.806,
+     459.469,
+     474.762,
+     468.091,
+     443.988,
+     442.714,
+     445.115,
+     451.843
+    ]
+   },
+   "loadavg_1m": 63.14,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 228.66,
+     "decoder_init_ms": 0.292,
+     "first_frame_ms": 556.512,
+     "total_ms": 785.464,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "p210le",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 15.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/open/vt",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 832.976,
+    "min": 785.464,
+    "max": 1031.219,
+    "mean": 883.2196666666667,
+    "q1": 809.22,
+    "q3": 932.0975000000001,
+    "iqr": 122.87750000000005,
+    "p90": 991.5704000000001,
+    "samples": [
+     1031.219,
+     785.464,
+     832.976
+    ]
+   },
+   "loadavg_1m": 63.14,
+   "extra": {
+    "open_ms": [
+     347.776,
+     228.66,
+     243.811
+    ],
+    "decoder_init_ms": [
+     0.313,
+     0.292,
+     0.326
+    ],
+    "first_frame_ms": [
+     683.13,
+     556.512,
+     588.839
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/random/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 433.7175,
+    "min": 178.195,
+    "max": 1135.075,
+    "mean": 453.7027083333333,
+    "q1": 228.16750000000002,
+    "q3": 580.7975,
+    "iqr": 352.63,
+    "p90": 734.4626999999999,
+    "samples": [
+     674.534,
+     1135.075,
+     696.2,
+     178.195,
+     231.473,
+     209.955,
+     218.251,
+     545.235,
+     529.092,
+     484.252,
+     750.861,
+     416.519,
+     802.426,
+     675.186,
+     549.552,
+     346.106,
+     431.461,
+     207.199,
+     201.908,
+     435.974,
+     294.921,
+     186.968,
+     449.744,
+     237.778
+    ]
+   },
+   "loadavg_1m": 68.62,
+   "cmd": "seekprobe --threads 1 --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 236.892,
+     "decoder_init_ms": 0.043,
+     "first_frame_ms": 280.208,
+     "total_ms": 517.143,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv422p10le",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 1.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/backward-1f/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 186.76999999999998,
+    "min": 166.364,
+    "max": 245.884,
+    "mean": 192.011625,
+    "q1": 173.8125,
+    "q3": 199.82825,
+    "iqr": 26.015749999999997,
+    "p90": 224.8158,
+    "samples": [
+     192.805,
+     179.05,
+     177.324,
+     214.744,
+     209.405,
+     245.884,
+     224.155,
+     195.931,
+     174.03,
+     174.411,
+     176.524,
+     196.636,
+     245.528,
+     170.327,
+     169.892,
+     192.055,
+     171.622,
+     186.164,
+     190.191,
+     225.099,
+     173.16,
+     166.364,
+     187.376,
+     169.602
+    ]
+   },
+   "loadavg_1m": 65.29,
+   "cmd": "seekprobe --threads 1 --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 265.495,
+     "decoder_init_ms": 0.033,
+     "first_frame_ms": 299.419,
+     "total_ms": 564.947,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv422p10le",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 1.0,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/open/sw-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 517.143,
+    "min": 451.722,
+    "max": 564.947,
+    "mean": 511.2706666666666,
+    "q1": 484.4325,
+    "q3": 541.0450000000001,
+    "iqr": 56.61250000000007,
+    "p90": 555.3862,
+    "samples": [
+     517.143,
+     564.947,
+     451.722
+    ]
+   },
+   "loadavg_1m": 65.29,
+   "extra": {
+    "open_ms": [
+     236.892,
+     265.495,
+     227.993
+    ],
+    "decoder_init_ms": [
+     0.043,
+     0.033,
+     0.032
+    ],
+    "first_frame_ms": [
+     280.208,
+     299.419,
+     223.697
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/random/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 33.0255,
+    "min": 29.859,
+    "max": 83.784,
+    "mean": 45.649499999999996,
+    "q1": 30.89025,
+    "q3": 59.637,
+    "iqr": 28.74675,
+    "p90": 70.3929,
+    "samples": [
+     77.043,
+     83.784,
+     60.758,
+     30.574,
+     30.93,
+     32.956,
+     33.095,
+     62.086,
+     30.907,
+     31.224,
+     59.464,
+     30.885,
+     59.461,
+     73.953,
+     59.006,
+     30.347,
+     29.859,
+     30.444,
+     30.494,
+     60.156,
+     30.892,
+     30.907,
+     58.732,
+     37.631
+    ]
+   },
+   "loadavg_1m": 65.29,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 225.629,
+     "decoder_init_ms": 0.021,
+     "first_frame_ms": 199.676,
+     "total_ms": 425.326,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "p210le",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 1.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/backward-1f/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 31.57,
+    "min": 28.407,
+    "max": 36.631,
+    "mean": 31.918041666666667,
+    "q1": 30.726999999999997,
+    "q3": 32.9705,
+    "iqr": 2.2435000000000045,
+    "p90": 34.0387,
+    "samples": [
+     31.829,
+     32.835,
+     31.241,
+     31.474,
+     34.321,
+     31.543,
+     30.202,
+     30.772,
+     30.842,
+     32.878,
+     33.331,
+     29.857,
+     31.597,
+     31.855,
+     33.248,
+     32.014,
+     34.74,
+     31.328,
+     30.527,
+     33.38,
+     36.631,
+     30.589,
+     30.592,
+     28.407
+    ]
+   },
+   "loadavg_1m": 63.19,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/h264-10bit-422-intra-6s-756633ee.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 249.493,
+     "decoder_init_ms": 0.027,
+     "first_frame_ms": 247.346,
+     "total_ms": 496.866,
+     "codec": "h264",
+     "decoder": "h264",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv422p10le",
+     "readback_pix_fmt": "p210le",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 1.0,
+    "packets_sent_median": 1.0,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/h264-10bit-422-intra/open/vt-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 496.866,
+    "min": 425.326,
+    "max": 530.998,
+    "mean": 484.3966666666667,
+    "q1": 461.096,
+    "q3": 513.932,
+    "iqr": 52.83600000000001,
+    "p90": 524.1716,
+    "samples": [
+     425.326,
+     496.866,
+     530.998
+    ]
+   },
+   "loadavg_1m": 63.19,
+   "extra": {
+    "open_ms": [
+     225.629,
+     249.493,
+     288.495
+    ],
+    "decoder_init_ms": [
+     0.021,
+     0.027,
+     0.021
+    ],
+    "first_frame_ms": [
+     199.676,
+     247.346,
+     242.482
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "source/hevc-10bit-420-lgop",
+   "group": "source",
+   "info": {
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "color_range": "tv",
+    "width": 3840,
+    "height": 2160,
+    "fps": 23.976,
+    "duration_s": 6.006,
+    "bit_rate_mbps": 100.93,
+    "size_bytes": 75776474,
+    "gop": {
+     "pict_types_first_s": "IPPPPPPPPPPPPPPPPPPPPPPPIPPPPPPPPPPPPPPPPPPPPPPP",
+     "gop_lengths": [
+      24
+     ],
+     "open_gop": false,
+     "b_frames": 0,
+     "p_frames": 46
+    },
+    "desc": "XAVC HS stand-in: HEVC Main10 Long-GOP, 100 Mb/s, 10-bit 4:2:0 (hevc_videotoolbox)"
+   }
+  },
+  {
+   "id": "decode/hevc-10bit-420-lgop/sw",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 41.89700320046553,
+    "min": 41.751232241229346,
+    "max": 43.72912238080777,
+    "mean": 42.45911927416755,
+    "q1": 41.82411772084744,
+    "q3": 42.81306279063665,
+    "iqr": 0.9889450697892102,
+    "p90": 43.362698544739324,
+    "samples": [
+     43.7291,
+     41.897,
+     41.7512
+    ]
+   },
+   "loadavg_1m": 64.78,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -t 6 -i $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "hevc",
+     "profile": "Main 10",
+     "pix_fmt": "yuv420p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.93,
+     "size_bytes": 75776474,
+     "gop": {
+      "pict_types_first_s": "IPPPPPPPPPPPPPPPPPPPPPPPIPPPPPPPPPPPPPPPPPPPPPPP",
+      "gop_lengths": [
+       24
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 46
+     },
+     "desc": "XAVC HS stand-in: HEVC Main10 Long-GOP, 100 Mb/s, 10-bit 4:2:0 (hevc_videotoolbox)"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "decode/hevc-10bit-420-lgop/vt-readback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 91.37055837563452,
+    "min": 85.86762075134168,
+    "max": 94.42622950819673,
+    "mean": 90.55480287839096,
+    "q1": 88.6190895634881,
+    "q3": 92.89839394191563,
+    "iqr": 4.2793043784275255,
+    "p90": 93.81509528168428,
+    "samples": [
+     91.3706,
+     94.4262,
+     85.8676
+    ]
+   },
+   "loadavg_1m": 62.04,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -t 6 -i $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "hevc",
+     "profile": "Main 10",
+     "pix_fmt": "yuv420p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.93,
+     "size_bytes": 75776474,
+     "gop": {
+      "pict_types_first_s": "IPPPPPPPPPPPPPPPPPPPPPPPIPPPPPPPPPPPPPPPPPPPPPPP",
+      "gop_lengths": [
+       24
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 46
+     },
+     "desc": "XAVC HS stand-in: HEVC Main10 Long-GOP, 100 Mb/s, 10-bit 4:2:0 (hevc_videotoolbox)"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "hevc",
+     "sw_pix_fmt": "yuv420p10le",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "decode/hevc-10bit-420-lgop/vt-noreadback",
+   "group": "decode",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 123.60515021459227,
+    "min": 113.0298273155416,
+    "max": 128.3422459893048,
+    "mean": 121.65907450647956,
+    "q1": 118.31748876506694,
+    "q3": 125.97369810194854,
+    "iqr": 7.656209336881602,
+    "p90": 127.3948268343623,
+    "samples": [
+     123.6052,
+     113.0298,
+     128.3422
+    ]
+   },
+   "loadavg_1m": 62.6,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -hwaccel videotoolbox -hwaccel_output_format videotoolbox_vld -t 6 -i $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov -map 0:v:0 -an -f null -",
+   "extra": {
+    "frames": 144,
+    "source": {
+     "codec": "hevc",
+     "profile": "Main 10",
+     "pix_fmt": "yuv420p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 6.006,
+     "bit_rate_mbps": 100.93,
+     "size_bytes": 75776474,
+     "gop": {
+      "pict_types_first_s": "IPPPPPPPPPPPPPPPPPPPPPPPIPPPPPPPPPPPPPPPPPPPPPPP",
+      "gop_lengths": [
+       24
+      ],
+      "open_gop": false,
+      "b_frames": 0,
+      "p_frames": 46
+     },
+     "desc": "XAVC HS stand-in: HEVC Main10 Long-GOP, 100 Mb/s, 10-bit 4:2:0 (hevc_videotoolbox)"
+    },
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame",
+    "hw_active": true,
+    "hw_check": {
+     "via": "seekprobe",
+     "decoder": "hevc",
+     "sw_pix_fmt": "yuv420p10le",
+     "hw_refused": 0
+    }
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/random/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 1015.4245000000001,
+    "min": 622.23,
+    "max": 1789.272,
+    "mean": 1112.4778333333334,
+    "q1": 831.86475,
+    "q3": 1358.7615,
+    "iqr": 526.8967500000001,
+    "p90": 1558.3035,
+    "samples": [
+     1225.252,
+     912.857,
+     1088.92,
+     1789.272,
+     1402.77,
+     1584.969,
+     1496.084,
+     1296.026,
+     1719.019,
+     1298.307,
+     1460.253,
+     927.917,
+     1344.092,
+     822.108,
+     956.281,
+     1047.843,
+     771.816,
+     722.479,
+     945.998,
+     983.006,
+     835.117,
+     791.709,
+     622.23,
+     655.143
+    ]
+   },
+   "loadavg_1m": 70.95,
+   "cmd": "seekprobe --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 3.083,
+     "decoder_init_ms": 0.454,
+     "first_frame_ms": 549.03,
+     "total_ms": 552.567,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv420p10le",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 16.5,
+    "packets_sent_median": 30.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/backward-1f/sw",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 911.96,
+    "min": 486.661,
+    "max": 1249.446,
+    "mean": 862.4119166666666,
+    "q1": 708.8634999999999,
+    "q3": 1015.79625,
+    "iqr": 306.93275000000006,
+    "p90": 1101.5905,
+    "samples": [
+     560.679,
+     577.648,
+     506.933,
+     1104.334,
+     1038.258,
+     1021.17,
+     990.683,
+     938.808,
+     864.637,
+     745.255,
+     783.307,
+     880.497,
+     524.214,
+     599.689,
+     486.661,
+     1249.446,
+     981.4,
+     1095.189,
+     1169.287,
+     1014.005,
+     806.835,
+     919.77,
+     904.15,
+     935.031
+    ]
+   },
+   "loadavg_1m": 64.77,
+   "cmd": "seekprobe --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.97,
+     "decoder_init_ms": 0.248,
+     "first_frame_ms": 311.718,
+     "total_ms": 313.936,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv420p10le",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 18.5,
+    "packets_sent_median": 32.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/open/sw",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 315.594,
+    "min": 313.936,
+    "max": 552.567,
+    "mean": 394.0323333333333,
+    "q1": 314.765,
+    "q3": 434.08050000000003,
+    "iqr": 119.31550000000004,
+    "p90": 505.17240000000004,
+    "samples": [
+     552.567,
+     313.936,
+     315.594
+    ]
+   },
+   "loadavg_1m": 64.77,
+   "extra": {
+    "open_ms": [
+     3.083,
+     1.97,
+     1.928
+    ],
+    "decoder_init_ms": [
+     0.454,
+     0.248,
+     0.267
+    ],
+    "first_frame_ms": [
+     549.03,
+     311.718,
+     313.399
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/random/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 217.65949999999998,
+    "min": 122.756,
+    "max": 310.078,
+    "mean": 211.64570833333335,
+    "q1": 185.9965,
+    "q3": 236.4885,
+    "iqr": 50.49199999999999,
+    "p90": 275.4488,
+    "samples": [
+     298.694,
+     127.405,
+     201.685,
+     278.432,
+     219.658,
+     255.948,
+     268.488,
+     232.838,
+     231.91,
+     214.689,
+     142.887,
+     180.778,
+     229.138,
+     122.756,
+     187.736,
+     310.078,
+     187.786,
+     215.661,
+     247.44,
+     227.134,
+     226.999,
+     211.179,
+     135.737,
+     124.441
+    ]
+   },
+   "loadavg_1m": 61.19,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.941,
+     "decoder_init_ms": 0.271,
+     "first_frame_ms": 324.05,
+     "total_ms": 326.262,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "p010le",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 16.5,
+    "packets_sent_median": 30.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/backward-1f/vt",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 235.663,
+    "min": 103.147,
+    "max": 310.251,
+    "mean": 212.62820833333333,
+    "q1": 185.96625,
+    "q3": 244.51225,
+    "iqr": 58.54599999999999,
+    "p90": 266.3589,
+    "samples": [
+     116.571,
+     109.439,
+     108.333,
+     306.148,
+     310.251,
+     254.125,
+     232.457,
+     229.794,
+     240.18,
+     209.098,
+     223.075,
+     236.947,
+     114.668,
+     109.252,
+     103.147,
+     247.483,
+     240.415,
+     260.201,
+     234.379,
+     243.522,
+     268.998,
+     239.099,
+     240.137,
+     225.358
+    ]
+   },
+   "loadavg_1m": 59.65,
+   "cmd": "seekprobe --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.844,
+     "decoder_init_ms": 0.268,
+     "first_frame_ms": 299.94,
+     "total_ms": 302.052,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "p010le",
+     "threads": 15,
+     "active_thread_type": 1,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 18.5,
+    "packets_sent_median": 32.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/open/vt",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 302.052,
+    "min": 247.965,
+    "max": 326.262,
+    "mean": 292.093,
+    "q1": 275.0085,
+    "q3": 314.15700000000004,
+    "iqr": 39.14850000000001,
+    "p90": 321.42,
+    "samples": [
+     326.262,
+     302.052,
+     247.965
+    ]
+   },
+   "loadavg_1m": 59.65,
+   "extra": {
+    "open_ms": [
+     1.941,
+     1.844,
+     2.024
+    ],
+    "decoder_init_ms": [
+     0.271,
+     0.268,
+     0.277
+    ],
+    "first_frame_ms": [
+     324.05,
+     299.94,
+     245.664
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/random/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 1472.8375,
+    "min": 375.612,
+    "max": 2572.614,
+    "mean": 1402.72375,
+    "q1": 1148.78175,
+    "q3": 1709.23025,
+    "iqr": 560.4485,
+    "p90": 1955.3236,
+    "samples": [
+     1438.128,
+     375.612,
+     1036.086,
+     1699.892,
+     1229.055,
+     1491.196,
+     1669.116,
+     1721.15,
+     1483.982,
+     1262.977,
+     505.996,
+     591.004,
+     1645.869,
+     480.084,
+     1461.693,
+     2022.169,
+     1433.553,
+     1705.257,
+     1799.351,
+     2252.556,
+     2572.614,
+     1768.181,
+     833.502,
+     1186.347
+    ]
+   },
+   "loadavg_1m": 44.19,
+   "cmd": "seekprobe --threads 1 --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.876,
+     "decoder_init_ms": 0.026,
+     "first_frame_ms": 311.871,
+     "total_ms": 313.773,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv420p10le",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 16.5,
+    "packets_sent_median": 16.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/backward-1f/sw-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 2193.3855,
+    "min": 139.772,
+    "max": 2956.902,
+    "mean": 1926.70875,
+    "q1": 1520.589,
+    "q3": 2563.70075,
+    "iqr": 1043.11175,
+    "p90": 2838.6272999999997,
+    "samples": [
+     1077.432,
+     686.91,
+     243.097,
+     2789.817,
+     2139.77,
+     2211.901,
+     2333.469,
+     1897.494,
+     1840.333,
+     2533.869,
+     2678.483,
+     2365.314,
+     782.742,
+     341.616,
+     139.772,
+     2860.817,
+     2653.196,
+     2408.299,
+     2859.546,
+     2174.87,
+     2956.902,
+     2526.073,
+     2070.98,
+     1668.308
+    ]
+   },
+   "loadavg_1m": 50.68,
+   "cmd": "seekprobe --threads 1 --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.848,
+     "decoder_init_ms": 0.028,
+     "first_frame_ms": 691.336,
+     "total_ms": 693.212,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 0,
+     "hw_active": 0,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "yuv420p10le",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 18.5,
+    "packets_sent_median": 18.5,
+    "decode_errors": 0,
+    "hw_frames": 0,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/open/sw-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 313.773,
+    "min": 307.127,
+    "max": 693.212,
+    "mean": 438.0373333333334,
+    "q1": 310.45000000000005,
+    "q3": 503.4925,
+    "iqr": 193.04249999999996,
+    "p90": 617.3242,
+    "samples": [
+     313.773,
+     693.212,
+     307.127
+    ]
+   },
+   "loadavg_1m": 50.68,
+   "extra": {
+    "open_ms": [
+     1.876,
+     1.848,
+     1.93
+    ],
+    "decoder_init_ms": [
+     0.026,
+     0.028,
+     0.028
+    ],
+    "first_frame_ms": [
+     311.871,
+     691.336,
+     305.169
+    ],
+    "hw_active": [
+     0,
+     0,
+     0
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/random/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 123.124,
+    "min": 32.877,
+    "max": 166.589,
+    "mean": 106.81162499999999,
+    "q1": 76.883,
+    "q3": 138.99450000000002,
+    "iqr": 62.11150000000002,
+    "p90": 146.1869,
+    "samples": [
+     123.594,
+     39.32,
+     107.338,
+     166.589,
+     147.962,
+     113.806,
+     140.498,
+     134.867,
+     136.404,
+     127.644,
+     41.169,
+     42.818,
+     140.313,
+     32.877,
+     88.238,
+     147.032,
+     122.654,
+     101.972,
+     138.555,
+     144.215,
+     126.204,
+     120.637,
+     40.052,
+     38.721
+    ]
+   },
+   "loadavg_1m": 52.7,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 3.657400,0.039200,0.414700,3.854300,0.501100,2.642900,2.804700,1.862600,2.760500,1.679000,0.105400,3.141700 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.876,
+     "decoder_init_ms": 0.031,
+     "first_frame_ms": 175.867,
+     "total_ms": 177.774,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "p010le",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 16.5,
+    "packets_sent_median": 16.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/backward-1f/vt-1thread",
+   "group": "seek",
+   "metric": "latency_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 141.62900000000002,
+    "min": 10.121,
+    "max": 179.991,
+    "mean": 119.42616666666667,
+    "q1": 105.07050000000001,
+    "q3": 160.93675000000002,
+    "iqr": 55.86625000000001,
+    "p90": 165.5616,
+    "samples": [
+     35.439,
+     20.796,
+     10.121,
+     179.991,
+     166.203,
+     150.9,
+     140.176,
+     142.936,
+     129.909,
+     155.367,
+     140.816,
+     128.281,
+     31.357,
+     21.787,
+     17.324,
+     179.685,
+     151.592,
+     164.065,
+     163.871,
+     142.442,
+     128.653,
+     163.747,
+     160.0,
+     140.77
+    ]
+   },
+   "loadavg_1m": 49.92,
+   "cmd": "seekprobe --threads 1 --hwaccel videotoolbox --targets 4.104101,4.062392,4.020684,3.978975,3.937267,3.895559,3.853850,3.812142,3.770434,3.728725,3.687017,3.645308 --passes 2 --warmup 3 $CACHE/sources/hevc-10bit-420-lgop-6s-062400d3.mov",
+   "extra": {
+    "open": {
+     "type": "open",
+     "open_ms": 1.778,
+     "decoder_init_ms": 0.029,
+     "first_frame_ms": 156.772,
+     "total_ms": 158.579,
+     "codec": "hevc",
+     "decoder": "hevc",
+     "width": 3840,
+     "height": 2160,
+     "hw_requested": 1,
+     "hw_active": 1,
+     "hw_refused": 0,
+     "readback": 1,
+     "pix_fmt": "videotoolbox_vld",
+     "sw_pix_fmt": "yuv420p10le",
+     "readback_pix_fmt": "p010le",
+     "threads": 1,
+     "active_thread_type": 0,
+     "has_b_frames": 0,
+     "preseek_s": 0.0,
+     "lavc_version": "62.28.103",
+     "lavf_version": "62.12.103"
+    },
+    "frames_decoded_median": 18.5,
+    "packets_sent_median": 18.5,
+    "decode_errors": 0,
+    "hw_frames": 24,
+    "method": "seekprobe: one process, one decoder; av_seek_frame(BACKWARD) to target - preseek (2 s when the codec has B frames, as MLT's avformat producer) + flush + decode to target (+readback); seeks that deliver the wrong frame are excluded; open and first frame reported separately",
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "seek/hevc-10bit-420-lgop/open/vt-1thread",
+   "group": "seek",
+   "metric": "open_to_first_frame_ms",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 165.344,
+    "min": 158.579,
+    "max": 177.774,
+    "mean": 167.23233333333334,
+    "q1": 161.9615,
+    "q3": 171.559,
+    "iqr": 9.597499999999997,
+    "p90": 175.288,
+    "samples": [
+     177.774,
+     158.579,
+     165.344
+    ]
+   },
+   "loadavg_1m": 49.92,
+   "extra": {
+    "open_ms": [
+     1.876,
+     1.778,
+     1.871
+    ],
+    "decoder_init_ms": [
+     0.031,
+     0.029,
+     0.032
+    ],
+    "first_frame_ms": [
+     175.867,
+     156.772,
+     163.441
+    ],
+    "hw_active": [
+     1,
+     1,
+     1
+    ],
+    "note": "the first sample may include a cold file cache"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-vt/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 47.22772123966104,
+    "min": 46.03580562659847,
+    "max": 48.4196368527236,
+    "mean": 47.22772123966104,
+    "q1": 46.63176343312975,
+    "q3": 47.82367904619232,
+    "iqr": 1.1919156130625694,
+    "p90": 48.18125373011109,
+    "samples": [
+     46.0358,
+     48.4196
+    ]
+   },
+   "loadavg_1m": 48.41,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=p210le -c:v prores_videotoolbox -profile:v proxy $TMP/proxy-prores-proxy-vt-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "prores",
+     "profile": "Proxy",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 8.57,
+     "size_bytes": 3218248
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-vt/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 1.0716776556776557,
+    "min": 1.0716776556776557,
+    "max": 1.0716776556776557,
+    "mean": 1.0716776556776557,
+    "q1": 1.0716776556776557,
+    "q3": 1.0716776556776557,
+    "iqr": 0.0,
+    "p90": 1.0716776556776557,
+    "samples": [
+     1.0717
+    ]
+   },
+   "loadavg_1m": 48.41
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-vt/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 3616.4383561643835,
+    "min": 3202.156334231806,
+    "max": 4078.969957081545,
+    "mean": 3632.521549159245,
+    "q1": 3409.2973451980947,
+    "q3": 3847.7041566229645,
+    "iqr": 438.40681142486983,
+    "p90": 3986.463636898113,
+    "samples": [
+     4078.97,
+     3616.4384,
+     3202.1563
+    ]
+   },
+   "loadavg_1m": 50.14,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 65 -i $TMP/proxy-prores-proxy-vt-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 66,
+    "frames": 4752,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-vt/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 3.849,
+    "min": 2.812,
+    "max": 20.629,
+    "mean": 5.171,
+    "q1": 3.20175,
+    "q3": 5.5600000000000005,
+    "iqr": 2.3582500000000004,
+    "p90": 7.798899999999999,
+    "samples": [
+     3.217,
+     3.565,
+     3.121,
+     3.07,
+     2.985,
+     3.407,
+     2.812,
+     4.082,
+     4.282,
+     3.476,
+     3.232,
+     3.156,
+     6.87,
+     2.963,
+     5.538,
+     5.626,
+     10.187,
+     6.816,
+     4.073,
+     8.197,
+     20.629,
+     3.625,
+     4.212,
+     4.963
+    ]
+   },
+   "loadavg_1m": 50.14,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-prores-proxy-vt-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-vt/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 48.98345917677821,
+    "min": 44.554455445544555,
+    "max": 53.41246290801187,
+    "mean": 48.98345917677821,
+    "q1": 46.76895731116139,
+    "q3": 51.197961042395036,
+    "iqr": 4.429003731233649,
+    "p90": 52.52666216176514,
+    "samples": [
+     53.4125,
+     44.5545
+    ]
+   },
+   "loadavg_1m": 52.21,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=p210le -c:v prores_videotoolbox -profile:v lt $TMP/proxy-prores-lt-vt-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "prores",
+     "profile": "LT",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 25.24,
+     "size_bytes": 9473660
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-vt/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 3.1547319347319345,
+    "min": 3.1547319347319345,
+    "max": 3.1547319347319345,
+    "mean": 3.1547319347319345,
+    "q1": 3.1547319347319345,
+    "q3": 3.1547319347319345,
+    "iqr": 0.0,
+    "p90": 3.1547319347319345,
+    "samples": [
+     3.1547
+    ]
+   },
+   "loadavg_1m": 52.21
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-vt/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 1262.1035058430718,
+    "min": 1177.5700934579438,
+    "max": 1519.5979899497488,
+    "mean": 1319.7571964169215,
+    "q1": 1219.8367996505078,
+    "q3": 1390.8507478964102,
+    "iqr": 171.01394824590238,
+    "p90": 1468.0990931284134,
+    "samples": [
+     1262.1035,
+     1519.598,
+     1177.5701
+    ]
+   },
+   "loadavg_1m": 53.55,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 20 -i $TMP/proxy-prores-lt-vt-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 21,
+    "frames": 1512,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-vt/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 15.865,
+    "min": 8.899,
+    "max": 27.362,
+    "mean": 16.52675,
+    "q1": 13.033999999999999,
+    "q3": 18.6145,
+    "iqr": 5.580500000000001,
+    "p90": 24.253899999999998,
+    "samples": [
+     15.791,
+     18.21,
+     17.267,
+     13.141,
+     17.834,
+     15.939,
+     16.158,
+     8.899,
+     14.101,
+     27.362,
+     10.169,
+     16.351,
+     9.321,
+     10.592,
+     11.383,
+     12.713,
+     15.203,
+     15.252,
+     19.828,
+     27.281,
+     20.599,
+     24.94,
+     22.653,
+     15.655
+    ]
+   },
+   "loadavg_1m": 53.55,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-prores-lt-vt-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-ks/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 49.6551724137931,
+    "min": 49.6551724137931,
+    "max": 49.6551724137931,
+    "mean": 49.6551724137931,
+    "q1": 49.6551724137931,
+    "q3": 49.6551724137931,
+    "iqr": 0.0,
+    "p90": 49.6551724137931,
+    "samples": [
+     49.6552,
+     49.6552
+    ]
+   },
+   "loadavg_1m": 53.11,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=yuv422p10le -c:v prores_ks -profile:v 0 -vendor apl0 $TMP/proxy-prores-proxy-ks-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "prores",
+     "profile": "Proxy",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 8.26,
+     "size_bytes": 3099292
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-ks/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 1.032065268065268,
+    "min": 1.032065268065268,
+    "max": 1.032065268065268,
+    "mean": 1.032065268065268,
+    "q1": 1.032065268065268,
+    "q3": 1.032065268065268,
+    "iqr": 0.0,
+    "p90": 1.032065268065268,
+    "samples": [
+     1.0321
+    ]
+   },
+   "loadavg_1m": 53.11
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-ks/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 2725.178277564454,
+    "min": 2274.7252747252746,
+    "max": 2780.0783435926132,
+    "mean": 2593.3272986274474,
+    "q1": 2499.951776144864,
+    "q3": 2752.6283105785337,
+    "iqr": 252.67653443366953,
+    "p90": 2769.0983303869816,
+    "samples": [
+     2725.1783,
+     2780.0783,
+     2274.7253
+    ]
+   },
+   "loadavg_1m": 56.15,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 68 -i $TMP/proxy-prores-proxy-ks-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 69,
+    "frames": 4968,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-proxy-ks/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 4.2195,
+    "min": 3.237,
+    "max": 6.657,
+    "mean": 4.41725,
+    "q1": 3.9090000000000003,
+    "q3": 4.95875,
+    "iqr": 1.04975,
+    "p90": 5.351100000000001,
+    "samples": [
+     4.967,
+     5.376,
+     5.293,
+     5.402,
+     3.281,
+     3.237,
+     4.151,
+     3.87,
+     3.968,
+     4.201,
+     3.922,
+     4.176,
+     4.238,
+     3.692,
+     4.437,
+     5.24,
+     4.664,
+     3.56,
+     3.815,
+     4.267,
+     4.479,
+     4.165,
+     6.657,
+     4.956
+    ]
+   },
+   "loadavg_1m": 56.15,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-prores-proxy-ks-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-ks/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 44.76184625228498,
+    "min": 43.98289554062309,
+    "max": 45.54079696394687,
+    "mean": 44.76184625228498,
+    "q1": 44.372370896454036,
+    "q3": 45.15132160811592,
+    "iqr": 0.778950711661885,
+    "p90": 45.38500682161449,
+    "samples": [
+     43.9829,
+     45.5408
+    ]
+   },
+   "loadavg_1m": 58.06,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=yuv422p10le -c:v prores_ks -profile:v 1 -vendor apl0 $TMP/proxy-prores-lt-ks-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "prores",
+     "profile": "LT",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 26.43,
+     "size_bytes": 9922528
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-ks/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 3.304205128205128,
+    "min": 3.304205128205128,
+    "max": 3.304205128205128,
+    "mean": 3.304205128205128,
+    "q1": 3.304205128205128,
+    "q3": 3.304205128205128,
+    "iqr": 0.0,
+    "p90": 3.304205128205128,
+    "samples": [
+     3.3042
+    ]
+   },
+   "loadavg_1m": 58.06
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-ks/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 1351.5358361774745,
+    "min": 1235.569422776911,
+    "max": 1356.164383561644,
+    "mean": 1314.4232141720097,
+    "q1": 1293.5526294771928,
+    "q3": 1353.8501098695592,
+    "iqr": 60.297480392366424,
+    "p90": 1355.23867408481,
+    "samples": [
+     1356.1644,
+     1235.5694,
+     1351.5358
+    ]
+   },
+   "loadavg_1m": 59.5,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 21 -i $TMP/proxy-prores-lt-ks-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 22,
+    "frames": 1584,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/prores-lt-ks/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 9.0585,
+    "min": 6.75,
+    "max": 15.381,
+    "mean": 9.725541666666667,
+    "q1": 7.7082500000000005,
+    "q3": 10.82225,
+    "iqr": 3.114,
+    "p90": 13.812,
+    "samples": [
+     10.041,
+     8.336,
+     7.714,
+     8.295,
+     7.328,
+     9.781,
+     10.333,
+     7.618,
+     6.776,
+     6.875,
+     7.691,
+     6.75,
+     7.778,
+     7.851,
+     9.8,
+     14.262,
+     10.094,
+     15.006,
+     15.381,
+     12.743,
+     10.583,
+     12.762,
+     8.075,
+     11.54
+    ]
+   },
+   "loadavg_1m": 59.5,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-prores-lt-ks-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-x264/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 50.02651480217652,
+    "min": 46.481601032924466,
+    "max": 53.57142857142857,
+    "mean": 50.02651480217652,
+    "q1": 48.25405791755049,
+    "q3": 51.798971686802545,
+    "iqr": 3.544913769252055,
+    "p90": 52.86244581757816,
+    "samples": [
+     53.5714,
+     46.4816
+    ]
+   },
+   "loadavg_1m": 60.58,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=yuv420p -c:v libx264 -preset veryfast -crf 20 -g 1 -bf 0 $TMP/proxy-h264-intra-x264-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 3.61,
+     "size_bytes": 1355164
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-x264/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 0.45127006327006325,
+    "min": 0.45127006327006325,
+    "max": 0.45127006327006325,
+    "mean": 0.45127006327006325,
+    "q1": 0.45127006327006325,
+    "q3": 0.45127006327006325,
+    "iqr": 0.0,
+    "p90": 0.45127006327006325,
+    "samples": [
+     0.4513
+    ]
+   },
+   "loadavg_1m": 60.58
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-x264/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 1892.1161825726142,
+    "min": 1783.5723598435463,
+    "max": 2041.7910447761192,
+    "mean": 1905.8265290640932,
+    "q1": 1837.8442712080803,
+    "q3": 1966.9536136743668,
+    "iqr": 129.10934246628653,
+    "p90": 2011.8560723354183,
+    "samples": [
+     1783.5724,
+     1892.1162,
+     2041.791
+    ]
+   },
+   "loadavg_1m": 62.37,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 37 -i $TMP/proxy-h264-intra-x264-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 38,
+    "frames": 2736,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-x264/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 5.3629999999999995,
+    "min": 3.926,
+    "max": 24.104,
+    "mean": 7.245708333333333,
+    "q1": 4.6499999999999995,
+    "q3": 7.103,
+    "iqr": 2.4530000000000003,
+    "p90": 9.1308,
+    "samples": [
+     4.632,
+     6.506,
+     3.926,
+     4.566,
+     4.981,
+     4.656,
+     5.289,
+     4.47,
+     4.621,
+     5.49,
+     5.437,
+     5.165,
+     4.967,
+     7.478,
+     4.264,
+     6.769,
+     24.104,
+     7.987,
+     6.923,
+     21.365,
+     6.978,
+     9.204,
+     5.159,
+     8.96
+    ]
+   },
+   "loadavg_1m": 62.37,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-h264-intra-x264-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-vt/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 51.03847874473797,
+    "min": 48.22505023442732,
+    "max": 53.851907255048616,
+    "mean": 51.03847874473797,
+    "q1": 49.63176448958264,
+    "q3": 52.445192999893294,
+    "iqr": 2.8134285103106507,
+    "p90": 53.28922155298649,
+    "samples": [
+     53.8519,
+     48.2251
+    ]
+   },
+   "loadavg_1m": 60.82,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=nv12 -c:v h264_videotoolbox -q:v 65 -g 1 -bf 0 -prio_speed 1 $TMP/proxy-h264-intra-vt-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 2.97,
+     "size_bytes": 1115339
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-vt/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 0.37140825840825836,
+    "min": 0.37140825840825836,
+    "max": 0.37140825840825836,
+    "mean": 0.37140825840825836,
+    "q1": 0.37140825840825836,
+    "q3": 0.37140825840825836,
+    "iqr": 0.0,
+    "p90": 0.37140825840825836,
+    "samples": [
+     0.3714
+    ]
+   },
+   "loadavg_1m": 60.82
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-vt/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 4251.428571428572,
+    "min": 3738.6934673366836,
+    "max": 4464.0,
+    "mean": 4151.374012921752,
+    "q1": 3995.061019382628,
+    "q3": 4357.714285714286,
+    "iqr": 362.6532663316584,
+    "p90": 4421.4857142857145,
+    "samples": [
+     4464.0,
+     4251.4286,
+     3738.6935
+    ]
+   },
+   "loadavg_1m": 62.52,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 61 -i $TMP/proxy-h264-intra-vt-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 62,
+    "frames": 4464,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/h264-intra-vt/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 4.377,
+    "min": 3.649,
+    "max": 7.121,
+    "mean": 4.66725,
+    "q1": 4.05125,
+    "q3": 5.2615,
+    "iqr": 1.2102500000000003,
+    "p90": 5.6647,
+    "samples": [
+     4.623,
+     5.897,
+     4.288,
+     4.31,
+     4.049,
+     3.649,
+     5.078,
+     5.257,
+     3.859,
+     4.215,
+     4.195,
+     5.275,
+     5.643,
+     4.726,
+     7.121,
+     5.416,
+     5.674,
+     3.867,
+     4.449,
+     4.444,
+     4.052,
+     4.196,
+     3.914,
+     3.817
+    ]
+   },
+   "loadavg_1m": 62.52,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-h264-intra-vt-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/dnxhr-lb/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 79.41047716328615,
+    "min": 77.92207792207792,
+    "max": 80.89887640449439,
+    "mean": 79.41047716328615,
+    "q1": 78.66627754268204,
+    "q3": 80.15467678389027,
+    "iqr": 1.4883992412082279,
+    "p90": 80.60119655625275,
+    "samples": [
+     80.8989,
+     77.9221
+    ]
+   },
+   "loadavg_1m": 62.24,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=yuv422p -c:v dnxhd -profile:v dnxhr_lb $TMP/proxy-dnxhr-lb-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "dnxhd",
+     "profile": "DNXHR LB",
+     "pix_fmt": "yuv422p",
+     "color_range": "tv",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 9.43,
+     "size_bytes": 3539760
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/dnxhr-lb/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 1.1787412587412587,
+    "min": 1.1787412587412587,
+    "max": 1.1787412587412587,
+    "mean": 1.1787412587412587,
+    "q1": 1.1787412587412587,
+    "q3": 1.1787412587412587,
+    "iqr": 0.0,
+    "p90": 1.1787412587412587,
+    "samples": [
+     1.1787
+    ]
+   },
+   "loadavg_1m": 62.24
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/dnxhr-lb/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 7097.2127804214815,
+    "min": 5183.714001986098,
+    "max": 8571.428571428572,
+    "mean": 6950.785117945384,
+    "q1": 6140.46339120379,
+    "q3": 7834.320675925027,
+    "iqr": 1693.8572847212372,
+    "p90": 8276.585413227154,
+    "samples": [
+     8571.4286,
+     7097.2128,
+     5183.714
+    ]
+   },
+   "loadavg_1m": 61.82,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 144 -i $TMP/proxy-dnxhr-lb-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 145,
+    "frames": 10440,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/dnxhr-lb/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 2.865,
+    "min": 2.06,
+    "max": 5.419,
+    "mean": 3.045166666666667,
+    "q1": 2.6775,
+    "q3": 3.14725,
+    "iqr": 0.4697499999999999,
+    "p90": 3.6033,
+    "samples": [
+     3.536,
+     3.097,
+     3.933,
+     2.799,
+     2.482,
+     2.602,
+     3.154,
+     2.826,
+     2.464,
+     2.84,
+     2.06,
+     2.684,
+     2.88,
+     3.133,
+     5.419,
+     3.145,
+     3.618,
+     2.85,
+     2.917,
+     2.645,
+     2.658,
+     3.025,
+     3.569,
+     2.748
+    ]
+   },
+   "loadavg_1m": 61.82,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-dnxhr-lb-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/mjpeg/960x540",
+   "group": "proxy",
+   "metric": "encode_fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 63.07514337351985,
+    "min": 61.749571183533455,
+    "max": 64.40071556350625,
+    "mean": 63.07514337351985,
+    "q1": 62.412357278526656,
+    "q3": 63.73792946851305,
+    "iqr": 1.3255721899863957,
+    "p90": 64.13560112550897,
+    "samples": [
+     64.4007,
+     61.7496
+    ]
+   },
+   "loadavg_1m": 61.83,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 3 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf scale=960:540:flags=bicubic,format=yuvj420p -c:v mjpeg -q:v 3 $TMP/proxy-mjpeg-960x540.mov",
+   "extra": {
+    "includes": "decode of the 4K source + scale + encode",
+    "frames": 72,
+    "output": {
+     "codec": "mjpeg",
+     "profile": "Baseline",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 960,
+     "height": 540,
+     "fps": 23.976,
+     "duration_s": 3.003,
+     "bit_rate_mbps": 6.12,
+     "size_bytes": 2296303
+    }
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/mjpeg/960x540",
+   "group": "proxy",
+   "metric": "bytes_per_s_of_footage",
+   "unit": "MB/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 0.7646696636696636,
+    "min": 0.7646696636696636,
+    "max": 0.7646696636696636,
+    "mean": 0.7646696636696636,
+    "q1": 0.7646696636696636,
+    "q3": 0.7646696636696636,
+    "iqr": 0.0,
+    "p90": 0.7646696636696636,
+    "samples": [
+     0.7647
+    ]
+   },
+   "loadavg_1m": 61.83
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/mjpeg/960x540",
+   "group": "proxy",
+   "metric": "decode_fps_sw",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 3,
+    "median": 2007.5357950263754,
+    "min": 2000.0,
+    "max": 2049.230769230769,
+    "mean": 2018.9221880857149,
+    "q1": 2003.7678975131876,
+    "q3": 2028.3832821285723,
+    "iqr": 24.615384615384755,
+    "p90": 2040.8917743898903,
+    "samples": [
+     2007.5358,
+     2000.0,
+     2049.2308
+    ]
+   },
+   "loadavg_1m": 58.24,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -stream_loop 36 -i $TMP/proxy-mjpeg-960x540.mov -an -f null -",
+   "extra": {
+    "loops": 37,
+    "frames": 2664,
+    "method": "ffmpeg -benchmark rtime: excludes process start-up, input probing and decoder open (done during option parsing); includes the VideoToolbox session creation, filter set-up, encoder open and the first frame"
+   }
+  },
+  {
+   "id": "proxy/h264-8bit-420-lgop/mjpeg/960x540",
+   "group": "proxy",
+   "metric": "seek_random_ms_sw",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 24,
+    "median": 0.4855,
+    "min": 0.447,
+    "max": 1.022,
+    "mean": 0.670875,
+    "q1": 0.4675,
+    "q3": 0.93675,
+    "iqr": 0.46924999999999994,
+    "p90": 0.9584999999999999,
+    "samples": [
+     0.461,
+     0.447,
+     0.92,
+     0.928,
+     0.955,
+     0.488,
+     0.96,
+     0.979,
+     0.482,
+     0.468,
+     0.457,
+     0.474,
+     0.465,
+     0.466,
+     0.955,
+     0.939,
+     0.92,
+     0.471,
+     0.936,
+     1.022,
+     0.494,
+     0.483,
+     0.46,
+     0.471
+    ]
+   },
+   "loadavg_1m": 58.24,
+   "cmd": "seekprobe --targets 1.463400,0.015700,0.165900,1.542200,0.200500,1.057500,1.122200,0.745200,1.104500,0.671800,0.042200,1.257100 --passes 2 --warmup 3 $TMP/proxy-mjpeg-960x540.mov",
+   "extra": {
+    "hw_active": 0,
+    "seeks": 24,
+    "bad_seeks": 0
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuv420p-to-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.6655560183256977,
+    "min": 0.5551853394418993,
+    "max": 0.821740941274469,
+    "mean": 0.6808274330140219,
+    "q1": 0.6103706788837985,
+    "q3": 0.7436484798000833,
+    "iqr": 0.13327780091628483,
+    "p90": 0.7905039566847147,
+    "samples": [
+     0.8217,
+     0.5552,
+     0.6656
+    ]
+   },
+   "loadavg_1m": 54.14,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=2400:size=1:start=0,format=rgb24 -f null -",
+   "extra": {
+    "frames": 2401,
+    "baseline_s": [
+     0.02,
+     0.011,
+     0.014
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.8217,
+     0.5552,
+     0.6656
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuvj420p-to-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.5708061002178649,
+    "min": 0.5604575163398693,
+    "max": 0.6552287581699346,
+    "mean": 0.5954974582425563,
+    "q1": 0.5656318082788672,
+    "q3": 0.6130174291938998,
+    "iqr": 0.04738562091503262,
+    "p90": 0.6383442265795207,
+    "samples": [
+     0.5708,
+     0.6552,
+     0.5605
+    ]
+   },
+   "loadavg_1m": 54.2,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuvj420p.nut -an -vf loop=loop=1835:size=1:start=0,format=rgb24 -f null -",
+   "extra": {
+    "frames": 1836,
+    "baseline_s": [
+     0.019,
+     0.022,
+     0.032
+    ],
+    "input_pix_fmt": "yuvj420p",
+    "raw_pair_differences_ms": [
+     0.5708,
+     0.6552,
+     0.5605
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuv420p-to-rgba64",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 9.955696202531646,
+    "min": 9.145569620253164,
+    "max": 11.120253164556962,
+    "mean": 10.073839662447257,
+    "q1": 9.550632911392405,
+    "q3": 10.537974683544304,
+    "iqr": 0.9873417721518987,
+    "p90": 10.887341772151899,
+    "samples": [
+     9.9557,
+     9.1456,
+     11.1203
+    ]
+   },
+   "loadavg_1m": 54.11,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=157:size=1:start=0,format=rgba64le -f null -",
+   "extra": {
+    "frames": 158,
+    "baseline_s": [
+     0.003,
+     0.008,
+     0.002
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     9.9557,
+     9.1456,
+     11.1203
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuv420p-to-yuv422p10",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 3.0327868852459017,
+    "min": 2.9262295081967213,
+    "max": 3.209016393442623,
+    "mean": 3.0560109289617485,
+    "q1": 2.9795081967213113,
+    "q3": 3.1209016393442623,
+    "iqr": 0.14139344262295106,
+    "p90": 3.1737704918032787,
+    "samples": [
+     3.209,
+     2.9262,
+     3.0328
+    ]
+   },
+   "loadavg_1m": 49.61,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=487:size=1:start=0,format=yuv422p10le -f null -",
+   "extra": {
+    "frames": 488,
+    "baseline_s": [
+     0.011,
+     0.006,
+     0.02
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     3.209,
+     2.9262,
+     3.0328
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuv422p10-to-rgb48",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 3.9598214285714284,
+    "min": 3.294642857142857,
+    "max": 4.15625,
+    "mean": 3.8035714285714284,
+    "q1": 3.627232142857143,
+    "q3": 4.058035714285714,
+    "iqr": 0.4308035714285716,
+    "p90": 4.116964285714285,
+    "samples": [
+     3.9598,
+     3.2946,
+     4.1562
+    ]
+   },
+   "loadavg_1m": 49.8,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv422p10le.nut -an -vf loop=loop=223:size=1:start=0,format=rgb48le -f null -",
+   "extra": {
+    "frames": 224,
+    "baseline_s": [
+     0.003,
+     0.001,
+     0.002
+    ],
+    "input_pix_fmt": "yuv422p10le",
+    "raw_pair_differences_ms": [
+     3.9598,
+     3.2946,
+     4.1562
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/pixfmt-yuv420p-to-nv12",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.2151263412945656,
+    "min": 0.19903080650744207,
+    "max": 0.23658705434406369,
+    "mean": 0.21691473404869044,
+    "q1": 0.20707857390100382,
+    "q3": 0.22585669781931464,
+    "iqr": 0.018778123918310824,
+    "p90": 0.23229491173416406,
+    "samples": [
+     0.2151,
+     0.199,
+     0.2366
+    ]
+   },
+   "loadavg_1m": 47.58,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=5777:size=1:start=0,format=nv12 -f null -",
+   "extra": {
+    "frames": 5778,
+    "baseline_s": [
+     0.031,
+     0.051,
+     0.044
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.2151,
+     0.199,
+     0.2366
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/lut3d-tetra-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 28.86666666666667,
+    "min": 26.525000000000002,
+    "max": 34.44166666666667,
+    "mean": 29.944444444444446,
+    "q1": 27.695833333333336,
+    "q3": 31.65416666666667,
+    "iqr": 3.958333333333332,
+    "p90": 33.32666666666667,
+    "samples": [
+     26.525,
+     34.4417,
+     28.8667
+    ]
+   },
+   "loadavg_1m": 47.91,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-rgb24.nut -an -vf loop=loop=119:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=tetrahedral -f null -",
+   "extra": {
+    "frames": 120,
+    "baseline_s": [
+     0.002,
+     0.005,
+     0.002
+    ],
+    "input_pix_fmt": "rgb24",
+    "raw_pair_differences_ms": [
+     26.525,
+     34.4417,
+     28.8667
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/lut3d-tetra-rgb48",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 25.475,
+    "min": 24.416666666666664,
+    "max": 27.716666666666665,
+    "mean": 25.869444444444444,
+    "q1": 24.945833333333333,
+    "q3": 26.59583333333333,
+    "iqr": 1.6499999999999986,
+    "p90": 27.26833333333333,
+    "samples": [
+     25.475,
+     24.4167,
+     27.7167
+    ]
+   },
+   "loadavg_1m": 48.94,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-rgb48le.nut -an -vf loop=loop=119:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=tetrahedral -f null -",
+   "extra": {
+    "frames": 120,
+    "baseline_s": [
+     0.001,
+     0.003,
+     0.002
+    ],
+    "input_pix_fmt": "rgb48le",
+    "raw_pair_differences_ms": [
+     25.475,
+     24.4167,
+     27.7167
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/lut3d-trilinear-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 10.625000000000002,
+    "min": 10.533333333333333,
+    "max": 12.475,
+    "mean": 11.21111111111111,
+    "q1": 10.579166666666667,
+    "q3": 11.55,
+    "iqr": 0.9708333333333332,
+    "p90": 12.105,
+    "samples": [
+     10.5333,
+     12.475,
+     10.625
+    ]
+   },
+   "loadavg_1m": 49.66,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-rgb24.nut -an -vf loop=loop=119:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=trilinear -f null -",
+   "extra": {
+    "frames": 120,
+    "baseline_s": [
+     0.002,
+     0.001,
+     0.001
+    ],
+    "input_pix_fmt": "rgb24",
+    "raw_pair_differences_ms": [
+     10.5333,
+     12.475,
+     10.625
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/scale-4k-to-1080-bicubic",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.8888888888888888,
+    "min": 0.8686274509803923,
+    "max": 0.9411764705882354,
+    "mean": 0.8995642701525055,
+    "q1": 0.8787581699346405,
+    "q3": 0.9150326797385622,
+    "iqr": 0.03627450980392166,
+    "p90": 0.930718954248366,
+    "samples": [
+     0.8889,
+     0.9412,
+     0.8686
+    ]
+   },
+   "loadavg_1m": 47.05,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=1529:size=1:start=0,scale=1920:1080:flags=bicubic -f null -",
+   "extra": {
+    "frames": 1530,
+    "baseline_s": [
+     0.012,
+     0.007,
+     0.017
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.8889,
+     0.9412,
+     0.8686
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/scale-4k-to-540-bilinear",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.5114073314534735,
+    "min": 0.501409894898744,
+    "max": 0.5226864906434249,
+    "mean": 0.5118345723318808,
+    "q1": 0.5064086131761087,
+    "q3": 0.5170469110484492,
+    "iqr": 0.010638297872340496,
+    "p90": 0.5204306588054346,
+    "samples": [
+     0.5227,
+     0.5114,
+     0.5014
+    ]
+   },
+   "loadavg_1m": 44.21,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=3900:size=1:start=0,scale=960:540:flags=bilinear -f null -",
+   "extra": {
+    "frames": 3901,
+    "baseline_s": [
+     0.073,
+     0.025,
+     0.037
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.5227,
+     0.5114,
+     0.5014
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/scale-4k-to-540-fastbilinear",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.2701005025125628,
+    "min": 0.2693826274228284,
+    "max": 0.3356066044508255,
+    "mean": 0.2916965781287389,
+    "q1": 0.26974156496769564,
+    "q3": 0.3028535534816942,
+    "iqr": 0.03311198851399855,
+    "p90": 0.322505384063173,
+    "samples": [
+     0.2694,
+     0.3356,
+     0.2701
+    ]
+   },
+   "loadavg_1m": 41.6,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=5571:size=1:start=0,scale=960:540:flags=fast_bilinear -f null -",
+   "extra": {
+    "frames": 5572,
+    "baseline_s": [
+     0.036,
+     0.036,
+     0.034
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.2694,
+     0.3356,
+     0.2701
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/desqueeze-1.6x-full",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 1.465183752417795,
+    "min": 1.251450676982592,
+    "max": 1.7495164410058028,
+    "mean": 1.4887169568020633,
+    "q1": 1.3583172147001936,
+    "q3": 1.6073500967117988,
+    "iqr": 0.24903288201160523,
+    "p90": 1.6926499032882014,
+    "samples": [
+     1.7495,
+     1.2515,
+     1.4652
+    ]
+   },
+   "loadavg_1m": 40.43,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=1033:size=1:start=0,scale=3840:1350:flags=bicubic -f null -",
+   "extra": {
+    "frames": 1034,
+    "baseline_s": [
+     0.007,
+     0.005,
+     0.005
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     1.7495,
+     1.2515,
+     1.4652
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/desqueeze-1.6x-to-preview",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.5917735515258735,
+    "min": 0.5798319327731093,
+    "max": 0.7841662980981866,
+    "mean": 0.6519239274657231,
+    "q1": 0.5858027421494914,
+    "q3": 0.6879699248120301,
+    "iqr": 0.10216718266253877,
+    "p90": 0.745687748783724,
+    "samples": [
+     0.7842,
+     0.5798,
+     0.5918
+    ]
+   },
+   "loadavg_1m": 38.4,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=2260:size=1:start=0,scale=1536:540:flags=bilinear -f null -",
+   "extra": {
+    "frames": 2261,
+    "baseline_s": [
+     0.05,
+     0.017,
+     0.014
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.7842,
+     0.5798,
+     0.5918
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/3840x2160/zscale-4k-to-1080-spline36",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 1.324402606806662,
+    "min": 1.2570601013758147,
+    "max": 1.385952208544533,
+    "mean": 1.3224716389090032,
+    "q1": 1.2907313540912384,
+    "q3": 1.3551774076755976,
+    "iqr": 0.06444605358435918,
+    "p90": 1.3736422881969588,
+    "samples": [
+     1.386,
+     1.2571,
+     1.3244
+    ]
+   },
+   "loadavg_1m": 36.37,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-3840x2160-yuv420p.nut -an -vf loop=loop=1380:size=1:start=0,zscale=w=1920:h=1080:filter=spline36 -f null -",
+   "extra": {
+    "frames": 1381,
+    "baseline_s": [
+     0.011,
+     0.009,
+     0.011
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     1.386,
+     1.2571,
+     1.3244
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuv420p-to-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.06454714441381963,
+    "min": 0.06275238766745722,
+    "max": 0.06723927953336324,
+    "mean": 0.06484627053821336,
+    "q1": 0.06364976604063843,
+    "q3": 0.06589321197359144,
+    "iqr": 0.002243445932953003,
+    "p90": 0.06670085250945453,
+    "samples": [
+     0.0672,
+     0.0645,
+     0.0628
+    ]
+   },
+   "loadavg_1m": 34.26,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuv420p.nut -an -vf loop=loop=15600:size=1:start=0,format=rgb24 -f null -",
+   "extra": {
+    "frames": 15601,
+    "baseline_s": [
+     0.081,
+     0.067,
+     0.08
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.0672,
+     0.0645,
+     0.0628
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuvj420p-to-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.09507326641283027,
+    "min": 0.06593977154724819,
+    "max": 0.10943809853467175,
+    "mean": 0.0901503788315834,
+    "q1": 0.08050651898003923,
+    "q3": 0.10225568247375101,
+    "iqr": 0.02174916349371178,
+    "p90": 0.10656513211030345,
+    "samples": [
+     0.1094,
+     0.0951,
+     0.0659
+    ]
+   },
+   "loadavg_1m": 33.68,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuvj420p.nut -an -vf loop=loop=17333:size=1:start=0,format=rgb24 -f null -",
+   "extra": {
+    "frames": 17334,
+    "baseline_s": [
+     0.068,
+     0.149,
+     0.074
+    ],
+    "input_pix_fmt": "yuvj420p",
+    "raw_pair_differences_ms": [
+     0.1094,
+     0.0951,
+     0.0659
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuv420p-to-rgba64",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.5778876722006359,
+    "min": 0.4514305898975627,
+    "max": 0.7439067467326035,
+    "mean": 0.5910750029436006,
+    "q1": 0.5146591310490993,
+    "q3": 0.6608972094666197,
+    "iqr": 0.14623807841752035,
+    "p90": 0.7107029318262099,
+    "samples": [
+     0.4514,
+     0.7439,
+     0.5779
+    ]
+   },
+   "loadavg_1m": 33.03,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuv420p.nut -an -vf loop=loop=2830:size=1:start=0,format=rgba64le -f null -",
+   "extra": {
+    "frames": 2831,
+    "baseline_s": [
+     0.014,
+     0.018,
+     0.012
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.4514,
+     0.7439,
+     0.5779
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuv420p-to-yuv422p10",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.11985642866299191,
+    "min": 0.10947314446865787,
+    "max": 0.12139469298807845,
+    "mean": 0.11690808870657608,
+    "q1": 0.11466478656582489,
+    "q3": 0.12062556082553519,
+    "iqr": 0.005960774259710297,
+    "p90": 0.12108704012306114,
+    "samples": [
+     0.1199,
+     0.1095,
+     0.1214
+    ]
+   },
+   "loadavg_1m": 32.7,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuv420p.nut -an -vf loop=loop=7800:size=1:start=0,format=yuv422p10le -f null -",
+   "extra": {
+    "frames": 7801,
+    "baseline_s": [
+     0.042,
+     0.041,
+     0.037
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.1199,
+     0.1095,
+     0.1214
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuv422p10-to-rgb48",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.19724403140522354,
+    "min": 0.18170165037654226,
+    "max": 0.2087806441275437,
+    "mean": 0.19590877530310316,
+    "q1": 0.1894728408908829,
+    "q3": 0.2030123377663836,
+    "iqr": 0.013539496875500712,
+    "p90": 0.20647332158307968,
+    "samples": [
+     0.1817,
+     0.1972,
+     0.2088
+    ]
+   },
+   "loadavg_1m": 31.77,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuv422p10le.nut -an -vf loop=loop=6240:size=1:start=0,format=rgb48le -f null -",
+   "extra": {
+    "frames": 6241,
+    "baseline_s": [
+     0.023,
+     0.027,
+     0.029
+    ],
+    "input_pix_fmt": "yuv422p10le",
+    "raw_pair_differences_ms": [
+     0.1817,
+     0.1972,
+     0.2088
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/pixfmt-yuv420p-to-nv12",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.05805,
+    "min": 0.03844999999999999,
+    "max": 0.0712,
+    "mean": 0.0559,
+    "q1": 0.048249999999999994,
+    "q3": 0.064625,
+    "iqr": 0.016375000000000008,
+    "p90": 0.06856999999999999,
+    "samples": [
+     0.058,
+     0.0712,
+     0.0384
+    ]
+   },
+   "loadavg_1m": 31.06,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-yuv420p.nut -an -vf loop=loop=19999:size=1:start=0,format=nv12 -f null -",
+   "extra": {
+    "frames": 20000,
+    "baseline_s": [
+     0.099,
+     0.093,
+     0.377
+    ],
+    "input_pix_fmt": "yuv420p",
+    "raw_pair_differences_ms": [
+     0.058,
+     0.0712,
+     0.0384
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/lut3d-tetra-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 1.1124087591240877,
+    "min": 0.9605839416058394,
+    "max": 2.1576642335766425,
+    "mean": 1.4102189781021899,
+    "q1": 1.0364963503649636,
+    "q3": 1.6350364963503652,
+    "iqr": 0.5985401459854016,
+    "p90": 1.9486131386861316,
+    "samples": [
+     2.1577,
+     1.1124,
+     0.9606
+    ]
+   },
+   "loadavg_1m": 35.94,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-rgb24.nut -an -vf loop=loop=684:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=tetrahedral -f null -",
+   "extra": {
+    "frames": 685,
+    "baseline_s": [
+     0.008,
+     0.006,
+     0.004
+    ],
+    "input_pix_fmt": "rgb24",
+    "raw_pair_differences_ms": [
+     2.1577,
+     1.1124,
+     0.9606
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/lut3d-tetra-rgb48",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 1.3847102342786684,
+    "min": 1.3403205918618992,
+    "max": 1.6448828606658445,
+    "mean": 1.4566378956021373,
+    "q1": 1.362515413070284,
+    "q3": 1.5147965474722564,
+    "iqr": 0.15228113440197255,
+    "p90": 1.5928483353884093,
+    "samples": [
+     1.3403,
+     1.6449,
+     1.3847
+    ]
+   },
+   "loadavg_1m": 38.21,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-rgb48le.nut -an -vf loop=loop=810:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=tetrahedral -f null -",
+   "extra": {
+    "frames": 811,
+    "baseline_s": [
+     0.005,
+     0.007,
+     0.007
+    ],
+    "input_pix_fmt": "rgb48le",
+    "raw_pair_differences_ms": [
+     1.3403,
+     1.6449,
+     1.3847
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "filter/960x540/lut3d-trilinear-rgb24",
+   "group": "filter",
+   "metric": "ms_per_frame",
+   "unit": "ms",
+   "better": "lower",
+   "stats": {
+    "n": 3,
+    "median": 0.8819167142042214,
+    "min": 0.8362806617227612,
+    "max": 1.062749572162008,
+    "mean": 0.9269823160296635,
+    "q1": 0.8590986879634912,
+    "q3": 0.9723331431831146,
+    "iqr": 0.11323445521962339,
+    "p90": 1.0265830005704506,
+    "samples": [
+     0.8819,
+     0.8363,
+     1.0627
+    ]
+   },
+   "loadavg_1m": 37.56,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -i $CACHE/frames/h264-8bit-420-lgop-6s-24f8ee2c.mov-960x540-rgb24.nut -an -vf loop=loop=1752:size=1:start=0,lut3d=file=$CACHE/lut33.cube:interp=trilinear -f null -",
+   "extra": {
+    "frames": 1753,
+    "baseline_s": [
+     0.01,
+     0.011,
+     0.015
+    ],
+    "input_pix_fmt": "rgb24",
+    "raw_pair_differences_ms": [
+     0.8819,
+     0.8363,
+     1.0627
+    ],
+    "method": "per interleaved pair: (run with filter - run without) / frames; one raw frame looped in memory; frames chosen so the filtered run lasts >= 1 s; default filter threading"
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/h264-vt-50M",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 33.325624421831634,
+    "min": 32.608695652173914,
+    "max": 34.04255319148936,
+    "mean": 33.325624421831634,
+    "q1": 32.96716003700278,
+    "q3": 33.6840888066605,
+    "iqr": 0.71692876965772,
+    "p90": 33.899167437557814,
+    "samples": [
+     34.0426,
+     32.6087
+    ]
+   },
+   "loadavg_1m": 38.07,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=nv12 -c:v h264_videotoolbox -b:v 50M -profile:v high $TMP/export-h264-vt-50M.mp4",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 54.17,
+     "size_bytes": 13556224
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/h264-vt-50M",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 54.17,
+    "min": 54.17,
+    "max": 54.17,
+    "mean": 54.17,
+    "q1": 54.17,
+    "q3": 54.17,
+    "iqr": 0.0,
+    "p90": 54.17,
+    "samples": [
+     54.17
+    ]
+   },
+   "loadavg_1m": 38.07
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/hevc-vt-8bit-40M",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 32.07613393098755,
+    "min": 31.872509960159363,
+    "max": 32.279757901815735,
+    "mean": 32.07613393098755,
+    "q1": 31.974321945573458,
+    "q3": 32.17794591640164,
+    "iqr": 0.20362397082818262,
+    "p90": 32.2390331076501,
+    "samples": [
+     31.8725,
+     32.2798
+    ]
+   },
+   "loadavg_1m": 42.79,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=nv12 -c:v hevc_videotoolbox -b:v 40M -profile:v main -tag:v hvc1 $TMP/export-hevc-vt-8bit-40M.mp4",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "hevc",
+     "profile": "Main",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 42.69,
+     "size_bytes": 10684055
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/hevc-vt-8bit-40M",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 42.69,
+    "min": 42.69,
+    "max": 42.69,
+    "mean": 42.69,
+    "q1": 42.69,
+    "q3": 42.69,
+    "iqr": 0.0,
+    "p90": 42.69,
+    "samples": [
+     42.69
+    ]
+   },
+   "loadavg_1m": 42.79
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/hevc-vt-10bit-40M",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 33.36012240545261,
+    "min": 33.012379642365886,
+    "max": 33.70786516853933,
+    "mean": 33.36012240545261,
+    "q1": 33.18625102390925,
+    "q3": 33.533993786995964,
+    "iqr": 0.34774276308671404,
+    "p90": 33.63831661592199,
+    "samples": [
+     33.0124,
+     33.7079
+    ]
+   },
+   "loadavg_1m": 45.45,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=p010le -c:v hevc_videotoolbox -b:v 40M -profile:v main10 -tag:v hvc1 $TMP/export-hevc-vt-10bit-40M.mp4",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "hevc",
+     "profile": "Main 10",
+     "pix_fmt": "yuv420p10le",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 42.18,
+     "size_bytes": 10554628
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/hevc-vt-10bit-40M",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 42.18,
+    "min": 42.18,
+    "max": 42.18,
+    "mean": 42.18,
+    "q1": 42.18,
+    "q3": 42.18,
+    "iqr": 0.0,
+    "p90": 42.18,
+    "samples": [
+     42.18
+    ]
+   },
+   "loadavg_1m": 45.45
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/prores-422-vt",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 45.66156030046726,
+    "min": 41.1663807890223,
+    "max": 50.156739811912225,
+    "mean": 45.66156030046726,
+    "q1": 43.41397054474478,
+    "q3": 47.909150056189745,
+    "iqr": 4.495179511444967,
+    "p90": 49.25770390962323,
+    "samples": [
+     50.1567,
+     41.1664
+    ]
+   },
+   "loadavg_1m": 50.38,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=p210le -c:v prores_videotoolbox -profile:v standard $TMP/export-prores-422-vt.mov",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "prores",
+     "profile": "Standard",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 483.46,
+     "size_bytes": 120986400
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/prores-422-vt",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 483.46,
+    "min": 483.46,
+    "max": 483.46,
+    "mean": 483.46,
+    "q1": 483.46,
+    "q3": 483.46,
+    "iqr": 0.0,
+    "p90": 483.46,
+    "samples": [
+     483.46
+    ]
+   },
+   "loadavg_1m": 50.38
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/prores-hq-vt",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 45.00079004196,
+    "min": 43.399638336347195,
+    "max": 46.601941747572816,
+    "mean": 45.00079004196,
+    "q1": 44.2002141891536,
+    "q3": 45.80136589476641,
+    "iqr": 1.6011517056128142,
+    "p90": 46.281711406450256,
+    "samples": [
+     43.3996,
+     46.6019
+    ]
+   },
+   "loadavg_1m": 52.19,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=p210le -c:v prores_videotoolbox -profile:v hq $TMP/export-prores-hq-vt.mov",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "prores",
+     "profile": "HQ",
+     "pix_fmt": "yuv422p10le",
+     "color_range": "tv",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 727.58,
+     "size_bytes": 182076112
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/prores-hq-vt",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 727.58,
+    "min": 727.58,
+    "max": 727.58,
+    "mean": 727.58,
+    "q1": 727.58,
+    "q3": 727.58,
+    "iqr": 0.0,
+    "p90": 727.58,
+    "samples": [
+     727.58
+    ]
+   },
+   "loadavg_1m": 52.19
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/x264-medium-crf18",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 9.451075049341377,
+    "min": 9.017471350742062,
+    "max": 9.884678747940692,
+    "mean": 9.451075049341377,
+    "q1": 9.23427320004172,
+    "q3": 9.667876898641033,
+    "iqr": 0.43360369859931325,
+    "p90": 9.797958008220828,
+    "samples": [
+     9.8847,
+     9.0175
+    ]
+   },
+   "loadavg_1m": 60.56,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=yuv420p -c:v libx264 -preset medium -crf 18 $TMP/export-x264-medium-crf18.mp4",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "h264",
+     "profile": "High",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 103.74,
+     "size_bytes": 25961793
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/x264-medium-crf18",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 103.74,
+    "min": 103.74,
+    "max": 103.74,
+    "mean": 103.74,
+    "q1": 103.74,
+    "q3": 103.74,
+    "iqr": 0.0,
+    "p90": 103.74,
+    "samples": [
+     103.74
+    ]
+   },
+   "loadavg_1m": 60.56
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/x265-medium-crf20",
+   "group": "export",
+   "metric": "fps",
+   "unit": "fps",
+   "better": "higher",
+   "stats": {
+    "n": 2,
+    "median": 6.5680856570106965,
+    "min": 6.196746707978311,
+    "max": 6.939424606043082,
+    "mean": 6.5680856570106965,
+    "q1": 6.382416182494504,
+    "q3": 6.753755131526889,
+    "iqr": 0.37133894903238485,
+    "p90": 6.865156816236605,
+    "samples": [
+     6.1967,
+     6.9394
+    ]
+   },
+   "loadavg_1m": 67.17,
+   "cmd": "ffmpeg -hide_banner -nostdin -benchmark -nostats -progress pipe:1 -y -t 2 -i $CACHE/sources/h264-8bit-420-lgop-6s-24f8ee2c.mov -map 0:v:0 -an -vf format=yuv420p -c:v libx265 -preset medium -crf 20 -tag:v hvc1 $TMP/export-x265-medium-crf20.mp4",
+   "extra": {
+    "includes": "decode of the 4K source + pixel format conversion + encode",
+    "output": {
+     "codec": "hevc",
+     "profile": "Main",
+     "pix_fmt": "yuvj420p",
+     "color_range": "pc",
+     "width": 3840,
+     "height": 2160,
+     "fps": 23.976,
+     "duration_s": 2.002,
+     "bit_rate_mbps": 35.94,
+     "size_bytes": 8993602
+    }
+   }
+  },
+  {
+   "id": "export/h264-8bit-420-lgop/x265-medium-crf20",
+   "group": "export",
+   "metric": "bitrate_mbps",
+   "unit": "Mb/s",
+   "better": "info",
+   "stats": {
+    "n": 1,
+    "median": 35.94,
+    "min": 35.94,
+    "max": 35.94,
+    "mean": 35.94,
+    "q1": 35.94,
+    "q3": 35.94,
+    "iqr": 0.0,
+    "p90": 35.94,
+    "samples": [
+     35.94
+    ]
+   },
+   "loadavg_1m": 67.17
+  }
+ ]
+}

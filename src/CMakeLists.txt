@@ -364,6 +364,12 @@ if(HAVE_LINUX_INPUT_H)
     target_link_libraries(kdenliveLib PUBLIC media_ctrl)
 endif()
 
+if(KDENLIVE_PERF_SIGNPOSTS AND APPLE)
+    # PUBLIC: the executable, tests and benchmarks that include perfsignpost.h see the same setting
+    target_compile_definitions(kdenliveLib PUBLIC KDENLIVE_PERF_SIGNPOSTS)
+    message(STATUS "os_signpost performance intervals enabled (KDENLIVE_PERF_SIGNPOSTS)")
+endif()
+
 if(NOT USE_DBUS)
     target_compile_definitions(kdenliveLib PRIVATE -DNODBUS)
     target_compile_definitions(kdenlive PRIVATE -DNODBUS)
