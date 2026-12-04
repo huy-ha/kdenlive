@@ -1,0 +1,81 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 huy-ha
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+#
+# Start / stop a development build of the application with the automation server enabled.
+#   KDL_BUILD=/path/to/build-dir agentic/run-dev.sh start [extra kdenlive arguments]
+#   KDL_BUILD=/path/to/build-dir agentic/run-dev.sh stop | status | restart | front | env
+# State lives in /tmp/kdl-<build dir name>/ (pid, logs); the socket is /tmp/kdl-<build dir name>.sock .
+# Use agentic/kdlctl.py --socket <socket> ... (or export KDENLIVE_AUTOMATION_SOCKET) to drive the app.
+set -u
+BLD="${KDL_BUILD:?set KDL_BUILD to the CMake build directory}"
+NAME="$(basename "$BLD")"
+SOCK="/tmp/kdl-$NAME.sock"
+RUN="/tmp/kdl-$NAME"
+APP="$BLD/bin/kdenlive.app/Contents/MacOS/kdenlive"
+CONFIG="${KDL_CONFIG:-kdenlive-forkrc}"
+mkdir -p "$RUN"
+
+running() { [ -f "$RUN/pid" ] && kill -0 "$(cat "$RUN/pid")" 2>/dev/null; }
+
+case "${1:-}" in
+start)
+    shift
+    if running; then echo "already running: pid $(cat "$RUN/pid") socket $SOCK"; exit 0; fi
+    [ -x "$APP" ] || { echo "no executable at $APP"; exit 1; }
+    rm -f "$SOCK"
+    LOG="$RUN/app-$(date +%Y%m%d-%H%M%S).log"
+    ln -sfn "$LOG" "$RUN/app.log"
+    cd / || exit 1
+    # no wrapper subshell: $! must be the application itself, and nothing may keep our stdout open
+    LANG=en_US.UTF-8 KDENLIVE_AUTOMATION_SOCKET="$SOCK" nohup "$APP" --no-welcome --config "$CONFIG" "$@" > "$LOG" 2>&1 < /dev/null &
+    echo $! > "$RUN/pid"
+    # keep the system from idle-sleeping while the app is alive (the display may still sleep)
+    ( nohup caffeinate -i -w "$(cat "$RUN/pid")" > /dev/null 2>&1 & )
+    for _ in $(seq 1 120); do
+        [ -S "$SOCK" ] && break
+        running || { echo "application exited during start-up; last log lines:"; tail -25 "$LOG"; exit 1; }
+        /bin/sleep 0.5
+    done
+    [ -S "$SOCK" ] || { echo "automation socket did not appear within 60 s (log: $LOG)"; exit 1; }
+    echo "started: pid $(cat "$RUN/pid") socket $SOCK log $LOG"
+    ;;
+stop)
+    if running; then
+        pid="$(cat "$RUN/pid")"
+        python3 "$(dirname "$0")/kdlctl.py" --socket "$SOCK" quit force=true > /dev/null 2>&1
+        for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; /bin/sleep 0.25; done
+        kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
+        /bin/sleep 0.5
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+        echo "stopped pid $pid"
+    else
+        echo "not running"
+    fi
+    rm -f "$RUN/pid" "$SOCK"
+    ;;
+restart)
+    shift
+    "$0" stop
+    "$0" start "$@"
+    ;;
+status)
+    if running; then
+        echo "running: pid $(cat "$RUN/pid") socket $SOCK log $(readlink "$RUN/app.log")"
+        ps -o pid,rss,%cpu,etime -p "$(cat "$RUN/pid")" | tail -1
+    else
+        echo "not running"
+        ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i kdenlive | head -3
+    fi
+    ;;
+front)
+    running && osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $(cat "$RUN/pid")) to true"
+    ;;
+env)
+    echo "export KDENLIVE_AUTOMATION_SOCKET=$SOCK"
+    ;;
+*)
+    sed -n '4,10p' "$0"
+    exit 2
+    ;;
+esac
