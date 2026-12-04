@@ -10,6 +10,10 @@ GRADES.json holds the grade dicts. Steps, each a tool call that is one undo step
 the canvas as frame format, library.import, library.set_clip (pixel aspect of anamorphic clips), sequence.create,
 sequence.append (the cut), transform.fill (no bars), grade.set per shot (the grade dict is stored with the clip, so the
 colour card can change it later), audio.set_gain per shot, project.save.
+
+The project is saved once BEFORE the grades are set: the editor writes a grade's baked LUT next to a saved document
+(<project dir>/luts/) and only falls back to the user's cache folder for a document that has never been saved. Projects
+built in the other order pointed at files in ~/Library/Caches, which the system or the user may clear at any time.
 """
 import argparse
 import json
@@ -89,6 +93,8 @@ def main():
     print('timeline: %d shots, %d frames' % (len(vclips), got.get('duration', 0)))
 
     tool('transform.fill', sequence=seq_id, all=True)
+    os.makedirs(os.path.dirname(os.path.abspath(a.project)), exist_ok=True)
+    tool('project.save', path=os.path.abspath(a.project))   # from here on LUTs are written next to the project
     for s, c in zip(segs, vclips):
         gid = s.get('grade') or s['clip']
         if gid not in grades:
@@ -99,7 +105,6 @@ def main():
         tool('audio.set_gain', sequence=seq_id, clipId=c['id'], db=(-60.0 if gain is None else float(gain)))
         print('shot %2d %s (timeline clip %s): grade %s, audio %s dB' % (s['n'], s['clip'], c['id'], gid, 'muted' if gain is None else '%+.1f' % gain))
 
-    os.makedirs(os.path.dirname(os.path.abspath(a.project)), exist_ok=True)
     print('saved:', tool('project.save', path=os.path.abspath(a.project)))
 
 
