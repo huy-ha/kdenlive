@@ -5,15 +5,16 @@
 # Start / stop a development build of the application with the automation server enabled.
 #   KDL_BUILD=/path/to/build-dir agentic/run-dev.sh start [extra kdenlive arguments]
 #   KDL_BUILD=/path/to/build-dir agentic/run-dev.sh stop | status | restart | front | env
-# State lives in /tmp/kdl-<build dir name>/ (pid, logs); the socket is /tmp/kdl-<build dir name>.sock .
+# State lives in /tmp/kdl-<build dir name>[-<KDL_INSTANCE>]/ (pid, logs); the socket is the same path with .sock appended.
 # Use agentic/kdlctl.py --socket <socket> ... (or export KDENLIVE_AUTOMATION_SOCKET) to drive the app.
 set -u
 BLD="${KDL_BUILD:?set KDL_BUILD to the CMake build directory}"
-NAME="$(basename "$BLD")"
+# KDL_INSTANCE gives one build several independent copies (own socket, log and settings file), e.g. for parallel test agents
+NAME="$(basename "$BLD")${KDL_INSTANCE:+-$KDL_INSTANCE}"
 SOCK="/tmp/kdl-$NAME.sock"
 RUN="/tmp/kdl-$NAME"
 APP="$BLD/bin/kdenlive.app/Contents/MacOS/kdenlive"
-CONFIG="${KDL_CONFIG:-kdenlive-forkrc}"
+CONFIG="${KDL_CONFIG:-kdenlive-fork${KDL_INSTANCE:+-$KDL_INSTANCE}rc}"
 mkdir -p "$RUN"
 
 running() { [ -f "$RUN/pid" ] && kill -0 "$(cat "$RUN/pid")" 2>/dev/null; }
