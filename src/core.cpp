@@ -1189,8 +1189,27 @@ void Core::refreshProjectRange(QPair<int, int> range)
     m_monitorManager->refreshProjectRange(range, true);
 }
 
+// agentic fork: an asset view (keyframes of an effect, a transform overlay) can outlive the sequence its clip was in:
+// a proposal is discarded, a sequence creation is undone, another document is opened. The accessors below are then
+// called with an id whose timeline no longer exists; answer neutrally instead of dereferencing a null timeline.
+static bool timelineGone(const ObjectId &id)
+{
+    switch (id.type) {
+    case KdenliveObjectType::TimelineClip:
+    case KdenliveObjectType::TimelineComposition:
+    case KdenliveObjectType::TimelineMix:
+    case KdenliveObjectType::TimelineTrack:
+        return !pCore->currentDoc() || pCore->currentDoc()->getTimeline(id.uuid, true) == nullptr;
+    default:
+        return false;
+    }
+}
+
 const QSize Core::getCompositionSizeOnTrack(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return QSize();
+    }
     return m_mainWindow->getCurrentTimeline()->model()->getCompositionSizeOnTrack(id);
 }
 
@@ -1210,6 +1229,9 @@ QPair<int, QString> Core::currentTrackInfo() const
 
 int Core::getItemPosition(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return 0;
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
         if (currentDoc()->getTimeline(id.uuid)->isClip(id.itemId)) {
@@ -1242,6 +1264,9 @@ int Core::getItemPosition(const ObjectId &id)
 
 int Core::getItemIn(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return 0;
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip: {
         auto timeline = currentDoc()->getTimeline(id.uuid);
@@ -1266,6 +1291,9 @@ int Core::getItemIn(const ObjectId &id)
 
 std::pair<PlaylistState::ClipState, ClipType::ProducerType> Core::getItemState(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return {PlaylistState::Disabled, ClipType::Unknown};
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
         if (currentDoc()->getTimeline(id.uuid)->isClip(id.itemId)) {
@@ -1294,6 +1322,9 @@ std::pair<PlaylistState::ClipState, ClipType::ProducerType> Core::getItemState(c
 
 int Core::getItemDuration(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return 0;
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
         if (currentDoc()->getTimeline(id.uuid)->isClip(id.itemId)) {
@@ -1328,6 +1359,9 @@ int Core::getItemDuration(const ObjectId &id)
 
 QSize Core::getItemFrameSize(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return QSize();
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
         if (currentDoc()->getTimeline(id.uuid)->isClip(id.itemId)) {
@@ -1352,6 +1386,9 @@ QSize Core::getItemFrameSize(const ObjectId &id)
 
 int Core::getItemTrack(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return 0;
+    }
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
     case KdenliveObjectType::TimelineComposition:
@@ -1365,6 +1402,9 @@ int Core::getItemTrack(const ObjectId &id)
 
 bool Core::itemContainsPos(const ObjectId &id, int pos)
 {
+    if (timelineGone(id)) {
+        return false;
+    }
     if (!m_guiConstructed || (!id.uuid.isNull() && !m_mainWindow->getTimeline(id.uuid))) return false;
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
@@ -1386,6 +1426,9 @@ bool Core::itemContainsPos(const ObjectId &id, int pos)
 
 void Core::refreshProjectItem(const ObjectId &id)
 {
+    if (timelineGone(id)) {
+        return;
+    }
     if (!m_guiConstructed || (!id.uuid.isNull() && !m_mainWindow->getTimeline(id.uuid))) return;
     switch (id.type) {
     case KdenliveObjectType::TimelineClip:
