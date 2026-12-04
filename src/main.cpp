@@ -63,6 +63,11 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <QUndoGroup>
 #include <QUrl> //new
+#ifdef Q_OS_MACOS
+#include "utils/macintegration.h"
+#include <QColorSpace>
+#include <QSurfaceFormat>
+#endif
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -181,6 +186,7 @@ class Application : public QApplication
 {
 public:
     QUrl url;
+    QStringList pendingFiles;
     Application(int &argc, char **argv)
         : QApplication(argc, argv)
     {
@@ -194,7 +200,12 @@ protected:
             if (Core::self()) {
                 pCore->openUrl(openEvent->file());
             } else {
+#ifdef Q_OS_MACOS
+                // dock-open-media: Finder / Dock can send several files at start-up
+                pendingFiles << openEvent->file();
+#else
                 url = QUrl::fromLocalFile(openEvent->file());
+#endif
             }
             return true;
         } else
@@ -241,6 +252,13 @@ int main(int argc, char *argv[])
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
 #elif defined(Q_OS_MACOS)
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
+    {
+        // macopt viewer-srgb-tag: tag Metal/raster layers sRGB so the window server colour-manages
+        // Rec.709/sRGB content to the P3 display instead of showing it over-saturated
+        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+        format.setColorSpace(QColorSpace::SRgb);
+        QSurfaceFormat::setDefaultFormat(format);
+    }
 #else
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
@@ -255,6 +273,10 @@ int main(int argc, char *argv[])
     // trigger initialisation of proper icon theme
     KIconTheme::initTheme();
 
+#ifdef Q_OS_MACOS
+    // fullscreen-dup: one "Full Screen Mode" item (KDE's), not a second one from AppKit
+    MacIntegration::disableSystemFullScreenMenuItem();
+#endif
     Application app(argc, argv);
 
     // Default to org.kde.desktop style unless the user forces another style
@@ -598,6 +620,20 @@ int main(int argc, char *argv[])
         clipsToLoad = parser.value(clipsOption).split(QLatin1Char(','));
     }
 
+#ifdef Q_OS_MACOS
+    // dock-open-media: files received before the core exists; the first project opens, media goes to the bin
+    for (const QString &file : std::as_const(app.pendingFiles)) {
+        const QUrl fileUrl = QUrl::fromLocalFile(file);
+        if (ProjectManager::isKdenliveProjectFile(fileUrl)) {
+            if (app.url.isEmpty()) {
+                app.url = fileUrl;
+            }
+        } else if (!clipsToLoad.contains(file)) {
+            clipsToLoad << file;
+        }
+    }
+    app.pendingFiles.clear();
+#endif
     KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtWidgets);
 
     if (!Core::build(packageType, false, parser.isSet(debugOption), app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome))) {

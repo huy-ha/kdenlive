@@ -3,3 +3,4 @@
 # Generated sources, still frames, the seekprobe binary and local results.
 .cache/
 results/
+__pycache__/

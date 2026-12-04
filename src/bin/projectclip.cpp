@@ -207,6 +207,9 @@ std::shared_ptr<ProjectClip> ProjectClip::construct(const QString &id, const QDo
 
 ProjectClip::~ProjectClip()
 {
+#ifdef Q_OS_MACOS
+    releaseCachedThumbProducer(); // thumbs-producer-cache: leave the global LRU
+#endif
     if (pCore->closing || pCore->currentDoc()->closing) {
         for (auto &p : m_audioProducers) {
             m_effectStack->removeService(p.second);
@@ -862,6 +865,101 @@ std::unique_ptr<Mlt::Producer> ProjectClip::getThumbProducer(const QUuid &)
     m_thumbXml = ClipController::producerXml(*thumbProd.get(), true, false);
     m_thumbMutex.unlock();
     return thumbProd;
+}
+
+#ifdef Q_OS_MACOS
+namespace {
+// thumbs-producer-cache: global LRU of clips holding an open thumbnail producer (an open 4K decoder holds a few
+// hundred MB), so zooming a long timeline never keeps more than this many decoders open at once.
+constexpr int kMaxCachedThumbProducers = 2;
+QMutex s_thumbLruMutex;
+QList<ProjectClip *> s_thumbLru;
+}
+
+void ProjectClip::releaseCachedThumbProducer()
+{
+    m_thumbProducerCacheMutex.lock();
+    m_thumbProducerCache.reset();
+    m_thumbProducerCacheXml.clear();
+    m_thumbProducerCacheMutex.unlock();
+    QMutexLocker lru(&s_thumbLruMutex);
+    s_thumbLru.removeAll(this);
+}
+#endif
+
+bool ProjectClip::useCachedThumbProducer(const std::function<void(Mlt::Producer &)> &use)
+{
+#ifndef Q_OS_MACOS
+    // thumbs-producer-cache: macOS only until the memory footprint is measured on other platforms
+    Q_UNUSED(use)
+    return false;
+#else
+    // thumbs-producer-cache: sequences and playlists keep their own thumbnail logic
+    if (m_clipType == ClipType::Timeline || m_clipType == ClipType::Playlist) {
+        return false;
+    }
+    QMutexLocker cacheLock(&m_thumbProducerCacheMutex);
+    if (!m_thumbMutex.tryLock(50)) {
+        return false;
+    }
+    const QByteArray currentXml = m_thumbXml;
+    m_thumbMutex.unlock();
+    if (!m_thumbProducerCache || currentXml.isEmpty() || currentXml != m_thumbProducerCacheXml) {
+        // The clip was reloaded (or never used): open a new producer
+        m_thumbProducerCache.reset();
+        std::unique_ptr<Mlt::Producer> prod = getThumbProducer();
+        if (!prod || !prod->is_valid()) {
+            return false;
+        }
+        // Do not keep full-size decoded frames in the producer's image cache while it stays open
+        prod->set("noimagecache", 1);
+        Mlt::Profile *prodProfile = &pCore->thumbProfile();
+        Mlt::Filter scaler(*prodProfile, "swscale");
+        Mlt::Filter padder(*prodProfile, "resize");
+        Mlt::Filter converter(*prodProfile, "avcolor_space");
+        prod->attach(scaler);
+        prod->attach(padder);
+        prod->attach(converter);
+        m_thumbMutex.lock();
+        m_thumbProducerCacheXml = m_thumbXml;
+        m_thumbMutex.unlock();
+        m_thumbProducerCache = std::move(prod);
+    }
+    use(*m_thumbProducerCache.get());
+    cacheLock.unlock();
+    {
+        // Mark this clip most recently used and evict the oldest beyond the limit (never block on a clip in use)
+        // Done under the LRU lock so an evicted clip cannot be destroyed meanwhile (its destructor leaves the LRU first)
+        QMutexLocker lru(&s_thumbLruMutex);
+        s_thumbLru.removeAll(this);
+        s_thumbLru.append(this);
+        for (int i = 0; s_thumbLru.size() > kMaxCachedThumbProducers && i < s_thumbLru.size() - 1;) {
+            ProjectClip *clip = s_thumbLru.at(i);
+            if (!clip->m_thumbProducerCacheMutex.tryLock()) {
+                ++i;
+                continue;
+            }
+            clip->m_thumbProducerCache.reset();
+            clip->m_thumbProducerCacheXml.clear();
+            clip->m_thumbProducerCacheMutex.unlock();
+            s_thumbLru.removeAt(i);
+        }
+    }
+    // Release the producer once thumbnail requests for this clip stop (an open 4K decoder holds a few hundred MB)
+    const int useId = m_thumbProducerCacheUse.fetchAndAddOrdered(1) + 1;
+    QMetaObject::invokeMethod(
+        this,
+        [this, useId]() {
+            QTimer::singleShot(3000, this, [this, useId]() {
+                if (m_thumbProducerCacheUse.loadAcquire() != useId) {
+                    return;
+                }
+                releaseCachedThumbProducer();
+            });
+        },
+        Qt::QueuedConnection);
+    return true;
+#endif
 }
 
 void ProjectClip::createDisabledMasterProducer()

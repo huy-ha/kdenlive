@@ -21,6 +21,10 @@ class RenderJob : public QObject
     Q_OBJECT
 
 public:
+#ifdef Q_OS_MACOS
+    /** @brief melt-offscreen: true if the MLT XML at @p path uses Movit (needs a real GPU platform plugin) */
+    static bool sceneUsesMovit(const QString &path);
+#endif
     RenderJob(const QString &render, const QString &scenelist, const QString &target, int pid = -1, int in = -1, int out = -1,
               const QString &subtitleFile = QString(), bool debugMode = false, QObject *parent = nullptr);
     RenderJob(const QString &errorMessage, int pid, QObject *parent = nullptr);

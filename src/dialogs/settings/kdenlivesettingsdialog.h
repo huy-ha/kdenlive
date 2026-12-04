@@ -126,6 +126,10 @@ private:
     bool m_shuttleModified;
     bool m_voskUpdated;
     bool m_breezeDragFromTitlebarOnly{false};
+#ifdef Q_OS_MACOS
+    /** @brief vt-decode-default: VideoToolbox decoding checkbox (not a kcfg widget) */
+    class QCheckBox *m_macHwDecode{nullptr};
+#endif
 
     QMap<QString, QString> m_mappable_actions;
     QVector<QComboBox *> m_shuttle_buttons;

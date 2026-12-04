@@ -10,10 +10,13 @@
 #include "kdenlive_debug.h"
 
 #include <QAtomicInt>
+#include <QIODevice>
 #include <QMutex>
 #include <QObject>
 #include <QRunnable>
 #include <QUuid>
+
+class QProcess;
 
 class AbstractTask : public QObject, public QRunnable
 {
@@ -41,6 +44,7 @@ public:
     ~AbstractTask() override;
     static void closeAll();
     static void setPreferredPriority(qint64 pid);
+    static void startBackgroundProcess(QProcess *process, const QString &program, const QStringList &arguments, QIODevice::OpenMode mode = QIODevice::ReadWrite);
     const ObjectId ownerId() const;
     bool operator==(const AbstractTask& b);
 

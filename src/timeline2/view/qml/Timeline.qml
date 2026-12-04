@@ -10,7 +10,7 @@
 
 pragma ComponentBehavior: Bound
 
-import QtQuick 2.15
+import QtQuick // macopt edge-autoscroll: unversioned for FrameAnimation (Qt 6.4)
 import QtQml.Models 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Window 2.15
@@ -224,7 +224,17 @@ Rectangle {
         root.timeline.activeTrack = (tracksRepeater.itemAt(newTrack) as Track).trackInternalId
     }
 
-    function zoomByWheel(wheel) {
+    // macopt wheel-normalizer: one accumulator per gesture kind; null (phase) events never act,
+    // trackpad pixel deltas count 60 px per zoom / snap step and 8 px per ruler frame.
+    K.WheelNormalizer { id: snapWheel }
+    K.WheelNormalizer { id: zoomWheel }
+    K.WheelNormalizer { id: rulerWheel }
+
+    // macopt wheel-normalizer: the new wheel handling is macOS only (trackpad pixel deltas,
+    // phase events); other platforms keep the upstream behaviour below.
+    readonly property bool macWheel: Qt.platform.os === "osx"
+
+    function zoomByWheelLegacy(wheel) {
         if (wheel.modifiers & Qt.AltModifier) {
             // Seek to next snap
             if (wheel.angleDelta.x > 0) {
@@ -256,6 +266,68 @@ Rectangle {
             }
         }
         wheel.accepted = true
+    }
+
+    function zoomByWheel(wheel) {
+        if (!root.macWheel) {
+            zoomByWheelLegacy(wheel)
+            return
+        }
+        if (zoomWheel.isNull(wheel.angleDelta, wheel.pixelDelta)) {
+            // macopt wheel-normalizer: begin/end/compat events carry no movement
+            snapWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, 60)
+            zoomWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, 60)
+            wheel.accepted = true
+            return
+        }
+        if (wheel.modifiers & Qt.AltModifier) {
+            // Seek to next snap, one jump per step (macopt wheel-normalizer: x or y, accumulated)
+            const steps = snapWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, 60)
+            for (let i = 0; i < Math.min(Math.abs(steps), 5); i++) {
+                K.Core.triggerAction(steps > 0 ? 'monitor_seek_snap_backward' : 'monitor_seek_snap_forward')
+            }
+        } else if (wheel.modifiers & Qt.ControlModifier) {
+            // Zoom (macopt wheel-normalizer: accumulator shared with trackpad pixel deltas)
+            const steps = zoomWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, 60)
+            for (let i = 0; i < Math.min(Math.abs(steps), 5); i++) {
+                if (steps > 0) {
+                    root.zoomIn(true)
+                } else {
+                    root.zoomOut(true)
+                }
+            }
+        } else if (wheel.modifiers & Qt.ShiftModifier) {
+            if (K.KdenliveSettings.scrollvertically || rubberSelect.visible) {
+                horizontalScroll(wheel)
+            } else {
+                verticalScroll(wheel)
+            }
+        } else if (wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0) {
+            // macopt wheel-normalizer: trackpad two-finger swipe pans in both directions at 1:1
+            panByPixels(wheel.pixelDelta.x, wheel.pixelDelta.y)
+        } else {
+            if (K.KdenliveSettings.scrollvertically) {
+                verticalScroll(wheel)
+            } else {
+                horizontalScroll(wheel)
+            }
+        }
+        wheel.accepted = true
+    }
+
+    function panByPixels(dx, dy) {
+        // macopt wheel-normalizer
+        const initialX = scrollView.contentX
+        if (dx !== 0) {
+            scrollView.contentX = Math.max(0, Math.min(scrollView.contentX - dx, root.timeline.fullDuration * root.timeScale - scrollView.width))
+        }
+        if (dy !== 0) {
+            scrollView.contentY = Math.max(0, Math.min(scrollView.contentY - dy, trackHeaders.height + subtitleTrackHeader.height - tracksArea.height + horZoomBar.height + ruler.height))
+        }
+        if (dragProxyArea.pressed && dragProxy.draggedItem > -1) {
+            dragProxy.x += scrollView.contentX - initialX
+            dragProxyArea.moveItem()
+        }
     }
 
     function horizontalScroll(wheel) {
@@ -570,7 +642,8 @@ function getTrackColor(audio, header) {
     property bool paletteUnchanged: true
     property bool showSubtitles: K.KdenliveSettings.showSubtitles
     readonly property int maxSubLayer: root.timeline.maxSubLayer
-    readonly property int trackTagWidth: fontMetrics.boundingRect("M").width * ((getAudioTracksCount() > 9) || (trackHeaderRepeater.count - getAudioTracksCount() > 9)  ? 3 : 2)
+    // macopt track-tag-width: size from the advance width of the widest tag text (plus padding), not 2-3x the ink box of "M" which clips "V1"/"A12" on macOS
+    readonly property int trackTagWidth: Math.ceil(fontMetrics.advanceWidth(((getAudioTracksCount() > 9) || (trackHeaderRepeater.count - getAudioTracksCount() > 9)) ? "V99" : "V9")) + Math.ceil(fontMetrics.averageCharacterWidth)
     property int spacerMinPos: 0
     property int spacerMaxPos: -1
 
@@ -1430,9 +1503,16 @@ function getTrackColor(audio, header) {
             onWheel: wheel => {
                 if (wheel.modifiers & Qt.AltModifier || wheel.modifiers & Qt.ControlModifier || mouseY > trackHeaders.height) {
                     root.zoomByWheel(wheel)
-                } else if (K.Core.activeTool !== K.ToolType.SlipTool) {
+                } else if (K.Core.activeTool !== K.ToolType.SlipTool && !root.macWheel) {
                     const delta = wheel.modifiers & Qt.ShiftModifier ? K.Core.getCurrentFps() : 1
                     root.proxy.position = wheel.angleDelta.y > 0 ? Math.max(root.consumerPosition - delta, 0) : Math.min(root.consumerPosition + delta, root.timeline.fullDuration - 1)
+                } else if (K.Core.activeTool !== K.ToolType.SlipTool) {
+                    // macopt wheel-normalizer (macOS): accumulate, ignore null events, use the dominant axis
+                    const steps = rulerWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, (wheel.modifiers & Qt.ShiftModifier) ? 60 : 8)
+                    if (steps !== 0) {
+                        const delta = steps * (wheel.modifiers & Qt.ShiftModifier ? K.Core.getCurrentFps() : 1)
+                        root.proxy.position = Math.max(0, Math.min(root.consumerPosition - delta, root.timeline.fullDuration - 1))
+                    }
                 }
             }
             onPressed: mouse => {
@@ -2717,14 +2797,50 @@ function getTrackColor(audio, header) {
     }
 
     // This provides continuous scrolling at the left/right edges.
-    Timer {
+    // macopt edge-autoscroll: advance every display frame instead of a fixed step every
+    // 80/200 ms. horizontal/vertical stay "pixels per interval" (same speed as before);
+    // each frame moves by the whole pixels accumulated so far, then runs the old step.
+    FrameAnimation {
         id: scrollTimer
-        interval: 80
-        repeat: true
-        triggeredOnStart: true
+        property int interval: 80
         property int horizontal: 0
         property int vertical: 0
+        property real carryX: 0
+        property real carryY: 0
+        onRunningChanged: {
+            carryX = 0
+            carryY = 0
+            if (running) {
+                scrollStep(horizontal, vertical) // as triggeredOnStart did
+            }
+        }
         onTriggered: {
+            const f = Math.min(frameTime, 0.1) * 1000 / interval
+            carryX += horizontal * f
+            carryY += vertical * f
+            const sx = Math.trunc(carryX)
+            const sy = Math.trunc(carryY)
+            carryX -= sx
+            carryY -= sy
+            if (sx != 0 || sy != 0) {
+                scrollStep(sx, sy)
+            }
+        }
+        function scrollStep(sx, sy) {
+            const speedX = horizontal
+            const speedY = vertical
+            horizontal = sx
+            vertical = sy
+            scrollTimer.legacyStep()
+            // Keep the speed unless the step stopped scrolling in that direction
+            if (!(sx != 0 && horizontal == 0)) {
+                horizontal = speedX
+            }
+            if (!(sy != 0 && vertical == 0)) {
+                vertical = speedY
+            }
+        }
+        function legacyStep() {
             if (vertical != 0) {
                 scrollView.contentY += vertical
                 if (dragProxyArea.pressed && dragProxy.draggedItem > -1) {

@@ -35,13 +35,28 @@ Rectangle {
         onWheel: wheel => {
             if (wheel.modifiers & Qt.ControlModifier) {
                 zoomContainer.zoomByWheel(wheel)
-            } else {
+            } else if (Qt.platform.os !== "osx") {
                 let newPos = zoomBar.x
                 if (wheel.angleDelta.y < 0) {
                     newPos = Math.min(zoomHandleContainer.width - zoomBar.width, newPos + 10)
                 } else {
                     newPos = Math.max(0, newPos - 10)
                 }
+                zoomContainer.proposeContentPos(newPos / zoomHandleContainer.width)
+            } else {
+                // macopt wheel-normalizer (macOS only): ignore null events, dominant axis, trackpad pixels 1:1
+                const px = wheel.pixelDelta
+                const ad = wheel.angleDelta
+                let move = 0
+                if (px.x !== 0 || px.y !== 0) {
+                    move = -(Math.abs(px.x) > Math.abs(px.y) ? px.x : px.y)
+                } else if (ad.x !== 0 || ad.y !== 0) {
+                    move = (Math.abs(ad.x) > Math.abs(ad.y) ? ad.x : ad.y) < 0 ? 10 : -10
+                }
+                if (move === 0) {
+                    return
+                }
+                const newPos = Math.max(0, Math.min(zoomHandleContainer.width - zoomBar.width, zoomBar.x + move))
                 zoomContainer.proposeContentPos(newPos / zoomHandleContainer.width)
             }
         }

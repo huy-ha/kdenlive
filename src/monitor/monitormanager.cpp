@@ -622,6 +622,10 @@ void MonitorManager::setupActions()
         }
     });
     pCore->window()->addAction(QStringLiteral("monitor_multitrack"), m_multiTrack, Qt::Key_F12, QStringLiteral("monitor"));
+#ifdef Q_OS_MACOS
+    // shortcut-laptop: F12 is a media key on Mac keyboards; add Control+Cmd+M as an alternate
+    pCore->window()->actionCollection()->setDefaultShortcuts(m_multiTrack, {QKeySequence(Qt::Key_F12), QKeySequence(Qt::META | Qt::CTRL | Qt::Key_M)});
+#endif
 
     QAction *performMultiTrackOperation = new QAction(QIcon::fromTheme(QStringLiteral("media-playback-pause")), i18n("Perform Multitrack Operation"), this);
     connect(performMultiTrackOperation, &QAction::triggered, this, &MonitorManager::slotPerformMultiTrackMode);

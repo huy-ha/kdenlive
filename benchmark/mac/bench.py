@@ -273,7 +273,7 @@ def ffmpeg_caps(ctx):
 
 def probe(ctx, path):
     out = run([ctx.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-               "stream=codec_name,profile,pix_fmt,color_range,width,height,avg_frame_rate,bit_rate,nb_frames:format=duration,bit_rate,size",
+               "stream=codec_name,codec_tag_string,profile,pix_fmt,color_range,width,height,avg_frame_rate,bit_rate,nb_frames:format=duration,bit_rate,size",
                "-of", "json", path]).stdout
     try:
         j = json.loads(out)
@@ -284,7 +284,8 @@ def probe(ctx, path):
     num, _, den = (s.get("avg_frame_rate") or "0/1").partition("/")
     fps = float(num) / float(den or 1) if float(den or 1) else 0
     return {
-        "codec": s.get("codec_name"), "profile": s.get("profile"), "pix_fmt": s.get("pix_fmt"),
+        "codec": s.get("codec_name"), "codec_tag": s.get("codec_tag_string"), "profile": s.get("profile"),
+        "pix_fmt": s.get("pix_fmt"),
         "color_range": s.get("color_range"),
         "width": s.get("width"), "height": s.get("height"), "fps": round(fps, 4),
         "duration_s": float(f.get("duration", 0) or 0),
@@ -893,8 +894,12 @@ def bench_export(ctx, src_id, path):
             ctx.skip(rid, "export", str(e))
             continue
         info = probe(ctx, out)
-        ctx.add(rid, "export", "fps", "fps", "higher", [f / t for t, f, _, _ in s], s[0][2],
-                {"includes": "decode of the 4K source + pixel format conversion + encode", "output": info})
+        rec = ctx.add(rid, "export", "fps", "fps", "higher", [f / t for t, f, _, _ in s], s[0][2],
+                      {"includes": "decode of the 4K source + pixel format conversion + encode", "output": info})
+        # hevc-hvc1-tag: Apple players only open HEVC in mp4/mov when tagged hvc1 (not hev1)
+        if rec and info.get("codec") == "hevc" and cont in ("mp4", "mov") and info.get("codec_tag") != "hvc1":
+            rec["suspect"] = f"HEVC written with tag {info.get('codec_tag')}, expected hvc1"
+            log(f"  WARNING {rid}: {rec['suspect']}")
         ctx.add(rid, "export", "bitrate_mbps", "Mb/s", "info", [info.get("bit_rate_mbps", 0)], None)
         os.remove(out)
 

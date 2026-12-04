@@ -26,6 +26,14 @@ TranscodeSeek::TranscodeSeek(bool onUserRequest, bool forceReplace, QWidget *par
     }
     if (KdenliveSettings::transcodeFriendly().isEmpty()) {
         // Use GPU accel by default if possible
+#ifdef Q_OS_MACOS
+        // transcode-prores-vt: ProRes intermediate, through VideoToolbox when the wizard detected it
+        if (KdenliveSettings::supportedHWCodecs().join(QLatin1Char(' ')).contains(QLatin1String("_videotoolbox"))) {
+            KdenliveSettings::setTranscodeFriendly(QStringLiteral("Intermediate ProRes 422 (VideoToolbox)"));
+        } else {
+            KdenliveSettings::setTranscodeFriendly(QStringLiteral("Intermediate ProRes 422 (Large files)"));
+        }
+#else
         if (KdenliveSettings::supportedHWCodecs().contains(QLatin1String("h264_nvenc"))) {
             KdenliveSettings::setTranscodeFriendly(QStringLiteral("Lossy x264 I frame only (NVidia GPU)"));
         } else if (KdenliveSettings::supportedHWCodecs().contains(QLatin1String("h264_vaapi"))) {
@@ -33,6 +41,7 @@ TranscodeSeek::TranscodeSeek(bool onUserRequest, bool forceReplace, QWidget *par
         } else {
             KdenliveSettings::setTranscodeFriendly(QStringLiteral("Lossy x264 I frame only"));
         }
+#endif
     }
     setAttribute(Qt::WA_DeleteOnClose, false);
     setWindowTitle(i18nc("@title:window", "Transcode Clip"));
@@ -40,7 +49,17 @@ TranscodeSeek::TranscodeSeek(bool onUserRequest, bool forceReplace, QWidget *par
     KConfigGroup group(&conf, "intermediate");
     replace_original->setChecked(forceReplace || KdenliveSettings::transcodingReplace());
     m_encodeParams = group.entryMap();
-    encodingprofiles->addItems(group.keyList());
+#ifndef Q_OS_MACOS
+    // transcode-prores-vt: VideoToolbox encoders only exist on macOS, hide those entries elsewhere
+    for (auto it = m_encodeParams.begin(); it != m_encodeParams.end();) {
+        if (it.value().contains(QLatin1String("_videotoolbox"))) {
+            it = m_encodeParams.erase(it);
+        } else {
+            ++it;
+        }
+    }
+#endif
+    encodingprofiles->addItems(m_encodeParams.keys());
     connect(encodingprofiles, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [&](int ix) {
         const QString currentParams = m_encodeParams.value(encodingprofiles->itemText(ix));
         if (currentParams.endsWith(QLatin1String(";audio"))) {

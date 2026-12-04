@@ -18,9 +18,14 @@ TaskManager::TaskManager(QObject *parent)
     , m_tasksListLock(QReadWriteLock::Recursive)
     , m_blockUpdates(false)
 {
-    int maxThreads = qMin(4, QThread::idealThreadCount() - 1);
+    // pool-sizing-measure: the cap can be overridden (0 = automatic) so that it can be benchmarked
+    int maxThreads = KdenliveSettings::taskpoolthreads() > 0 ? KdenliveSettings::taskpoolthreads() : qMin(4, QThread::idealThreadCount() - 1);
     m_taskPool.setMaxThreadCount(qMax(maxThreads, 1));
     m_transcodePool.setMaxThreadCount(KdenliveSettings::proxythreads());
+#ifdef Q_OS_MACOS
+    // qos-background: proxy/transcode workers run at utility QoS (E-cores first) so they do not compete with playback
+    m_transcodePool.setServiceLevel(QThread::QualityOfService::Eco);
+#endif
 }
 
 TaskManager::~TaskManager()

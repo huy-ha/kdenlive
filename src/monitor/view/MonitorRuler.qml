@@ -15,6 +15,7 @@ import org.kde.kdenlive as K
 // Monitor ruler
 Rectangle {
     id: ruler
+    K.WheelNormalizer { id: rulerZoomWheel } // macopt wheel-normalizer
     color: activePalette.base
     required property K.MonitorProxy monitorController
     required property int duration
@@ -226,7 +227,12 @@ Rectangle {
         }
         onWheel: wheel => {
             if (wheel.modifiers & Qt.ControlModifier) {
-                if (wheel.angleDelta.y < 0) {
+                // macopt wheel-normalizer: accumulate trackpad deltas, ignore null events
+                const steps = Qt.platform.os === "osx" ? rulerZoomWheel.steps(wheel.angleDelta, wheel.pixelDelta, wheel.phase, 60) : (wheel.angleDelta.y < 0 ? -1 : 1)
+                if (steps === 0) {
+                    return
+                }
+                if (steps < 0) {
                     // zoom out
                     ruler.zoomOutRuler(wheel.x)
                 } else {

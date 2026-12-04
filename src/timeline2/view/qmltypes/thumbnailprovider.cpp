@@ -58,6 +58,14 @@ QImage ThumbnailProvider::requestImage(const QString &id, QSize *size, const QSi
                 *size = result.size();
                 return result;
             }
+            // thumbs-producer-cache: reuse one open producer per clip instead of opening the file for every thumbnail
+            if (binClip->useCachedThumbProducer([&](Mlt::Producer &cached) { result = makeThumbnail(cached, frameNumber, requestedSize); })) {
+                if (!result.isNull()) {
+                    ThumbnailCache::get()->storeThumbnail(binId, frameNumber, result, false);
+                }
+                if (size) *size = result.size();
+                return result;
+            }
             std::unique_ptr<Mlt::Producer> prod = binClip->getThumbProducer();
             if (prod && prod->is_valid()) {
                 if (binClip->clipType() != ClipType::Timeline && binClip->clipType() != ClipType::Playlist) {
@@ -80,9 +88,14 @@ QImage ThumbnailProvider::requestImage(const QString &id, QSize *size, const QSi
 
 QImage ThumbnailProvider::makeThumbnail(std::unique_ptr<Mlt::Producer> producer, int frameNumber, const QSize &requestedSize)
 {
+    return makeThumbnail(*producer.get(), frameNumber, requestedSize);
+}
+
+QImage ThumbnailProvider::makeThumbnail(Mlt::Producer &producer, int frameNumber, const QSize &requestedSize)
+{
     Q_UNUSED(requestedSize)
-    producer->seek(frameNumber);
-    std::unique_ptr<Mlt::Frame> frame(producer->get_frame());
+    producer.seek(frameNumber);
+    std::unique_ptr<Mlt::Frame> frame(producer.get_frame());
     if (frame == nullptr || !frame->is_valid()) {
         return QImage();
     }

@@ -19,6 +19,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QProcess>
 #include <QTemporaryFile>
 #include <QTimer>
+#include <functional>
 #include <QUuid>
 #include <memory>
 
@@ -181,6 +182,10 @@ public:
 
     /** @brief Returns this clip's producer. */
     std::unique_ptr<Mlt::Producer> getThumbProducer(const QUuid &uuid = QUuid()) override;
+    /** @brief thumbs-producer-cache: run @p use on a thumbnail producer (with scaling filters attached) that is kept open
+     *  between calls instead of opening the media file again for every timeline thumbnail.
+     *  Returns false if no producer is available (the caller should then fall back to getThumbProducer()). */
+    bool useCachedThumbProducer(const std::function<void(Mlt::Producer &)> &use);
 
     /** @brief Recursively disable/enable bin effects. */
     void setBinEffectsEnabled(bool enabled) override;
@@ -433,6 +438,16 @@ private Q_SLOTS:
 private:
     QMutex m_producerMutex;
     QByteArray m_thumbXml;
+    /** @brief thumbs-producer-cache: cached thumbnail producer, valid while m_thumbXml is unchanged */
+    QMutex m_thumbProducerCacheMutex;
+    std::unique_ptr<Mlt::Producer> m_thumbProducerCache;
+    QByteArray m_thumbProducerCacheXml;
+    /** @brief bumped on every use; the cached producer is released after a few idle seconds (an open 4K decoder holds a few hundred MB) */
+    QAtomicInt m_thumbProducerCacheUse;
+#ifdef Q_OS_MACOS
+    /** @brief thumbs-producer-cache: close the cached producer and leave the global LRU */
+    void releaseCachedThumbProducer();
+#endif
     const QString geometryWithOffset(const QString &data, int offset);
     QVector<MaskInfo> m_masks;
     /** @brief If true, all timeline occurrences of this clip will be replaced from a fresh producer on reload. */

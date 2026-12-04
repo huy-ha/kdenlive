@@ -7,14 +7,109 @@
 #include "kdenlivesettings.h"
 #include "core.h"
 
+#include <KLocalizedString>
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLocale>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QString>
 #include <QTextStream>
 #include <KLocalizedString>
 
 template <typename AssetType> AbstractAssetsRepository<AssetType>::AbstractAssetsRepository() = default;
+
+#ifdef Q_OS_MACOS
+namespace {
+// frei0r-startup: Kdenlive-side cache of the asset info parsed from MLT metadata. Reading the metadata of
+// every frei0r plugin dlopen()s and dlclose()s it, which costs seconds at start-up. The cache is keyed on
+// everything that can change the result: MLT version, plugin folders (mtime), Kdenlive binary and UI language.
+struct CachedAssetInfo
+{
+    bool ok{false};
+    QString name, description, author, version_str, xml;
+    int version{0};
+    int type{0};
+};
+
+QString assetCacheKey()
+{
+    QStringList parts;
+    parts << QString::fromLatin1(mlt_version_get_string()) << QCoreApplication::applicationVersion() << QLocale().uiLanguages().join(QLatin1Char(','))
+          << QString::fromLocal8Bit(qgetenv("LANGUAGE")) << KLocalizedString::languages().join(QLatin1Char(','));
+    QStringList dirs;
+    const QString mltDir = QString::fromUtf8(mlt_factory_directory());
+    dirs << mltDir << QFileInfo(mltDir).absolutePath() + QStringLiteral("/frei0r-1") << QCoreApplication::applicationFilePath();
+    dirs << QString::fromLocal8Bit(qgetenv("FREI0R_PATH")).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    for (const QString &d : std::as_const(dirs)) {
+        QFileInfo fi(d);
+        parts << d << QString::number(fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : 0);
+        if (fi.isDir()) {
+            // A plugin replaced in place does not always change its folder's mtime: include each plugin file
+            const QFileInfoList files = QDir(d).entryInfoList({QStringLiteral("*.so"), QStringLiteral("*.dylib")}, QDir::Files, QDir::Name);
+            for (const QFileInfo &f : files) {
+                parts << f.fileName() << QString::number(f.lastModified().toMSecsSinceEpoch()) << QString::number(f.size());
+            }
+        }
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(parts.join(QLatin1Char('|')).toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+
+QString assetCachePath(const QString &repoName)
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/assetmetadata-") + repoName + QStringLiteral(".cache");
+}
+
+QHash<QString, CachedAssetInfo> loadAssetCache(const QString &path, const QString &key)
+{
+    QHash<QString, CachedAssetInfo> result;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return result;
+    }
+    QDataStream in(&f);
+    in.setVersion(QDataStream::Qt_6_0);
+    QString storedKey;
+    qint32 count = 0;
+    in >> storedKey >> count;
+    if (storedKey != key || in.status() != QDataStream::Ok) {
+        return result;
+    }
+    for (qint32 i = 0; i < count && in.status() == QDataStream::Ok; ++i) {
+        QString id;
+        CachedAssetInfo c;
+        in >> id >> c.ok >> c.name >> c.description >> c.author >> c.version_str >> c.xml >> c.version >> c.type;
+        result.insert(id, c);
+    }
+    if (in.status() != QDataStream::Ok) {
+        result.clear();
+    }
+    return result;
+}
+
+void saveAssetCache(const QString &path, const QString &key, const QHash<QString, CachedAssetInfo> &cache)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) {
+        return;
+    }
+    QDataStream out(&f);
+    out.setVersion(QDataStream::Qt_6_0);
+    out << key << qint32(cache.size());
+    for (auto it = cache.cbegin(); it != cache.cend(); ++it) {
+        const CachedAssetInfo &c = it.value();
+        out << it.key() << c.ok << c.name << c.description << c.author << c.version_str << c.xml << c.version << c.type;
+    }
+    f.commit();
+}
+} // namespace
+#endif
 
 template <typename AssetType> void AbstractAssetsRepository<AssetType>::init()
 {
@@ -30,6 +125,54 @@ template <typename AssetType> void AbstractAssetsRepository<AssetType>::init()
 
     // Retrieve the list of MLT's available assets.
     QScopedPointer<Mlt::Properties> assets(retrieveListFromMlt());
+#ifdef Q_OS_MACOS
+    // frei0r-startup: reuse the info parsed from MLT metadata at the previous start
+    const QString cachePath = assetCachePath(QFileInfo(assetExcludedPath().value(0)).baseName());
+    const QString cacheKey = assetCacheKey();
+    QHash<QString, CachedAssetInfo> assetCache = loadAssetCache(cachePath, cacheKey);
+    bool assetCacheChanged = false;
+    auto parseInfo = [&](const QString &name, Info &info) {
+        auto cached = assetCache.constFind(name);
+        if (cached != assetCache.constEnd()) {
+            const CachedAssetInfo &c = cached.value();
+            info.id = info.mltId = name;
+            info.name = c.name;
+            info.description = c.description;
+            info.author = c.author;
+            info.version_str = c.version_str;
+            info.version = c.version;
+            info.type = AssetType(c.type);
+            if (!c.xml.isEmpty()) {
+                QDomDocument doc;
+                if (doc.setContent(c.xml)) {
+                    info.xml = doc.documentElement();
+                }
+            }
+            return c.ok;
+        }
+        const bool ok = parseInfoFromMlt(name, info);
+        CachedAssetInfo c;
+        c.ok = ok;
+        if (ok) {
+            c.name = info.name;
+            c.description = info.description;
+            c.author = info.author;
+            c.version_str = info.version_str;
+            c.version = info.version;
+            c.type = int(info.type);
+            if (!info.xml.isNull()) {
+                QDomDocument doc;
+                doc.appendChild(doc.importNode(info.xml, true));
+                c.xml = doc.toString(-1);
+            }
+        }
+        assetCache.insert(name, c);
+        assetCacheChanged = true;
+        return ok;
+    };
+#else
+    auto parseInfo = [this](const QString &name, Info &info) { return parseInfoFromMlt(name, info); };
+#endif
     QStringList emptyMetaAssets;
     int max = assets->count();
     const QString sox = QStringLiteral("sox.");
@@ -43,7 +186,7 @@ template <typename AssetType> void AbstractAssetsRepository<AssetType>::init()
             continue;
         }
         if (!m_excludedList.contains(name)) {
-            if (parseInfoFromMlt(name, info)) {
+            if (parseInfo(name, info)) {
                 if (m_includedList.contains(name)) {
                     info.included = true;
                 }
@@ -60,6 +203,12 @@ template <typename AssetType> void AbstractAssetsRepository<AssetType>::init()
             }
         }
     }
+
+#ifdef Q_OS_MACOS
+    if (assetCacheChanged) {
+        saveAssetCache(cachePath, cacheKey, assetCache);
+    }
+#endif
 
     // We now parse custom effect xml
     // Set the directories to look into for effects.

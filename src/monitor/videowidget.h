@@ -178,6 +178,8 @@ Q_SIGNALS:
     void monitorPlay();
     void switchFullScreen(bool minimizeOnly = false);
     void mouseSeek(int eventDelta, uint modifiers);
+    /** @brief macopt wheel-normalizer: full wheel event from the QML scenes */
+    void wheelSeek(const QPoint &angleDelta, const QPointF &pixelDelta, int phase, uint modifiers);
     void startDrag();
     void analyseFrame(const QImage &);
     void showContextMenu(const QPoint &);

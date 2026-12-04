@@ -124,6 +124,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#ifdef Q_OS_MACOS
+#include "utils/macintegration.h"
+#endif
+
 static const char version[] = KDENLIVE_VERSION;
 namespace Mlt {
 class Producer;
@@ -584,6 +588,10 @@ void MainWindow::init()
         QAction *whatsThis = actionCollection()->action(KStandardAction::name(KStandardAction::WhatsThis));
         helpMenu->insertAction(whatsThis, officialHelp);
     }
+
+#ifdef Q_OS_MACOS
+    setupMacMenus();
+#endif
 
     // Only start saving config once all GUI setup is done.
     connect(pCore.get(), &Core::GUISetupDone, this, &MainWindow::finishUiSetup, Qt::DirectConnection);
@@ -3394,6 +3402,110 @@ void MainWindow::slotUpdateCompositeAction(bool enable)
 {
     m_compositeAction->setChecked(enable);
 }
+
+#ifdef Q_OS_MACOS
+void MainWindow::setupMacMenus()
+{
+    // cmd-m-window-menu: the native menu bar is always shown, so "Show Menubar" (Cmd+M) and the
+    // hamburger menu are hidden (not deleted: other code expects them) and Cmd+M minimises.
+    QAction *showMenuBarAction = actionCollection()->action(KStandardAction::name(KStandardAction::ShowMenubar));
+    if (showMenuBarAction) {
+        actionCollection()->setDefaultShortcut(showMenuBarAction, QKeySequence());
+        showMenuBarAction->setShortcuts({});
+        showMenuBarAction->setVisible(false);
+    }
+    if (m_hamburgerMenu) {
+        m_hamburgerMenu->setVisible(false);
+    }
+
+    // menu-kde-isms: items that have no meaning in a macOS app bundle
+    const QList<KStandardAction::StandardAction> kdeOnly = {KStandardAction::AboutKDE, KStandardAction::ReportBug, KStandardAction::Donate,
+                                                            KStandardAction::SwitchApplicationLanguage, KStandardAction::ConfigureNotifications};
+    for (KStandardAction::StandardAction id : kdeOnly) {
+        if (QAction *a = actionCollection()->action(KStandardAction::name(id))) {
+            a->setVisible(false);
+        }
+    }
+    if (QAction *a = actionCollection()->action(QStringLiteral("styles_menu"))) {
+        a->setVisible(false);
+    }
+
+    // cmd-m-window-menu: minimal Window menu (Minimize, Zoom, Bring All to Front); AppKit adds the window list
+    auto *windowMenu = new QMenu(i18nc("@title:menu macOS Window menu", "Window"), this);
+    windowMenu->setObjectName(QStringLiteral("window_menu"));
+    QAction *minimize = addAction(QStringLiteral("window_minimize"), i18n("Minimize"), QIcon(), QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(minimize, &QAction::triggered, this, [this]() {
+        QWidget *w = QApplication::activeWindow() ? QApplication::activeWindow() : this;
+        w->showMinimized();
+    });
+    QAction *zoom = addAction(QStringLiteral("window_zoom"), i18n("Zoom"), QIcon(), QKeySequence());
+    connect(zoom, &QAction::triggered, this, [this]() {
+        QWidget *w = QApplication::activeWindow() ? QApplication::activeWindow() : this;
+        if (w->isMaximized()) {
+            w->showNormal();
+        } else {
+            w->showMaximized();
+        }
+    });
+    // Cmd+W closes a floating dock or secondary window, never the project window
+    QAction *closeWindow = addAction(QStringLiteral("window_close"), i18n("Close Window"), QIcon(), QKeySequence(Qt::CTRL | Qt::Key_W));
+    connect(closeWindow, &QAction::triggered, this, [this]() {
+        QWidget *w = QApplication::activeWindow();
+        if (w && w != this && w->window() != this) {
+            w->close();
+        }
+    });
+    QAction *front = addAction(QStringLiteral("window_bring_all_to_front"), i18n("Bring All to Front"), QIcon(), QKeySequence());
+    connect(front, &QAction::triggered, this, []() { MacIntegration::bringAllToFront(); });
+    windowMenu->addAction(minimize);
+    windowMenu->addAction(zoom);
+    windowMenu->addAction(closeWindow);
+    windowMenu->addSeparator();
+    windowMenu->addAction(front);
+    QMenu *help = static_cast<QMenu *>(factory()->container(QStringLiteral("help"), this));
+    if (help) {
+        menuBar()->insertMenu(help->menuAction(), windowMenu);
+    } else {
+        menuBar()->addMenu(windowMenu);
+    }
+    MacIntegration::setWindowsMenu(windowMenu);
+
+    // menu-kde-isms: hiding the KDE items leaves separators at the end of Help; hide leading,
+    // doubled and trailing separators (re-checked on show in case the menu is rebuilt)
+    if (help) {
+        auto tidySeparators = [help]() {
+            // Qt moves About / Preferences / Quit items to the application menu; they count as absent here
+            auto movedToAppMenu = [](const QAction *a) {
+                const QAction::MenuRole role = a->menuRole();
+                if (role == QAction::TextHeuristicRole) {
+                    const QString t = KLocalizedString::removeAcceleratorMarker(a->text()).toLower();
+                    return t.startsWith(QLatin1String("about")) || t.startsWith(QLatin1String("quit")) || t.startsWith(QLatin1String("exit"));
+                }
+                return role != QAction::NoRole && role != QAction::ApplicationSpecificRole;
+            };
+            QAction *lastVisible = nullptr;
+            for (QAction *a : help->actions()) {
+                if (!a->isSeparator() && movedToAppMenu(a)) {
+                    continue;
+                }
+                if (a->isSeparator()) {
+                    a->setVisible(lastVisible != nullptr && !lastVisible->isSeparator());
+                    if (a->isVisible()) {
+                        lastVisible = a;
+                    }
+                } else if (a->isVisible()) {
+                    lastVisible = a;
+                }
+            }
+            if (lastVisible && lastVisible->isSeparator()) {
+                lastVisible->setVisible(false);
+            }
+        };
+        tidySeparators();
+        connect(help, &QMenu::aboutToShow, this, tidySeparators);
+    }
+}
+#endif
 
 void MainWindow::showMenuBar(bool show)
 {

@@ -599,6 +599,10 @@ private Q_SLOTS:
     /** @brief Open Cached Data management dialog. */
     void slotManageCache();
     void showMenuBar(bool show);
+#ifdef Q_OS_MACOS
+    /** @brief cmd-m-window-menu / menu-kde-isms: macOS menu bar conventions. */
+    void setupMacMenus();
+#endif
     /** @brief Toggle current project's compositing mode. */
     void slotUpdateCompositing(bool checked);
     /** @brief Set timeline toolbar icon size. */

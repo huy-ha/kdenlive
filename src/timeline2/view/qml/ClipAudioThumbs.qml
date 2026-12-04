@@ -19,6 +19,14 @@ Row {
     property int totalChunks: 0
     property bool usesOffset: false
     property int offset: -1
+    // macopt waveform-zoom-debounce: chunks are laid out and painted at renderScale
+    // (the timeScale of the last repaint). While zooming, the old chunks are stretched
+    // by a Scale transform and repainted once when the zoom settles.
+    property real renderScale: 0
+    readonly property real zoomRatio: renderScale > 0 ? timeScale / renderScale : 1
+    readonly property real renderWidth: waveform.width / zoomRatio
+    transform: Scale { xScale: waveform.zoomRatio }
+    Component.onCompleted: renderScale = timeScale
 
     opacity: parentClip.clipState === K.PlaylistState.Disabled ? 0.2 : 1
     anchors.fill: parent
@@ -26,7 +34,19 @@ Row {
     Timer {
         id: waveTimer
         interval: 50; running: false; repeat: false
-        onTriggered: waveform.processReload()
+        onTriggered: {
+            if (!zoomTimer.running) { // macopt waveform-zoom-debounce: zoomTimer reloads
+                waveform.processReload()
+            }
+        }
+    }
+
+    Timer {
+        id: zoomTimer
+        interval: 100; running: false; repeat: false
+        onTriggered: {
+            waveform.processReload()
+        }
     }
 
     onHeightChanged: {
@@ -43,16 +63,22 @@ Row {
     }
 
     onTimeScaleChanged: {
-        processReload()
+        if (renderScale <= 0) {
+            renderScale = timeScale
+            processReload()
+            return
+        }
+        zoomTimer.restart()
     }
 
     function processReload() {
+        waveform.renderScale = waveform.timeScale
         // This is needed to make the model have the correct count.
         // Model as a property expression is not working in all cases.
         if (!waveform.visible || !K.KdenliveSettings.audiothumbnails) {
             return
         }
-        var total = Math.ceil(waveform.width / waveform.maxWidth)
+        var total = Math.ceil(waveform.renderWidth / waveform.maxWidth)
         var chunks = total
         var updatedOffset = 0
         if (chunks > 10) {
@@ -87,13 +113,13 @@ Row {
         id: waveformRepeater
         K.TimelineWaveform {
             required property int index
-            width: waveform.maxWidth < waveform.width ? (index + waveform.offset == waveform.totalChunks - 1 ? waveform.width % waveform.maxWidth : waveform.maxWidth) : Math.round(waveform.width)
+            width: waveform.maxWidth < waveform.renderWidth ? (index + waveform.offset == waveform.totalChunks - 1 ? waveform.renderWidth % waveform.maxWidth : waveform.maxWidth) : Math.round(waveform.renderWidth)
             height: waveform.height
             channels: waveform.parentClip.audioChannels
             binId: waveform.parentClip.binId
             audioStream: waveform.parentClip.audioStream
             isOpaque: true
-            scaleFactor: waveform.timeScale
+            scaleFactor: waveform.renderScale
             format: K.KdenliveSettings.displayallchannels
             normalize: K.KdenliveSettings.normalizechannels
             speed: waveform.parentClip.speed

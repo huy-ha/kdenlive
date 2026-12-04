@@ -31,7 +31,8 @@
         <key>LSMinimumSystemVersion</key>
         <string>13.0.0</string>
         <key>NSMicrophoneUsageDescription</key>
-        <string>Kdenlive can record audio when user requests it.</string>
+        <!-- mic-usage-string -->
+        <string>Kdenlive uses the microphone only when you record a voice-over or audio into the timeline.</string>
         <key>LSApplicationCategoryType</key>
         <string>public.app-category.video</string>
         <key>CSResourcesFileMapped</key>
@@ -39,7 +40,7 @@
         <key>NSHumanReadableCopyright</key>
         <string>${MACOSX_BUNDLE_COPYRIGHT}</string>
         <key>NSHighResolutionCapable</key>
-        <string>True</string>
+        <true/>
         <key>LSApplicationQueriesSchemes</key>
         <array>
         <string>https</string>
@@ -57,19 +58,62 @@
         <key>CFBundleTypeMIMETypes</key>
         <array>
           <string>application/vnd.kdenlive+xml</string>
+          <string>application/x-kdenlive</string>
         </array>
         <key>CFBundleTypeName</key>
         <string>Kdenlive Project</string>
-        <key>CFBundleTypeOSTypes</key>
+        <!-- plist-uti: claim the exported UTI; no OSTypes / LSIsAppleDefaultForType -->
+        <key>LSItemContentTypes</key>
         <array>
-          <string>kdenlive</string>
+          <string>org.kde.kdenlive.project</string>
         </array>
         <key>CFBundleTypeRole</key>
         <string>Editor</string>
         <key>LSHandlerRank</key>
         <string>Owner</string>
-        <key>LSIsAppleDefaultForType</key>
-        <true/>
+        </dict>
+        <!-- dock-open-media: media can be dropped on the Dock icon / Open With; imported into the bin -->
+        <dict>
+        <key>CFBundleTypeName</key>
+        <string>Media</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>public.movie</string>
+          <string>public.audio</string>
+          <string>public.image</string>
+        </array>
+        <key>CFBundleTypeRole</key>
+        <string>Viewer</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        </dict>
+        </array>
+        <!-- plist-uti: Kdenlive project files are XML documents -->
+        <key>UTExportedTypeDeclarations</key>
+        <array>
+        <dict>
+        <key>UTTypeIdentifier</key>
+        <string>org.kde.kdenlive.project</string>
+        <key>UTTypeDescription</key>
+        <string>Kdenlive Project</string>
+        <key>UTTypeConformsTo</key>
+        <array>
+          <string>public.xml</string>
+        </array>
+        <key>UTTypeIconFile</key>
+        <string>sc-apps-kdenlive.icns</string>
+        <key>UTTypeTagSpecification</key>
+        <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>kdenlive</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/vnd.kdenlive+xml</string>
+          <string>application/x-kdenlive</string>
+        </array>
+        </dict>
         </dict>
         </array>
 </dict>

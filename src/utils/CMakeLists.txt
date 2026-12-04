@@ -12,9 +12,14 @@ set(kdenlive_SRCS
   utils/thumbnailcache.cpp
   utils/timecode.cpp
   utils/uiutils.cpp
+  utils/wheelnormalizer.cpp
   utils/qstringutils.cpp
   utils/styledspinbox.cpp
-  PARENT_SCOPE
 )
+if(APPLE)
+  # macOS desktop integration (cmd-m-window-menu, recent-docs, reveal-in-finder, fullscreen-dup)
+  list(APPEND kdenlive_SRCS utils/macintegration.mm)
+endif()
+set(kdenlive_SRCS ${kdenlive_SRCS} PARENT_SCOPE)
 
 

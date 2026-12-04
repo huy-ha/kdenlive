@@ -39,6 +39,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QAction>
 #include <QAudioDevice>
 #include <QButtonGroup>
+#include <QCheckBox>
+#include <QGridLayout>
 #include <QDir>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -404,6 +406,21 @@ void KdenliveSettingsDialog::initEnviromentPage()
     connect(m_configEnv.kcfg_librarytodefaultfolder, &QAbstractButton::clicked, this, &KdenliveSettingsDialog::slotEnableLibraryFolder);
 
     m_configEnv.kcfg_proxythreads->setMaximum(qMax(1, QThread::idealThreadCount() - 1));
+#ifdef Q_OS_MACOS
+    // vt-decode-default: expose VideoToolbox decoding in Preferences (it was only reachable from the first-run wizard).
+    // Kept opt-in: MLT 7.43 returns wrong frames for the first frames after a seek on some Sony XAVC S files.
+    if (QGridLayout *grid = m_configEnv.gridLayout_4) {
+        auto *hwDecode = new QCheckBox(i18n("Use VideoToolbox hardware decoding (experimental)"), m_configEnv.kcfg_nice_tasks->parentWidget());
+        hwDecode->setObjectName(QStringLiteral("mac_hwdecoding"));
+        hwDecode->setToolTip(i18n("Decode video with the Apple media engine. Uses much less CPU, but frames right after a seek may be wrong with some "
+                                  "camera files. Takes effect for newly opened clips."));
+        hwDecode->setChecked(KdenliveSettings::hwDecoding() == QLatin1String("videotoolbox"));
+        // Applied in updateSettings() (OK/Apply), so Cancel leaves the setting untouched
+        connect(hwDecode, &QCheckBox::toggled, this, [this]() { KConfigDialog::updateButtons(); });
+        m_macHwDecode = hwDecode;
+        grid->addWidget(hwDecode, grid->rowCount(), 0, 1, 2);
+    }
+#endif
     // Warn about too low values when the low memory threshold is not automatic
     m_configEnv.lowMemoryWarning->setVisible(KdenliveSettings::lowMemoryThreshold() > 0);
     connect(m_configEnv.kcfg_lowMemoryThreshold, &QSpinBox::valueChanged, this, [this](int value) { m_configEnv.lowMemoryWarning->setVisible(value > 0); });
@@ -1206,6 +1223,16 @@ void KdenliveSettingsDialog::updateSettings()
         return;
     }
     KdenliveSettings::setDefault_profile(m_pw->selectedProfile());
+#ifdef Q_OS_MACOS
+    // vt-decode-default: apply the VideoToolbox checkbox
+    if (m_macHwDecode) {
+        const QString hw = m_macHwDecode->isChecked() ? QStringLiteral("videotoolbox") : QString();
+        if (KdenliveSettings::hwDecoding() != hw) {
+            KdenliveSettings::setHwDecoding(hw);
+            Q_EMIT pCore->updateHwDecoding();
+        }
+    }
+#endif
 
     if (m_configEnv.ffmpegurl->text().isEmpty()) {
         QString infos;
@@ -1793,6 +1820,12 @@ bool KdenliveSettingsDialog::hasChanged()
     if (m_modified || m_shuttleModified) {
         return true;
     }
+#ifdef Q_OS_MACOS
+    // vt-decode-default
+    if (m_macHwDecode && m_macHwDecode->isChecked() != (KdenliveSettings::hwDecoding() == QLatin1String("videotoolbox"))) {
+        return true;
+    }
+#endif
 
     if (KdenliveSettings::defaultaudiocapture() != m_configCapture.defaultaudiocapture->currentText()) {
         return true;

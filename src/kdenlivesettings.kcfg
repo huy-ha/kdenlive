@@ -263,7 +263,15 @@
     </entry>
     <entry name="proxyscale" type="Int">
       <label>Default frame width for proxy clips.</label>
-      <default>640</default>
+      <!-- vt-proxy-scaled: wider default proxy on macOS (hardware encoder, Retina display) -->
+      <code>
+#ifdef Q_OS_MACOS
+      const int defaultProxyScale = 960;
+#else
+      const int defaultProxyScale = 640;
+#endif
+      </code>
+      <default code="true">defaultProxyScale</default>
     </entry>
     <entry name="enforceLowerTrackCompositing" type="Bool">
       <label>Should the lower video track also be composited.</label>
@@ -709,6 +717,12 @@
     <entry name="processingthreads" type="Int">
       <label>Processing thread count.</label>
       <default>4</default>
+    </entry>
+
+    <!-- pool-sizing-measure: 0 = automatic (min(4, ideal threads - 1)) -->
+    <entry name="taskpoolthreads" type="Int">
+      <label>Maximum concurrent background tasks (0 = automatic).</label>
+      <default>0</default>
     </entry>
 
     <entry name="proxythreads" type="Int">
@@ -1447,7 +1461,15 @@
 
     <entry name="mltinterpolation" type="String">
       <label>Name of the chosen interpol method.</label>
-      <default>nearest</default>
+      <!-- preview-bilinear: bilinear monitor rescale by default on macOS -->
+      <code>
+#ifdef Q_OS_MACOS
+      const QString defaultInterpolation = QStringLiteral("bilinear");
+#else
+      const QString defaultInterpolation = QStringLiteral("nearest");
+#endif
+      </code>
+      <default code="true">defaultInterpolation</default>
     </entry>
     <entry name="favorite_effects" type="StringList">
       <label>List of favorite effects ids.</label>

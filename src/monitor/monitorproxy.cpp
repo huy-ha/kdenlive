@@ -20,6 +20,9 @@
 #include "timeline2/view/timelinewidget.h"
 
 #include <QUuid>
+#ifdef Q_OS_MACOS
+#include <QColorSpace>
+#endif
 
 #include <mlt++/MltConsumer.h>
 #include <mlt++/MltFilter.h>
@@ -104,6 +107,18 @@ void MonitorProxy::setRulerHeight(int addedHeight)
 void MonitorProxy::seek(int delta, uint modifiers)
 {
     Q_EMIT q->mouseSeek(delta, modifiers);
+}
+
+void MonitorProxy::seekWheel(const QPoint &angleDelta, const QPointF &pixelDelta, int phase, uint modifiers)
+{
+#ifdef Q_OS_MACOS
+    // macopt wheel-normalizer: macOS only, other platforms keep the old seek path
+    Q_EMIT q->wheelSeek(angleDelta, pixelDelta, phase, modifiers);
+#else
+    Q_UNUSED(pixelDelta)
+    Q_UNUSED(phase)
+    Q_EMIT q->mouseSeek(angleDelta.x() + angleDelta.y(), modifiers);
+#endif
 }
 
 QString MonitorProxy::thumbPath(int frame) const
@@ -419,6 +434,10 @@ void MonitorProxy::extractFrameToFile(int frame_position, const QStringList &pat
         Mlt::Frame *frame = q->m_producer->get_frame();
         QImage img = KThumb::getFrame(frame, width, height, finalSize.width());
         delete frame;
+#ifdef Q_OS_MACOS
+        // macopt frame-png-srgb: frames are Rec.709/sRGB, tag them so viewers do not assume the display profile
+        img.setColorSpace(QColorSpace::SRgb);
+#endif
         img.save(destPath);
         if (addToProject) {
             QMetaObject::invokeMethod(pCore->bin(), "droppedUrls", Q_ARG(QList<QUrl>, {QUrl::fromLocalFile(destPath)}), Q_ARG(QString, folderInfo));
@@ -450,6 +469,10 @@ void MonitorProxy::extractFrameToFile(int frame_position, const QStringList &pat
             }
         }
         QImage img = KThumb::getFrame(producer.data(), frame_position, width, height, finalSize.width());
+#ifdef Q_OS_MACOS
+        // macopt frame-png-srgb: frames are Rec.709/sRGB, tag them so viewers do not assume the display profile
+        img.setColorSpace(QColorSpace::SRgb);
+#endif
         img.save(destPath);
         if (addToProject) {
             QMetaObject::invokeMethod(pCore->bin(), "droppedUrls", Q_ARG(QList<QUrl>, {QUrl::fromLocalFile(destPath)}), Q_ARG(QString, folderInfo));

@@ -30,4 +30,5 @@ private:
     static QReadWriteLock s_shutdownLock;
     static bool s_shuttingDown;
     QImage makeThumbnail(std::unique_ptr<Mlt::Producer> producer, int frameNumber, const QSize &requestedSize);
+    QImage makeThumbnail(Mlt::Producer &producer, int frameNumber, const QSize &requestedSize);
 };
