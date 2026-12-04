@@ -9,6 +9,10 @@ import ".."
 // Esc clears, then gives focus back. Emits textEdited on every keystroke (filter live; the list is virtualised).
 FocusScope {
     id: sf
+    Accessible.role: Accessible.EditableText
+    Accessible.name: sf.placeholder
+    Accessible.description: sf.resultText
+    Accessible.focusable: true
     property alias text: input.text
     property string placeholder: "Search"
     property string resultText: ""

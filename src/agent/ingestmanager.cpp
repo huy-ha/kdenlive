@@ -4,6 +4,7 @@
 */
 
 #include "ingestmanager.h"
+#include "tools_common.h"
 #include "agentruntime.h"
 #include "automationserver.h"
 #include "chatcontroller.h"
@@ -224,6 +225,7 @@ void IngestManager::registerTools()
             TR::self()->call(QStringLiteral("project.open"), QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("discard"), true}}, c,
                              [reply, docId](bool ok, const QJsonObject &r, const QString &e) {
                                  if (ok) {
+                                     AgentTools::applyShootTitlesToOpenDocument();
                                      ChatController::self()->setLibrary({{QStringLiteral("currentDocument"), docId}});
                                      // the header's chips follow the document: frame format and rate
                                      const QJsonObject pr = r.value(QLatin1String("profile")).toObject();
@@ -444,6 +446,7 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
 {
     ChatController *chat = ChatController::self();
     m_libraryDir = libraryDir;
+    m_setupOnly = setupOnly;
     QDir().mkpath(libraryDir);
     const QString libName = QFileInfo(libraryDir).fileName();
     const QVariantMap lib{{QStringLiteral("id"), libName},
@@ -477,6 +480,12 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         args << QStringLiteral("--setup-only");
     }
     args << QStringLiteral("--") << paths;
+    {
+        // the private socket's system token goes through the environment (never the command line, which ps shows)
+        QProcessEnvironment penv = QProcessEnvironment::systemEnvironment();
+        penv.insert(QStringLiteral("KDL_SOCKET_TOKEN"), AutomationServer::systemToken());
+        p->setProcessEnvironment(penv);
+    }
     p->setProgram(AgenticPaths::python());
     p->setArguments(args);
     p->setProcessChannelMode(QProcess::SeparateChannels);
@@ -521,6 +530,17 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         chat->setBusy(false);
         p->deleteLater();
         m_proc = nullptr;
+        if (status == QProcess::NormalExit && code == 0) {
+            // the per-shoot contact sheets the agent finds footage with: made once now (cheap: the ingest's thumbnails)
+            ToolContext sys;
+            sys.actor = QStringLiteral("system");
+            sys.origin = QStringLiteral("ingest");
+            const QString dir = m_libraryDir;
+            const bool setupOnly = m_setupOnly;
+            TR::self()->call(QStringLiteral("library.shoot_sheets"), QJsonObject(), sys, [this, dir, setupOnly](bool, const QJsonObject &, const QString &) {
+                Q_EMIT ingestFinished(dir, setupOnly);
+            });
+        }
         if (!m_queue.isEmpty()) {
             const auto next = m_queue.takeFirst();
             start(next.first, next.second);

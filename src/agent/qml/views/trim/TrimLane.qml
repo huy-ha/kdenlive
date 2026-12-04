@@ -13,6 +13,8 @@ import "../../controls"
 // Everything is positioned by bindings on a few numbers, so a drag only changes properties (no JavaScript per frame).
 Item {
     id: lane
+    Accessible.role: Accessible.Graphic
+    Accessible.name: (lane.side === "out" ? "Outgoing shot " : "Incoming shot ") + lane.name + (lane.handleText.length ? ", " + lane.handleText : "")
     // ---- the axis (shared by both lanes): rel frames, 0 = the cut as it was when the card opened
     property real center: 0               // rel frame at the middle of the lane
     property real ppf: 4                  // pixels per frame
@@ -34,7 +36,8 @@ Item {
     property string handleText: ""        // "1s 12f of media after" ...
     property bool handleWarn: false
     readonly property int stripHeight: Theme.filmFrameHeight
-    readonly property int waveHeight: wave.toString().length ? Theme.rowHeight : 0
+    property bool reserveWave: false      // keep the waveform's room while it loads (no layout jump when it arrives)
+    readonly property int waveHeight: reserveWave || wave.toString().length ? Theme.rowHeight : 0
 
     function xOf(rel) { return width / 2 + (rel - center) * ppf }
 
@@ -62,8 +65,14 @@ Item {
             fillMode: Image.Stretch
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
         }
-        Image {
+        Rectangle {   // the waveform's well (the audio of the media that exists)
             visible: lane.waveHeight > 0
+            x: shot.sx(lane.mediaFrom - lane.offset); width: (lane.mediaTo - lane.mediaFrom) * lane.ppf
+            y: lane.stripHeight + Theme.space1; height: lane.waveHeight
+            color: Theme.panelAlt
+        }
+        Image {
+            visible: lane.waveHeight > 0 && lane.wave.toString().length > 0
             x: shot.sx(lane.waveFrom); width: (lane.waveTo - lane.waveFrom) * lane.ppf
             y: lane.stripHeight + Theme.space1; height: lane.waveHeight
             source: lane.wave

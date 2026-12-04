@@ -13,10 +13,15 @@
 #include "gradeservice.h"
 #include "toolregistry.h"
 #include "tools_common.h"
+#include "tracerecorder.h"
+#include "bin/projectclip.h"
+#include "doc/kdenlivedoc.h"
+#include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "core.h"
 #include "monitor/monitormanager.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -192,6 +197,71 @@ QString letter(int i)
     return QString(QChar(QLatin1Char('A').unicode() + (i % 26)));
 }
 
+QJsonObject cardPayload(const QString &cardId);
+
+// ---- trace of what the artist was shown and what they chose (grade.options events) -------------------------------
+QHash<QString, qint64> &shownAt()
+{
+    static QHash<QString, qint64> s;
+    return s;
+}
+
+QJsonObject optionForTrace(const QJsonObject &o)
+{
+    QJsonObject t{{QStringLiteral("id"), o.value(QLatin1String("id"))},           {QStringLiteral("letter"), o.value(QLatin1String("letter"))},
+                  {QStringLiteral("name"), o.value(QLatin1String("name"))},       {QStringLiteral("kind"), o.value(QLatin1String("kind"))},
+                  {QStringLiteral("look"), o.value(QLatin1String("look"))}};
+    for (const char *k : {"change", "prompt", "refinedFrom", "description"}) {
+        if (o.contains(QLatin1String(k))) {
+            t.insert(QLatin1String(k), o.value(QLatin1String(k)));
+        }
+    }
+    // the grade parameters per shot (numbers only: the dicts the preview rendered)
+    t.insert(QStringLiteral("grades"), o.value(QLatin1String("grades")));
+    return t;
+}
+
+QJsonArray framesForTrace(const QJsonObject &payload)
+{
+    // which frames the artist saw: clip identity + time, never pixels
+    QJsonArray out;
+    const QString seq = payload.value(QLatin1String("target")).toObject().value(QLatin1String("sequence")).toString();
+    std::shared_ptr<TimelineItemModel> tl;
+    if (pCore && pCore->currentDoc() && !seq.isEmpty()) {
+        tl = pCore->currentDoc()->getTimeline(QUuid(seq), true);
+    }
+    for (const QJsonValue &v : payload.value(QLatin1String("clips")).toArray()) {
+        const QJsonObject c = v.toObject();
+        QJsonObject f{{QStringLiteral("clip"), c.value(QLatin1String("id"))}, {QStringLiteral("name"), c.value(QLatin1String("name"))},
+                      {QStringLiteral("time"), c.value(QLatin1String("time"))}, {QStringLiteral("timelineClips"), c.value(QLatin1String("clipIds"))}};
+        const QJsonArray ids = c.value(QLatin1String("clipIds")).toArray();
+        if (tl && !ids.isEmpty() && tl->isClip(ids.at(0).toInt())) {
+            if (auto bc = AgentTools::binClip(tl->getClipBinId(ids.at(0).toInt())); bc && !AgentTools::clipLoading(bc)) {
+                f.insert(QStringLiteral("uuid"), bc->getControlUuid());
+                const QString hash = bc->getProducerProperty(QStringLiteral("kdenlive:file_hash"));
+                if (!hash.isEmpty()) {
+                    f.insert(QStringLiteral("hash"), hash);
+                }
+            }
+        }
+        out.append(f);
+    }
+    return out;
+}
+
+void traceOptions(const QString &event, const QString &cardId, const QJsonObject &fields)
+{
+    const QJsonObject p = cardPayload(cardId);
+    QJsonObject e{{QStringLiteral("event"), event},
+                  {QStringLiteral("card"), cardId},
+                  {QStringLiteral("sequence"), p.value(QLatin1String("target")).toObject().value(QLatin1String("sequence"))},
+                  {QStringLiteral("scene"), p.value(QLatin1String("scene"))}};
+    for (auto it = fields.constBegin(); it != fields.constEnd(); ++it) {
+        e.insert(it.key(), it.value());
+    }
+    TraceRecorder::self()->record(QStringLiteral("grade.options"), TraceRecorder::sanitize(e).toObject());
+}
+
 QJsonObject cardPayload(const QString &cardId)
 {
     return ChatController::self()->message(cardId).value(QLatin1String("payload")).toObject();
@@ -220,6 +290,22 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
         }
     }
     return out;
+}
+
+/** The ingest's cached log frame of a bin clip at a time in the source (seconds), and its de-squeeze; empty without an
+    ingest library or frames for that clip (used by the fast monitor.frame / contact_sheet path). */
+QString agenticLogFrame(const QString &binName, double seconds, double *squeeze)
+{
+    const QString clip = stem(binName);
+    if (squeeze) {
+        *squeeze = squeezeOf(clip);
+    }
+    return libraryRoot().isEmpty() ? QString() : logFrame(clip, seconds);
+}
+
+QString agenticLibraryRoot()
+{
+    return libraryRoot();
 }
 
 namespace AgentTools {
@@ -323,6 +409,7 @@ void registerGradeCardTools()
                                              {QStringLiteral("frame"), frame.isEmpty() ? QString() : QUrl::fromLocalFile(frame).toString()},
                                              {QStringLiteral("pixelAspect"), squeezeOf(id)},
                                              {QStringLiteral("tc"), QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))},
+                                             {QStringLiteral("time"), qRound(mid * 100) / 100.0},
                                              {QStringLiteral("clipIds"), ids}});
                 }
                 QStringList wanted;
@@ -367,6 +454,14 @@ void registerGradeCardTools()
                                                            {QStringLiteral("label"), seqName}}},
                     {QStringLiteral("tools"), TR::self()->names()}};
                 const QString cardId = ChatController::self()->postCard(QStringLiteral("grade-options"), payload, {{QStringLiteral("taskId"), reply.context().taskId}});
+                shownAt().insert(cardId, QDateTime::currentMSecsSinceEpoch());
+                {
+                    QJsonArray traced;
+                    for (const QJsonValue &v : opts) {
+                        traced.append(optionForTrace(v.toObject()));
+                    }
+                    traceOptions(QStringLiteral("shown"), cardId, QJsonObject{{QStringLiteral("options"), traced}, {QStringLiteral("frames"), framesForTrace(cardPayload(cardId))}});
+                }
                 QJsonArray brief;
                 for (const QJsonValue &v : opts) {
                     brief.append(QJsonObject{{QStringLiteral("id"), v.toObject().value(QLatin1String("id"))}, {QStringLiteral("letter"), v.toObject().value(QLatin1String("letter"))},
@@ -435,6 +530,27 @@ void registerGradeCardTools()
                 return;
             }
             const int n = res.value(QLatin1String("graded")).toArray().size();
+            {
+                const QJsonObject pp = cardPayload(cardId);
+                QJsonArray offered, rejected;
+                for (const QJsonValue &v : pp.value(QLatin1String("options")).toArray()) {
+                    const QString oid = v.toObject().value(QLatin1String("id")).toString();
+                    offered.append(oid);
+                    if (oid != option.value(QLatin1String("id")).toString()) {
+                        rejected.append(oid);
+                    }
+                }
+                QJsonObject f{{QStringLiteral("chosen"), optionForTrace(option)}, {QStringLiteral("offered"), offered}, {QStringLiteral("rejected"), rejected},
+                              {QStringLiteral("previous"), pp.value(QLatin1String("applied")).toObject().value(QLatin1String("option"))},
+                              {QStringLiteral("clips"), n}};
+                if (shownAt().contains(cardId)) {
+                    f.insert(QStringLiteral("msToChoose"), double(QDateTime::currentMSecsSinceEpoch() - shownAt().value(cardId)));
+                }
+                if (!c.proposalId.isEmpty()) {
+                    f.insert(QStringLiteral("proposal"), c.proposalId);
+                }
+                traceOptions(QStringLiteral("chosen"), cardId, f);
+            }
             ChatController::self()->updateCard(cardId, {{QStringLiteral("applied"), QVariantMap{{QStringLiteral("option"), option.value(QLatin1String("id")).toString()},
                                                                                    {QStringLiteral("clips"), n}}}});
             showSequenceInViewer(c.proposalId.isEmpty() ? seq : QString(), c);
@@ -492,6 +608,9 @@ void registerGradeCardTools()
                               {QStringLiteral("grades"), gs}};
         opts.append(row);
         postOrUpdate(cardId, {{QStringLiteral("options"), opts.toVariantList()}});
+        traceOptions(QStringLiteral("refined"), cardId, QJsonObject{{QStringLiteral("parent"), parent.value(QLatin1String("id"))},
+                                                                    {QStringLiteral("prompt"), args.value(QLatin1String("prompt"))},
+                                                                    {QStringLiteral("added"), QJsonArray{optionForTrace(row)}}});
         return QJsonObject{{QStringLiteral("option"), id}, {QStringLiteral("letter"), row.value(QLatin1String("letter"))}, {QStringLiteral("change"), delta},
                            {QStringLiteral("requestId"), id}};
     };
@@ -546,6 +665,13 @@ void registerGradeCardTools()
             ++added;
         }
         postOrUpdate(cardId, {{QStringLiteral("options"), opts.toVariantList()}});
+        {
+            QJsonArray traced;
+            for (int i = opts.size() - added; i < opts.size(); ++i) {
+                traced.append(optionForTrace(opts.at(i).toObject()));
+            }
+            traceOptions(QStringLiteral("extended"), cardId, QJsonObject{{QStringLiteral("added"), traced}});
+        }
         return QJsonObject{{QStringLiteral("added"), added}};
     };
     r->add(more);
@@ -785,13 +911,17 @@ void registerTrimCardTools()
     frame.name = QStringLiteral("monitor.render_frame");
     frame.description = QStringLiteral("One frame of a bin clip (binId, source frame) or of the sequence, as a picture; returns url and path.");
     frame.schema = TR::obj({{QStringLiteral("binId"), TR::str()}, {QStringLiteral("clipId"), TR::any()}, {QStringLiteral("sequence"), TR::str()},
-                            {QStringLiteral("frame"), TR::integer()}, {QStringLiteral("width"), TR::integer()}});
+                            {QStringLiteral("frame"), TR::integer()}, {QStringLiteral("width"), TR::integer()},
+                            {QStringLiteral("quality"), TR::str(QStringLiteral("fast (default: the cached frame of that second, graded) | full (the exact frame)"))}});
     frame.effect = ToolSpec::Read;
     frame.agent = false;
     frame.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
         QJsonObject a{{QStringLiteral("position"), args.value(QLatin1String("frame")).toInt()}, {QStringLiteral("width"), qBound(64, args.value(QLatin1String("width")).toInt(480), 3840)}};
         if (args.contains(QLatin1String("binId"))) {
             a.insert(QStringLiteral("binId"), args.value(QLatin1String("binId")).toVariant().toString());
+        }
+        if (args.contains(QLatin1String("quality"))) {
+            a.insert(QStringLiteral("quality"), args.value(QLatin1String("quality")));
         }
         // a source frame of a timeline clip that is visible in the sequence renders through the sequence: graded (its
         // LUT) and framed (de-squeeze, fill) exactly as the viewer shows it; frames outside the clip's range fall back to

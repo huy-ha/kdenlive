@@ -23,6 +23,12 @@ class IngestManager : public QObject
 public:
     static IngestManager *self();
     static void init();
+    /** @brief True while an ingest child process runs. */
+    bool isRunning() const { return !m_proc.isNull(); }
+
+Q_SIGNALS:
+    /** @brief An ingest (analysis and set-up) ended normally; @p setupOnly: only the set-up was re-applied. */
+    void ingestFinished(const QString &libraryDir, bool setupOnly);
 
 private:
     explicit IngestManager(QObject *parent = nullptr);
@@ -38,4 +44,5 @@ private:
     QString m_libraryDir;
     QList<QPair<QStringList, QString>> m_queue;
     qint64 m_startedAt{0};
+    bool m_setupOnly{false};
 };

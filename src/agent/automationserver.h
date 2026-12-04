@@ -33,19 +33,37 @@ class QQuickWidget;
     Everything runs on the GUI thread. Commands that may open modal dialogs (trigger, click, key ...) are
     executed from the event loop after the response has been sent, so the caller is never blocked by a dialog.
 
-    The server only starts when the environment variable KDENLIVE_AUTOMATION_SOCKET names a socket path.
+    Two endpoints (see README section 4.7):
+    - the private socket, always open: <temp>/kdl-<uid>/a<pid>.sock in an owner-only (0700) folder, socket mode 0600.
+      Every request must carry a per-launch token ("token" key). The agent token (given to the MCP bridge in its
+      environment) serves only the tools the agent policy allows, always with actor "agent"; the system token (given to
+      the ingest pipeline) serves the editor's tools with actor "system". Debug and input-synthesis tools are never
+      served here. Requests without a valid token are refused.
+    - the developer socket, only when KDENLIVE_AUTOMATION_SOCKET names a path: every tool, no token, any actor. Only in
+      this mode are the debug.* (QML evaluation, properties, invoke), input-synthesis (ui.click, ui.key, ui.type ...)
+      and introspection tools registered at all.
  */
 class AutomationServer : public QObject
 {
     Q_OBJECT
 public:
-    explicit AutomationServer(QObject *parent = nullptr);
+    enum class Mode { Private, Developer };
+    explicit AutomationServer(Mode mode, QObject *parent = nullptr);
     ~AutomationServer() override;
 
     /** @brief Create and start a server if KDENLIVE_AUTOMATION_SOCKET is set; returns nullptr otherwise. */
     static AutomationServer *startFromEnvironment(QObject *parent = nullptr);
-    /** The path the server listens on (empty before it started). */
+    /** The private socket's path (empty before it started): the one the agent bridge and the ingest pipeline use. */
     static QString socketPath();
+    /** The developer socket's path (KDENLIVE_AUTOMATION_SOCKET), empty when not in developer mode. */
+    static QString developerSocketPath();
+    static bool developerMode();
+    /** Per-launch secrets of the private socket: give the agent one to the MCP bridge, the system one to the ingest
+        pipeline (in the child's environment, never on a command line). */
+    static QString agentToken();
+    static QString systemToken();
+    /** Tools that exist only in developer mode (debug.*, input synthesis, widget introspection, screenshots, quit). */
+    static bool isDeveloperTool(const QString &name);
     /** @brief Keep the most recent Qt log messages in memory so that they can be fetched with the "log" command.
         Safe to call before the QApplication exists and more than once. */
     static void installLogCapture();
@@ -120,4 +138,5 @@ private:
     QHash<QObject *, quint64> m_ids;
     quint64 m_nextId{1};
     QSet<QLocalSocket *> m_pending;
+    Mode m_mode{Mode::Private};
 };

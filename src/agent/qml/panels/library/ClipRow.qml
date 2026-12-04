@@ -10,6 +10,12 @@ import "../../controls"
 // Same input model as ClipTile (one MouseArea: skim, click, Cmd/Shift, double-click, context menu, drag).
 Rectangle {
     id: row
+    Accessible.role: Accessible.ListItem
+    Accessible.name: (row.clipData.name || "Clip") + (row.clipData.durationText ? ", " + row.clipData.durationText : "")
+                     + (row.clipData.anamorphic ? ", anamorphic" : "") + (row.clipData.attention ? ", needs attention" : "")
+    Accessible.selected: row.selected
+    Accessible.selectable: true
+    Accessible.onPressAction: row.browser.openClip(row.clipData)
     // skim only on real pointer moves, never while the list scrolls under a resting pointer
     property real skimX: -1
     ListView.onReused: { skimX = -1; pic.reset() }
@@ -25,7 +31,7 @@ Rectangle {
     height: picH + Theme.space3
     color: selected ? Theme.controlSelected : (index % 2 ? Theme.panelAlt : "transparent")
 
-    ClipDrag { id: dragger; browser: row.browser; clipData: row.clipData; active: ma.drag.active }
+    ClipDrag { id: dragger; browser: row.browser; clipData: row.clipData; area: ma }
 
     SkimThumb {
         id: pic
@@ -108,9 +114,11 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        drag.target: dragger
-        drag.threshold: Theme.space2 * 2
-        onPositionChanged: (m) => { if (!row.browser.scrolling) row.skimX = m.x - pic.x }
+        preventStealing: true          // a diagonal drag towards the timeline must not scroll the grid
+        onPositionChanged: (m) => {
+            if (pressed && dragger.moved(m)) return
+            if (!row.browser.scrolling) row.skimX = m.x - pic.x
+        }
         onExited: row.skimX = -1
         onPressed: (m) => {
             row.browser.takeFocus()
@@ -119,9 +127,9 @@ Rectangle {
                 row.browser.openMenu(row, m.x, m.y)
                 return
             }
-            dragger.prepare()
+            dragger.pressed(m)
         }
-        onClicked: (m) => { if (m.button === Qt.LeftButton && !(m.modifiers & Qt.MetaModifier)) row.browser.clickSelect(row.index, m.modifiers) }
+        onClicked: (m) => { if (!dragger.started && m.button === Qt.LeftButton && !(m.modifiers & Qt.MetaModifier)) row.browser.clickSelect(row.index, m.modifiers) }
         onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) row.browser.openClip(row.clipData) }
     }
 }

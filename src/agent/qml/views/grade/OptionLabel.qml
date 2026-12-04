@@ -12,6 +12,9 @@ import "../../controls"
 // Actions are always visible (never hover-only) but quiet; they hide when the card is read-only.
 Item {
     id: ol
+    Accessible.role: Accessible.StaticText
+    Accessible.name: "Option " + (ol.option.letter || "") + ", " + (ol.option.name || "") + (ol.statusText ? ", " + ol.statusText : "")
+    Accessible.description: ol.fullText
     property var option: ({})
     property bool inline: false
     property bool chosen: false
@@ -96,6 +99,7 @@ Item {
     ColumnLayout {
         visible: !ol.inline
         anchors.fill: parent
+        clip: true          // the status and action row may be wider than the label column: never draw over the frames
         spacing: Theme.space1
         RowLayout {
             Layout.fillWidth: true
@@ -103,8 +107,10 @@ Item {
             Letter { letter: ol.option.letter || "" }
             UiText { role: "label"; Layout.fillWidth: true; elide: Text.ElideRight; text: ol.option.name || ""
                      color: Theme.textPrimary; font.weight: Theme.fontWeightMedium }
+            // the state sits with the name, so the action row below always has room for every action
+            StatusMark { visible: ol.status !== "" && ol.status !== "error" }
         }
-        UiText { id: desc; Layout.fillWidth: true; role: "label"; color: ol.status === "error" ? Theme.danger : Theme.text2
+        UiText { id: desc; Layout.fillWidth: true; Layout.maximumWidth: ol.width; role: "label"; color: ol.status === "error" ? Theme.danger : Theme.text2
                  text: ol.fullText
                  elide: Text.ElideRight; wrapMode: Text.Wrap
                  // as many lines as fit above the status / actions row
@@ -115,7 +121,6 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space2
-            StatusMark { visible: ol.status !== "" && ol.status !== "error" }
             Item { Layout.fillWidth: true }
             Actions { }
         }

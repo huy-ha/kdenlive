@@ -11,6 +11,14 @@ import ".."
 // clicks), checked (checkable: true). Optional icon (Icons.js name) before the text, tooltip and shortcut hint.
 FocusScope {
     id: b
+    // VoiceOver: a button named by its text (or tooltip, for icon-only buttons); press = click
+    Accessible.role: Accessible.Button
+    Accessible.name: b.text.length ? b.text : (b.tooltip.length ? b.tooltip : b.icon)
+    Accessible.description: b.text.length && b.tooltip.length ? b.tooltip : ""
+    Accessible.focusable: true
+    Accessible.checkable: b.checkable
+    Accessible.checked: b.checked
+    Accessible.onPressAction: b.activate()
     property string text: ""
     property string icon: ""
     property string variant: "default"

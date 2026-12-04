@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQueue>
+#include <QSet>
 #include <QStringList>
 
 class AgentProcess;
@@ -46,6 +47,8 @@ public:
 
 private:
     explicit AgentRuntime(QObject *parent = nullptr);
+    void maybeRetitleShoots();
+    QSet<QString> m_retitleOffered;
     struct Task
     {
         QString id;
@@ -58,9 +61,21 @@ private:
         QString originalSequence;
         QJsonArray steps;
         QString lastText;
+        int textBlocks{0};   // text blocks finished so far
+        int keptLength{-1};  // length of lastText kept in the reply (the opening line); later text before a tool call is interim
         qint64 startedAt{0};
         bool cancelled{false};
+        QString kind{QStringLiteral("chat")}; // chat (the artist's message) or wake (an event such as a finished ingest)
+        double costAtStart{0};
+        qint64 inAtStart{0}, outAtStart{0}, cacheReadAtStart{0}, cacheWriteAtStart{0};
+        int turnsAtStart{0};
     };
+    void enqueue(Task t, const QString &title);
+    void onIngestFinished(const QString &libraryDir, bool setupOnly);
+    /** a fresh, pre-started process for the next task (bounded context; per-task turn and cost limits) */
+    void recycleProcess();
+    /** human words for a tool step of the task card ("Looking at Picnic by the lake") */
+    static QString humanStep(const QString &tool, const QJsonObject &input);
     void checkAvailability();
     void onMessageSent(const QString &id, const QString &text, const QVariantList &attachments);
     void startNext();
@@ -79,4 +94,7 @@ private:
     bool m_running{false};
     QPointer<AgentProcess> m_process;
     QString m_sessionId;
+    bool m_hadProcess{false};   // a process of this conversation ran before: the next one gets a recap
+    bool m_recapPending{false};
+    QString conversationRecap() const;
 };

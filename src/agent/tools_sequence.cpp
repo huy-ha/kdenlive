@@ -29,7 +29,9 @@
 #include "utils/qstringutils.h"
 #include "xml/xml.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QDomDocument>
 #include <QJsonDocument>
 #include <QStandardPaths>
@@ -614,7 +616,7 @@ void registerSequenceTools()
         },
         {QStringLiteral("sequence.insert_clip"), QStringLiteral("timeline_insert")});
 
-    add(QStringLiteral("sequence.append"), E,
+    addAsync(QStringLiteral("sequence.append"), E,
         QStringLiteral("Append bin clip ranges one after another at the end of a track (default V1), in the given order: the way to build a "
                        "string-out or an assembly in one call. items: [{binId, in, out}] (inclusive source frames; omit in/out for the whole "
                        "clip). One undo step. Returns the new clip ids in order and the sequence duration."),
@@ -625,47 +627,91 @@ void registerSequenceTools()
                                                              {QStringLiteral("binId")}))},
                  {QStringLiteral("gap"), TR::integer(QStringLiteral("frames of space between items, default 0"))}},
                 {QStringLiteral("items")}),
-        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+        [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+            // Chunked: a string-out of a dozen 4K clips takes seconds to insert. Between chunks of a few items the event
+            // loop runs, with the registry held (beginHold): edits wait, while chat, library and read-only calls (and the
+            // interface itself) stay responsive. All chunks are one undo step, pushed at the end.
             QString error;
             auto t = resolveTimeline(args, ctx, &error);
             if (!t) {
-                return fail(error);
+                reply.fail(error);
+                return;
             }
             const int trackId = resolveTrack(t, args.value(QLatin1String("track")), false, &error);
             if (trackId < 0) {
-                return fail(error);
+                reply.fail(error);
+                return;
             }
-            int position = trackEnd(t, trackId);
+            struct State
+            {
+                std::shared_ptr<TimelineItemModel> t;
+                int trackId{-1};
+                int position{0};
+                int gap{0};
+                int next{0};
+                QJsonArray items;
+                QJsonArray ids;
+                Fun undo = []() { return true; };
+                Fun redo = []() { return true; };
+            };
+            auto st = std::make_shared<State>();
+            st->t = t;
+            st->trackId = trackId;
+            st->position = trackEnd(t, trackId);
             const int mirror = t->getMirrorTrackId(trackId);
             if (mirror > -1) {
-                position = qMax(position, trackEnd(t, mirror));
+                st->position = qMax(st->position, trackEnd(t, mirror));
             }
-            const int gap = qMax(0, integer(args, "gap", 0));
+            st->gap = qMax(0, integer(args, "gap", 0));
+            st->items = args.value(QLatin1String("items")).toArray();
             t->requestClearSelection();
-            Fun undo = []() { return true; };
-            Fun redo = []() { return true; };
-            QJsonArray ids;
-            for (const QJsonValue &v : args.value(QLatin1String("items")).toArray()) {
-                const QJsonObject item = v.toObject();
-                int in = -1, out = -1;
-                if (item.contains(QLatin1String("in")) && !toFrames(item.value(QLatin1String("in")), &in, &error)) {
-                    undo();
-                    return fail(error);
+            ToolRegistry::self()->beginHold();
+            auto step = std::make_shared<std::function<void()>>();
+            *step = [st, ctx, reply, step]() {
+                ToolRegistry::ScopedContext scope(ctx, QStringLiteral("sequence.append"));
+                QString error;
+                auto failNow = [&](const QString &e) {
+                    st->undo();
+                    ToolRegistry::self()->endHold();
+                    reply.fail(e);
+                    *step = nullptr; // break the cycle
+                };
+                // time-boxed chunks: at least one item, then more while under 50 ms (the first use of a 4K clip in a timeline
+                // costs most of a second inside Kdenlive; later uses a few milliseconds)
+                QElapsedTimer chunkTimer;
+                chunkTimer.start();
+                for (int k = 0; (k == 0 || chunkTimer.elapsed() < 50) && st->next < st->items.size(); ++k, ++st->next) {
+                    const QJsonObject item = st->items.at(st->next).toObject();
+                    int in = -1, out = -1;
+                    if (item.contains(QLatin1String("in")) && !toFrames(item.value(QLatin1String("in")), &in, &error)) {
+                        failNow(error);
+                        return;
+                    }
+                    if (item.contains(QLatin1String("out")) && !toFrames(item.value(QLatin1String("out")), &out, &error)) {
+                        failNow(error);
+                        return;
+                    }
+                    const int id = insertClip(st->t, item.value(QLatin1String("binId")).toString(), st->trackId, st->position, in, out, QStringLiteral("place"),
+                                              st->undo, st->redo, &error);
+                    if (id < 0) {
+                        failNow(QStringLiteral("item %1: %2").arg(st->ids.size()).arg(error));
+                        return;
+                    }
+                    st->ids.append(id);
+                    st->position = st->t->getClipPosition(id) + st->t->getClipPlaytime(id) + st->gap;
                 }
-                if (item.contains(QLatin1String("out")) && !toFrames(item.value(QLatin1String("out")), &out, &error)) {
-                    undo();
-                    return fail(error);
+                if (st->next < st->items.size()) {
+                    auto again = *step;
+                    QTimer::singleShot(15, qApp, [again]() { again(); });
+                    return;
                 }
-                const int id = insertClip(t, item.value(QLatin1String("binId")).toString(), trackId, position, in, out, QStringLiteral("place"), undo, redo, &error);
-                if (id < 0) {
-                    undo();
-                    return fail(QStringLiteral("item %1: %2").arg(ids.size()).arg(error));
-                }
-                ids.append(id);
-                position = t->getClipPosition(id) + t->getClipPlaytime(id) + gap;
-            }
-            push(undo, redo, QStringLiteral("Append %1 clips").arg(ids.size()));
-            return QJsonObject{{QStringLiteral("clipIds"), ids}, {QStringLiteral("duration"), t->duration()}};
+                push(st->undo, st->redo, QStringLiteral("Append %1 clips").arg(st->ids.size()));
+                ToolRegistry::self()->endHold();
+                reply.ok(QJsonObject{{QStringLiteral("clipIds"), st->ids}, {QStringLiteral("duration"), st->t->duration()}});
+                *step = nullptr;
+            };
+            auto first = *step; // run a copy: the stored function is cleared when the work ends
+            first();
         });
 
     add(QStringLiteral("sequence.remove"), E,

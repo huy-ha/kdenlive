@@ -157,16 +157,24 @@ QtObject {
     readonly property int composerMinHeight: 36
     readonly property int composerMaxHeight: 160
     readonly property int bubbleMaxWidth: 640        // reading measure of conversation prose
-    readonly property int cardMaxWidth: 760
+    readonly property int cardMaxWidth: 760          // cards of words and rows (set-up, task, proposal, audio ...)
+    // cards of pictures use the column: on a 3440 px display the chat column is ~1370 px, and a picture card held at
+    // 760 px left half of it empty. Their own layouts decide what grows (bigger frames, more tiles, picture beside the
+    // controls); prose keeps its reading measure (bubbleMaxWidth).
+    readonly property int pictureCardMaxWidth: 1600
+    readonly property var pictureCards: ["grade-options", "color", "library", "trim", "ingest"]
+    function cardMaxWidthFor(kind) { return pictureCards.indexOf(kind) >= 0 ? pictureCardMaxWidth : cardMaxWidth }
     readonly property int narrowWidth: 480           // below this width cards use their narrow layout
     readonly property int thumbWidth: 160            // 16:9 thumbnail in library grids
     readonly property int thumbHeight: 90
     readonly property int gradeFrameMinWidth: 120    // grade-options cells: never smaller; grow when width allows
-    readonly property int gradeFrameMaxWidth: 240
+    readonly property int gradeFrameMaxWidth: 400
     readonly property int filmFrameHeight: 40        // filmstrip cells
     readonly property int menuWidth: 220
     readonly property int tooltipMaxWidth: 280
     readonly property int pinnedMax: 2
+    // folded cards are drawn by a header-only stand-in (CardHost); writable only so that a measurement can compare
+    property bool foldedStandIns: true
 
     // ======================================================================== motion (120-220 ms, ease-out, never blocking)
     property real motionScale: 1.0                   // 0 for Reduce Motion; > 1 to capture motion frames

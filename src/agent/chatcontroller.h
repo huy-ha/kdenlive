@@ -9,9 +9,15 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
+#include <QPointer>
+#include <QSize>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+
+class QMimeData;
+class QWidget;
 
 /** @brief One entry of the conversation: a user message, agent text, a card or a status line. */
 struct ChatMessage
@@ -122,6 +128,7 @@ public:
     Q_INVOKABLE bool updateCard(const QString &id, const QVariantMap &payloadPatch, const QString &state = QString());
     Q_INVOKABLE QString postMessage(const QString &kind, const QString &text, const QVariantMap &options = QVariantMap());
     Q_INVOKABLE bool appendText(const QString &id, const QString &chunk);
+    bool setText(const QString &id, const QString &text);
     Q_INVOKABLE bool setState(const QString &id, const QString &state);
     /** @brief Persist a card's own UI state (shallow merge); restored as the "ui" role after a restart. */
     Q_INVOKABLE bool setCardUi(const QString &id, const QVariantMap &ui);
@@ -132,6 +139,15 @@ public:
     Q_INVOKABLE void cardEvent(const QString &id, const QString &name, const QVariantMap &data = QVariantMap());
     Q_INVOKABLE void cancelTask(const QString &taskId);
     Q_INVOKABLE void refreshContext();
+    /** @brief Start a native drag of library clips (to the timeline or another application), from a pointer handler.
+        @param binIds bin clip ids of the current document (dragged as the bin's own text/producerslist)
+        @param paths source files of clips that are not in this document's bin (dragged as file URLs)
+        @param image a thumbnail (file URL or path, may be empty) shown under the pointer, at @p imageSize
+        The drag runs after the handler has returned (never re-entrantly inside QML event delivery); clipDragFinished
+        follows when it ends. Under the automation socket's synthetic input (ui.synthetic_drag on) the drag is
+        simulated: the next synthetic pointer moves and release become drag enter / move / drop events on the widget
+        under the pointer, so tests reach the same drop code as a real drag. */
+    Q_INVOKABLE void startClipDrag(const QStringList &binIds, const QStringList &paths, const QString &image, const QSize &imageSize);
 
     void setBusy(bool busy, const QString &text = QString());
     void setLibrary(const QVariantMap &library);
@@ -165,9 +181,24 @@ Q_SIGNALS:
     void toolsChanged();
     void reconnectRequested();
     void retryRequested(const QString &taskId);
+    /** a chat command from the menu bar: focus | stop | library | pin | pinned (ChatView handles it) */
+    void commandRequested(const QString &name);
+    /** a library clip drag ended; @p action is the drop action (Qt::IgnoreAction when cancelled) */
+    void clipDragFinished(int action);
 
 private:
     bool m_keyboardFocus{false};
+    QMimeData *clipMime(const QStringList &binIds, const QStringList &paths) const;
+    bool syntheticDragEvent(QEvent *e);
+    void endSyntheticDrag(bool drop, const QPoint &global);
+    void snapshotTimelineClips();
+    void gradeDroppedClips(Qt::DropAction action);
+    QSet<int> m_dragKnownClips;
+    bool m_dragSnapshotOk = false;
+    bool m_syntheticDrags{false}; // ui.synthetic_drag: simulate drags under QTest input
+    QMimeData *m_synthMime{nullptr};
+    QPointer<QWidget> m_synthOver;
+    bool m_dragRunning{false};
     explicit ChatController(QObject *parent = nullptr);
     QString nextId(const QString &prefix);
     QString addMessage(ChatMessage m);

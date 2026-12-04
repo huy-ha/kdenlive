@@ -13,6 +13,8 @@ import "../../controls"
 // Hovering reports `hovered`; the card decides about the loupe. Clicks are reported, never handled here.
 Item {
     id: cell
+    Accessible.role: Accessible.Graphic
+    Accessible.name: (cell.badge.length ? cell.badge + ", " : "") + cell.label
     property url source
     property Item lut: null
     property real pixelAspect: 1.0

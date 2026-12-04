@@ -13,6 +13,8 @@ import "../../controls"
 // outline marks the side the current mode changes), see DESIGN.md section 8.
 Item {
     id: cf
+    Accessible.role: Accessible.Graphic
+    Accessible.name: cf.badge + ": " + cf.label + " " + cf.timecode
     property string source: ""           // the frame wanted now (file:// URL); "" = none yet
     property real aspect: 16 / 9
     property string badge: ""            // top left: "Out" / "In"

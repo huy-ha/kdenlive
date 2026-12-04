@@ -15,6 +15,10 @@ import ".."
 // edited() on every change, committed() on release.
 FocusScope {
     id: w
+    Accessible.role: Accessible.Dial
+    Accessible.name: w.label + " balance"
+    Accessible.description: "arrow keys move the balance"
+    Accessible.focusable: true
     property string label: "Shadows"
     property real bx: 0
     property real by: 0

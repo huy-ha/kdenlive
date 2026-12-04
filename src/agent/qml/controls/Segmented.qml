@@ -10,6 +10,8 @@ import ".."
 // The selected segment is a lighter grey (not the accent: it is a state, not an action).
 FocusScope {
     id: seg
+    Accessible.role: Accessible.PageTabList
+    Accessible.focusable: true
     property var model: []
     property int currentIndex: 0
     property bool iconOnly: false
@@ -46,6 +48,11 @@ FocusScope {
             id: rep
             model: seg.model
             Item {
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: seg.itemText(modelData) || (typeof modelData === "string" ? "" : (modelData.tooltip || ""))
+                Accessible.checkable: true
+                Accessible.checked: index === seg.currentIndex
+                Accessible.onPressAction: seg.choose(index)
                 width: Math.max(seg.iconOnly ? Theme.controlHeight + Theme.space2 : 0, inner.implicitWidth + 2 * Theme.space4)
                 height: segRow.height
                 Row {

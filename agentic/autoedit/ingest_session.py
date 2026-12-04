@@ -68,6 +68,9 @@ class Editor:
         s.connect(self.path)
         req = {'id': 1, 'cmd': 'call', 'args': {'tool': tool, 'args': args,
                                                  'ctx': {'actor': 'system', 'origin': 'ingest-setup'}}}
+        token = os.environ.get('KDL_SOCKET_TOKEN')
+        if token:  # the editor's private socket requires its per-launch system token
+            req['token'] = token
         s.sendall((json.dumps(req) + '\n').encode())
         buf = b''
         while not buf.endswith(b'\n'):
@@ -185,10 +188,14 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                 continue
             sq = c['placement'].get('desqueeze', 1.0)
             by_squeeze.setdefault(sq, []).append(b)
+            # The analysis tags stay in the library (the chat's browser, its collections and search), not as the
+            # editor's colour tags: the timeline paints a tagged clip's body in its first tag's colour, so a long clip
+            # tagged 'needs-attention' (red) showed a red block between its in and out thumbnails. Colour tags are the
+            # artist's own marks. KDL_INGEST_BIN_TAGS=1 brings the old behaviour back.
             tags = [t for t in (clips.get(cid, {}).get('tags', {}).get('auto') or []) if ':' not in t]
             if clips.get(cid, {}).get('flags'):
                 tags.append('needs-attention')
-            if tags:
+            if tags and os.environ.get('KDL_INGEST_BIN_TAGS') == '1':
                 try:
                     ed.call('library.set_clip', binId=b, addTags=tags)
                 except Exception as e:  # noqa: BLE001

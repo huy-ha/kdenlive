@@ -10,6 +10,7 @@
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include "toolregistry.h"
+#include "tools_common.h"
 #include "tracerecorder.h"
 
 #include "core.h"
@@ -21,6 +22,14 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDrag>
+#include <QImage>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPixmap>
+#include <QUuid>
+#include <QWidget>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -378,7 +387,8 @@ QString ChatController::sendImpl(const QString &text, const QVariantList &attach
     const QString id = addMessage(m);
     // the conversation is part of the trace: what the artist asked, in their words
     TraceRecorder::self()->record(QStringLiteral("chat.user_message"), QJsonObject{{QStringLiteral("message"), id}, {QStringLiteral("text"), text},
-                                                                                  {QStringLiteral("attachments"), int(attachments.size())}},
+                                                                                  {QStringLiteral("attachments"), int(attachments.size())},
+                                                                                  {QStringLiteral("context"), TraceRecorder::sanitize(QJsonArray::fromVariantList(m_context))}},
                                   QStringLiteral("user"));
     Q_EMIT messageSent(id, text, attachments);
     if (!agentConnected()) {
@@ -529,6 +539,11 @@ QString ChatController::postMessage(const QString &kind, const QString &text, co
     return addMessage(m);
 }
 
+bool ChatController::setText(const QString &id, const QString &text)
+{
+    return m_model.update(id, [&](ChatMessage &m) { m.text = text; }, {ChatMessageModel::TextRole});
+}
+
 bool ChatController::appendText(const QString &id, const QString &chunk)
 {
     return m_model.update(id, [&](ChatMessage &m) { m.text += chunk; }, {ChatMessageModel::TextRole});
@@ -606,6 +621,7 @@ void ChatController::setLibrary(const QVariantMap &library)
     for (auto it = library.constBegin(); it != library.constEnd(); ++it) {
         m_library.insert(it.key(), it.value());
     }
+    TraceRecorder::self()->setLibrary(m_library.value(QStringLiteral("id")).toString(), m_library.value(QStringLiteral("root")).toString());
     Q_EMIT libraryChanged();
     scheduleSave();
 }
@@ -615,7 +631,7 @@ void ChatController::adoptLibrary(const QVariantMap &library)
     for (auto it = library.constBegin(); it != library.constEnd(); ++it) {
         m_library.insert(it.key(), it.value());
     }
-    TraceRecorder::self()->setLibraryId(m_library.value(QStringLiteral("id")).toString());
+    TraceRecorder::self()->setLibrary(m_library.value(QStringLiteral("id")).toString(), m_library.value(QStringLiteral("root")).toString());
     { KConfigGroup g = KSharedConfig::openConfig()->group(QStringLiteral("agentic")); g.writeEntry("lastLibrary", m_library.value(QStringLiteral("id")).toString()); g.sync(); }
     Q_EMIT libraryChanged();
     save();
@@ -638,6 +654,242 @@ void ChatController::setStatus(const QVariantMap &status)
     }
     Q_EMIT statusChanged();
     scheduleSave();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// library clip drags
+//
+// Why not QML's Drag.Automatic: inside the library's GridView the Flickable stole diagonal pointer moves before the
+// MouseArea's drag became active (so no drag started), and an automatic drag runs QDrag::exec re-entrantly inside QML
+// event delivery. Here the mime data is exactly the bin's (Bin::startDrag / ProjectItemModel::mimeData), so the
+// timeline's DropArea (keys text/producerslist) takes it like a drag from the bin, and Core::processDragEnd follows the
+// drag as it does for the bin.
+
+QMimeData *ChatController::clipMime(const QStringList &binIds, const QStringList &paths) const
+{
+    auto *m = new QMimeData;
+    if (!binIds.isEmpty()) {
+        m->setData(QStringLiteral("text/producerslist"), binIds.join(QLatin1Char(';')).toUtf8());
+        m->setData(QStringLiteral("text/rootId"), QByteArray());
+        m->setData(QStringLiteral("text/dragid"), QUuid::createUuid().toByteArray());
+        m->setData(QStringLiteral("text/dragpixmapheight"), QByteArray::number(45));
+    } else {
+        QList<QUrl> urls;
+        for (const QString &p : paths) {
+            urls << QUrl::fromLocalFile(p);
+        }
+        m->setUrls(urls);
+    }
+    return m;
+}
+
+void ChatController::startClipDrag(const QStringList &binIds, const QStringList &paths, const QString &image, const QSize &imageSize)
+{
+    if (m_dragRunning || m_synthMime || (binIds.isEmpty() && paths.isEmpty())) {
+        return;
+    }
+    snapshotTimelineClips();
+    if (m_syntheticDrags) {
+        m_synthMime = clipMime(binIds, paths);
+        m_synthOver.clear();
+        return;
+    }
+    m_dragRunning = true;
+    // after the QML handler has returned: QDrag::exec runs a nested event loop (the native drag session)
+    QTimer::singleShot(0, this, [this, binIds, paths, image, imageSize]() {
+        auto *drag = new QDrag(this);
+        drag->setMimeData(clipMime(binIds, paths));
+        QString file = image;
+        if (file.startsWith(QLatin1String("file:"))) {
+            file = QUrl(file).toLocalFile();
+        }
+        QImage img;
+        if (!file.isEmpty() && img.load(file) && imageSize.isValid()) {
+            const qreal dpr = qApp->devicePixelRatio();
+            QImage scaled = img.scaled(imageSize * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            QImage faded(scaled.size(), QImage::Format_ARGB32_Premultiplied);
+            faded.fill(Qt::transparent);
+            QPainter p(&faded);
+            p.setOpacity(0.8);
+            p.drawImage(0, 0, scaled);
+            if (binIds.size() + paths.size() > 1) {
+                const int r = int(faded.height() / 4);
+                p.setOpacity(1);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(255, 255, 255, 235));
+                p.drawEllipse(QPoint(faded.width() / 2, faded.height() / 2), r, r);
+                p.setPen(Qt::black);
+                QFont f = p.font();
+                f.setPixelSize(int(r * 0.9));
+                f.setBold(true);
+                p.setFont(f);
+                p.drawText(QRect(faded.width() / 2 - r, faded.height() / 2 - r, 2 * r, 2 * r), Qt::AlignCenter,
+                           QString::number(binIds.size() + paths.size()));
+            }
+            p.end();
+            faded.setDevicePixelRatio(dpr);
+            drag->setPixmap(QPixmap::fromImage(faded));
+            drag->setHotSpot(QPoint(int(faded.width() / dpr / 2), int(faded.height() / dpr / 2)));
+        }
+        const Qt::DropAction action = drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+        drag->deleteLater();
+        m_dragRunning = false;
+        if (pCore) {
+            Q_EMIT pCore->processDragEnd();
+        }
+        Q_EMIT clipDragFinished(int(action));
+        gradeDroppedClips(action);
+    });
+}
+
+// Clips dropped from the library arrive like string-out clips: with the library's technical base grade (log decode,
+// matched exposure and white balance). Without it, S-Log3 footage would land ungraded. The clips of the sequence are
+// noted when the drag starts; after a drop, every NEW video clip without a grade effect gets its library clip's base
+// grade through grade.set (actor system, so it is traced and one undo step per clip group, like set-up).
+namespace {
+/** the open sequence's clips, read directly (a drag can run inside a tool call, where registry calls wait) */
+QJsonArray currentSequenceClips(bool effects)
+{
+    if (!pCore || !pCore->currentDoc()) {
+        return {};
+    }
+    QString error;
+    auto t = AgentTools::loadTimeline(pCore->currentTimelineId(), &error);
+    return t ? AgentTools::listClips(t, effects) : QJsonArray();
+}
+} // namespace
+
+void ChatController::snapshotTimelineClips()
+{
+    m_dragKnownClips.clear();
+    m_dragSnapshotOk = pCore && pCore->currentDoc();
+    for (const QJsonValue &v : currentSequenceClips(false)) {
+        m_dragKnownClips.insert(v.toObject().value(QLatin1String("id")).toInt());
+    }
+}
+
+void ChatController::gradeDroppedClips(Qt::DropAction action)
+{
+    // the action is not trusted: a drop accepted inside a QQuickWidget's scene can come back as IgnoreAction. A cancelled
+    // drag adds no clips, so the comparison below is the test.
+    Q_UNUSED(action)
+    if (!m_dragSnapshotOk) {
+        return;
+    }
+    m_dragSnapshotOk = false;
+    const QSet<int> known = m_dragKnownClips;
+    // the timeline inserts the clips from its drop handler, partly through Qt.callLater: look a little later
+    QTimer::singleShot(400, this, [this, known]() {
+        const QString root = m_library.value(QStringLiteral("root")).toString();
+        QFile f(root + QStringLiteral("/library.json"));
+        if (root.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+            return;
+        }
+        QHash<QString, QJsonObject> lib;
+        for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("clips")).toArray()) {
+            lib.insert(v.toObject().value(QLatin1String("id")).toString(), v.toObject());
+        }
+        QMap<QString, QJsonArray> byClip;
+        for (const QJsonValue &v : currentSequenceClips(true)) {
+            const QJsonObject c = v.toObject();
+            const int id = c.value(QLatin1String("id")).toInt();
+            if (known.contains(id) || !c.value(QLatin1String("track")).toString().startsWith(QLatin1Char('V'))
+                || c.value(QLatin1String("effects")).toString().contains(QLatin1String("grade"))) {
+                continue;
+            }
+            const QString stem = QFileInfo(c.value(QLatin1String("name")).toString()).completeBaseName();
+            if (lib.contains(stem)) {
+                byClip[stem].append(id);
+            }
+        }
+        ToolContext ctx;
+        ctx.actor = QStringLiteral("system");
+        ctx.origin = QStringLiteral("library-drop");
+        for (auto it = byClip.constBegin(); it != byClip.constEnd(); ++it) {
+            const QJsonObject params = lib.value(it.key()).value(QLatin1String("grade")).toObject().value(QLatin1String("params")).toObject();
+            QJsonObject grade;
+            // the keys set-up applies to string-out clips (ingest_session.py)
+            for (const char *k : {"exposure", "neutral", "black", "contrast", "saturation", "shadows"}) {
+                if (params.contains(QLatin1String(k))) {
+                    grade.insert(QLatin1String(k), params.value(QLatin1String(k)));
+                }
+            }
+            if (grade.isEmpty()) {
+                continue;
+            }
+            TR::self()->call(QStringLiteral("grade.set"), QJsonObject{{QStringLiteral("clipIds"), it.value()}, {QStringLiteral("grade"), grade},
+                                                                      {QStringLiteral("label"), QStringLiteral("Base grade on a dropped clip")}},
+                             ctx, nullptr);
+        }
+    });
+}
+
+// Synthetic drags (ui.synthetic_drag): QTest mouse moves and the release are turned into the drag events a real drag
+// session would deliver to the widget under the pointer. Only for the automation socket's tests.
+bool ChatController::syntheticDragEvent(QEvent *e)
+{
+    const QEvent::Type t = e->type();
+    if (t != QEvent::MouseMove && t != QEvent::MouseButtonRelease && t != QEvent::MouseButtonPress) {
+        return false;
+    }
+    auto *me = static_cast<QMouseEvent *>(e);
+    const QPoint global = me->globalPosition().toPoint();
+    if (t != QEvent::MouseMove) {
+        endSyntheticDrag(t == QEvent::MouseButtonRelease, global);
+        return true;
+    }
+    QWidget *w = QApplication::widgetAt(global);
+    while (w && !w->acceptDrops()) {
+        w = w->parentWidget();
+    }
+    if (w != m_synthOver.data()) {
+        if (m_synthOver) {
+            QDragLeaveEvent leave;
+            QApplication::sendEvent(m_synthOver.data(), &leave);
+        }
+        m_synthOver = w;
+        if (w) {
+            QDragEnterEvent enter(w->mapFromGlobal(global), Qt::CopyAction | Qt::MoveAction, m_synthMime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(w, &enter);
+            if (!enter.isAccepted()) {
+                m_synthOver.clear();
+            }
+        }
+    }
+    if (m_synthOver) {
+        QDragMoveEvent move(m_synthOver->mapFromGlobal(global), Qt::CopyAction | Qt::MoveAction, m_synthMime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(m_synthOver.data(), &move);
+    }
+    return true;
+}
+
+void ChatController::endSyntheticDrag(bool drop, const QPoint &global)
+{
+    QMimeData *mime = m_synthMime;
+    m_synthMime = nullptr;
+    Qt::DropAction action = Qt::IgnoreAction;
+    if (QWidget *over = m_synthOver.data()) {
+        if (drop) {
+            QDropEvent ev(QPointF(over->mapFromGlobal(global)), Qt::CopyAction | Qt::MoveAction, mime, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(over, &ev);
+            if (ev.isAccepted()) {
+                action = ev.dropAction();
+            }
+        } else {
+            QDragLeaveEvent leave;
+            QApplication::sendEvent(over, &leave);
+        }
+    }
+    m_synthOver.clear();
+    // like after QDrag::exec: the drop handlers run (some through Qt.callLater) before the mime data goes
+    QTimer::singleShot(0, this, [this, mime, action]() {
+        if (pCore) {
+            Q_EMIT pCore->processDragEnd();
+        }
+        delete mime;
+        Q_EMIT clipDragFinished(int(action));
+        gradeDroppedClips(action);
+    });
 }
 
 void ChatController::refreshContext()
@@ -761,7 +1013,7 @@ void ChatController::loadLibrary(const QString &libraryId)
         }
     }
     m_model.reset(messages);
-    TraceRecorder::self()->setLibraryId(libraryId);
+    TraceRecorder::self()->setLibrary(libraryId, m_library.value(QStringLiteral("root")).toString());
     m_restoring = false;
     Q_EMIT libraryChanged();
     Q_EMIT statusChanged();
@@ -822,6 +1074,24 @@ void ChatController::registerTools()
 {
     ToolRegistry *r = ToolRegistry::self();
     QPointer<ChatController> self(this);
+
+    ToolSpec synth;
+    synth.name = QStringLiteral("ui.synthetic_drag");
+    synth.description = QStringLiteral("Tests only: simulate library clip drags under synthetic input (ui.drag), since a native macOS drag "
+                                       "session cannot be driven by synthesised events. on=true|false; returns the current setting.");
+    synth.schema = TR::obj({{QStringLiteral("on"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}});
+    synth.effect = ToolSpec::View;
+    synth.agent = false;
+    synth.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+        if (!self) {
+            return TR::error(QStringLiteral("chat is gone"));
+        }
+        if (a.contains(QLatin1String("on"))) {
+            self->m_syntheticDrags = a.value(QLatin1String("on")).toBool();
+        }
+        return QJsonObject{{QStringLiteral("on"), self->m_syntheticDrags}, {QStringLiteral("dragging"), self->m_synthMime != nullptr || self->m_dragRunning}};
+    };
+    r->add(synth);
 
     ToolSpec card;
     card.name = QStringLiteral("ui.card");
@@ -1067,6 +1337,9 @@ void ChatController::registerTools()
 
 bool ChatController::eventFilter(QObject *watched, QEvent *event)
 {
+    if (m_synthMime && watched->isWidgetType() && syntheticDragEvent(event)) {
+        return true;
+    }
     bool kb = m_keyboardFocus;
     if (event->type() == QEvent::KeyPress) {
         const int k = static_cast<QKeyEvent *>(event)->key();

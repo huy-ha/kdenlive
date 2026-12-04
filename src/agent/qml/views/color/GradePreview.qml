@@ -30,6 +30,7 @@ Item {
     readonly property real frameAspect: live ? (frameLoader.item ? frameLoader.item.frameAspect : 0)
                                              : (approxImg.implicitHeight > 0 ? approxImg.implicitWidth * pixelAspect / approxImg.implicitHeight : 0)
     property Item _lut: null
+    readonly property Item lut: _lut          // shared with the card's small frames, so they follow every change
     property QtObject _svc: null
     property int revision: 0                 // the last revision returned by setGrade (live only)
 

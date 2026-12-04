@@ -25,6 +25,7 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -596,7 +597,7 @@ void registerLibraryTools()
                  {QStringLiteral("folder"), TR::str(QStringLiteral("bin folder id, name or path; default the root"))},
                  {QStringLiteral("timeoutMs"), TR::integer()}},
                 {QStringLiteral("paths")}),
-        [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+        [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 reply.fail(gate);
@@ -630,87 +631,61 @@ void registerLibraryTools()
             }
             const QString folderRef = str(args, "folder");
             const int timeout = integer(args, "timeoutMs", 120000);
-            ToolRegistry::self()->defer([reply, files, folderRef, timeout]() {
-                auto model = pCore->projectItemModel();
+            // Chunked per file: each file is created inside its own deferred step (Kdenlive pumps events while creating a
+            // clip, so nothing else may run then); between the steps the registry is only held, and read-only queries and
+            // the artist's card edits pass (ToolRegistry::canRunNow). All files are one undo step, pushed at the end.
+            struct State
+            {
+                QStringList files;
+                int next{0};
+                QString folder;
                 QMap<QString, QString> byUrl;
-                for (const QString &id : model->getAllClipIds()) {
-                    if (auto c = model->getClipByBinID(id)) {
-                        byUrl.insert(c->url(), id);
-                    }
-                }
                 Fun undo = []() { return true; };
                 Fun redo = []() { return true; };
-                QString error;
-                const QString folder = resolveFolder(folderRef, true, undo, redo, &error);
-                if (folder.isEmpty()) {
-                    undo();
-                    reply.fail(error);
+                QStringList ids;
+                QSet<QString> ready;
+                QJsonArray existing;
+                bool finished{false};
+            };
+            auto state = std::make_shared<State>();
+            state->files = files;
+            ToolRegistry::self()->beginHold();
+            auto finish = [reply, state](bool timedOut) {
+                if (state->finished) {
                     return;
                 }
-                struct State
-                {
-                    QStringList ids;
-                    QSet<QString> ready;
-                    QJsonArray existing;
-                    bool finished{false};
-                };
-                auto state = std::make_shared<State>();
-                auto finish = [reply, state](bool timedOut) {
-                    if (state->finished) {
+                state->finished = true;
+                QJsonArray clips, pending, failed;
+                for (const QString &id : std::as_const(state->ids)) {
+                    auto c = binClip(id);
+                    if (!c) {
+                        failed.append(id);
+                    } else if (state->ready.contains(id) || c->statusReady()) {
+                        clips.append(QJsonObject{{QStringLiteral("bin"), id}, {QStringLiteral("name"), c->clipName()}, {QStringLiteral("frames"), int(c->frameDuration())}});
+                    } else {
+                        pending.append(id);
+                    }
+                }
+                QJsonObject r{{QStringLiteral("clips"), clips}, {QStringLiteral("existing"), state->existing}};
+                if (!pending.isEmpty()) {
+                    r.insert(QStringLiteral("pending"), pending);
+                    r.insert(QStringLiteral("note"), timedOut ? QStringLiteral("timed out; library.list shows when they are ready") : QString());
+                }
+                if (!failed.isEmpty()) {
+                    r.insert(QStringLiteral("failed"), failed);
+                }
+                reply.ok(r);
+            };
+            auto check = [state, finish]() {
+                for (const QString &id : std::as_const(state->ids)) {
+                    auto c = binClip(id);
+                    if (c && !c->statusReady() && !state->ready.contains(id)) {
                         return;
                     }
-                    state->finished = true;
-                    QJsonArray clips, pending, failed;
-                    for (const QString &id : std::as_const(state->ids)) {
-                        auto c = binClip(id);
-                        if (!c) {
-                            failed.append(id);
-                        } else if (state->ready.contains(id) || c->statusReady()) {
-                            clips.append(QJsonObject{{QStringLiteral("bin"), id}, {QStringLiteral("name"), c->clipName()}, {QStringLiteral("frames"), int(c->frameDuration())}});
-                        } else {
-                            pending.append(id);
-                        }
-                    }
-                    QJsonObject r{{QStringLiteral("clips"), clips}, {QStringLiteral("existing"), state->existing}};
-                    if (!pending.isEmpty()) {
-                        r.insert(QStringLiteral("pending"), pending);
-                        r.insert(QStringLiteral("note"), timedOut ? QStringLiteral("timed out; library.list shows when they are ready") : QString());
-                    }
-                    if (!failed.isEmpty()) {
-                        r.insert(QStringLiteral("failed"), failed);
-                    }
-                    reply.ok(r);
-                };
-                auto check = [state, finish]() {
-                    for (const QString &id : std::as_const(state->ids)) {
-                        auto c = binClip(id);
-                        if (c && !c->statusReady() && !state->ready.contains(id)) {
-                            return;
-                        }
-                    }
-                    finish(false);
-                };
-                for (const QString &f : files) {
-                    if (byUrl.contains(f)) {
-                        state->existing.append(QJsonObject{{QStringLiteral("bin"), byUrl.value(f)}, {QStringLiteral("name"), QFileInfo(f).fileName()}});
-                        continue;
-                    }
-                    Fun u = []() { return true; };
-                    Fun r = []() { return true; };
-                    const QString id = ClipCreator::createClipFromFile(f, folder, model, u, r, [state, check](const QString &binId) {
-                        state->ready.insert(binId);
-                        QTimer::singleShot(0, qApp, check);
-                    });
-                    if (!id.isEmpty() && id != QLatin1String("-1")) {
-                        state->ids << id;
-                        UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
-                    }
                 }
-                if (!state->ids.isEmpty()) {
-                    push(undo, redo, QStringLiteral("Import %1 clips").arg(state->ids.size()));
-                } else {
-                    undo();
-                }
+                finish(false);
+            };
+            auto waitForClips = [state, check, finish, timeout]() {
                 QTimer::singleShot(0, qApp, check);
                 // poll as well: a clip that failed to load never calls back
                 auto *timer = new QTimer(qApp);
@@ -727,7 +702,64 @@ void registerLibraryTools()
                     }
                 });
                 timer->start();
-            });
+            };
+            auto step = std::make_shared<std::function<void()>>();
+            *step = [state, reply, folderRef, check, waitForClips, step, ctx]() {
+                const ToolRegistry::ScopedContext scope(ctx, QStringLiteral("library.import"));
+                auto model = pCore->projectItemModel();
+                if (state->next == 0 && state->folder.isEmpty()) {
+                    for (const QString &id : model->getAllClipIds()) {
+                        if (auto c = model->getClipByBinID(id)) {
+                            state->byUrl.insert(c->url(), id);
+                        }
+                    }
+                    QString error;
+                    state->folder = resolveFolder(folderRef, true, state->undo, state->redo, &error);
+                    if (state->folder.isEmpty()) {
+                        state->undo();
+                        ToolRegistry::self()->endHold();
+                        reply.fail(error);
+                        *step = nullptr;
+                        return;
+                    }
+                }
+                QElapsedTimer chunk;
+                chunk.start();
+                for (int k = 0; (k == 0 || chunk.elapsed() < 50) && state->next < state->files.size(); ++k, ++state->next) {
+                    const QString &f = state->files.at(state->next);
+                    if (state->byUrl.contains(f)) {
+                        state->existing.append(QJsonObject{{QStringLiteral("bin"), state->byUrl.value(f)}, {QStringLiteral("name"), QFileInfo(f).fileName()}});
+                        continue;
+                    }
+                    Fun u = []() { return true; };
+                    Fun r = []() { return true; };
+                    const QString id = ClipCreator::createClipFromFile(f, state->folder, model, u, r, [state, check](const QString &binId) {
+                        state->ready.insert(binId);
+                        QTimer::singleShot(0, qApp, check);
+                    });
+                    if (!id.isEmpty() && id != QLatin1String("-1")) {
+                        state->ids << id;
+                        state->byUrl.insert(f, id);
+                        Fun &su = state->undo;
+                        Fun &sr = state->redo;
+                        UPDATE_UNDO_REDO_NOLOCK(r, u, su, sr);
+                    }
+                }
+                if (state->next < state->files.size()) {
+                    auto again = *step;
+                    QTimer::singleShot(10, qApp, [again]() { ToolRegistry::self()->defer(again); });
+                    return;
+                }
+                if (!state->ids.isEmpty()) {
+                    push(state->undo, state->redo, QStringLiteral("Import %1 clips").arg(state->ids.size()));
+                } else {
+                    state->undo();
+                }
+                ToolRegistry::self()->endHold();
+                waitForClips();
+                *step = nullptr;
+            };
+            ToolRegistry::self()->defer(*step);
         },
         {QStringLiteral("import")});
 

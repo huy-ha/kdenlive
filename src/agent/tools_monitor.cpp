@@ -12,6 +12,7 @@
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "kdenlivesettings.h"
 #include "doc/kdenlivedoc.h"
 #include "doc/kthumb.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
@@ -26,8 +27,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QPainter>
+#include <QProcess>
+#include <QUrl>
 #include <QStandardPaths>
 #include <QThreadPool>
 
@@ -36,6 +41,8 @@
 #include <mlt++/MltProfile.h>
 
 QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId);
+QString agenticLogFrame(const QString &binName, double seconds, double *squeeze);
+QString agenticLibraryRoot();
 
 namespace AgentTools {
 
@@ -110,6 +117,233 @@ void renderFrames(const QString &xml, const QList<Cell> &cells, int width, int h
     });
 }
 
+// ---- fast pictures: the ingest's cached frames through each clip's own grade LUT --------------------------------
+// monitor.frame and monitor.contact_sheet are how the agent looks. A full render decodes 4K sources and runs the whole
+// MLT graph (20 s for a 26-cell sheet); the ingest already holds one 960x540 log frame per second of every clip, and the
+// grade of a clip is a baked .cube on its avfilter.lut3d effect. Reading the small JPEG at the cell size and applying
+// the cube on a worker thread costs a few milliseconds per cell. What it leaves out (compositing of several tracks,
+// titles, transitions, transforms other than the de-squeeze) is why quality "full" exists.
+
+struct Lut
+{
+    int n{0};
+    std::vector<float> d; // n^3 RGB triplets, red fastest
+};
+
+std::shared_ptr<const Lut> loadLut(const QString &path)
+{
+    static QMutex mutex;
+    static QHash<QString, QPair<QDateTime, std::shared_ptr<const Lut>>> cache;
+    const QDateTime mtime = QFileInfo(path).lastModified();
+    {
+        QMutexLocker lock(&mutex);
+        auto it = cache.constFind(path);
+        if (it != cache.constEnd() && it->first == mtime) {
+            return it->second;
+        }
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return nullptr;
+    }
+    auto lut = std::make_shared<Lut>();
+    const QList<QByteArray> lines = f.readAll().split('\n');
+    for (const QByteArray &raw : lines) {
+        const QByteArray l = raw.trimmed();
+        if (l.isEmpty() || l.startsWith('#')) {
+            continue;
+        }
+        if (l.startsWith("LUT_3D_SIZE")) {
+            lut->n = l.mid(11).trimmed().toInt();
+            lut->d.reserve(size_t(lut->n) * lut->n * lut->n * 3);
+            continue;
+        }
+        const char c = l.at(0);
+        if (!(c == '-' || c == '.' || (c >= '0' && c <= '9'))) {
+            continue; // TITLE, DOMAIN_MIN / MAX, LUT_1D_SIZE ...
+        }
+        const QList<QByteArray> v = l.simplified().split(' ');
+        if (v.size() >= 3) {
+            lut->d.push_back(v.at(0).toFloat());
+            lut->d.push_back(v.at(1).toFloat());
+            lut->d.push_back(v.at(2).toFloat());
+        }
+    }
+    if (lut->n < 2 || lut->d.size() != size_t(lut->n) * lut->n * lut->n * 3) {
+        return nullptr;
+    }
+    QMutexLocker lock(&mutex);
+    if (cache.size() > 256) {
+        cache.clear();
+    }
+    cache.insert(path, {mtime, lut});
+    return lut;
+}
+
+void applyLut(QImage &img, const Lut &lut)
+{
+    const int n = lut.n;
+    const float s = float(n - 1) / 255.f;
+    const float *d = lut.d.data();
+    auto at = [d, n](int r, int g, int b) { return d + 3 * (size_t(r) + size_t(g) * n + size_t(b) * n * n); };
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const float fr = qRed(line[x]) * s, fg = qGreen(line[x]) * s, fb = qBlue(line[x]) * s;
+            const int r0 = qMin(int(fr), n - 2), g0 = qMin(int(fg), n - 2), b0 = qMin(int(fb), n - 2);
+            const float tr = fr - r0, tg = fg - g0, tb = fb - b0;
+            float out[3];
+            for (int k = 0; k < 3; ++k) {
+                const float c00 = at(r0, g0, b0)[k] * (1 - tr) + at(r0 + 1, g0, b0)[k] * tr;
+                const float c10 = at(r0, g0 + 1, b0)[k] * (1 - tr) + at(r0 + 1, g0 + 1, b0)[k] * tr;
+                const float c01 = at(r0, g0, b0 + 1)[k] * (1 - tr) + at(r0 + 1, g0, b0 + 1)[k] * tr;
+                const float c11 = at(r0, g0 + 1, b0 + 1)[k] * (1 - tr) + at(r0 + 1, g0 + 1, b0 + 1)[k] * tr;
+                out[k] = (c00 * (1 - tg) + c10 * tg) * (1 - tb) + (c01 * (1 - tg) + c11 * tg) * tb;
+            }
+            line[x] = qRgb(qBound(0, int(out[0] * 255.f + .5f), 255), qBound(0, int(out[1] * 255.f + .5f), 255), qBound(0, int(out[2] * 255.f + .5f), 255));
+        }
+    }
+}
+
+struct FastCell
+{
+    QString frame; // cached log frame (empty: not available, render this cell)
+    QString lut;   // the clip's baked grade (empty: shown as recorded)
+    double squeeze{1.0};
+};
+
+/** @brief A cached frame of the ingest, cropped to fill the cell (after de-squeeze) and graded with the clip's LUT. */
+QImage fastImage(const FastCell &c, int w, int h)
+{
+    QImageReader r(c.frame);
+    const QSize s = r.size();
+    if (!s.isValid()) {
+        return {};
+    }
+    const double srcAspect = s.width() * c.squeeze / s.height(), cellAspect = double(w) / h;
+    QRect crop(0, 0, s.width(), s.height());
+    if (srcAspect > cellAspect + 0.01) {
+        const int cw = int(s.height() * cellAspect / c.squeeze);
+        crop = QRect((s.width() - cw) / 2, 0, cw, s.height());
+    } else if (srcAspect < cellAspect - 0.01) {
+        const int ch = int(s.width() * c.squeeze / cellAspect);
+        crop = QRect(0, (s.height() - ch) / 2, s.width(), ch);
+    }
+    r.setClipRect(crop);
+    r.setScaledSize(QSize(w, h));
+    QImage img = r.read().convertToFormat(QImage::Format_RGB32);
+    if (img.isNull()) {
+        return {};
+    }
+    if (!c.lut.isEmpty()) {
+        if (auto lut = loadLut(c.lut)) {
+            applyLut(img, *lut);
+        }
+    }
+    return img;
+}
+
+QString gradeLut(const std::shared_ptr<EffectStackModel> &stack)
+{
+    if (!stack) {
+        return {};
+    }
+    auto e = findEffect(stack, QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
+    if (!e || !e->isAssetEnabled()) {
+        return {};
+    }
+    const QString f = filterProperty(e, QStringLiteral("av.file"));
+    return QFileInfo::exists(f) ? f : QString();
+}
+
+/** @brief GUI thread: what the fast path needs for a sequence position (the clip on the top-most video track there). */
+FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArray &clips, int position, int *clipIdOut = nullptr)
+{
+    FastCell cell;
+    int best = -1, bestTrack = -1;
+    QJsonObject bestClip;
+    for (const QJsonValue &v : clips) {
+        const QJsonObject c = v.toObject();
+        const int id = c.value(QLatin1String("id")).toInt();
+        const int pos = c.value(QLatin1String("position")).toInt();
+        if (position < pos || position >= pos + c.value(QLatin1String("duration")).toInt() || t->isAudioTrack(t->getClipTrackId(id))) {
+            continue;
+        }
+        const int track = c.value(QLatin1String("track")).toString().mid(1).toInt();
+        if (track > bestTrack) {
+            bestTrack = track;
+            best = id;
+            bestClip = c;
+        }
+    }
+    if (clipIdOut) {
+        *clipIdOut = best;
+    }
+    if (best < 0) {
+        return cell;
+    }
+    const int src = bestClip.value(QLatin1String("in")).toInt() + position - bestClip.value(QLatin1String("position")).toInt();
+    cell.frame = agenticLogFrame(bestClip.value(QLatin1String("name")).toString(), src / qMax(1.0, fps()), &cell.squeeze);
+    cell.lut = gradeLut(t->getClipEffectStackModel(best));
+    if (cell.lut.isEmpty()) {
+        if (auto bc = binClip(t->getClipBinId(best))) {
+            cell.lut = gradeLut(bc->getEffectStack());
+        }
+    }
+    return cell;
+}
+
+/** @brief Pictures for @p cells: the fast path where the ingest has frames, a real render (from @p makeXml, called on
+    the GUI thread only if needed) for the rest. @p done runs on the GUI thread. */
+void renderMixed(const QList<Cell> &cells, const QList<FastCell> &fast, int width, int height, const std::function<QString(QString *)> &makeXml,
+                 const std::function<void(const QList<QImage> &, const QString &, int)> &done)
+{
+    QList<Cell> slow;
+    QList<int> slowIndex;
+    for (int i = 0; i < cells.size(); ++i) {
+        if (i >= fast.size() || fast.at(i).frame.isEmpty()) {
+            slow << cells.at(i);
+            slowIndex << i;
+        }
+    }
+    auto finishFast = [cells, fast, width, height, done](QList<QImage> images, const QList<int> &slowIndex, const QString &slowError) {
+        QThreadPool::globalInstance()->start([cells, fast, width, height, done, images, slowIndex, slowError]() mutable {
+            if (images.size() != cells.size()) {
+                images = QList<QImage>(cells.size());
+            }
+            for (int i = 0; i < cells.size(); ++i) {
+                if (!slowIndex.contains(i)) {
+                    images[i] = fastImage(fast.at(i), width, height);
+                }
+                if (images.at(i).isNull()) {
+                    QImage black(width, height, QImage::Format_RGB32);
+                    black.fill(Qt::black);
+                    images[i] = black;
+                }
+            }
+            const int nFast = int(cells.size() - slowIndex.size());
+            QMetaObject::invokeMethod(qApp, [done, images, slowError, nFast]() { done(images, slowError, nFast); }, Qt::QueuedConnection);
+        });
+    };
+    if (slow.isEmpty()) {
+        finishFast({}, {}, QString());
+        return;
+    }
+    QString error;
+    const QString xml = makeXml(&error);
+    if (xml.isEmpty()) {
+        done({}, error, 0);
+        return;
+    }
+    renderFrames(xml, slow, width, height, [cells, slowIndex, finishFast](const QList<QImage> &rendered, const QString &err) {
+        QList<QImage> images(cells.size());
+        for (int k = 0; k < slowIndex.size() && k < rendered.size(); ++k) {
+            images[slowIndex.at(k)] = rendered.at(k);
+        }
+        finishFast(images, slowIndex, err);
+    });
+}
+
 int outHeight(int width)
 {
     const auto &p = pCore->getCurrentProfile();
@@ -178,12 +412,14 @@ void registerMonitorTools()
     addAsync(QStringLiteral("monitor.frame"), ToolSpec::Read,
              QStringLiteral("Render one frame of a sequence (default the active one, or the proposal's copy) or of a bin clip (binId) at a time, as "
                             "seen in the viewer (grades, transforms and de-squeeze applied), to a PNG of the requested width (default 960). Use it to "
-                            "look at the edit; the picture is returned as an image. Rendered off the interface thread from a snapshot, so it never "
-                            "disturbs playback. Returns path, width, height, position."),
+                            "look at the edit; the picture is returned as an image. quality 'fast' (default up to 960 px, well under a second) "
+                            "shows the ingest's cached frame through the clip's grade (top video clip only); 'full' renders the whole graph "
+                            "(titles, transitions, several tracks; seconds). Returns path, width, height, position."),
              TR::obj({{QStringLiteral("sequence"), sequenceArg()},
                       {QStringLiteral("binId"), TR::str()},
                       {QStringLiteral("position"), timeArg(QStringLiteral("time; default the playhead"))},
                       {QStringLiteral("width"), TR::integer(QStringLiteral("pixels, 64..3840, default 960"))},
+                      {QStringLiteral("quality"), enumOf({QStringLiteral("fast"), QStringLiteral("full")})},
                       {QStringLiteral("path"), TR::str(QStringLiteral("where to write the PNG; default a cache file"))}}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  QString error;
@@ -196,14 +432,12 @@ void registerMonitorTools()
                          return;
                      }
                      uuid = t->uuid();
+                 } else if (!binClip(binId)) {
+                     reply.fail(QStringLiteral("unknown bin id"));
+                     return;
                  }
                  int position = pCore->getMonitorPosition(binId.isEmpty() ? Kdenlive::ProjectMonitor : Kdenlive::ClipMonitor);
                  if (args.contains(QLatin1String("position")) && !toFrames(args.value(QLatin1String("position")), &position, &error)) {
-                     reply.fail(error);
-                     return;
-                 }
-                 const QString xml = snapshotXml(uuid, binId, &error);
-                 if (xml.isEmpty()) {
                      reply.fail(error);
                      return;
                  }
@@ -214,7 +448,22 @@ void registerMonitorTools()
                      path = QStringLiteral("%1/frame-%2-%3.png").arg(frameDir()).arg(QDateTime::currentMSecsSinceEpoch()).arg(position);
                  }
                  const QString caption = QStringLiteral("%1 at frame %2").arg(binId.isEmpty() ? sequenceName(uuid) : binClip(binId)->clipName()).arg(position);
-                 renderFrames(xml, {{position, QString()}}, width, height, [reply, path, position, caption](const QList<QImage> &images, const QString &err) {
+                 // fast (default up to 960 px): the ingest's frame through the clip's grade; full: a real render of the graph
+                 QList<FastCell> fast;
+                 if (str(args, "quality", width <= 960 ? QStringLiteral("fast") : QStringLiteral("full")) == QLatin1String("fast")) {
+                     if (binId.isEmpty()) {
+                         auto t = pCore->currentDoc()->getTimeline(uuid, true);
+                         fast << fastCellAt(t, listClips(t, false), position);
+                     } else if (auto bc = binClip(binId)) {
+                         FastCell c;
+                         c.frame = agenticLogFrame(bc->clipName(), position / qMax(1.0, fps()), &c.squeeze);
+                         c.lut = gradeLut(bc->getEffectStack());
+                         fast << c;
+                     }
+                 }
+                 auto makeXml = [uuid, binId](QString *err) { return snapshotXml(uuid, binId, err); };
+                 renderMixed({{position, QString()}}, fast, width, height, makeXml, [reply, path, position, caption](const QList<QImage> &images, const QString &err, int nFast) {
+                     Q_UNUSED(nFast)
                      if (images.isEmpty()) {
                          reply.fail(err.isEmpty() ? QStringLiteral("no frame") : err);
                          return;
@@ -233,6 +482,142 @@ void registerMonitorTools()
              },
              {QStringLiteral("monitor.render_frame")});
 
+    // The trim card's lanes: a filmstrip (tiles from the ingest's cached frames through the clip's grade, so it matches
+    // the cut frames; built on a worker thread in tens of ms) or an audio waveform (ffmpeg showwavespic over the range, a
+    // child process) of a source range of a timeline clip. Cached by range and size under the frame cache.
+    addAsync(QStringLiteral("monitor.trim_media"), ToolSpec::Read,
+             QStringLiteral("For the trim card: a filmstrip (kind strip) or audio waveform (kind wave) of source frames [from, to) of a timeline clip, "
+                            "as an image of width x height pixels. Returns url, path, from, to."),
+             TR::obj({{QStringLiteral("sequence"), sequenceArg()},
+                      {QStringLiteral("clipId"), TR::any()},
+                      {QStringLiteral("kind"), enumOf({QStringLiteral("strip"), QStringLiteral("wave")})},
+                      {QStringLiteral("from"), TR::integer()},
+                      {QStringLiteral("to"), TR::integer()},
+                      {QStringLiteral("width"), TR::integer()},
+                      {QStringLiteral("height"), TR::integer()},
+                      {QStringLiteral("color"), TR::str(QStringLiteral("waveform colour, #rrggbb"))}},
+                     {QStringLiteral("clipId"), QStringLiteral("from"), QStringLiteral("to")}),
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 QString error;
+                 auto t = resolveTimeline(args, ctx, &error);
+                 const int cid = t ? resolveClip(t, args.value(QLatin1String("clipId")), ctx, &error) : -1;
+                 if (cid < 0) {
+                     reply.fail(error.isEmpty() ? QStringLiteral("no such clip") : error);
+                     return;
+                 }
+                 auto bc = binClip(t->getClipBinId(cid));
+                 if (!bc) {
+                     reply.fail(QStringLiteral("the clip has no bin clip"));
+                     return;
+                 }
+                 const QString kind = str(args, "kind", QStringLiteral("strip"));
+                 const int from = integer(args, "from", 0), to = integer(args, "to", 0);
+                 const int width = qBound(16, integer(args, "width", 600), 4096), height = qBound(8, integer(args, "height", 48), 512);
+                 if (to <= from) {
+                     reply.fail(QStringLiteral("empty range"));
+                     return;
+                 }
+                 const double rate = qMax(1.0, fps());
+                 const QString name = bc->clipName();
+                 QString lut;
+                 if (kind == QLatin1String("strip")) {
+                     lut = gradeLut(t->getClipEffectStackModel(cid));
+                     if (lut.isEmpty()) {
+                         lut = gradeLut(bc->getEffectStack());
+                     }
+                 }
+                 const QString color = str(args, "color", QStringLiteral("#8a9099"));
+                 const QString keyText = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9")
+                                             .arg(kind, bc->url(), lut, color)
+                                             .arg(from)
+                                             .arg(to)
+                                             .arg(width)
+                                             .arg(height)
+                                             .arg(lut.isEmpty() ? 0 : QFileInfo(lut).lastModified().toMSecsSinceEpoch());
+                 const QString key = QString::fromLatin1(QCryptographicHash::hash(keyText.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+                 const bool isStrip = kind != QLatin1String("wave");
+                 const QString path = QStringLiteral("%1/%2-%3.%4").arg(frameDir(), isStrip ? QStringLiteral("strip") : QStringLiteral("wave"), key,
+                                                                         isStrip ? QStringLiteral("jpg") : QStringLiteral("png"));
+                 const QJsonObject result{{QStringLiteral("path"), path}, {QStringLiteral("url"), QUrl::fromLocalFile(path).toString()}, {QStringLiteral("from"), from}, {QStringLiteral("to"), to}};
+                 QDir().mkpath(frameDir());
+                 if (QFileInfo::exists(path)) {
+                     reply.ok(result);
+                     return;
+                 }
+                 if (!isStrip) {
+                     auto *proc = new QProcess(qApp);
+                     const QString tmp = path + QStringLiteral(".part.png");
+                     QObject::connect(proc, &QProcess::finished, proc, [proc, reply, result, path, tmp](int code, QProcess::ExitStatus st) {
+                         proc->deleteLater();
+                         if (st != QProcess::NormalExit || code != 0 || !QFile::rename(tmp, path)) {
+                             QFile::remove(tmp);
+                             reply.fail(QStringLiteral("no waveform (the clip may have no audio)"));
+                             return;
+                         }
+                         reply.ok(result);
+                     });
+                     QObject::connect(proc, &QProcess::errorOccurred, proc, [proc, reply](QProcess::ProcessError e) {
+                         if (e == QProcess::FailedToStart) {
+                             proc->deleteLater();
+                             reply.fail(QStringLiteral("ffmpeg could not start"));
+                         }
+                     });
+                     const QString filter = QStringLiteral("[0:a:0]aformat=channel_layouts=mono,showwavespic=s=%1x%2:colors=%3:scale=sqrt:draw=full")
+                                                .arg(width)
+                                                .arg(height)
+                                                .arg(color);
+                     QString ffmpeg = KdenliveSettings::ffmpegpath();
+                     if (ffmpeg.isEmpty() || !QFileInfo::exists(ffmpeg)) {
+                         ffmpeg = QCoreApplication::applicationDirPath() + QStringLiteral("/ffmpeg");
+                     }
+                     proc->start(ffmpeg, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-nostdin"), QStringLiteral("-ss"), QString::number(from / rate, 'f', 3),
+                                          QStringLiteral("-t"), QString::number((to - from) / rate, 'f', 3), QStringLiteral("-i"), bc->url(),
+                                          QStringLiteral("-filter_complex"), filter, QStringLiteral("-frames:v"), QStringLiteral("1"), QStringLiteral("-y"), tmp});
+                     return;
+                 }
+                 // filmstrip: as many tiles as fit at the picture's aspect, each the cached frame nearest its time
+                 const auto &p = pCore->getCurrentProfile();
+                 const double dar = double(p->width()) * p->sar() / p->height();
+                 const int n = qBound(1, int(qRound(width / (height * dar))), 64);
+                 QList<FastCell> cells;
+                 for (int i = 0; i < n; ++i) {
+                     FastCell c;
+                     c.frame = agenticLogFrame(name, (from + (i + 0.5) * (to - from) / n) / rate, &c.squeeze);
+                     c.lut = lut;
+                     cells << c;
+                 }
+                 QThreadPool::globalInstance()->start([cells, width, height, n, path, result, reply]() {
+                     QImage strip(width, height, QImage::Format_RGB32);
+                     strip.fill(QColor(20, 20, 22));
+                     QPainter painter(&strip);
+                     int got = 0;
+                     for (int i = 0; i < n; ++i) {
+                         const int x0 = i * width / n, x1 = (i + 1) * width / n;
+                         if (cells.at(i).frame.isEmpty()) {
+                             continue;
+                         }
+                         const QImage tile = fastImage(cells.at(i), x1 - x0, height);
+                         if (!tile.isNull()) {
+                             painter.drawImage(x0, 0, tile);
+                             ++got;
+                         }
+                     }
+                     painter.end();
+                     const QString tmp = path + QStringLiteral(".part.jpg");
+                     const bool ok = got > 0 && strip.save(tmp, "JPG", 85) && QFile::rename(tmp, path);
+                     QMetaObject::invokeMethod(
+                         qApp,
+                         [reply, result, ok]() {
+                             if (ok) {
+                                 reply.ok(result);
+                             } else {
+                                 reply.fail(QStringLiteral("no cached frames for this clip"));
+                             }
+                         },
+                         Qt::QueuedConnection);
+                 });
+             });
+
     addAsync(QStringLiteral("monitor.contact_sheet"), ToolSpec::Read,
              QStringLiteral("Many frames of a sequence on one image: at:'cuts' (default) puts the first frame after every cut of the top video "
                             "track (labelled with the clip id), at:'even' takes count frames (default 12) spread over the sequence, positions takes "
@@ -244,6 +629,7 @@ void registerMonitorTools()
                       {QStringLiteral("positions"), TR::array(TR::any())},
                       {QStringLiteral("columns"), TR::integer()},
                       {QStringLiteral("cellWidth"), TR::integer()},
+                      {QStringLiteral("quality"), enumOf({QStringLiteral("fast"), QStringLiteral("full")})},
                       {QStringLiteral("path"), TR::str()}}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  QString error;
@@ -301,20 +687,25 @@ void registerMonitorTools()
                      reply.fail(QStringLiteral("the sequence has no video clips"));
                      return;
                  }
-                 const QString xml = snapshotXml(t->uuid(), QString(), &error);
-                 if (xml.isEmpty()) {
-                     reply.fail(error);
-                     return;
-                 }
                  const int columns = qBound(1, integer(args, "columns", 4), 12);
                  const int cw = qBound(64, integer(args, "cellWidth", 320), 1920);
                  const int ch = outHeight(cw);
                  QString path = str(args, "path");
                  if (path.isEmpty()) {
-                     path = QStringLiteral("%1/sheet-%2.png").arg(frameDir()).arg(QDateTime::currentMSecsSinceEpoch());
+                     path = QStringLiteral("%1/sheet-%2.jpg").arg(frameDir()).arg(QDateTime::currentMSecsSinceEpoch());
                  }
                  const QString name = sequenceName(t->uuid());
-                 renderFrames(xml, cells, cw, ch, [reply, cells, columns, cw, ch, path, name](const QList<QImage> &images, const QString &err) {
+                 QList<FastCell> fast;
+                 if (str(args, "quality", QStringLiteral("fast")) == QLatin1String("fast")) {
+                     const QJsonArray clips = listClips(t, false);
+                     for (const Cell &c : std::as_const(cells)) {
+                         fast << fastCellAt(t, clips, c.position);
+                     }
+                 }
+                 const QUuid uuid = t->uuid();
+                 auto makeXml = [uuid](QString *err) { return snapshotXml(uuid, QString(), err); };
+                 renderMixed(cells, fast, cw, ch, makeXml, [reply, cells, columns, cw, ch, path, name](const QList<QImage> &images, const QString &err, int nFast) {
+                     Q_UNUSED(nFast)
                      if (images.isEmpty()) {
                          reply.fail(err.isEmpty() ? QStringLiteral("no frames") : err);
                          return;

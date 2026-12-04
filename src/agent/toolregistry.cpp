@@ -6,6 +6,9 @@
 #include "toolregistry.h"
 #include "tracerecorder.h"
 
+#include <QUrl>
+#include <functional>
+
 #include <QApplication>
 #include <QDir>
 #include <QSet>
@@ -15,6 +18,7 @@
 
 #include <algorithm>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QThread>
 #include <QTimer>
 
@@ -25,6 +29,8 @@ struct Frame
     QString tool;
 };
 QList<Frame> s_stack;
+bool independentTool(const QString &name);
+bool readLaneTool(const QString &name);
 
 QString typeOf(const QJsonValue &v)
 {
@@ -221,6 +227,60 @@ bool editsSequence(const ToolSpec &spec)
 }
 }
 
+namespace {
+QHash<QString, ToolRegistry::TaskEdits> &taskEdits()
+{
+    static QHash<QString, ToolRegistry::TaskEdits> h;
+    return h;
+}
+ToolRegistry::TaskEdits &lastEdits()
+{
+    static ToolRegistry::TaskEdits e;
+    return e;
+}
+}
+
+void ToolRegistry::adoptProposal(const QString &taskId, const QString &proposalId)
+{
+    if (!taskId.isEmpty()) {
+        taskProposals().insert(taskId, proposalId);
+    }
+}
+
+bool ToolRegistry::lastTaskEdits(TaskEdits *out)
+{
+    if (lastEdits().task.isEmpty()) {
+        return false;
+    }
+    *out = lastEdits();
+    return true;
+}
+
+namespace {
+QString &pendingRevision()
+{
+    static QString s;
+    return s;
+}
+}
+
+void ToolRegistry::setPendingRevision(const QString &proposalId)
+{
+    pendingRevision() = proposalId;
+}
+
+QString ToolRegistry::takePendingRevision()
+{
+    const QString s = pendingRevision();
+    pendingRevision().clear();
+    return s;
+}
+
+void ToolRegistry::clearLastTaskEdits()
+{
+    lastEdits() = TaskEdits();
+}
+
 void ToolRegistry::setTaskRequest(const QString &taskId, const QString &request)
 {
     taskRequests().insert(taskId, request);
@@ -233,6 +293,14 @@ QString ToolRegistry::taskProposal(const QString &taskId)
 
 void ToolRegistry::forgetTask(const QString &taskId)
 {
+    // the finished task becomes "what the agent just did" (history.undo_task), if it changed anything
+    TaskEdits e = taskEdits().take(taskId);
+    e.task = taskId;
+    e.proposal = taskProposals().value(taskId);
+    e.request = taskRequests().value(taskId);
+    if (e.after > -1 || !e.proposal.isEmpty()) {
+        lastEdits() = e;
+    }
     taskRequests().remove(taskId);
     taskProposals().remove(taskId);
 }
@@ -264,18 +332,37 @@ QString ToolRegistry::agentPolicy(const QString &tool, QJsonObject &args)
     if (tool == QLatin1String("project.save") && args.contains(QLatin1String("path"))) {
         return QStringLiteral("project.save takes no path from the assistant; it saves the open document in place");
     }
+    // every string that names a file, under any key and at any depth (not only "path"/"paths"): absolute paths,
+    // home-relative paths and file URLs
     QStringList paths;
-    if (args.contains(QLatin1String("path"))) {
-        paths << args.value(QLatin1String("path")).toString();
-    }
-    for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
-        paths << v.toString();
-    }
+    std::function<void(const QJsonValue &, int)> collect = [&](const QJsonValue &v, int depth) {
+        if (depth > 8) {
+            return;
+        }
+        if (v.isString()) {
+            const QString t = v.toString().trimmed();
+            if (t.startsWith(QLatin1Char('/')) || t.startsWith(QLatin1Char('~')) || t.startsWith(QLatin1String("file:"))) {
+                paths << (t.startsWith(QLatin1String("file:")) ? QUrl(t).toLocalFile() : t);
+            } else if (t.contains(QLatin1String("../")) || t == QLatin1String("..")) {
+                paths << t; // a relative escape: refused below
+            }
+        } else if (v.isArray()) {
+            for (const QJsonValue &x : v.toArray()) {
+                collect(x, depth + 1);
+            }
+        } else if (v.isObject()) {
+            const QJsonObject o = v.toObject();
+            for (auto it = o.constBegin(); it != o.constEnd(); ++it) {
+                collect(it.value(), depth + 1);
+            }
+        }
+    };
+    collect(args, 0);
     for (const QString &p : std::as_const(paths)) {
         if (p.isEmpty()) {
-            continue;
+            return QStringLiteral("path refused: empty file URL");
         }
-        if (!underRoots(p)) {
+        if (p.startsWith(QLatin1Char('~')) || !p.startsWith(QLatin1Char('/')) || !underRoots(p)) {
             return QStringLiteral("path refused: the assistant may only use files the artist dropped or files inside the library");
         }
         if (tool == QLatin1String("project.open") && !p.endsWith(QLatin1String(".kdenlive"))) {
@@ -376,12 +463,131 @@ QString ToolRegistry::call(const QString &name, const QJsonObject &args, const T
         QMetaObject::invokeMethod(this, [this, q]() { execute(q); }, Qt::QueuedConnection);
         return q.ctx.callId;
     }
-    if (busy() && !QApplication::activeModalWidget()) {
+    dispatch(q, 0);
+    return q.ctx.callId;
+}
+
+void ToolRegistry::dispatch(const Queued &q, int waitedMs)
+{
+    // Kdenlive's own progress dialog (opening a document: at start-up the library's document is restored) is modal
+    // but closes by itself: a call that would touch the project waits for it instead of failing with "a dialog is
+    // open" or running inside its nested event loop. At most two minutes; then the call runs and the gates answer.
+    if (auto *progress = qobject_cast<QProgressDialog *>(QApplication::activeModalWidget()); progress && waitedMs < 120000) {
+        const ToolSpec *spec = find(q.name);
+        const QString name = spec ? spec->name : q.name;
+        if (!independentTool(name) && !readLaneTool(name)) {
+            QTimer::singleShot(100, this, [this, q, waitedMs]() { dispatch(q, waitedMs + 100); });
+            return;
+        }
+    }
+    if (busy() && !QApplication::activeModalWidget() && !canRunNow(q.name, q.ctx)) {
         m_queue.append(q);
-        return q.ctx.callId;
+        return;
     }
     execute(q);
-    return q.ctx.callId;
+}
+
+namespace {
+/** tools that never touch the project's models: safe at any time, even inside Kdenlive's nested event loops */
+bool independentTool(const QString &name)
+{
+    static const QSet<QString> names{QStringLiteral("app.ping"),          QStringLiteral("app.tools"),        QStringLiteral("trace.tail"),
+                                     QStringLiteral("library.get"),       QStringLiteral("library.documents"), QStringLiteral("library.shoot_sheets"),
+                                     QStringLiteral("ui.screenshot"),     QStringLiteral("ui.windows"),        QStringLiteral("ui.tree"),
+                                     QStringLiteral("ui.find"),           QStringLiteral("chat.messages"),     QStringLiteral("chat.post"),
+                                     QStringLiteral("chat.stream"),       QStringLiteral("chat.send"),         QStringLiteral("chat.set_status"),
+                                     QStringLiteral("chat.set_busy"),     QStringLiteral("chat.agent_status"), QStringLiteral("chat.export"),
+                                     QStringLiteral("ping"),              QStringLiteral("screenshot"),        QStringLiteral("windows"),
+                                     QStringLiteral("tree")};
+    return names.contains(name);
+}
+
+/** read-only project queries: allowed between the chunks of a held tool (the models are in a consistent state there) */
+bool readLaneTool(const QString &name)
+{
+    static const QSet<QString> names{QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"),
+                                     QStringLiteral("library.list"), QStringLiteral("library.clip"),  QStringLiteral("proposal.list"),
+                                     QStringLiteral("grade.get"),    QStringLiteral("project"),       QStringLiteral("sequence.cut_info")};
+    return names.contains(name);
+}
+
+/** the artist's card interactions that only touch effect parameters of existing clips, or the monitor: safe between
+    chunks (their undo step is independent of a held tool's inserts); see canRunNow(tool, ctx) */
+bool cardLaneTool(const QString &name)
+{
+    static const QSet<QString> names{QStringLiteral("grade.set"),        QStringLiteral("grade.apply_option"), QStringLiteral("grade.measure"),
+                                     QStringLiteral("audio.set_gain"),   QStringLiteral("audio.mute"),         QStringLiteral("audio.measure"),
+                                     QStringLiteral("monitor.seek"),     QStringLiteral("monitor.open"),       QStringLiteral("monitor.play_range"),
+                                     QStringLiteral("monitor.play_clip"), QStringLiteral("monitor.render_frame"), QStringLiteral("monitor.frame"),
+                                     QStringLiteral("monitor.contact_sheet"), QStringLiteral("ui.card"),    QStringLiteral("proposal.diff")};
+    return names.contains(name);
+}
+} // namespace
+
+bool ToolRegistry::canRunNow(const QString &tool, const ToolContext &ctx) const
+{
+    if (canRunNow(tool)) {
+        return true;
+    }
+    if (m_deferDepth > 0 || ctx.actor != QLatin1String("user")) {
+        return false;
+    }
+    const ToolSpec *spec = find(tool);
+    return cardLaneTool(spec ? spec->name : tool);
+}
+
+void ToolRegistry::drainLanes()
+{
+    if (m_busy == 0) {
+        drain();
+        return;
+    }
+    if (m_deferDepth > 0 || QApplication::activeModalWidget()) {
+        return;
+    }
+    Q_EMIT lanesOpen();
+    QSet<QString> blocked; // an actor whose earlier call still waits keeps its order
+    for (int i = 0; i < m_queue.size() && m_deferDepth == 0 && m_busy > 0;) {
+        const Queued &q = m_queue.at(i);
+        const QString who = q.ctx.actor + QLatin1Char('/') + q.ctx.taskId;
+        if (!blocked.contains(who) && canRunNow(q.name, q.ctx)) {
+            const Queued run = m_queue.takeAt(i);
+            execute(run);
+            i = 0; // the call may have changed the queue
+            blocked.clear();
+            continue;
+        }
+        blocked.insert(who);
+        ++i;
+    }
+}
+
+bool ToolRegistry::canRunNow(const QString &tool) const
+{
+    if (!busy()) {
+        return true;
+    }
+    const ToolSpec *spec = find(tool);
+    const QString name = spec ? spec->name : tool;
+    if (independentTool(name)) {
+        return true;
+    }
+    return m_deferDepth == 0 && readLaneTool(name);
+}
+
+void ToolRegistry::beginHold()
+{
+    ++m_busy;
+    ++m_holds;
+}
+
+void ToolRegistry::endHold()
+{
+    --m_holds;
+    --m_busy;
+    if (m_busy == 0) {
+        QTimer::singleShot(0, this, &ToolRegistry::drain);
+    }
 }
 
 void ToolRegistry::execute(const Queued &q)
@@ -474,6 +680,22 @@ void ToolRegistry::execute(const Queued &q)
         if (ok && spec.name == QLatin1String("proposal.begin") && !ctx.taskId.isEmpty()) {
             taskProposals().insert(ctx.taskId, result.value(QLatin1String("proposalId")).toString());
         }
+        if (ok && spec.name == QLatin1String("proposal.begin") && !ctx.taskId.isEmpty() && !result.value(QLatin1String("adopted")).toBool()) {
+            taskEdits()[ctx.taskId].createdProposal = true;
+        }
+        if (ok && spec.effect == ToolSpec::Edit && !ctx.taskId.isEmpty() && spec.name != QLatin1String("history.undo_task")
+            && spec.name != QLatin1String("proposal.begin")) {
+            // the task's own steps on the undo stack (direct changes, and edits inside a proposal it continued), for
+            // "undo what you just did"
+            const int after = TraceRecorder::undoIndex();
+            if (after != undoBefore) {
+                TaskEdits &e = taskEdits()[ctx.taskId];
+                if (e.before < 0) {
+                    e.before = undoBefore;
+                }
+                e.after = after;
+            }
+        }
         // automation polls (tests, kdlctl) that only read are not part of the artist's story
         const bool quietRead = spec.effect == ToolSpec::Read && ctx.actor == QLatin1String("automation");
         if (!quietRead)
@@ -511,8 +733,20 @@ void ToolRegistry::defer(std::function<void()> action)
     if (inCall) {
         frame = s_stack.last();
     }
-    QTimer::singleShot(0, this, [this, action, frame, inCall]() {
+    // Never inside another deferred action: Kdenlive pumps the event loop in long operations (opening a document shows
+    // a progress dialog), and a second project.open run from there closes the document being loaded and deadlocks on the
+    // task manager's mutex (seen as a hang at start-up when the library's document is restored while a tool call opens
+    // one). Such an action waits until the running one has returned.
+    auto step = std::make_shared<std::function<void()>>();
+    *step = [this, action, frame, inCall, w = std::weak_ptr<std::function<void()>>(step)]() {
+        if (m_deferDepth > 0) {
+            if (auto again = w.lock()) {
+                QTimer::singleShot(10, this, [again]() { (*again)(); });
+            }
+            return;
+        }
         ++m_busy;
+        ++m_deferDepth;
         if (inCall) {
             s_stack.append(frame);
         }
@@ -524,11 +758,16 @@ void ToolRegistry::defer(std::function<void()> action)
             s_stack.removeLast();
             TraceRecorder::self()->recordDeferred(frame.tool, frame.ctx, timer.nsecsElapsed() / 1000, undoBefore, TraceRecorder::undoIndex());
         }
+        --m_deferDepth;
         --m_busy;
         if (m_busy == 0) {
             QTimer::singleShot(0, this, &ToolRegistry::drain);
+        } else if (m_deferDepth == 0) {
+            // only holds remain (between chunks): calls that queued during the deferred step may pass now
+            QTimer::singleShot(0, this, &ToolRegistry::drainLanes);
         }
-    });
+    };
+    QTimer::singleShot(0, this, [step]() { (*step)(); });
 }
 
 void ToolRegistry::drain()

@@ -9,6 +9,13 @@ import ".."
 // Optional text to the right; clicking the text toggles too. Space toggles when focused.
 FocusScope {
     id: tg
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: tg.text
+    Accessible.checkable: true
+    Accessible.checked: tg.checked
+    Accessible.focusable: true
+    Accessible.onPressAction: tg.flip()
+    Accessible.onToggleAction: tg.flip()
     property bool checked: false
     property string text: ""
     property string demoState: ""

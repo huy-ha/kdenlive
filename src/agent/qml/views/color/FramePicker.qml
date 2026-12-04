@@ -5,6 +5,7 @@
 import QtQuick
 import "../.."
 import "../../controls"
+import "../grade"
 
 // The frame picker under the viewer: other frames of this shot and of neighbouring shots, as a small strip.
 // A horizontal ListView (virtualised; trackpad momentum comes with Flickable). Click or Left / Right chooses; the
@@ -20,6 +21,9 @@ FocusScope {
     property real thumbHeight: Math.floor(Math.max(Theme.thumbHeight / 3, Math.min(Theme.thumbHeight, fitHeight)))
     function aspectOf(m) { return m && m.anamorphic ? 2.39 : 16 / 9 }
     property var resolve: function (u) { return u }
+    property Item lut: null                  // the card's live grade: the small frames follow every change
+    property var grades: null                // or one grade per frame (an option: each shot keeps its own grade)
+    property string gradeIdPrefix: "framepicker:"
     signal chosen(int index)
     activeFocusOnTab: true
     implicitHeight: thumbHeight + 2 * Theme.selectWidth + Theme.space1
@@ -53,6 +57,11 @@ FocusScope {
                 x: -Theme.space1 - Theme.borderWidth; width: Theme.borderWidth; height: parent.height
                 color: Theme.hairlineStrong
             }
+            Loader {
+                id: ownLut
+                active: fp.grades !== null && fp.grades !== undefined
+                sourceComponent: LutSource { gradeId: fp.gradeIdPrefix + index; grade: fp.grades ? fp.grades[index] : null }
+            }
             FrameImage {
                 anchors.fill: parent
                 source: fp.resolve(modelData.src)
@@ -63,6 +72,8 @@ FocusScope {
                 label: { var l = modelData.label || ""; var i = l.lastIndexOf(" · ")
                          return modelData.shot === "this" && i >= 0 ? l.substring(i + 3) : l }
                 hoverable: true
+                lut: fp.grades ? (ownLut.item ? ownLut.item.lutItem : null) : fp.lut
+                pixelAspect: modelData.pixelAspect || (modelData.anamorphic ? 1.6 : 1)
                 onClicked: { fp.forceActiveFocus(); fp.choose(index) }
             }
         }

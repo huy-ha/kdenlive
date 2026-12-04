@@ -60,9 +60,41 @@ CardFrame {
 
     // ---------------------------------------------------------------- helpers
     function initialGrade() {
+        if (perClip) return copy(merged(refGrade, payload.grade || {}))
         var g = payload.grades && targets.length ? payload.grades[(ui && ui.target) || payload.target || "shot"] : null
         return copy(g || payload.grade || base || {})
     }
+    // An option opened from the grade-options card carries one grade PER SHOT (payload.grades keyed by the library clip
+    // id, the same dicts that card's rows render). Each frame then shows ITS shot's grade plus the card's edits, so the
+    // card shows exactly the picture of the option's row; the working grade `grade` is the first shot's.
+    function clipKey(f) {
+        if (!f) return ""
+        if (f.key) return String(f.key)
+        var l = String(f.label || ""), i = l.lastIndexOf(".")
+        return i > 0 ? l.substring(0, i) : l
+    }
+    readonly property string refKey: payload.clips && payload.clips.length ? String(payload.clips[0].id) : clipKey(frames[0])
+    readonly property bool perClip: payload.grades !== undefined && payload.grades !== null && refKey.length > 0
+                                    && payload.grades[refKey] !== undefined
+    readonly property var refGrade: perClip ? payload.grades[refKey] : ({})
+    // the card's edits (grade vs the first shot's grade) applied to another shot's grade: offsets add, gains multiply
+    function onShot(g0) {
+        if (!perClip || !g0) return grade
+        var out = copy(g0), ref = refGrade
+        var additive = ["exposure", "shadows", "highlights", "temp", "tint"], mult = ["contrast", "saturation"]
+        for (var k in grade) {
+            if (same(grade[k], ref[k])) continue
+            var v = grade[k]
+            if (additive.indexOf(k) >= 0 && typeof v === "number") out[k] = (out[k] || 0) + v - (ref[k] || 0)
+            else if (mult.indexOf(k) >= 0 && typeof v === "number") out[k] = (out[k] === undefined ? 1 : out[k]) * v / (ref[k] || 1)
+            else out[k] = copy({ v: v }).v
+        }
+        return out
+    }
+    function frameGrade(f) { return perClip ? onShot(payload.grades[clipKey(f)] || refGrade) : grade }
+    // one grade per small frame (null = they share the viewer's LUT)
+    readonly property var frameGrades: { var g = grade; if (!perClip) return null
+                                         var a = []; for (var i = 0; i < frames.length; ++i) a.push(frameGrade(frames[i])); return a }
     function copy(o) { return JSON.parse(JSON.stringify(o || {})) }
     function merged(g, patch) { var o = {}; for (var k in g) o[k] = g[k]; for (var p in patch) o[p] = patch[p]; return o }
     function same(a, b) { return JSON.stringify(a) === JSON.stringify(b) }
@@ -131,6 +163,8 @@ CardFrame {
     // is queued (committing / commitQueue then say "Saving…" until grade.set replies)
     // the chat column's default width is too small for controls beside the scopes: stack them below
     readonly property bool compact: narrow || width < 720
+    // picture beside the controls (the chat column of a large display)
+    readonly property bool wide: width >= 860
     property bool dirty: false
     readonly property bool unsaved: dirty || commitQueue.length > 0
     property bool picking: false
@@ -306,7 +340,7 @@ CardFrame {
         if (!measureAvailable) return
         pickBusy = true
         error = ""
-        call("grade.measure", { frame: rawPath(resolve(frame.src)), rect: rect, grade: grade, clipId: frame.clipId !== undefined ? String(frame.clipId) : "" })
+        call("grade.measure", { frame: rawPath(resolve(frame.src)), rect: rect, grade: frameGrade(frame), clipId: frame.clipId !== undefined ? String(frame.clipId) : "" })
             .then(function (r) {
                 card.pickBusy = false
                 if (!r || !r.neutral) { card.error = "The picked area could not be measured. Try a larger grey or white area."; return }
@@ -341,6 +375,7 @@ CardFrame {
     property url vectorscopeUrl: payload.scopes && payload.scopes.vectorscope ? resolve(payload.scopes.vectorscope) : ""
     property var skin: payload.skin || null
     property bool scopesInFlight: false
+    property string scopesError: ""
     property bool scopesDirty: false
     property int scopesGen: 0
     function requestScopes() {
@@ -349,20 +384,26 @@ CardFrame {
         scopesInFlight = true; scopesDirty = false
         var gen = ++scopesGen
         scopesTimeout.restart()
-        readCall("grade.scopes", { frame: rawPath(resolve(frame.src)), grade: grade, width: Theme.scopeSize * 2,
+        readCall("grade.scopes", { frame: rawPath(resolve(frame.src)), grade: frameGrade(frame), width: Theme.scopeSize * 2,
                                      clipId: frame.clipId !== undefined ? String(frame.clipId) : "" }).then(function (r) {
             if (gen !== card.scopesGen) return            // timed out: a newer request owns the state
             scopesTimeout.stop()
             card.scopesInFlight = false
+            card.scopesError = ""
             if (r && r.waveform) card.waveformUrl = card.resolve(r.waveform)
             if (r && r.vectorscope) card.vectorscopeUrl = card.resolve(r.vectorscope)
             if (r && r.skin !== undefined) card.skin = r.skin
+            if (r && r.skin && r.skin.pending) facesPoll.restart()     // faces are found once per frame, off the request
             if (card.scopesDirty) card.requestScopes()
         }, function (e) {
             if (gen !== card.scopesGen) return
             scopesTimeout.stop()
             card.scopesInFlight = false
             if (card.isUnknownTool(e)) card.scopesAvailable = false
+            // a failure is said as one, never as "no faces"
+            card.scopesError = String(e || "unknown error")
+            card.skin = { error: card.scopesError }
+            if (card.scopesDirty) card.requestScopes()
         })
     }
     // a lost result must not leave the scopes dimmed forever: give up after 3 s and ask again if needed
@@ -402,6 +443,7 @@ CardFrame {
             if (!left) stop()
         }
     }
+    Timer { id: facesPoll; interval: 700; onTriggered: card.requestScopes() }
     Timer { id: scopeThrottle; interval: Theme.durationSlow; onTriggered: card.requestScopes() }
     onFrameChanged: requestScopes()
 
@@ -472,74 +514,94 @@ CardFrame {
             }
         }
 
-        ColorViewer {
-            id: viewer
-            Layout.fillWidth: true
-            Layout.preferredHeight: implicitHeight
-            source: card.frame ? card.resolve(card.frame.src) : ""
-            grade: card.compare === "original" ? card.base : card.grade
-            gradeId: "colorcard-" + card.cardId
-            pixelAspect: card.frame ? (card.frame.pixelAspect || (card.frame.anamorphic ? 1.6 : 1)) : 1
-            compare: card.compare
-            split: card.split
-            picking: card.picking
-            pickedRect: card.pickedRect
-            loading: card.loading
-            badge: card.frame && card.frame.anamorphic ? "1.6×" : ""
-            label: card.frame ? (card.frame.label || "") : ""
-            placeholder: card.loading ? "Extracting frames" : card.error.length ? "No frame" : ""
-            onPicked: (r) => { card.pickedRect = r; card.pick(r) }
-            onPickCancelled: card.picking = false
-            onSplitMoved: (s) => { card.split = s; splitSave.restart() }
-            Timer { id: splitSave; interval: Theme.durationSlow; onTriggered: card.saveUi({ split: card.split }) }
-        }
-
-        FramePicker {
-            Layout.fillWidth: true
-            model: card.frames
-            currentIndex: card.frameIndex
-            resolve: card.resolve
-            onChosen: (i) => { card.frameIndex = i; card.pickedRect = null; card.saveUi({ frame: i }) }
-        }
-
-        // narrow: scopes under the picture, then the controls; wide: controls left, scopes right
+        // wide (a wide chat column): the picture and its frames on the left, the controls and scopes beside it, so the
+        // picture grows with the column without pushing the controls out of sight; otherwise one column
         GridLayout {
+            id: mainGrid
             Layout.fillWidth: true
-            columns: card.compact ? 1 : 2
+            columns: card.wide ? 2 : 1
             columnSpacing: Theme.space6
             rowSpacing: Theme.space4
-            MiniScopes {
-                Layout.row: 0
-                Layout.column: card.compact ? 0 : 1
-                Layout.alignment: Qt.AlignTop
-                Layout.fillWidth: card.compact
-                Layout.preferredWidth: card.compact ? -1 : Theme.scopeSize * 2
-                stacked: !card.compact
-                waveform: card.waveformUrl
-                vectorscope: card.vectorscopeUrl
-                skin: card.skin
-                stale: card.scopesInFlight
-                live: card.scopesAvailable
-            }
-            ColorControls {
-                Layout.row: card.compact ? 1 : 0
-                Layout.column: 0
+            ColumnLayout {
                 Layout.fillWidth: true
+                Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.6 : -1
                 Layout.alignment: Qt.AlignTop
-                enabled: card.canEdit
-                grade: card.grade
-                base: card.base
-                baseKelvin: card.payload.baseKelvin || 5600
-                narrow: card.compact
-                picking: card.picking
-                pickBusy: card.pickBusy
-                pickAvailable: card.measureAvailable
-                wheelsOpen: card.wheelsOpen
-                onEdited: (p) => card.preview(p)
-                onCommitted: (p, label) => card.commit(p, label)
-                onPickRequested: (on) => { card.picking = on; if (on) viewer.forceActiveFocus() }
-                onWheelsToggled: (o) => { card.wheelsOpen = o; card.saveUi({ wheels: o }) }
+                spacing: Theme.space4
+                ColorViewer {
+                    id: viewer
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: implicitHeight
+                    source: card.frame ? card.resolve(card.frame.src) : ""
+                    grade: card.compare === "original" ? card.base : (card.perClip ? card.frameGrade(card.frame) : card.grade)
+                    gradeId: "colorcard-" + card.cardId
+                    pixelAspect: card.frame ? (card.frame.pixelAspect || (card.frame.anamorphic ? 1.6 : 1)) : 1
+                    compare: card.compare
+                    split: card.split
+                    picking: card.picking
+                    pickedRect: card.pickedRect
+                    loading: card.loading
+                    badge: card.frame && card.frame.anamorphic ? "1.6×" : ""
+                    label: card.frame ? (card.frame.label || "") : ""
+                    placeholder: card.loading ? "Extracting frames" : card.error.length ? "No frame" : ""
+                    onPicked: (r) => { card.pickedRect = r; card.pick(r) }
+                    onPickCancelled: card.picking = false
+                    onSplitMoved: (s) => { card.split = s; splitSave.restart() }
+                    Timer { id: splitSave; interval: Theme.durationSlow; onTriggered: card.saveUi({ split: card.split }) }
+                }
+
+                FramePicker {
+                    Layout.fillWidth: true
+                    model: card.frames
+                    currentIndex: card.frameIndex
+                    resolve: card.resolve
+                    lut: viewer.lut
+                    grades: card.frameGrades
+                    gradeIdPrefix: "colorcard-" + card.cardId + ":f"
+                    onChosen: (i) => { card.frameIndex = i; card.pickedRect = null; card.saveUi({ frame: i }) }
+                }
             }
+                // narrow: scopes under the picture, then the controls; wide: controls left, scopes right
+                GridLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.4 : -1
+                    Layout.alignment: Qt.AlignTop
+                    columns: card.compact || card.wide ? 1 : 2
+                    columnSpacing: Theme.space6
+                    rowSpacing: Theme.space4
+                    MiniScopes {
+                        Layout.row: 0
+                        Layout.column: card.compact || card.wide ? 0 : 1
+                        Layout.alignment: Qt.AlignTop
+                        Layout.fillWidth: card.compact || card.wide
+                        Layout.preferredWidth: card.compact || card.wide ? -1 : Theme.scopeSize * 2
+                        stacked: !card.compact && !card.wide
+                        waveform: card.waveformUrl
+                        vectorscope: card.vectorscopeUrl
+                        skin: card.skin
+                        stale: card.scopesInFlight
+                        error: card.scopesError
+                        live: card.scopesAvailable
+                    }
+                    ColorControls {
+                        Layout.row: card.compact || card.wide ? 1 : 0
+                        Layout.column: 0
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        enabled: card.canEdit
+                        grade: card.grade
+                        base: card.base
+                        baseKelvin: card.payload.baseKelvin || 5600
+                        narrow: card.compact || card.wide
+                        picking: card.picking
+                        pickBusy: card.pickBusy
+                        pickAvailable: card.measureAvailable
+                        wheelsOpen: card.wheelsOpen
+                        onEdited: (p) => card.preview(p)
+                        onCommitted: (p, label) => card.commit(p, label)
+                        onPickRequested: (on) => { card.picking = on; if (on) viewer.forceActiveFocus() }
+                        onWheelsToggled: (o) => { card.wheelsOpen = o; card.saveUi({ wheels: o }) }
+                    }
+                }
         }
 
         // what happened last, or the error of a single action, with its button right after the words

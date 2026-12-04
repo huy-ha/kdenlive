@@ -17,6 +17,9 @@ import ".."
 //   placeholder  text in the well while there is no picture ("No frame yet")
 FocusScope {
     id: f
+    Accessible.role: f.hoverable ? Accessible.Button : Accessible.Graphic
+    Accessible.name: (f.label.length ? f.label : "Frame") + (f.badge.length ? ", " + f.badge : "") + (f.selected ? ", selected" : "")
+    Accessible.onPressAction: f.clicked(null)
     property url source
     property real aspect: 16 / 9
     property bool fill: true
@@ -28,6 +31,9 @@ FocusScope {
     property bool hoverable: false
     readonly property bool hovered: hover.containsMouse
     readonly property int status: img.status
+    // optional live grade: a GradeLut (texture provider); the source is then a log frame shown through it
+    property Item lut: null
+    property real pixelAspect: 1.0
     signal clicked(var mouse)
     signal doubleClicked()
     implicitWidth: Theme.thumbWidth
@@ -45,9 +51,21 @@ FocusScope {
         fillMode: f.fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
         sourceSize.width: Math.ceil(f.width * Screen.devicePixelRatio)
         sourceSize.height: Math.ceil(f.height * Screen.devicePixelRatio)
-        opacity: status === Image.Ready ? 1 : 0
+        opacity: status === Image.Ready && f.lut === null ? 1 : 0     // a log frame is never shown ungraded
         Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
         clip: true
+    }
+    Loader {   // the same frame through the live LUT, over the plain decode (which stays as the first picture)
+        anchors.fill: parent
+        active: f.lut !== null
+        sourceComponent: GradedFrame {
+            source: f.source
+            lut: f.lut
+            pixelAspect: f.pixelAspect
+            fillMode: f.fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+            matte: Theme.well
+            opacity: ready ? 1 : 0
+        }
     }
     Column {
         anchors.centerIn: parent

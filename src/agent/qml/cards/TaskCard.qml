@@ -34,8 +34,10 @@ CardFrame {
 
     title: "Task · " + (p.title || "working")
     subtitle: p.subtitle || ""
-    summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "")
-           : cardState === "error" ? "Failed: " + (p.error || "the task stopped")
+    // usage: what the task cost (from the agent's own report), shown discreetly after the time
+    readonly property string usageText: p.usage && p.usage.costUsd > 0 ? "$" + p.usage.costUsd.toFixed(p.usage.costUsd < 0.1 ? 3 : 2) : ""
+    summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "") + (usageText.length ? "  ·  " + usageText : "")
+           : cardState === "error" ? "Failed: " + (p.error || "the task stopped") + (usageText.length ? "  ·  " + usageText : "")
            : cardState === "interrupted" ? "Interrupted when the editor quit" : ""
 
     // one format throughout: m:ss, h:mm:ss past an hour
@@ -117,7 +119,10 @@ CardFrame {
                 text: card.showAll ? "All " + card.listSteps.length + " steps" : (card.listSteps.length - card.tailRows) + " earlier steps"
                 onToggled: (e) => card.saveUi({ showAll: e })
             }
-            ListView {
+            // A Flickable with a Repeater, not a ListView: task cards are created and destroyed in bulk (a restored
+            // conversation, a library switch, a long scroll), and a ListView torn down in that cascade crashed in
+            // ~QQuickItemView (SIGSEGV, 100 % with 48 task cards loaded at once). Steps are few and their rows are light.
+            Flickable {
                 id: stepList
                 anchors.top: moreRow.visible ? moreRow.bottom : parent.top
                 width: parent.width
@@ -126,47 +131,55 @@ CardFrame {
                 clip: true
                 interactive: card.showAll && card.listSteps.length > card.maxRows
                 boundsBehavior: Flickable.StopAtBounds
-                model: card.listSteps
+                contentWidth: width
+                contentHeight: stepCol.height
                 // without showAll the view shows the tail; with it, it starts at the end and scrolls back
                 // follow new steps only when the view was already at the end (the artist may have scrolled back)
                 property bool wasAtEnd: true
-                onContentYChanged: wasAtEnd = atYEnd
-                onCountChanged: if (wasAtEnd || !card.showAll) Qt.callLater(positionViewAtEnd)
-                onHeightChanged: Qt.callLater(positionViewAtEnd)
-                Component.onCompleted: positionViewAtEnd()
-                delegate: Item {
-                    id: stepRow
-                    required property var modelData
-                    readonly property string st: modelData.state || "ok"
-                    width: ListView.view.width
-                    height: Theme.rowHeight
-                    RowLayout {
-                        anchors.fill: parent
-                        spacing: Theme.space3
-                        Item {
-                            Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
-                            Spinner { anchors.centerIn: parent; running: stepRow.st === "running" && card.running; visible: running; color: Theme.agentMark }
-                            Icon { anchors.centerIn: parent; visible: stepRow.st !== "running" || !card.running
-                                   name: stepRow.st === "error" ? "close" : "check"; size: Theme.iconSize - 2
-                                   color: stepRow.st === "error" ? Theme.danger : Theme.agentMark }
-                        }
-                        UiText {
-                            Layout.fillWidth: true
-                            text: stepRow.modelData.text || stepRow.modelData.tool || ""
-                            color: stepRow.st === "running" ? Theme.textPrimary : Theme.text2
-                        }
-                        UiText {   // the tool, for those who want to know; dim and monospaced, never the headline
-                            visible: !card.narrow && (stepRow.modelData.tool || "").length > 0
-                            role: "mono"
-                            text: stepRow.modelData.tool || ""
-                            color: Theme.text3
-                        }
-                        UiText {
-                            Layout.preferredWidth: Theme.fieldWidth / 1.5
-                            horizontalAlignment: Text.AlignRight
-                            role: "meta"
-                            text: stepRow.modelData.ms !== undefined ? (stepRow.modelData.ms < 1000 ? stepRow.modelData.ms + " ms"
-                                                                                                     : (stepRow.modelData.ms / 1000).toFixed(1) + " s") : ""
+                function toEnd() { contentY = Math.max(0, contentHeight - height) }
+                onContentYChanged: if (moving || dragging) wasAtEnd = atYEnd
+                onContentHeightChanged: if (wasAtEnd || !card.showAll) toEnd()
+                onHeightChanged: toEnd()
+                Column {
+                    id: stepCol
+                    width: stepList.width
+                    Repeater {
+                        model: card.listSteps
+                        delegate: Item {
+                            id: stepRow
+                            required property var modelData
+                            readonly property string st: modelData.state || "ok"
+                            width: stepCol.width
+                            height: Theme.rowHeight
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: Theme.space3
+                                Item {
+                                    Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
+                                    Spinner { anchors.centerIn: parent; running: stepRow.st === "running" && card.running; visible: running; color: Theme.agentMark }
+                                    Icon { anchors.centerIn: parent; visible: stepRow.st !== "running" || !card.running
+                                           name: stepRow.st === "error" ? "close" : "check"; size: Theme.iconSize - 2
+                                           color: stepRow.st === "error" ? Theme.danger : Theme.agentMark }
+                                }
+                                UiText {
+                                    Layout.fillWidth: true
+                                    text: stepRow.modelData.text || stepRow.modelData.tool || ""
+                                    color: stepRow.st === "running" ? Theme.textPrimary : Theme.text2
+                                }
+                                UiText {   // the tool, for those who want to know; dim and monospaced, never the headline
+                                    visible: !card.narrow && (stepRow.modelData.tool || "").length > 0
+                                    role: "mono"
+                                    text: stepRow.modelData.tool || ""
+                                    color: Theme.text3
+                                }
+                                UiText {
+                                    Layout.preferredWidth: Theme.fieldWidth / 1.5
+                                    horizontalAlignment: Text.AlignRight
+                                    role: "meta"
+                                    text: stepRow.modelData.ms !== undefined ? (stepRow.modelData.ms < 1000 ? stepRow.modelData.ms + " ms"
+                                                                                                             : (stepRow.modelData.ms / 1000).toFixed(1) + " s") : ""
+                                }
+                            }
                         }
                     }
                 }

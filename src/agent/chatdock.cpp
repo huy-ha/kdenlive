@@ -270,6 +270,9 @@ void AgentFrontend::init()
     trace.agent = false;
     trace.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
         TraceRecorder *t = TraceRecorder::self();
+        // structured edits wait for a gesture to end: write what is pending, so a test reads a complete trace
+        t->flushEdits();
+        t->flush();
         const QStringList lines = t->tail(a.value(QLatin1String("n")).toInt(30), a.value(QLatin1String("type")).toString());
         return QJsonObject{{QStringLiteral("file"), t->filePath()}, {QStringLiteral("session"), t->sessionId()}, {QStringLiteral("lines"), QJsonArray::fromStringList(lines)}};
     };
@@ -288,5 +291,46 @@ void AgentFrontend::init()
             view->insertAction(first, action);
             view->insertSeparator(first);
         }
+
+        // The chat's own commands, in the menu bar with Mac shortcuts (Qt's Ctrl is the Command key on macOS), so they
+        // are discoverable, customisable in Configure Shortcuts and work wherever the focus is, not only in the chat.
+        auto *menu = new QMenu(i18n("Chat"), window);
+        menu->setObjectName(QStringLiteral("chat_menu"));
+        auto command = [window, menu](const QString &name, const QString &text, const QKeySequence &key, const QString &verb, bool focusChat) {
+            auto *a = new QAction(text, window);
+            a->setObjectName(name);
+            window->actionCollection()->addAction(name, a);
+            KActionCollection::setDefaultShortcut(a, key);
+            QObject::connect(a, &QAction::triggered, window, [verb, focusChat]() {
+                if (auto *dock = KDDockWidgets::DockRegistry::self()->dockByName(QStringLiteral("chat"))) {
+                    if (!dock->isOpen()) {
+                        dock->open();
+                    }
+                    dock->setAsCurrentTab();
+                }
+                if (focusChat && s_view) {
+                    s_view->setFocus(Qt::ShortcutFocusReason);
+                }
+                Q_EMIT ChatController::self()->commandRequested(verb);
+            });
+            menu->addAction(a);
+            return a;
+        };
+        command(QStringLiteral("chat_focus_composer"), i18n("Ask the Assistant…"), QKeySequence(Qt::CTRL | Qt::Key_K), QStringLiteral("focus"), true);
+        QAction *stop = command(QStringLiteral("chat_stop_task"), i18n("Stop Task"), QKeySequence(Qt::CTRL | Qt::Key_Period), QStringLiteral("stop"), false);
+        stop->setEnabled(ChatController::self()->busy());
+        QObject::connect(ChatController::self(), &ChatController::busyChanged, stop, [stop]() { stop->setEnabled(ChatController::self()->busy()); });
+        menu->addSeparator();
+        command(QStringLiteral("chat_toggle_library"), i18n("Show or Hide Library"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), QStringLiteral("library"), false);
+        command(QStringLiteral("chat_pin_card"), i18n("Pin or Unpin Card"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P), QStringLiteral("pin"), false);
+        command(QStringLiteral("chat_show_pinned"), i18n("Show or Hide Pinned Cards"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), QStringLiteral("pinned"), false);
+        menu->addSeparator();
+        menu->addAction(action);
+        // after the editor's own menus, before Settings / Help (on macOS Window and Help stay last)
+        QMenu *before = window->menuBar()->findChild<QMenu *>(QStringLiteral("settings"));
+        if (!before) {
+            before = window->menuBar()->findChild<QMenu *>(QStringLiteral("help"));
+        }
+        window->menuBar()->insertMenu(before ? before->menuAction() : nullptr, menu);
     }
 }

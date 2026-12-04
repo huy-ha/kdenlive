@@ -324,6 +324,25 @@ int GradeService::setGrade(const QString &gradeId, const QVariantMap &grade, int
         m_refineTimer->start();
     }
     s.lastSetAt = now;
+    // already baked at full size for another id (or earlier): no bake, the LUT is there now (also mid-drag: a value
+    // dragged back to one already seen)
+    {
+        Lut cached;
+        {
+            QMutexLocker lock(&m_lutLock);
+            cached = m_byContent.value(contentKey(grade, size));
+            if (cached.size > 0) {
+                cached.revision = s.revision;
+                m_luts[gradeId] = cached;
+            }
+        }
+        if (cached.size > 0) {
+            s.dirty = false;
+            const int rev = s.revision;
+            QTimer::singleShot(0, this, [this, gradeId, rev]() { Q_EMIT lutReady(gradeId, rev, 0.0, 0.0); });
+            return s.revision;
+        }
+    }
     if (s.inFlightRevision == 0 && mayBake(gradeId)) {
         sendBake(gradeId);
     } else {
@@ -355,6 +374,11 @@ double GradeService::ageOfRevision(const QString &gradeId, int revision) const
     return (m_clock.nsecsElapsed() - it->requestedAt.value(revision)) / 1e6;
 }
 
+QByteArray GradeService::contentKey(const QVariantMap &grade, int size)
+{
+    return QJsonDocument(QJsonObject::fromVariantMap(grade)).toJson(QJsonDocument::Compact) + '@' + QByteArray::number(size);
+}
+
 void GradeService::sendBake(const QString &gradeId)
 {
     Slot &s = m_slots[gradeId];
@@ -364,6 +388,9 @@ void GradeService::sendBake(const QString &gradeId)
     Pending p;
     p.gradeId = gradeId;
     p.revision = s.revision;
+    if (s.sentSize == s.size) {
+        p.contentKey = contentKey(s.grade, s.size);
+    }
     send(QStringLiteral("bake"), {{QStringLiteral("grade"), s.grade}, {QStringLiteral("size"), s.sentSize}, {QStringLiteral("format"), QStringLiteral("rgba16f")}},
          std::move(p));
 }
@@ -505,6 +532,12 @@ void GradeService::handleMessage(const QJsonObject &head, const QByteArray &payl
                         l.image = img;
                         l.size = r.value(QStringLiteral("size")).toInt();
                         l.revision = p.revision;
+                    }
+                    if (!p.contentKey.isEmpty()) {
+                        if (m_byContent.size() > 512) {
+                            m_byContent.clear(); // bounded: a LUT of 33 points is 290 kB
+                        }
+                        m_byContent.insert(p.contentKey, Lut{img, r.value(QStringLiteral("size")).toInt(), 0});
                     }
                 }
                 const double rtt = (m_clock.nsecsElapsed() - p.sentAt) / 1e6;

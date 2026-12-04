@@ -5,55 +5,54 @@
 import QtQuick
 import "../.."
 
-// The drag source of a clip (or of the selection, when the pressed clip is selected). It is the drag.target of the
-// tile's MouseArea; when that drag becomes active, Drag.Automatic starts a real (QDrag) drag that leaves this
-// QQuickWidget and reaches the timeline's DropArea, which accepts the bin's mime data (src/bin/bin.cpp mimeData /
-// startDrag, Timeline.qml keys ['text/producerslist']):
-//   text/producerslist     bin clip ids joined by ";"   (what the timeline inserts)
-//   text/dragid            a unique id per drag          (the timeline uses it to recognise a new drag)
-//   text/dragpixmapheight  logical height of the image  (positions the timeline's bubble help)
-// Clips that are not in the bin yet (no binId: ingest still running, or another document of the library) are dragged
-// as text/uri-list of their source files, which the timeline imports (Timeline.qml keys ['text/uri-list']).
-// After the drop the bin emits Core::processDragEnd so the timeline drops its temporary clip; QML cannot reach it, so
-// we call the tool ui.end_clip_drag (to be added by the integrator, see the report); if it is missing nothing breaks
-// except that a drag cancelled over the timeline leaves its preview until the next drag.
-Item {
+// The drag source of a clip (or of the selection, when the pressed clip is selected), driven by the tile's MouseArea:
+// pressed(m) on press, moved(m) on every pointer move. Past the threshold it hands the drag to C++
+// (chat.startClipDrag), which starts a native QDrag with the bin's own mime data (text/producerslist of bin clip ids,
+// or file URLs for clips that are not in this document's bin), so the timeline takes it like a drag from the bin.
+// The owner's MouseArea must set preventStealing (otherwise the GridView takes diagonal moves as a scroll). After a
+// native drag the release went to the drag session, so the MouseArea is reset here when the drag ends.
+QtObject {
     id: d
     property var browser
     property var clipData: ({})
-    property var ids: []
-    property bool active: false              // the owner's MouseArea drag.active
-    width: 1; height: 1
-    visible: false
+    property Item area                       // the MouseArea, reset after the drag
+    property bool started: false
+    property real px: 0
+    property real py: 0
+    property var dragIds: []
+    readonly property real threshold: 6
 
-    function prepare() {
-        x = 0; y = 0
+    function pressed(m) { started = false; px = m.x; py = m.y }
+    // returns true once a drag has been handed over (the owner then ignores the click)
+    function moved(m) {
+        if (started || !area || !area.pressed) return started
+        if (Math.abs(m.x - px) < threshold && Math.abs(m.y - py) < threshold) return false
+        if (typeof chat === "undefined" || !chat.startClipDrag) return false
         var clips = browser.dragClips(clipData)
-        var bin = [], urls = []
+        var bin = [], paths = []
         for (var i = 0; i < clips.length; ++i) {
-            if (clips[i].binId) bin.push(clips[i].binId)
-            else if (clips[i].source) urls.push(clips[i].source)
+            if (clips[i].binId) bin.push(String(clips[i].binId))
+            else if (clips[i].source) paths.push(clips[i].source)
         }
-        ids = clips.map(function (c) { return c.id })
-        var m = {}
-        if (bin.length) {
-            m["text/producerslist"] = bin.join(";")
-            m["text/dragid"] = "lib-" + Date.now() + "-" + Math.floor(Math.random() * 1e6)
-            m["text/dragpixmapheight"] = String(Math.round(Theme.thumbHeight / 2))
-        } else if (urls.length) {
-            m["text/uri-list"] = urls.join("\r\n") + "\r\n"
-        }
-        Drag.mimeData = m
-        Drag.imageSource = clipData.thumb || ""
+        // one kind per drag: bin clips when any is in this document, otherwise the files
+        if (bin.length) paths = []
+        if (!bin.length && !paths.length) return false
+        started = true
+        dragIds = clips.map(function (c) { return c.id })
+        browser.dragStarted(dragIds)
+        chat.startClipDrag(bin, paths, clipData.thumb || "",
+                           Qt.size(Math.round(Theme.thumbWidth * 0.75), Math.round(Theme.thumbHeight * 0.75)))
+        return true
     }
 
-    Drag.active: active
-    Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction
-    Drag.proposedAction: Qt.CopyAction
-    Drag.imageSourceSize: Qt.size(Theme.thumbWidth / 2 * (clipData.aspect || 16 / 9) / (16 / 9), Theme.thumbHeight / 2)
-    Drag.hotSpot.x: Theme.thumbWidth / 4
-    Drag.hotSpot.y: Theme.thumbHeight / 4
-    Drag.onDragStarted: browser.dragStarted(ids)
-    Drag.onDragFinished: (action) => { x = 0; y = 0; browser.dragFinished(ids, action) }
+    property Connections _end: Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        enabled: d.started
+        function onClipDragFinished(action) {
+            d.started = false
+            d.browser.dragFinished(d.dragIds, action)
+            // the release went to the drag session: reset the MouseArea's pressed state
+            if (d.area && d.area.pressed) { d.area.enabled = false; d.area.enabled = true }
+        }
+    }
 }

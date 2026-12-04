@@ -21,6 +21,7 @@ GridLayout {
     property url vectorscope
     property var skin: null
     property bool stale: false
+    property string error: ""            // the last scope request failed: said in the titles and the skin readout
     property bool live: true             // grade.scopes exists; false: the traces are the ones the card came with
     property bool stacked: true          // wide card: waveform over vectorscope; narrow: side by side
     readonly property bool hasSkin: skin !== null && skin !== undefined && skin.faces > 0 && skin.hue !== undefined
@@ -34,7 +35,7 @@ GridLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: Theme.scopeSize * 3 / 4
         Layout.minimumWidth: Theme.scopeSize
-        title: !ms.live ? "Luma · not live" : ms.stale ? "Luma · catching up" : "Luma"
+        title: !ms.live ? "Luma · not live" : ms.error.length ? "Luma · unavailable" : ms.stale ? "Luma · catching up" : "Luma"
         Image {   // the trace (the control's own Image does not retain while loading; this one does)
             // left margin clears the graticule numbers so they never sit on the trace
             anchors.fill: parent; anchors.margins: Theme.space2; anchors.leftMargin: Theme.space2 + Theme.space6
@@ -66,13 +67,14 @@ GridLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
             spacing: Theme.space1
-            SkinReadout { skin: ms.skin; offset: ms.skinOffset; shown: ms.hasSkin; Layout.fillWidth: true }
+            SkinReadout { error: ms.error; skin: ms.skin; offset: ms.skinOffset; shown: ms.hasSkin; Layout.fillWidth: true }
         }
     }
     SkinReadout {
         visible: !ms.stacked
         Layout.columnSpan: 2
         Layout.fillWidth: true
+        error: ms.error
         skin: ms.skin; offset: ms.skinOffset; shown: ms.hasSkin
     }
 }

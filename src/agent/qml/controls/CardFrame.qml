@@ -16,6 +16,10 @@ import "Tools.js" as Tools
 //               ColumnLayout { width: parent.width; ... } }
 Rectangle {
     id: frame
+    // VoiceOver: each card is a group named by its title; its title bar is the button that folds it
+    Accessible.role: Accessible.Grouping
+    Accessible.name: frame.title + (frame.subtitle.length ? ", " + frame.subtitle : "")
+    Accessible.description: frame.expanded ? "" : frame.summary
     // ---- set by the chat (read only for the card)
     property string cardId: ""
     property string kind: ""
@@ -32,6 +36,7 @@ Rectangle {
     property bool showHeader: true
     property bool collapsible: true
     property bool pinnable: true
+    property bool standInCard: false      // CollapsedCard: a header-only stand-in for a folded card
     property bool busyOverlay: false      // the body is being recomputed: dims it under a spinner (input still passes)
     property string busyText: ""
     property bool animateAppear: true     // the chat sets false for delegates re-created by scrolling
@@ -62,7 +67,23 @@ Rectangle {
     function saveUi(patch) { if (typeof chat !== "undefined" && chat && cardId.length) chat.setCardUi(cardId, patch) }
     // Tell the agent what the artist did here (a choice, a selection); traced.
     function emitEvent(name, data) { if (typeof chat !== "undefined" && chat) chat.cardEvent(cardId, name, data || ({})) }
-    function setExpanded(e) { if (!collapsible) return; expanded = e; saveUi({ expanded: e }); expandToggled(e) }
+    function setExpanded(e) {
+        if (!collapsible) return
+        expanded = e
+        // folding keeps the header as shown, so the chat can stand in a header-only card for it (CollapsedCard)
+        saveUi(e ? { expanded: e } : { expanded: e, lastTitle: title, lastSubtitle: subtitle, lastSummary: summary })
+        expandToggled(e)
+    }
+    // a card folded by default (finished) records its header once, for the same reason
+    function _recordHeader() {
+        if (expanded || !cardId.length || standInCard) return
+        if (ui && ui.lastTitle === title && ui.lastSubtitle === subtitle && ui.lastSummary === summary) return
+        saveUi({ lastTitle: title, lastSubtitle: subtitle, lastSummary: summary })
+    }
+    // a Timer, not Qt.callLater: it dies with the card (a card destroyed in between must not be called)
+    Timer { id: headerTimer; interval: 0; onTriggered: frame._recordHeader() }
+    onExpandedChanged: if (!expanded) headerTimer.restart()
+    onSummaryChanged: if (!expanded) headerTimer.restart()
     function setPinned(p) { pinned = p; saveUi({ pinned: p }); pinToggled(p) }
 
     readonly property string stateWord: ({ pending: "Waiting for you", running: "Working", done: "Done", error: "Failed",
@@ -79,7 +100,10 @@ Rectangle {
     property real appearOpacity: 1
     property real appearShift: 0
     transform: Translate { y: frame.appearShift }
-    Component.onCompleted: if (animateAppear && Theme.motionScale > 0) appear.start()
+    Component.onCompleted: {
+        if (animateAppear && Theme.motionScale > 0) appear.start()
+        if (!expanded) headerTimer.restart()
+    }
     ParallelAnimation {
         id: appear
         NumberAnimation { target: frame; property: "appearOpacity"; from: 0; to: 1; duration: Theme.duration; easing.type: Theme.easing }
@@ -89,6 +113,10 @@ Rectangle {
     // ---------------------------------------------------------------- title bar
     FocusScope {
         id: bar
+        Accessible.role: Accessible.Button
+        Accessible.name: frame.title + (frame.expanded ? ", expanded" : ", collapsed")
+        Accessible.focusable: true
+        Accessible.onPressAction: frame.setExpanded(!frame.expanded)
         visible: frame.showHeader
         width: parent.width
         height: frame.showHeader ? Theme.titleBarHeight : 0
@@ -170,6 +198,7 @@ Rectangle {
             implicitHeight: childrenRect.height
             height: implicitHeight
             opacity: frame.expanded || !frame.collapsible || !frame.showHeader ? (frame.busyOverlay ? Theme.dimmedOpacity : 1) : 0
+            visible: clipper.height > 0          // folded: nothing of the body is drawn
             Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
         }
         Rectangle {   // busy plate: readable over pictures

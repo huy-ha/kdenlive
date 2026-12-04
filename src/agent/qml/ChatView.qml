@@ -168,10 +168,31 @@ Rectangle {
     }
 
     // ---- shortcuts (Ctrl is Cmd on macOS)
-    Shortcut { sequences: ["Ctrl+K"]; context: Qt.WindowShortcut; onActivated: root.focusComposer() }
-    Shortcut { sequences: ["Ctrl+."]; context: Qt.WindowShortcut; enabled: typeof chat !== "undefined" && chat.busy; onActivated: root.cancelRunning() }
-    Shortcut { sequences: ["Ctrl+Shift+P"]; context: Qt.WindowShortcut; enabled: root.pinnedIds.length > 0
-               onActivated: pinnedStack.expanded = !pinnedStack.expanded }
+    // The chat's commands live in the menu bar (Chat menu, chatdock.cpp: ⌘K ask, ⌘. stop, ⌥⌘L library, ⌥⌘P pin,
+    // ⇧⌘P pinned cards), so they work wherever the focus is and can be reassigned in Configure Shortcuts.
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        ignoreUnknownSignals: true
+        function onCommandRequested(name) {
+            if (name === "focus") root.focusComposer()
+            else if (name === "stop") root.cancelRunning()
+            else if (name === "library") { if (librarySection.visible) librarySection.flip() }
+            else if (name === "pin") root.pinCurrentCard()
+            else if (name === "pinned") { if (root.pinnedIds.length) pinnedStack.expanded = !pinnedStack.expanded }
+        }
+    }
+    // the card the artist is in (keyboard focus inside it), else the newest card
+    function pinCurrentCard() {
+        if (!chat || !chat.messages) return
+        var id = ""
+        var item = Window.activeFocusItem
+        while (item) { if (item.cardId !== undefined && item.kind !== undefined && String(item.cardId).length) { id = String(item.cardId); break } item = item.parent }
+        for (var i = chat.messages.count - 1; !id.length && i >= 0; --i) {
+            var m = chat.messages.get(i)
+            if (m.kind === "card") id = m.id
+        }
+        if (id.length) setPinned(id, pinnedIds.indexOf(id) < 0)
+    }
 
     ColumnLayout {
         anchors.fill: parent

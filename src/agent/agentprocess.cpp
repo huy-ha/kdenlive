@@ -62,8 +62,41 @@ AgentProcess::~AgentProcess()
             m_process->waitForFinished(100);
         }
     }
+    // Claude Code keys its per-folder state by the working directory (~/.claude/projects/<cwd with every
+    // non-alphanumeric character replaced by '-'>). With --no-session-persistence no transcript is written there, only an
+    // empty folder; remove that folder (and any transcript, should persistence have been on) for this task's directory.
+    removeClaudeProjectState(m_tempDir);
     if (!m_tempDir.isEmpty() && m_config.workingDirectory.isEmpty()) {
         QDir(m_tempDir).removeRecursively();
+    }
+}
+
+void AgentProcess::removeClaudeProjectState(const QString &workingDirectory)
+{
+    if (workingDirectory.isEmpty()) {
+        return;
+    }
+    QString cwd = QFileInfo(workingDirectory).canonicalFilePath();
+    if (cwd.isEmpty()) {
+        cwd = workingDirectory;
+    }
+    QString key = cwd;
+    for (QChar &c : key) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128)) {
+            c = QLatin1Char('-');
+        }
+    }
+    // only ever the folder of one of our own task directories
+    if (!key.contains(QLatin1String("kdenlive-agent-")) || key.size() > 200) {
+        return;
+    }
+    QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    if (config.isEmpty()) {
+        config = QDir::homePath() + QStringLiteral("/.claude");
+    }
+    QDir dir(config + QStringLiteral("/projects/") + key);
+    if (dir.exists()) {
+        dir.removeRecursively();
     }
 }
 
@@ -116,6 +149,7 @@ QString AgentProcess::locateBridge(const QString &setting)
 QString AgentProcess::writeMcpConfig()
 {
     QJsonObject env{{QStringLiteral("KDL_AGENT_SOCKET"), m_config.socketPath},
+                    {QStringLiteral("KDL_AGENT_TOKEN"), m_config.socketToken},
                     {QStringLiteral("KDL_AGENT_TASK_ID"), m_config.taskId},
                     {QStringLiteral("KDL_AGENT_PROPOSAL_ID"), m_config.proposalId},
                     {QStringLiteral("KDL_AGENT_NAME_MAP"), QString(m_tempDir + QStringLiteral("/tool-names.json"))},
@@ -136,6 +170,7 @@ QString AgentProcess::writeMcpConfig()
     const QString path = m_tempDir + QStringLiteral("/mcp.json");
     QFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); // holds the socket token
         f.write(QJsonDocument(cfg).toJson());
     }
     return path;
@@ -211,6 +246,12 @@ void AgentProcess::writeContextFile()
                     .toJson(QJsonDocument::Compact));
         f.commit();
     }
+}
+
+void AgentProcess::setTaskId(const QString &taskId)
+{
+    m_config.taskId = taskId;
+    writeContextFile();
 }
 
 void AgentProcess::setProposalId(const QString &proposalId)

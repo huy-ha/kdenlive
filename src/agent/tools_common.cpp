@@ -45,6 +45,7 @@ void registerAll()
     registerGradeTools();
     registerProposalTools();
     registerMonitorTools();
+    registerShootTools();
     registerGradeCardTools();
     registerSetupTools();
 }
@@ -359,6 +360,12 @@ int resolveTrack(const std::shared_ptr<TimelineItemModel> &timeline, const QJson
     return -1;
 }
 
+QHash<QString, ProposalMemo> &proposalMemos()
+{
+    static QHash<QString, ProposalMemo> m;
+    return m;
+}
+
 int resolveClip(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonValue &ref, const ToolContext &ctx, QString *error)
 {
     if (!ref.isDouble()) {
@@ -369,8 +376,13 @@ int resolveClip(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonV
     if (timeline->isClip(id)) {
         return id;
     }
-    // in a proposal, translate ids of the original sequence to the copy
+    // in a proposal, translate ids of the original sequence to the copy: by the map made when the proposal began (it
+    // survives ripples and moves in the copy), else by an unchanged position
     if (!ctx.proposalId.isEmpty()) {
+        const auto memo = proposalMemos().constFind(ctx.proposalId);
+        if (memo != proposalMemos().constEnd() && memo->idMap.contains(id) && timeline->isClip(memo->idMap.value(id))) {
+            return memo->idMap.value(id);
+        }
         Proposal p;
         if (findProposal(ctx.proposalId, &p)) {
             QString err;

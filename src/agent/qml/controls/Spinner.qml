@@ -8,6 +8,8 @@ import ".."
 // Indeterminate activity: 8 ticks that step (calmer than a smooth spin). Never blocks input.
 Item {
     id: sp
+    Accessible.role: Accessible.Animation
+    Accessible.name: "Working"
     property bool running: true
     property real size: Theme.spinnerSize
     property color color: Theme.text2

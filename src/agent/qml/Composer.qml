@@ -192,6 +192,9 @@ Rectangle {
                     }
                     TextEdit {
                         id: field
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: "Message to the assistant"
+                        Accessible.description: "Return sends, Shift-Return starts a new line"
                         objectName: "composerField"
                         width: flick.width
                         wrapMode: TextEdit.Wrap

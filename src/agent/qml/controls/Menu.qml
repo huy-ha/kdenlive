@@ -46,6 +46,9 @@ B.Popup {
         Repeater {
             model: menu.items
             Item {
+                Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
+                Accessible.name: modelData.text || ""
+                Accessible.onPressAction: menu.choose(index)
                 width: menu.availableWidth
                 height: modelData.separator ? Theme.space4 + Theme.borderWidth : Theme.rowHeight
                 readonly property bool usable: menu.usable(index)

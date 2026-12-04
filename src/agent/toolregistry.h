@@ -82,9 +82,9 @@ struct ToolSpec
     @brief The one registry of tools used by the chat cards (actor user), the built-in agent through the MCP bridge (agent),
     pipelines (system) and the automation socket (automation). Every call is validated against the tool's schema and traced.
 
-    Calls are serialised: while a deferred action is running (Kdenlive pumps the event loop inside long operations such as
-    clip import), new calls are queued and run when it has finished, unless a modal dialog is open. All handlers run on the
-    GUI thread.
+    Calls are serialised: while a deferred action or a held (chunked) tool is running (Kdenlive pumps the event loop inside
+    long operations such as clip import), new calls are queued and run when it has finished, unless a modal dialog is open
+    or the tool is one of the few that may run alongside (canRunNow()). All handlers run on the GUI thread.
  */
 class ToolRegistry : public QObject
 {
@@ -109,6 +109,20 @@ public:
         are held back. The action runs with the context of the call that deferred it (for tracing). */
     void defer(std::function<void()> action);
     bool busy() const;
+    /** @brief A long tool that works in chunks (returning to the event loop between them) holds the registry: calls that
+        change or depend on the project wait until endHold(), as during a deferred action. Every beginHold() needs one
+        endHold(). */
+    void beginHold();
+    void endHold();
+    /** @brief True if @p tool may run now although the registry is busy: tools that never touch the project's models
+        (chat, the library files, introspection) always; read-only project queries only between the chunks of a held
+        tool (never inside a deferred action, where Kdenlive may be pumping events with half-done state). */
+    bool canRunNow(const QString &tool) const;
+    /** @brief canRunNow(), plus the card lane: the artist's own edits from a card (actor user) that only change
+        effect parameters of existing clips (grade, gain, mute) or drive the monitor run between the chunks of a held
+        tool, each as its own undo step (never inside a deferred action). Positional and structural edits, and undo,
+        still wait: they could interleave with the held tool's uncommitted steps. */
+    bool canRunNow(const QString &tool, const ToolContext &ctx) const;
     /** @brief True while a tool call runs or within @p ms after one finished: UI side effects of tool edits (raising
         the effect stack tab) are suppressed then, so edits through tools never change which dock tab is in front. */
     static bool recentlyActive(int ms = 1500);
@@ -129,6 +143,24 @@ public:
     static void setTaskRequest(const QString &taskId, const QString &request);
     static QString taskProposal(const QString &taskId);
     static void forgetTask(const QString &taskId);
+    /** @brief Continue an open proposal in this task (proposal.revise): later edits of the task go there. */
+    static void adoptProposal(const QString &taskId, const QString &proposalId);
+    /** @brief The agent's last finished task that changed something: its undo range (undo stack index before its first
+        and after its last edit outside proposals; -1 if none) and its proposal. False if there is none. */
+    struct TaskEdits
+    {
+        QString task;
+        int before{-1};
+        int after{-1};
+        QString proposal;
+        bool createdProposal{false}; // the task began the proposal (else it continued one: proposal.revise)
+        QString request;
+    };
+    static bool lastTaskEdits(TaskEdits *out);
+    /** @brief A revision asked from a proposal card: the next agent task continues that proposal. */
+    static void setPendingRevision(const QString &proposalId);
+    static QString takePendingRevision();
+    static void clearLastTaskEdits();
     /** @brief Policy for actor "agent": refuses dangerous tools and paths outside the allowed roots; may rewrite @p args. */
     static QString agentPolicy(const QString &tool, QJsonObject &args);
 
@@ -151,6 +183,8 @@ public:
 
 Q_SIGNALS:
     void idle();
+    /** @brief Between the chunks of a held tool: calls that may pass (canRunNow) can run now. */
+    void lanesOpen();
     /** @brief Emitted after every finished call (also failures); used by the trace recorder and the UI. */
     void callFinished(const QString &callId, const QString &tool, bool ok);
 
@@ -164,10 +198,15 @@ private:
         ToolReply::Done done;
     };
     void execute(const Queued &q);
+    void dispatch(const Queued &q, int waitedMs);
     void drain();
+    /** between chunks of a held tool: run the queued calls that may pass (keeping each actor's order) */
+    void drainLanes();
 
     QList<ToolSpec> m_tools;
     QList<Queued> m_queue;
     int m_busy{0};
+    int m_holds{0};
+    int m_deferDepth{0};
     quint64 m_nextCall{1};
 };

@@ -26,6 +26,7 @@ FocusScope {
     property string placeholder: ""
     property bool loading: false
     readonly property bool live: preview.live
+    readonly property Item lut: preview.lut
     readonly property real frameAspect: preview.frameAspect > 0 ? preview.frameAspect : 16 / 9 * pixelAspect
     signal picked(var rect)
     signal pickCancelled()

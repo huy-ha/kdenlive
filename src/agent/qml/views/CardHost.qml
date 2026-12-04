@@ -26,14 +26,22 @@ Item {
     signal pinToggled(string cardId, bool pinned)
 
     implicitHeight: loader.item ? loader.item.implicitHeight : 0
+    // Folded cards are stood in for by a header-only card (cards/CollapsedCard.qml) once the real card has recorded its
+    // header (ui.lastTitle): a long conversation of finished cards then costs a title bar each, not their pictures,
+    // lists and scopes. The pinned stack always shows the real card (standIn false).
+    property bool standIn: true
+    readonly property bool folded: ui && ui.expanded !== undefined ? ui.expanded === false
+                                                                   : (cardState === "done" || cardState === "superseded")
+    readonly property bool light: standIn && Theme.foldedStandIns && folded && !!ui && ui.lastTitle !== undefined
     width: parent ? parent.width : Theme.cardMaxWidth
 
     Loader {
         id: loader
-        width: Math.min(host.width, Theme.cardMaxWidth)
+        width: Math.min(host.width, Theme.cardMaxWidthFor(host.cardKind))
         property bool fellBack: false
         asynchronous: host.asynchronous
-        source: host.cardKind.length ? Qt.resolvedUrl("../cards/" + Tools.cardFile(host.cardKind)) : ""
+        source: !host.cardKind.length ? "" : host.light ? Qt.resolvedUrl("../cards/CollapsedCard.qml")
+                                                          : Qt.resolvedUrl("../cards/" + Tools.cardFile(host.cardKind))
         onStatusChanged: {
             if (status === Loader.Error && !fellBack) {
                 fellBack = true

@@ -39,6 +39,9 @@ void registerSequenceTools();
 void registerGradeTools();
 void registerProposalTools();
 void registerMonitorTools();
+void registerShootTools();
+/** @brief Rename the open document's string-outs and shoot folders to the library's shoot titles (library.title_shoot). */
+void applyShootTitlesToOpenDocument();
 void registerGradeCardTools();
 void registerSetupTools();
 /** audio.normalize over every sequence of the open document, one undo step (tools_setup.cpp) */
@@ -132,6 +135,17 @@ struct Proposal
     static Proposal fromJson(const QJsonObject &o);
 };
 QList<Proposal> proposals();
+/** @brief What the editor remembers of a proposal while the document is open (not saved): the clip ids of the original
+    mapped to their copies when the proposal began (ids survive trims, moves and ripples; positions do not), and the
+    original's state then (layout, per-clip gain and grade), so a merge can tell what changed in the original since. */
+struct ProposalMemo
+{
+    QHash<int, int> idMap;    // original clip id -> copy clip id
+    QString layout;           // the original's clip layout (track, position, in, out, bin) at begin
+    QHash<int, QString> gain; // original clip id -> gain (audio clips)
+    QHash<int, QString> grade;
+};
+QHash<QString, ProposalMemo> &proposalMemos();
 bool findProposal(const QString &id, Proposal *out);
 /** @brief Store the proposal list as part of an undoable step (the property is set now and restored by undo). */
 void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo);

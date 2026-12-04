@@ -12,6 +12,13 @@ import "../../controls"
 // (ClipDrag). The tile owns no state: selection, current item and renaming live in the browser.
 Item {
     id: tile
+    // VoiceOver: "C0076.MP4, 0:23, anamorphic 1.6×, selected"; press opens it in the viewer
+    Accessible.role: Accessible.ListItem
+    Accessible.name: (tile.clipData.name || "Clip") + (tile.clipData.durationText ? ", " + tile.clipData.durationText : "")
+                     + (tile.clipData.anamorphic ? ", anamorphic" : "") + (tile.clipData.attention ? ", needs attention" : "")
+    Accessible.selected: tile.selected
+    Accessible.selectable: true
+    Accessible.onPressAction: tile.browser.openClip(tile.clipData)
     property var clipData: ({})
     required property string cid
     required property int index
@@ -26,7 +33,7 @@ Item {
     GridView.onReused: { skimX = -1; pic.reset() }
     GridView.onPooled: { skimX = -1; pic.reset() }
 
-    ClipDrag { id: dragger; browser: tile.browser; clipData: tile.clipData; active: ma.drag.active }
+    ClipDrag { id: dragger; browser: tile.browser; clipData: tile.clipData; area: ma }
 
     SkimThumb {
         id: pic
@@ -90,9 +97,11 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        drag.target: dragger
-        drag.threshold: Theme.space2 * 2
-        onPositionChanged: (m) => { if (!tile.browser.scrolling) tile.skimX = m.x - pic.x }
+        preventStealing: true          // a diagonal drag towards the timeline must not scroll the grid
+        onPositionChanged: (m) => {
+            if (pressed && dragger.moved(m)) return
+            if (!tile.browser.scrolling) tile.skimX = m.x - pic.x
+        }
         onExited: tile.skimX = -1
         onPressed: (m) => {
             tile.browser.takeFocus()
@@ -102,9 +111,10 @@ Item {
                 m.accepted = true
                 return
             }
-            dragger.prepare()
+            dragger.pressed(m)
         }
         onClicked: (m) => {
+            if (dragger.started) return
             if (m.button !== Qt.LeftButton || (m.modifiers & Qt.MetaModifier)) return
             tile.browser.clickSelect(tile.index, m.modifiers)
         }

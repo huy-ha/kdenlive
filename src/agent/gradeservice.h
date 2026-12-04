@@ -150,6 +150,7 @@ private:
         QString gradeId; // bake only
         int revision = 0;
         qint64 sentAt = 0;
+        QByteArray contentKey; // bake only: the grade and size baked (for the content cache)
         std::function<void(bool, const QVariant &)> done;
     };
 
@@ -194,6 +195,10 @@ private:
     QList<Pending> m_queuedPending;
     mutable QMutex m_lutLock;
     QHash<QString, Lut> m_luts;
+    // LUTs by content (grade dict + size): a second id asking for a grade already baked (the colour card opened on a
+    // grade option, the same shot in two cards) gets its LUT at once instead of after a new bake
+    QHash<QByteArray, Lut> m_byContent;
+    static QByteArray contentKey(const QVariantMap &grade, int size);
     QElapsedTimer m_clock;
 };
 

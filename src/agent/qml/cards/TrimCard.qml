@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 import "../views/trim"
+import "../controls/Tools.js" as Tools
 
 // The trim card: adjust exactly where one cut happens (the precision editor).
 //   [Out: last frame of the outgoing shot] [In: first frame of the incoming shot]     (update as the cut moves)
@@ -176,13 +177,115 @@ CardFrame {
     property bool inRequesting: false
     onOutFrameChanged: if (outS && !outS.frameTemplate) want("out", outFrame)
     onInFrameChanged: if (inS && !inS.frameTemplate) want("in", inFrame)
+    // the side's facts arriving (a frame number that happens not to change, e.g. an incoming shot starting at 0) also asks
+    onOutSChanged: if (outS && !outS.frameTemplate && !outToolUrl.length) Qt.callLater(want, "out", outFrame)
+    onInSChanged: if (inS && !inS.frameTemplate && !inToolUrl.length) Qt.callLater(want, "in", inFrame)
     property int cutGen: 0                       // bumps when the cut changes: results of older requests are dropped
     onCutChanged: {
         cutGen++
-        frameCache = ({}); frameFailed = ({}); outToolUrl = ""; inToolUrl = ""
+        frameCache = ({}); frameFailed = ({}); exactCache = ({}); exactBusy = ({ out: false, "in": false }); outToolUrl = ""; inToolUrl = ""
+        laneMedia = ({})
+        requestLaneMedia()
         inflight = ({ out: false, "in": false }); queued = ({ out: -1, "in": -1 }); outRequesting = false; inRequesting = false
         if (outS && !outS.frameTemplate) want("out", outFrame)
         if (inS && !inS.frameTemplate) want("in", inFrame)
+    }
+    // ---- lane media (filmstrip and waveform of each side), unless the payload brings its own: monitor.trim_media
+    // builds them for the media around the cut (3 windows each way), once per cut; nudges only move them.
+    property var laneMedia: ({})
+    function laneRange(side) {
+        var s = side === "out" ? outS : inS
+        var at = side === "out" ? outEnd0 : inStart0
+        var lo = s.mediaStart !== undefined ? s.mediaStart : 0
+        var hi = s.mediaEnd !== undefined ? s.mediaEnd : at + 3 * windowFrames
+        return { from: Math.max(lo, at - 3 * windowFrames), to: Math.min(hi, at + 3 * windowFrames) }
+    }
+    function requestLaneMedia() {
+        if (loading || !lanes || lanes.width <= 0 || typeof chat === "undefined" || !chat || chat.tools.indexOf("monitor.trim_media") < 0) return
+        var gen = cutGen
+        var dpr = Screen.devicePixelRatio
+        ;["out", "in"].forEach(function (side) {
+            var s = side === "out" ? outS : inS
+            if (!s || s.clipId === undefined || s.clipId === null) return
+            var r = laneRange(side)
+            if (r.to <= r.from) return
+            var w = Math.max(16, Math.round((r.to - r.from) * lanes.ppf * dpr))
+            ;[["strip", Theme.filmFrameHeight], ["wave", Theme.rowHeight]].forEach(function (k) {
+                if ((k[0] === "strip" && s.strip) || (k[0] === "wave" && s.audio)) return
+                var args = { clipId: s.clipId, kind: k[0], from: r.from, to: r.to, width: w, height: Math.round(k[1] * dpr) }
+                if (k[0] === "wave") args.color = String(Theme.scopeTrace)
+                if (seq && seq.id) args.sequence = String(seq.id)
+                call("monitor.trim_media", args).then(function (res) {
+                    if (gen !== cutGen) return
+                    var m = {}
+                    for (var key in laneMedia) m[key] = laneMedia[key]
+                    m[side + ":" + k[0]] = { source: card.res(res.url || res.path), from: res.from, to: res.to }
+                    laneMedia = m
+                }, function (e) { if (gen === cutGen) card.mediaFailed(String(e)) })
+            })
+        })
+    }
+    // ---- where the cut lives. A restored conversation can hold cuts of another document of the library: the tools
+    // fail there. The card then says which document holds the sequence and offers to open it, and every failure is
+    // forgotten (and the frames asked again) whenever the open document changes.
+    property string mediaError: ""                    // the last failure, in the tool's words (tooltip)
+    property var elsewhere: null                      // {id, label}: the document that holds this cut's sequence
+    property bool opening: false
+    function mediaFailed(e) {
+        mediaError = e
+        locateTimer.restart()
+    }
+    Timer { id: locateTimer; interval: 400; onTriggered: card.locate() }
+    function locate() {
+        if (!seq || !seq.id || typeof chat === "undefined" || !chat || chat.tools.indexOf("library.documents") < 0) return
+        var want = String(seq.id)
+        Tools.call(chat, "library.documents", {}, { taskId: taskId, origin: "qml:" + kind }).then(function (r) {
+            var docs = (r && r.documents) || [], hit = null
+            for (var i = 0; i < docs.length && !hit; ++i) {
+                var sq = docs[i].sequences || []
+                for (var j = 0; j < sq.length; ++j) if (String(sq[j].uuid) === want) { hit = docs[i]; break }
+            }
+            card.elsewhere = hit && !hit.current
+                ? { id: String(hit.id), label: hit.profile && hit.profile.display_aspect ? hit.profile.display_aspect + " document"
+                                                 : String(hit.file || "the other document").replace(/\.kdenlive$/, "") }
+                : null
+        }, function () {})
+    }
+    function openElsewhere() {
+        if (!elsewhere) return
+        opening = true
+        call("library.open_document", { document: elsewhere.id }).then(function () { card.opening = false; card.retryAll() },
+                                                                      function (e) { card.opening = false; card.mediaError = String(e) })
+    }
+    function retryAll() {
+        elsewhere = null; mediaError = ""
+        cutGen++
+        frameFailed = ({}); frameCache = ({}); exactCache = ({}); exactBusy = ({ out: false, "in": false }); outToolUrl = ""; inToolUrl = ""
+        laneMedia = ({})
+        inflight = ({ out: false, "in": false }); queued = ({ out: -1, "in": -1 }); outRequesting = false; inRequesting = false
+        if (outS && !outS.frameTemplate) want("out", outFrame)
+        if (inS && !inS.frameTemplate) want("in", inFrame)
+        requestLaneMedia()
+        if (interactive) refresh()
+    }
+    readonly property bool hasFailure: mediaError.length > 0 || Object.keys(frameFailed).length > 0
+    Timer { id: docRetry; interval: 300; onTriggered: if (card.hasFailure || card.elsewhere) card.retryAll() }
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        function onLibraryChanged() { docRetry.restart(); locateTimer.restart() }   // also: say so when its document was closed
+        function onStatusChanged() { if (card.hasFailure || card.elsewhere) docRetry.restart() }
+    }
+    function laneOf(side, kind) {
+        var s = side === "out" ? outS : inS
+        var own = kind === "strip" ? s.strip : s.audio
+        return own || laneMedia[side + ":" + kind] || null
+    }
+
+    // the payload often arrives in two steps (the cut with loading: true, then loading: false): ask again once it is ready
+    onLoadingChanged: if (!loading) {
+        if (outS && !outS.frameTemplate && !outToolUrl.length) want("out", outFrame)
+        if (inS && !inS.frameTemplate && !inToolUrl.length) want("in", inFrame)
+        requestLaneMedia()
     }
     function setUrl(side, url) { if (side === "out") outToolUrl = url; else inToolUrl = url }
     function setRequesting(side, b) { if (side === "out") outRequesting = b; else inRequesting = b }
@@ -193,7 +296,8 @@ CardFrame {
         if (side === "out" && outS.lastFrame && f === outEnd0 - 1) { setUrl(side, res(outS.lastFrame)); return }
         if (side === "in" && inS.firstFrame && f === inStart0) { setUrl(side, res(inS.firstFrame)); return }
         var key = side + ":" + (s.binId || s.clipId) + ":" + f
-        if (frameCache[key]) { setUrl(side, frameCache[key]); return }
+        if (exactCache[key]) { setUrl(side, exactCache[key]); return }
+        if (frameCache[key]) { setUrl(side, frameCache[key]); exactLater(side); return }
         if (frameFailed[key]) return
         var px = Math.ceil(framesRow.frameWidth * Screen.devicePixelRatio)
         if (px <= 0) return                          // not laid out yet: onFrameWidthChanged asks again
@@ -208,23 +312,65 @@ CardFrame {
         call("monitor.render_frame", args).then(function (r) {
             if (gen !== cutGen) return               // the cut changed meanwhile: inflight was reset
             var url = res(r.url || r.path)
-            if (url.length) { frameCache[key] = url; if ((side === "out" ? outFrame : inFrame) === f) setUrl(side, url) }
+            if (url.length) {
+                frameCache[key] = url
+                if ((side === "out" ? outFrame : inFrame) === f && !exactCache[key]) setUrl(side, url)
+            }
             settle(side)
-        }, function (e) { if (gen !== cutGen) return; frameFailed[key] = true; settle(side) })
+            exactLater(side)
+        }, function (e) {
+            if (gen !== cutGen) return
+            var ff = {}; for (var k0 in frameFailed) ff[k0] = frameFailed[k0]; ff[key] = true; frameFailed = ff
+            card.mediaFailed(String(e))
+            settle(side)
+        })
     }
     function settle(side) {                         // a request finished: show the frame wanted now, or ask for it
         inflight[side] = false; queued[side] = -1
         var cur = side === "out" ? outFrame : inFrame
         var s = side === "out" ? outS : inS
         var key = side + ":" + (s.binId || s.clipId) + ":" + cur
-        if (frameCache[key]) setUrl(side, frameCache[key]); else if (!frameFailed[key]) want(side, cur)
+        if (exactCache[key]) setUrl(side, exactCache[key])
+        else if (frameCache[key]) setUrl(side, frameCache[key]); else if (!frameFailed[key]) want(side, cur)
         setRequesting(side, inflight[side])
+    }
+    // Two steps per frame: the fast picture (the ingest's cached frame of that second through the clip's grade, tens of
+    // ms) shows at once; once the frame has been still for a moment the exact frame (a real render through the
+    // sequence) replaces it in place. Both are the same size, so nothing moves.
+    property var exactCache: ({})
+    property var exactBusy: ({ out: false, "in": false })
+    function exactLater(side) { if (side === "out") exactOutTimer.restart(); else exactInTimer.restart() }
+    Timer { id: exactOutTimer; interval: 250; onTriggered: card.exact("out") }
+    Timer { id: exactInTimer; interval: 250; onTriggered: card.exact("in") }
+    function exact(side) {
+        var s = side === "out" ? outS : inS
+        var f = side === "out" ? outFrame : inFrame
+        if (!s || s.frameTemplate || loading || s.clipId === undefined || s.clipId === null || !framesRow) return
+        var key = side + ":" + (s.binId || s.clipId) + ":" + f
+        if (exactCache[key] || exactBusy[side]) return
+        // still moving, or the trim not yet applied: wait (an exact render is graded only inside the timeline clip)
+        if (live !== 0 || dragging || trimInFlight || trimQueue.length) { exactLater(side); return }
+        var px = Math.ceil(framesRow.frameWidth * Screen.devicePixelRatio)
+        if (px <= 0) return
+        exactBusy[side] = true
+        var gen = cutGen
+        var args = { frame: f, width: px, quality: "full", clipId: s.clipId }
+        if (s.binId) args.binId = String(s.binId)
+        if (seq && seq.id) args.sequence = String(seq.id)
+        call("monitor.render_frame", args).then(function (r) {
+            exactBusy[side] = false
+            if (gen !== cutGen) return
+            var url = res(r.url || r.path)
+            if (url.length) { exactCache[key] = url; if ((side === "out" ? outFrame : inFrame) === f) setUrl(side, url) }
+            if ((side === "out" ? outFrame : inFrame) !== f) exactLater(side)
+        }, function () { exactBusy[side] = false })
     }
     Component.onCompleted: {
         confOut = dOut; confIn = dIn
         if (!outS.frameTemplate) want("out", outFrame)
         if (!inS.frameTemplate) want("in", inFrame)
         if (interactive) refresh()                  // also probes that sequence.cut_info exists
+        requestLaneMedia()
     }
 
     // ------------------------------------------------------------------ editing
@@ -423,6 +569,18 @@ CardFrame {
             width: parent.width
             spacing: Theme.space4
 
+            // ---- the cut lives in another document of the library: say where, offer to open it
+            RowLayout {
+                Layout.fillWidth: true
+                visible: card.elsewhere !== null
+                spacing: Theme.space3
+                Icon { name: "info"; color: Theme.text2 }
+                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2
+                         text: card.elsewhere ? "This cut is in the " + card.elsewhere.label + " of the library, which is not open." : "" }
+                Button { small: true; text: "Open"; busy: card.opening; enabled: !card.opening
+                         tooltip: card.elsewhere ? "Open the " + card.elsewhere.label + " (the current one is saved first)" : ""
+                         onClicked: card.openElsewhere() }
+            }
             // ---- the two frames
             Row {
                 id: framesRow
@@ -438,6 +596,8 @@ CardFrame {
                     aspect: card.aspect
                     source: card.outUrl
                     requesting: card.outRequesting || card.loading
+                    placeholder: card.elsewhere ? "In the " + card.elsewhere.label
+                                 : card.mediaError.length && !card.outUrl.length ? "No frame: " + card.mediaError : "No frame yet"
                     plates: !card.loading
                     badge: "Out · last frame"
                     label: card.outName; timecode: card.tc(card.outFrame)
@@ -448,6 +608,8 @@ CardFrame {
                     aspect: card.aspect
                     source: card.inUrl
                     requesting: card.inRequesting || card.loading
+                    placeholder: card.elsewhere ? "In the " + card.elsewhere.label
+                                 : card.mediaError.length && !card.inUrl.length ? "No frame: " + card.mediaError : "No frame yet"
                     plates: !card.loading
                     badge: "In · first frame"
                     label: card.inName; timecode: card.tc(card.inFrame)
@@ -463,6 +625,8 @@ CardFrame {
                 implicitHeight: laneOut.implicitHeight + laneIn.implicitHeight + Theme.space1
                 readonly property real ppf: width / (2 * card.windowFrames)
                 readonly property real center: card.dOut          // the applied cut stays in the middle
+                onWidthChanged: laneTimer.restart()
+                Timer { id: laneTimer; interval: 120; onTriggered: if (!Object.keys(card.laneMedia).length) card.requestLaneMedia() }
                 TrimLane {
                     id: laneOut
                     width: parent.width; height: implicitHeight
@@ -472,10 +636,13 @@ CardFrame {
                     edge: card.outEdge
                     edgeActive: card.canTrim && card.mode !== "ripple_in"
                     mediaFrom: (card.outS.mediaStart || 0) - card.outEnd0; mediaTo: card.outMediaEnd - card.outEnd0
-                    strip: card.res(card.outS.strip ? card.outS.strip.source : "")
-                    stripFrom: card.outS.strip ? card.outS.strip.from : 0; stripTo: card.outS.strip ? card.outS.strip.to : 0
-                    wave: card.res(card.outS.audio ? card.outS.audio.source : "")
-                    waveFrom: card.outS.audio ? card.outS.audio.from : 0; waveTo: card.outS.audio ? card.outS.audio.to : 0
+                    readonly property var stripM: card.laneOf("out", "strip")
+                    readonly property var waveM: card.laneOf("out", "wave")
+                    strip: stripM ? card.res(stripM.source) : ""
+                    stripFrom: stripM ? stripM.from : 0; stripTo: stripM ? stripM.to : 0
+                    wave: waveM ? card.res(waveM.source) : ""
+                    waveFrom: waveM ? waveM.from : 0; waveTo: waveM ? waveM.to : 0
+                    reserveWave: true
                     readonly property int handleLeft: card.outMediaEnd - (card.outEnd0 + card.outEdge)
                     handleText: handleLeft > 0 ? card.dur(handleLeft) + " more media" : "End of media"
                     handleWarn: handleLeft <= 0
@@ -491,10 +658,13 @@ CardFrame {
                     edgeActive: card.canTrim && card.mode !== "ripple_out"
                     mediaFrom: card.inMediaStart + offset
                     mediaTo: (card.inS.mediaEnd !== undefined ? card.inS.mediaEnd : card.inEnd + card.windowFrames * 4) + offset
-                    strip: card.res(card.inS.strip ? card.inS.strip.source : "")
-                    stripFrom: card.inS.strip ? card.inS.strip.from : 0; stripTo: card.inS.strip ? card.inS.strip.to : 0
-                    wave: card.res(card.inS.audio ? card.inS.audio.source : "")
-                    waveFrom: card.inS.audio ? card.inS.audio.from : 0; waveTo: card.inS.audio ? card.inS.audio.to : 0
+                    readonly property var stripM: card.laneOf("in", "strip")
+                    readonly property var waveM: card.laneOf("in", "wave")
+                    strip: stripM ? card.res(stripM.source) : ""
+                    stripFrom: stripM ? stripM.from : 0; stripTo: stripM ? stripM.to : 0
+                    wave: waveM ? card.res(waveM.source) : ""
+                    waveFrom: waveM ? waveM.from : 0; waveTo: waveM ? waveM.to : 0
+                    reserveWave: true
                     readonly property int handleLeft: (card.inStart0 + card.dIn + card.liveIn) - card.inMediaStart
                     handleText: handleLeft > 0 ? card.dur(handleLeft) + " more media" : "Start of media"
                     handleWarn: handleLeft <= 0
@@ -607,12 +777,11 @@ CardFrame {
                     color: Theme.text3
                     wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                 }
-                UiText {
+                UiText {   // always holds its line, so an outcome appearing after a nudge does not move the card
                     Layout.fillWidth: true; Layout.columnSpan: card.narrow ? 1 : 2
-                    visible: text.length > 0
                     wrapMode: Text.Wrap
-                    text: card.errorText.length ? card.errorText : card.limitText.length ? card.limitText
-                        : card.notice
+                    text: (card.errorText.length ? card.errorText : card.limitText.length ? card.limitText
+                        : card.notice) || " "
                     color: card.errorText.length ? Theme.danger : card.limitText.length ? Theme.warn : Theme.text2
                 }
                 Row {

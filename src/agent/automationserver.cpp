@@ -28,7 +28,16 @@
 #include <QAction>
 #include <QApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
+
+#include <cerrno>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <QFileInfo>
+#include <QUuid>
 #include <QImage>
 #include <QJSValue>
 #include <QJsonArray>
@@ -201,12 +210,23 @@ QRect rectInWindow(QWidget *w)
 
 } // namespace
 
-AutomationServer::AutomationServer(QObject *parent)
+AutomationServer::AutomationServer(Mode mode, QObject *parent)
     : QObject(parent)
+    , m_mode(mode)
 {
-    registerTools();
+    static bool registered = false;
+    if (!registered) {
+        registered = true;
+        registerTools();
+    }
     connect(&m_server, &QLocalServer::newConnection, this, &AutomationServer::onNewConnection);
     connect(ToolRegistry::self(), &ToolRegistry::idle, this, [this]() {
+        if (!m_pending.isEmpty()) {
+            QTimer::singleShot(0, this, &AutomationServer::drainPending);
+        }
+    });
+    // between the chunks of a held tool, waiting sockets whose next request may pass get their answer
+    connect(ToolRegistry::self(), &ToolRegistry::lanesOpen, this, [this]() {
         if (!m_pending.isEmpty()) {
             QTimer::singleShot(0, this, &AutomationServer::drainPending);
         }
@@ -231,29 +251,113 @@ void AutomationServer::installLogCapture()
 }
 
 static QString s_socketPath;
+static QString s_devSocketPath;
+static QString s_agentToken;
+static QString s_systemToken;
 
 QString AutomationServer::socketPath()
 {
     return s_socketPath;
 }
 
+QString AutomationServer::developerSocketPath()
+{
+    return s_devSocketPath;
+}
+
+bool AutomationServer::developerMode()
+{
+    return !qEnvironmentVariableIsEmpty("KDENLIVE_AUTOMATION_SOCKET");
+}
+
+QString AutomationServer::agentToken()
+{
+    return s_agentToken;
+}
+
+QString AutomationServer::systemToken()
+{
+    return s_systemToken;
+}
+
+bool AutomationServer::isDeveloperTool(const QString &name)
+{
+    static const QStringList dev{QStringLiteral("app.quit"),   QStringLiteral("ui.windows"), QStringLiteral("ui.tree"),   QStringLiteral("ui.find"),
+                                 QStringLiteral("ui.items"),   QStringLiteral("ui.screenshot"), QStringLiteral("ui.actions"), QStringLiteral("ui.trigger"),
+                                 QStringLiteral("ui.menu"),    QStringLiteral("ui.activate"), QStringLiteral("ui.click"),  QStringLiteral("ui.drag"),
+                                 QStringLiteral("ui.wheel"),   QStringLiteral("ui.key"),      QStringLiteral("ui.type")};
+    return name.startsWith(QLatin1String("debug.")) || dev.contains(name);
+}
+
+/** Tools that stay registered (cards use them in-process) but are not served on the private socket. */
+static bool privateSocketRefuses(const QString &name)
+{
+    static const QStringList refused{QStringLiteral("project.undo_stack"), QStringLiteral("trace.tail")};
+    return AutomationServer::isDeveloperTool(name) || refused.contains(name);
+}
+
+static QString randomToken()
+{
+    QByteArray bytes(32, Qt::Uninitialized);
+    QFile r(QStringLiteral("/dev/urandom"));
+    if (r.open(QIODevice::ReadOnly) && r.read(bytes.data(), bytes.size()) == bytes.size()) {
+        return QString::fromLatin1(bytes.toHex());
+    }
+    // never expected on macOS; still unguessable enough for a local, owner-only socket
+    return QUuid::createUuid().toString(QUuid::Id128) + QUuid::createUuid().toString(QUuid::Id128);
+}
+
 AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
 {
-    QString path = qEnvironmentVariable("KDENLIVE_AUTOMATION_SOCKET");
-    if (path.isEmpty()) {
-        // agentic fork: the built-in agent's MCP bridge reaches the tools through this socket, so a private one is
-        // always opened (owner-only, short path for macOS's 104-byte limit)
-        path = QStringLiteral("/tmp/kdl-agent-%1.sock").arg(QCoreApplication::applicationPid());
-    }
     installLogCapture();
-    auto *server = new AutomationServer(parent);
+    s_agentToken = randomToken();
+    s_systemToken = randomToken();
+    // the private socket, always: the built-in agent's MCP bridge and the ingest pipeline reach the tools through it.
+    // An owner-only folder in the per-user temporary directory (macOS: /var/folders/.../T/, itself 0700), short enough
+    // for the 104-byte limit of a unix socket path.
+    QString dir = QDir::tempPath() + QStringLiteral("/kdl-%1").arg(::getuid());
+    QString path = dir + QStringLiteral("/a%1.sock").arg(QCoreApplication::applicationPid());
+    if (path.toUtf8().size() > 100) {
+        dir = QStringLiteral("/tmp/kdl-%1").arg(::getuid());
+        path = dir + QStringLiteral("/a%1.sock").arg(QCoreApplication::applicationPid());
+    }
+    QDir().mkpath(dir);
+    QFileInfo dirInfo(dir);
+    if (!dirInfo.isDir() || dirInfo.isSymLink() || dirInfo.ownerId() != ::getuid()) {
+        qWarning() << "Automation server: refusing a socket folder that is not ours:" << dir;
+        return nullptr;
+    }
+    QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    // sockets of instances that are gone (killed without clean-up)
+    for (const QString &f : QDir(dir).entryList({QStringLiteral("a*.sock")}, QDir::System | QDir::Files)) {
+        const qint64 pid = f.mid(1, f.size() - 6).toLongLong();
+        if (pid > 0 && ::kill(pid_t(pid), 0) != 0 && errno == ESRCH) {
+            QFile::remove(dir + QLatin1Char('/') + f);
+        }
+    }
+    auto *server = new AutomationServer(Mode::Private, parent);
     if (!server->listen(path)) {
         qWarning() << "Automation server failed to listen on" << path << server->m_server.errorString();
         delete server;
-        return nullptr;
+        server = nullptr;
+    } else {
+        ::chmod(path.toLocal8Bit().constData(), 0600);
+        s_socketPath = path;
+        qInfo() << "Automation server (private, token required) listening on" << path;
     }
-    s_socketPath = path;
-    qInfo() << "Automation server listening on" << path;
+    // the developer socket: only when asked for explicitly
+    const QString devPath = qEnvironmentVariable("KDENLIVE_AUTOMATION_SOCKET");
+    if (!devPath.isEmpty()) {
+        auto *dev = new AutomationServer(Mode::Developer, parent);
+        if (!dev->listen(devPath)) {
+            qWarning() << "Automation server failed to listen on" << devPath << dev->m_server.errorString();
+            delete dev;
+        } else {
+            ::chmod(devPath.toLocal8Bit().constData(), 0600);
+            s_devSocketPath = devPath;
+            qInfo() << "Automation server (DEVELOPER MODE: debug and input tools enabled) listening on" << devPath;
+        }
+    }
     return server;
 }
 
@@ -290,13 +394,26 @@ void AutomationServer::onReadyRead(QLocalSocket *socket)
 {
     QByteArray &buffer = m_buffers[socket];
     buffer.append(socket->readAll());
-    if (ToolRegistry::self()->busy() && !QApplication::activeModalWidget()) {
-        // an action of ours is still running (possibly inside a nested event loop): answer when it is done
-        m_pending.insert(socket);
-        return;
-    }
     int newline;
     while ((newline = buffer.indexOf('\n')) >= 0) {
+        if (ToolRegistry::self()->busy() && !QApplication::activeModalWidget()) {
+            // an action of ours is still running (possibly inside a nested event loop): only requests that are safe
+            // alongside it (ToolRegistry::canRunNow) are answered now; at the first other one, this socket waits (in order)
+            const QJsonObject peek = QJsonDocument::fromJson(buffer.left(newline).trimmed()).object();
+            const QString cmd = peek.value(QLatin1String("cmd")).toString();
+            const QString tool = cmd == QLatin1String("call") ? peek.value(QLatin1String("args")).toObject().value(QLatin1String("tool")).toString() : cmd;
+            // the developer socket may speak as the artist (tests of the card lane); the private socket never does
+            QJsonObject peekCtx = peek.value(QLatin1String("ctx")).toObject();
+            if (cmd == QLatin1String("call") && peek.value(QLatin1String("args")).toObject().contains(QLatin1String("ctx"))) {
+                peekCtx = peek.value(QLatin1String("args")).toObject().value(QLatin1String("ctx")).toObject();
+            }
+            ToolContext laneCtx;
+            laneCtx.actor = m_mode == Mode::Private ? QStringLiteral("automation") : peekCtx.value(QLatin1String("actor")).toString(QStringLiteral("automation"));
+            if (cmd != QLatin1String("tools") && !ToolRegistry::self()->canRunNow(tool, laneCtx)) {
+                m_pending.insert(socket);
+                return;
+            }
+        }
         const QByteArray line = buffer.left(newline).trimmed();
         buffer.remove(0, newline + 1);
         if (line.isEmpty()) {
@@ -331,9 +448,7 @@ void AutomationServer::defer(std::function<void()> action)
 
 void AutomationServer::drainPending()
 {
-    if (ToolRegistry::self()->busy()) {
-        return;
-    }
+    // also called between chunks while the registry is held: onReadyRead re-checks each socket's next request
     const QSet<QLocalSocket *> sockets = m_pending;
     m_pending.clear();
     for (QLocalSocket *socket : sockets) {
@@ -353,6 +468,18 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
     QJsonObject args = request.value(QLatin1String("args")).toObject();
     QJsonObject ctxJson = request.value(QLatin1String("ctx")).toObject();
     if (cmd == QLatin1String("tools")) {
+        if (m_mode == Mode::Private) {
+            const QString token = request.value(QLatin1String("token")).toString();
+            if (token.isEmpty() || (token != s_agentToken && token != s_systemToken)) {
+                response.insert(QStringLiteral("ok"), false);
+                response.insert(QStringLiteral("error"), QStringLiteral("refused: this socket needs a valid token"));
+                reply(response);
+                return;
+            }
+            if (token == s_agentToken) {
+                args.insert(QStringLiteral("agent"), true);
+            }
+        }
         response.insert(QStringLiteral("ok"), true);
         response.insert(QStringLiteral("result"), cmdTools(args));
         reply(response);
@@ -368,6 +495,38 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
     ToolContext ctx = ToolContext::fromJson(ctxJson, QStringLiteral("automation"));
     if (ctx.origin.isEmpty()) {
         ctx.origin = QStringLiteral("socket");
+    }
+    if (m_mode == Mode::Private) {
+        // the role comes from the token, never from what the client says about itself
+        const QString token = request.value(QLatin1String("token")).toString();
+        auto refuse = [&](const QString &why) {
+            QJsonObject r = response;
+            r.insert(QStringLiteral("ok"), false);
+            r.insert(QStringLiteral("error"), why);
+            reply(r);
+        };
+        const ToolSpec *spec = ToolRegistry::self()->find(cmd);
+        if (token.isEmpty() || (token != s_agentToken && token != s_systemToken)) {
+            refuse(QStringLiteral("refused: this socket needs a valid token"));
+            return;
+        }
+        if (privateSocketRefuses(spec ? spec->name : cmd)) {
+            refuse(QStringLiteral("refused: %1 is a developer tool, only available on the developer socket").arg(cmd));
+            return;
+        }
+        if (token == s_agentToken) {
+            ctx.actor = QStringLiteral("agent");
+            ctx.origin = QStringLiteral("mcp");
+                        if (spec && !spec->agent) {
+                refuse(QStringLiteral("refused: %1 is not available to the assistant").arg(cmd));
+                return;
+            }
+        } else {
+            ctx.actor = QStringLiteral("system");
+            if (!ctx.origin.startsWith(QLatin1String("ingest"))) {
+                ctx.origin = QStringLiteral("system:") + ctx.origin;
+            }
+        }
     }
     ToolRegistry::self()->call(cmd, args, ctx, [response, reply](bool ok, const QJsonObject &result, const QString &error) {
         QJsonObject r = response;
@@ -423,8 +582,26 @@ void AutomationServer::registerTools()
             }
             return (self.data()->*member)(a);
         };
+        // debug, input synthesis and introspection exist only in developer mode (KDENLIVE_AUTOMATION_SOCKET set)
+        if (!developerMode() && isDeveloperTool(name)) {
+            return;
+        }
         registry->add(t);
     };
+    if (developerMode()) {
+        // for socket-safety tests (agentic/dev/tooltests/socketprobe.py): the private socket and its tokens. Exists only in
+        // developer mode, where this socket already grants everything.
+        ToolSpec t;
+        t.name = QStringLiteral("debug.private_socket");
+        t.effect = ToolSpec::Read;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: the private socket's path and its agent and system tokens (for the socket probe).");
+        t.schema = TR::obj();
+        t.run = [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            return QJsonObject{{QStringLiteral("path"), s_socketPath}, {QStringLiteral("agentToken"), s_agentToken}, {QStringLiteral("systemToken"), s_systemToken}};
+        };
+        registry->add(t);
+    }
     const QJsonObject target = TR::any(QStringLiteral("widget: numeric id from ui.windows/ui.tree/ui.find, or main, active, focus, timeline, clipmonitor, "
                                                       "projectmonitor, name:<objectName>, class:<ClassName>"));
     const QJsonObject mods = TR::any(QStringLiteral("modifiers: \"ctrl+shift\" or [\"ctrl\", \"shift\"] (ctrl is Cmd on macOS)"));

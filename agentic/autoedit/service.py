@@ -315,14 +315,152 @@ def measure(path, rect=None, grade=None, skin_hue=None):
     return res
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# faces for the skin readout
+#
+# Where the faces are does not depend on the grade, so it is found once per frame file, on a background thread (Apple
+# Vision through the helper vision/build/vision_scan, which skin.py builds from its Swift source when needed; about 0.1 s
+# per frame, seconds for the first build), and kept in memory. The scopes request never waits for it: until it is known
+# the readout says so ('pending'), and the card asks again. Only boxes and landmarks are kept: nothing identifies anyone.
+
+_faces = {}                      # (path, mtime) -> list of faces ([] = none) | None while detecting | 'failed'
+_faces_lock = threading.Lock()
+_vision_failed = [None]          # the reason the helper is unusable, once known
+
+
+def _vision_binary():
+    sk = OPTIONAL.get('skin')
+    if sk is not None and hasattr(sk, 'ensure_vision_binary'):
+        return sk.ensure_vision_binary()
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vision', 'build', 'vision_scan')
+    if not os.path.exists(path):
+        raise RuntimeError('the Vision helper is not built and skin.py is not available to build it')
+    return path
+
+
+def _detect(path, key, grade):
+    import subprocess
+    import tempfile
+    faces = []
+    try:
+        binp = _vision_binary()
+        with tempfile.TemporaryDirectory(prefix='kdl-faces-') as tmp:
+            # detection works best on a rendered picture (contrast helps the detector); boxes are in the frame's
+            # stored geometry, the same as the measurement
+            code = _load_code(path).astype(np.float64)
+            h, w = code.shape[:2]
+            disp = np.clip(cs.grade_transform(code.reshape(-1, 3), grade or {}).reshape(h, w, 3), 0.0, 1.0)
+            from PIL import Image
+            img = os.path.join(tmp, '00001.jpg')
+            Image.fromarray((disp * 255.0 + 0.5).astype(np.uint8)).save(img, quality=92)
+            lst = os.path.join(tmp, 'list.txt')
+            with open(lst, 'w') as f:
+                f.write(img + '\n')
+            raw = os.path.join(tmp, 'raw.jsonl')
+            subprocess.run([binp, '--list', lst, '--out', raw, '--requests', 'face,lmpoints', '--jobs', '1'],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
+            sk = OPTIONAL.get('skin')
+            with open(raw) as f:
+                for line in f:
+                    rec = json.loads(line)
+                    faces.extend(sk.faces_of(rec) if sk is not None and hasattr(sk, 'faces_of') else rec.get('faces', []))
+    except Exception as e:  # no helper, no Swift compiler, a crash: the readout falls back to the pixel heuristic
+        _vision_failed[0] = '%s: %s' % (e.__class__.__name__, str(e)[:200])
+        print('service: face detection unavailable (%s)' % _vision_failed[0], file=sys.stderr)
+        faces = 'failed'
+    with _faces_lock:
+        _faces[key] = faces
+
+
+def faces_for(path, grade):
+    """The faces of a frame file: a list, None while they are being found, or 'failed'."""
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return 'failed'
+    with _faces_lock:
+        if key in _faces:
+            return _faces[key]
+        if _vision_failed[0] is not None:
+            return 'failed'
+        _faces[key] = None
+    threading.Thread(target=_detect, args=(path, key, grade), daemon=True, name='kdl-grade-faces').start()
+    return None
+
+
+def _face_skin(path, faces, grade):
+    """Skin of the detected faces under the grade (skin.py's mask and statistics), pooled over the faces by size."""
+    sk = OPTIONAL.get('skin')
+    if sk is None or not hasattr(sk, 'measure_face'):
+        return None
+    code = _load_code(path).astype(np.float64)
+    rows = []
+    for f in faces:
+        try:
+            r = sk.measure_face(f, code, grade, all_faces=faces, jitters=((0.0, 0.0),))
+        except Exception as e:  # one odd face must not lose the others
+            print('service: skin measure failed (%s: %s)' % (e.__class__.__name__, e), file=sys.stderr)
+            continue
+        if r.get('skin') and r['info'].get('confidence') != 'none':
+            rows.append((r['skin'], f['box'][2] * f['box'][3]))
+    if not rows:
+        return None
+    wsum = sum(w for _, w in rows) or 1.0
+    cb = sum(s['cb'] * w for s, w in rows) / wsum
+    cr = sum(s['cr'] * w for s, w in rows) / wsum
+    y = sum(s['luma_pct'] * w for s, w in rows) / wsum / 100.0
+    r_, b_ = y + 1.5748 * cr, y + 1.8556 * cb
+    g_ = (y - 0.2126 * r_ - 0.0722 * b_) / 0.7152
+    rgb = [min(1.0, max(0.0, v)) for v in (r_, g_, b_)]
+    return {'faces': len(rows), 'hue': float(np.degrees(np.arctan2(cr, cb)) % 360.0), 'level': int(round(y * 100)),
+            'swatch': '#%02x%02x%02x' % tuple(int(round(v * 255)) for v in rgb),
+            'note': 'skin of %d face%s (Apple Vision on this Mac, skin.py mask)' % (len(rows), '' if len(rows) == 1 else 's')}
+
+
+TRACE_RGB = (186, 226, 196)
+
+
+def _density_rgba(hist, rgb=TRACE_RGB):
+    """Counts -> a transparent RGBA trace: alpha grows with the square root of the density (faint areas stay visible)."""
+    m = float(hist.max()) if hist.size else 0.0
+    a = np.sqrt(hist / m) if m > 0 else np.zeros_like(hist, dtype=np.float64)
+    a = np.where(hist > 0, 0.18 + 0.82 * a, 0.0)
+    out = np.zeros(hist.shape + (4,), np.uint8)
+    out[..., 0], out[..., 1], out[..., 2] = rgb
+    out[..., 3] = np.clip(a * 255, 0, 255).astype(np.uint8)
+    return out
+
+
+def trace_waveform(disp, w, h):
+    """Luma waveform as a bare trace, w x h: column x = image column, row 0 = 100 %, row h-1 = 0 % (BT.709 Y')."""
+    y = np.clip(disp @ np.array([0.2126, 0.7152, 0.0722]), 0.0, 1.0)
+    ih, iw = y.shape
+    xs = np.minimum((np.arange(iw) * w) // iw, w - 1)
+    ys = np.round((1.0 - y) * (h - 1)).astype(np.int64)
+    hist = np.zeros((h, w), np.float64)
+    np.add.at(hist, (ys.ravel(), np.broadcast_to(xs, y.shape).ravel()), 1.0)
+    return _density_rgba(hist)
+
+
+def trace_vectorscope(disp, size, zoom=2.0):
+    """BT.709 Cb/Cr as a bare trace, size x size: centre = no chroma, the image edge = chroma 0.5 / (2 * zoom), the
+    mapping of controls/Vectorscope.qml (angles counter-clockwise from +Cb)."""
+    y = disp @ np.array([0.2126, 0.7152, 0.0722])
+    cb, cr = (disp[..., 2] - y) / 1.8556, (disp[..., 0] - y) / 1.5748
+    half = size / 2.0
+    xs = np.round(half + cb * 2 * zoom * half).astype(np.int64).ravel()
+    ys = np.round(half - cr * 2 * zoom * half).astype(np.int64).ravel()
+    ok = (xs >= 0) & (xs < size) & (ys >= 0) & (ys < size)
+    hist = np.zeros((size, size), np.float64)
+    np.add.at(hist, (ys[ok], xs[ok]), 1.0)
+    return _density_rgba(hist)
+
+
 def scopes(path, grade, width=256, out_dir=None):
     """Waveform and vectorscope of a log frame under a grade (scopes.py instruments), written as small PNGs, plus a skin
     readout of the warm, moderately saturated pixels (hue on the vectorscope, level, swatch)."""
-    sc = OPTIONAL.get('scopes')
-    if sc is None:
-        raise RuntimeError('scopes.py is not available')
     from PIL import Image
-    code = _load_code(path).astype(np.float64)[::4, ::4]
+    code = _load_code(path).astype(np.float64)[::2, ::2]   # 480 x 270: a dense trace at 256 px
     h, w = code.shape[:2]
     disp = np.clip(cs.grade_transform(code.reshape(-1, 3), grade).reshape(h, w, 3), 0.0, 1.0)
     out_dir = out_dir or os.path.join(CACHE_DIR or '/tmp', 'scopes')
@@ -330,14 +468,34 @@ def scopes(path, grade, width=256, out_dir=None):
     stamp = '%d-%d' % (os.getpid(), int(time.time() * 1000) % 100000000)
     wf = os.path.join(out_dir, 'wf-%s.png' % stamp)
     vs = os.path.join(out_dir, 'vs-%s.png' % stamp)
-    Image.fromarray(sc.render_waveform(disp, height=max(64, width // 2), codes=False)).save(wf)
-    Image.fromarray(sc.render_vectorscope(disp, size=width)).save(vs)
-    for old in sorted(f for f in os.listdir(out_dir) if f.endswith('.png'))[:-40]:   # keep the folder small
+    # trace only: the panels draw their own scale, labels and skin line (controls/Waveform.qml, Vectorscope.qml)
+    Image.fromarray(trace_waveform(disp, width, max(64, width // 2))).save(wf)
+    Image.fromarray(trace_vectorscope(disp, width)).save(vs)
+    # keep the folder small: the oldest go (by time; names start with the process id, so sorting by name would remove
+    # the files just written whenever an older process had a larger id)
+    def _mtime(f):
+        try:
+            return os.path.getmtime(os.path.join(out_dir, f))
+        except OSError:
+            return 0.0
+    for old in sorted((f for f in os.listdir(out_dir) if f.endswith('.png')), key=_mtime)[:-40]:
+        if old in (os.path.basename(wf), os.path.basename(vs)):
+            continue
         try:
             os.unlink(os.path.join(out_dir, old))
         except OSError:
             pass
-    # skin: pixels near the skin line, mid-level and moderately saturated
+    # skin: the detected faces when there are any (skin.py), otherwise pixels near the skin line, mid-level and
+    # moderately saturated
+    faces = faces_for(path, grade)
+    if isinstance(faces, list) and faces:
+        fs = _face_skin(path, faces, grade)
+        if fs is not None:
+            return {'waveform': wf, 'vectorscope': vs, 'skin': fs}
+    if faces is None:
+        return {'waveform': wf, 'vectorscope': vs, 'skin': {'faces': 0, 'pending': True, 'note': 'looking for faces'}}
+    if isinstance(faces, list) and not faces:
+        return {'waveform': wf, 'vectorscope': vs, 'skin': {'faces': 0, 'note': 'no faces in this frame'}}
     y = disp @ np.array([0.2126, 0.7152, 0.0722])
     cb, cr = (disp[..., 2] - y) / 1.8556, (disp[..., 0] - y) / 1.5748
     hue = np.degrees(np.arctan2(cr, cb)) % 360.0

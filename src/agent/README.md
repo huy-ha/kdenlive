@@ -172,7 +172,22 @@ view may be destroyed and re-created, so keep state in `ui` (2.6), not in the it
 ### 2.5 While the agent is busy
 
 * Stay interactive: the artist may keep adjusting while the agent works. Calls are queued and run in order by the
-  registry; nothing is ever executed re-entrantly inside a long operation.
+  registry; nothing is ever executed re-entrantly inside a long operation. Two lanes may pass the queue
+  (`ToolRegistry::canRunNow`): tools that never touch the project's models (`chat.*` messages and posts, `library.get`,
+  `library.documents`, `library.shoot_sheets`, `app.*`, `trace.tail`, `ui.screenshot` and the widget introspection) run at
+  any time; read-only project queries (`project.info`, `sequence.list`, `sequence.get`, `sequence.cut_info`,
+  `library.list`, `library.clip`, `proposal.list`, `grade.get`) run between the chunks of a held tool, never inside a
+  deferred action. Long edits work in chunks: `sequence.append` inserts for at most ~50 ms (at least one clip), then
+  returns to the event loop with the registry held (`beginHold` / `endHold`) and pushes one undo step at the end; the
+  longest wait for another call is then one clip insertion (up to ~0.8 s for the first use of a 4K clip).
+  `library.import` works the same way per file, each file created inside its own deferred step (Kdenlive pumps events
+  while creating a clip). A third lane, the card lane (`canRunNow(tool, ctx)`), lets the artist's own card edits (actor
+  `user`) that only change effect parameters of existing clips or drive the monitor (`grade.set`, `grade.apply_option`,
+  `grade.measure`, `audio.set_gain`, `audio.mute`, `audio.measure`, `monitor.*`, `ui.card`, `proposal.diff`) run
+  between chunks, each as its own undo step; trims, structural edits and undo still wait, because they could interleave
+  with the held tool's uncommitted steps. `project.create` / `project.open` replace the document and stay one deferred
+  action (an edit of the old document during that would be meaningless). The developer socket may send
+  `ctx: {actor: "user"}` to test the card lane; the private socket never may.
 * Disable your own commit buttons while your own call is in flight (`enabled: !card.pending`, or `busy: card.pending`
   on `ChatButton`).
 * When `interactive` is false (`done`, `superseded`, `error`, `interrupted`), show the result read-only: no edit buttons.
@@ -294,6 +309,27 @@ Newline-delimited JSON on the automation socket (`KDENLIVE_AUTOMATION_SOCKET`, s
 `ctx` defaults to `{"actor": "automation", "origin": "socket"}`. `tools` with `brief: true` returns one line per tool.
 With `kdlctl.py`: `kdlctl.py tools brief=true`, `kdlctl.py call tool=chat.post 'args={"text":"hi"}' 'ctx={"actor":"agent"}'`.
 
+#### 4.3.1 Two sockets (socket safety)
+
+| | private socket | developer socket |
+|---|---|---|
+| when | always | only when `KDENLIVE_AUTOMATION_SOCKET` names a path (developer mode; `run-dev.sh` sets it) |
+| path | `$TMPDIR/kdl-<uid>/a<pid>.sock` (folder 0700, owned by the user, checked; socket 0600); `/tmp/kdl-<uid>/` if too long | the given path, socket 0600 |
+| who | the MCP bridge (agent token, `KDL_AGENT_TOKEN` in its `mcp.json` env, file 0600) and the ingest pipeline (system token, `KDL_SOCKET_TOKEN` in its environment) | tests, scripts, `kdlctl.py` |
+| auth | every request carries `"token"`; two per-launch 256-bit tokens; none or a wrong one: refused | none (owner-only socket) |
+| actor | from the token, never from the request: agent token = actor `agent`, origin `mcp`, only tools with `agent: true` and not denied by the agent policy; system token = actor `system` | as sent |
+| tools | never `debug.*`, input synthesis (`ui.click/drag/wheel/key/type/trigger/activate`), widget introspection (`ui.windows/tree/find/items/menu/actions`), `ui.screenshot`, `app.quit`, `project.undo_stack`, `trace.tail` | all |
+
+Outside developer mode the `debug.*`, input-synthesis, introspection, screenshot and quit tools are not registered at
+all. `debug.private_socket` (developer mode only) returns the private path and tokens for the socket probe.
+
+Agent path policy (`ToolRegistry::agentPolicy`): every string argument at any depth that is an absolute path, a
+`~` path, a `file:` URL or contains `../` must resolve (canonically, symlinks followed) inside an allowed root: the
+library root, folders the artist dropped, and the editor's own frame cache. Proof:
+`agentic/dev/tooltests/socketprobe.py --dev-socket <sock> --scratch <dir>` (checks permissions, no / wrong token,
+forbidden tools and paths with the agent token while claiming actor `user`, a bait file, the system token);
+`--private-socket <path>` checks what can be checked without the tokens (a normal start).
+
 ### 4.4 Tools that exist now
 
 | tool | old name | effect | agent |
@@ -377,10 +413,14 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `proposal.diff` | what a proposal changes: added, removed, moved, trimmed, regraded, gain, other effects, length; as `text` (one line per change) and data |
 | `proposal.preview` | show the proposal (or `side: original`) |
 | `proposal.merge` | the proposal becomes the current version; the previous one is archived as `<name> vN` in `Versions`; nested uses re-pointed |
-| `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded` |
+| `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded`; if the copy is in front (tab or current id), the original is shown again |
 | `monitor.seek` | move the timeline viewer (or the clip viewer, `binId`) to a time (alias `seek`) |
-| `monitor.frame` | render one frame of a sequence or bin clip, as the viewer shows it, to a PNG at a width (default 960) |
-| `monitor.contact_sheet` | many frames on one PNG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions` |
+| `monitor.frame` | one frame of a sequence or bin clip at a width (default 960). `quality: fast` (default up to 960 px): the ingest's cached frame (`frames_log`, one per second) cropped to fill after de-squeeze and passed through the clip's own grade cube on a worker thread, ~0.1 s; `full`: a real render of the whole graph (titles, transitions, layered tracks), seconds. Cells without cached frames are rendered |
+| `monitor.contact_sheet` | many frames on one JPEG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions`; same `quality` (a 26-cell sheet: 0.05 to 0.2 s fast, ~21 s full) |
+| `library.shoot_sheets` | one labelled sheet per shoot (every clip's thumbnail with clip id and length, title row), cached in `<library>/sheets/`, made at the end of every ingest; how the agent finds footage by content |
+| `library.title_shoot` | a short descriptive title for a shoot (`shoot`, `title`): `library.json` summary (the ingest's name is kept as `dateTitle`), `documents.json`, and the open document's bin folder and string-out (one undo step) |
+| `proposal.revise` | the running task continues an open proposal (later edits go there); from a card with `request`, asks the assistant for that change in it |
+| `history.undo_task` | undo what the assistant just did: discard its last task's open proposal, or undo that task's own direct steps if nothing else changed since |
 | `ui.select` | select timeline clips or a bin clip |
 | `ui.open_panel` | post a `trim`, `color` or `audio` card for a target (payload below) |
 
@@ -388,7 +428,14 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 (the agent runtime sets `ctx.proposalId` for the task, `AgentProcess::setProposalId`; on the socket pass
 `"ctx": {"proposalId": "p1"}`) resolves its sequence to the copy; a clip id of the original is translated to the copy
 while that clip is unchanged (same track, position and bin clip), otherwise the call fails and asks for ids from
-`sequence.get` on the proposal. The original is never touched. Merge swaps names and bin folders instead of copying
+`sequence.get` on the proposal (since this stage: by an id map made when the proposal began, so ids still translate
+after ripples and moves in the copy; positionally only for proposals from before a reload). Naming the original in a
+proposal resolves to the copy. An agent edit that names the copy of another open proposal continues that proposal
+instead of forking it (`proposal.begin` adopts it for the task). `proposal.merge` compares the original with its state
+at begin: gain changes made only in the original are carried into the copy inside the merge's undo step
+(`carriedFromOriginal`); anything else that would be lost (layout edits, regrades, gains changed on both sides) stops the
+merge with a plain sentence beginning "The original changed" unless `force: true` (the proposal card then offers
+"Merge anyway"). The original is never touched. Merge swaps names and bin folders instead of copying
 content back (the reviewed clips, ids and mixes stay exactly as previewed); sequences open in a tab that embed the
 original are re-pointed to the merged copy in the same step (sequences not open are listed in `notChecked`). Discard
 archives instead of deleting, because deleting a sequence clears this application's undo history. The proposal records
@@ -434,17 +481,31 @@ thread every 250 ms; the last 2000 lines are kept in memory for `trace.tail`.
 Envelope (every line):
 
 ```json
-{"schema": "kdtrace/0.1", "id": "<uuidv7>", "seq": 41, "type": "tool.call",
+{"schema": "kdtrace/0.2", "id": "<uuidv7>", "seq": 41, "type": "tool.call",
  "t": {"wall": "2026-12-04T09:12:03.120Z", "mono_ns": 81234000000},
- "session": "<uuidv7>", "library": "<library id>", "project": "<document id>", "sequence": "<sequence uuid>",
+ "session": "<uuidv7>", "library": "<library uuid>", "project": "<document id>",
+ "activeSequence": "<uuid of the sequence on screen>", "sequence": "<uuid of the sequence the event concerns, when known>",
  "actor": {"kind": "user | agent | system | automation", "task": "t7", "proposal": "p2", "call": "c118", "origin": "qml:trim"}}
 ```
+
+Stable identities: `library` is a uuid kept in `<library root>/.kdenlive-library-id` (created on first use; `name:<hash>`
+when there is no folder), `library.attach` records its readable name; `project` is the document's `documentid`;
+sequences are uuids; clips in edit events carry `{id (session-local), bin, uuid (the bin clip's control uuid), hash
+(Kdenlive's file hash), name}` plus source in / out in `before` / `after`.
 
 | type | extra fields | source |
 |---|---|---|
 | `session.start` / `session.end` | app, version, qt, os, cpu, pid | recorder |
-| `tool.call` | `tool`, `effect`, `args` (sanitised), `ok`, `result` (summary) or `error`, `us` (duration), `undo: {before, after}` for edits, `async` | every registry call |
+| `library.attach` | `name` | the chat's library changed |
+| `tool.call` | `tool`, `effect`, `args` (sanitised), `ok`, `result` (summary) or `error`, `us` (duration), `undo: {before, after}` for edits, `async`, `sequence` (proposal copy or the sequence argument) | every registry call |
 | `tool.deferred` | `tool`, `us`, `undo: {before, after}` | the deferred part of a tool (import, open ...) |
+| `timeline.edit` | `sequence`, `sequenceName`, `proposal` (if the sequence is a proposal copy), `cause: [{kind: push/undo/redo/merge, text, index}]`, `kinds`, `ops` (max 48) | every change of a loaded sequence, whoever made it (manual timeline edits included), diffed from snapshots |
+| `library.edit` | `cause`, `ops`: `clip_property` (bin clip `kdenlive:*`/`force_*` properties before / after), `marker_add/edit/remove` | bin clips |
+| `grade.options` | `event`: `shown` (`options` with id, letter, name, kind, look, change, prompt, per-shot grade dicts; `frames`: clip, name, uuid, hash, time in seconds, timeline clip ids: never pixels), `refined` (`parent`, `prompt`, `added`), `extended`, `chosen` (`chosen`, `offered`, `rejected`, `previous`, `msToChoose`, `clips`, `proposal`) | grade-options card tools |
+| `proposal.lifecycle` | `event` (`begin`, `ready`, `preview` + `side`, `merge`, `discard`, `undo_merge`), `proposal`, `request`, `original`, `copy`, `task`, `msSinceBegin`, `previews`, `diff: {changes, lines}` | proposal tools, agent runtime |
+| `chat.user_message` | `message`, `text`, `attachments` (count), `context` (the chips: what the request applies to) | the composer |
+| `chat.agent_message` | `task`, `message`, `text` (one event per text block) | the agent runtime |
+| `agent.usage` | `task`, `kind` (chat / wake), `ok`, `costUsd`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `turns`, `steps`, `ms` | the agent runtime, when a task ends (Claude Code's own report); the task card shows the cost after the time |
 | `undo.push` | `text` (command text), `index`, `count`, `discardedRedo` | the document's undo stack, any origin; `actor` is the tool's actor inside a tool call, `user` otherwise (`system` off the GUI thread) |
 | `undo.undo` / `undo.redo` | `commands` (texts), `index`, `count` | undo stack |
 | `undo.clear` | `discarded` | undo stack |
@@ -455,13 +516,67 @@ Envelope (every line):
 | `view.play` / `view.pause` | `monitor`, `position` | playback |
 | `chat.card_event`, `chat.cancel_task` | `card`, `message`, `name`, `data`; `task` | the chat |
 
+`timeline.edit` ops (`src/agent/timelinetrace.cpp`), all with before / after values: `insert`, `delete`, `cut` (`at`,
+`source_frame`, `new_clip`), `move` (`frames`), `shift` (several clips moved by the same `frames`: a ripple), `trim`
+(`edge` in / out / both, `frames`), `slip`, `speed` (`speed_before/after`), `effect_add` / `effect_remove` (all
+parameters), `effect_param` (`changes: [{param, before, after}]`; the grade dict is the parameter
+`kdenlive:agentic.grade`), `effect_enable`, `group` / `ungroup` (`members`), `track_add/remove/rename/hide/mute/lock/move`,
+`guide_add/remove/move/edit`, `sequence_rename`, `sequence_close`. How it works: after each undo stack change the
+recorder snapshots every loaded sequence (tracks, items, effects with all filter properties, groups, guides) and the bin
+clips, on the GUI thread from a queued call (never inside the push, and not while a tool operation runs), and diffs it
+against the previous snapshot. Consecutive merges into one command (a dragged slider) are coalesced into one event that
+holds the value before the gesture and after it; an event is written about 0.7 s after its gesture (or at the next
+change). The previous value of an edit made by a tool is in the `timeline.edit` / `library.edit` event with the same
+`actor.call` as its `tool.call`. Clips whose load task runs are not read (their producer lock is held).
+
+Reader: `agentic/tracetools/summarize.py` prints a readable timeline of a session (edits placed under the call that made
+them) and a taste digest of recent sessions (`--recent N --digest`): trim deltas by edge (also after the agent touched the
+clip), manual cuts / moves, grade adjustments by hand relative to the previous grade, options chosen against offered and
+time to choose, refinement prompts, gain changes, proposals merged / discarded, recent requests. At start the agent
+runtime runs it in the background (`--recent 8 --exclude-session <this> --digest-out <trace root>/taste-digest.md`);
+`AgentPrompt::systemPrompt` appends the digest, at most 3000 characters, as "This artist's taste". The per-message
+`<editor_state>` also lists the artist's last 30 edits of this session (`TraceRecorder::recentUserEdits`).
+
 Privacy rules, enforced by `TraceRecorder::sanitize`: absolute paths become `path:<sha256 prefix>/<file name>`;
 strings longer than 4000 characters and `data:` URLs are omitted; keys `image`, `png`, `jpeg`, `base64`, `bytes`,
 `content`, `pixels` are replaced by `<omitted>`; results are summarised (arrays become `array(n)`). Never put picture
 content or file contents in tool arguments or results.
 
 Merged undo commands (slider steps merged by Qt) do not produce a new `undo.push`; the push of the first step stands
-for the gesture.
+for the gesture, and the `timeline.edit` of the gesture holds its first and last value.
+
+### 5.1 What the built-in agent leaves on disk (privacy)
+
+Claude Code is run with `--no-session-persistence` (always; `AgentRuntime::ensureProcess`), so it writes no session
+transcript (`~/.claude/projects/<cwd>/<session>.jsonl` would hold the tool results, including the frames the agent looked
+at). Verified with the installed 2.1.x: a task leaves no new entry under `~/.claude/projects`. The login is untouched
+(no `CLAUDE_CONFIG_DIR`, which on macOS would point the program at a different keychain entry). Because a new process
+cannot resume, the runtime puts a recap of the conversation (last user and agent texts, at most about 6000 characters,
+no pictures) before the first message of every replacement process.
+
+Every task runs in a fresh process (`AgentRuntime::recycleProcess`, setting `agentic/freshSessionPerTask`, default
+true): when a task ends its process is stopped and the next one is started at once, so the next request does not wait for
+it. The context therefore never grows past one task plus the recap and the `<editor_state>` digest, and the limits are
+per task: `agentic/maxTurns` (default 30, env `KDL_AGENT_MAX_TURNS`) and `agentic/maxBudgetUsd` (default 1.5, env
+`KDL_AGENT_MAX_BUDGET_USD`). After an ingest that ran normally (not a set-up-only run), the runtime queues a task of kind
+`wake` whose message starts with `[ingest finished]` (setting `agentic/wakeAfterIngest`, default true): the agent
+summarises and, when pictures are allowed, titles the shoots from `library.shoot_sheets` (`library.title_shoot`). When a
+library is opened whose shoots still carry date-and-facts names (no `dateTitle` in `library.json`), the same kind of
+task (`[library opened]`) is queued once per library (remembered in `agentic/retitledLibraries`). Proposal cards follow
+the proposal's real state whatever path changed it (card, agent, `history.undo_task`, Edit > Undo): the state change
+patches every card of that proposal id, on do and on undo. Text the agent writes between its opening line and a later
+tool call is interim narration: it leaves the reply and becomes a line of the task card. Task
+card steps are human words made by `AgentRuntime::humanStep` from the tool and its arguments (sequence names, never ids).
+What is stored, where, how long:
+
+| what | where | how long |
+|---|---|---|
+| the task folder: `mcp.json` (bridge config with the agent token, 0600), `system-prompt.md`, `tool-names.json`, `context.json`, the bridge's picture log | `$TMPDIR/kdenlive-agent-<task>/` | deleted when the process object goes; after a crash or a forced quit, swept at the next start once older than a day |
+| Claude Code's per-folder state for that folder | `~/.claude/projects/<task folder, non-alphanumerics as ->` | nothing is written with no persistence; the folder is deleted with the task folder anyway (`AgentProcess::removeClaudeProjectState`) |
+| the conversation (texts, cards) | the chat store (`KDENLIVE_CHAT_STORE` or the app data folder), per library | until the artist deletes it |
+| the action trace (no pictures, no absolute paths) | `<app data>/traces/events/YYYY/MM/*.jsonl` (0700 root), `taste-digest.md` (0600) | kept (training data by design) |
+| frames the editor made for the agent | `<cache>/agentic/frames/` | cache |
+| sent to Anthropic's API | the prompts, tool results and pictures of each turn (unless pictures are off in the chat settings) | per Anthropic's terms; not stored locally |
 
 ---
 

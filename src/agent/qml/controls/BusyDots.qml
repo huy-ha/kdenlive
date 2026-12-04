@@ -8,6 +8,8 @@ import ".."
 // Three pulsing dots: the agent is writing (in the conversation and the column header).
 Row {
     id: dots
+    Accessible.role: Accessible.Animation
+    Accessible.name: "Working"
     property bool running: true
     property color color: Theme.agentMark
     property int dotSize: Theme.space2 + 1

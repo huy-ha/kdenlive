@@ -15,6 +15,13 @@ import ".."
 // edited(v) fires on every change (live preview); committed(v) at the end of a gesture (one undo step / tool call).
 FocusScope {
     id: s
+    // VoiceOver: "Temperature, slider, 5600 K"; increment / decrement move one step
+    Accessible.role: Accessible.Slider
+    Accessible.name: s.label
+    Accessible.description: s.format ? s.format(s.value) : String(s.value)
+    Accessible.focusable: true
+    Accessible.onIncreaseAction: s.set(s.value + s.step, true)
+    Accessible.onDecreaseAction: s.set(s.value - s.step, true)
     property string label: ""
     property real from: 0
     property real to: 1

@@ -14,6 +14,11 @@ import ".."
 // format(v) can be replaced for special displays (kelvin, timecode); parse(text) is its inverse.
 FocusScope {
     id: nf
+    Accessible.role: Accessible.SpinBox
+    Accessible.name: nf.format(nf.value)
+    Accessible.focusable: true
+    Accessible.onIncreaseAction: nf.set(nf.value + nf.step, true)
+    Accessible.onDecreaseAction: nf.set(nf.value - nf.step, true)
     property real value: 0
     property real defaultValue: 0
     property real from: -1e9

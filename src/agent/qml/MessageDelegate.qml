@@ -135,13 +135,57 @@ Item {
             id: ab
             spacing: Theme.space3
             readonly property bool streaming: row.mstate === "streaming"
+            function md2html(src) {
+                function esc(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+                function inline(t) {
+                    t = esc(t)
+                    t = t.replace(/`([^`]+)`/g, "<code>$1</code>")
+                    t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+                    t = t.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+                    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "<a href=\"$2\">$1</a>")
+                    return t
+                }
+                // paragraphs 10 px apart (about 0.75 em at 13 px, as in Mail and Notes); a list item is a two-cell row: the
+                // marker in a 20 px column inside the text column, wrapped lines aligned with the text (Qt's <ul> either
+                // outdents the marker or indents by 40 px)
+                var gap = Theme.space4 + Theme.space1
+                var para = "margin-top:0px; margin-bottom:" + gap + "px;"
+                var out = [], list = "", lines = String(src || "").split("\n"), buf = [], n = 0
+                function flush() { if (buf.length) { out.push("<p style='" + para + "'>" + buf.join("<br/>") + "</p>"); buf = [] } }
+                function closeList() {
+                    if (list && out.length) out[out.length - 1] = out[out.length - 1].replace("margin-bottom:" + Theme.space2 + "px;", "margin-bottom:" + gap + "px;")
+                    list = ""; n = 0
+                }
+                var indent = Theme.space6 + Theme.space2       // 20 px: the marker's column
+                for (var i = 0; i < lines.length; ++i) {
+                    var l = lines[i], m
+                    if (/^\s*$/.test(l)) { flush(); closeList(); continue }
+                    if ((m = /^\s*[-*\u2022]\s+(.*)$/.exec(l)) || (m = /^\s*\d+[.)]\s+(.*)$/.exec(l))) {
+                        flush()
+                        var kind = /^\s*\d/.test(l) ? "ol" : "ul"
+                        if (list !== kind) { closeList(); list = kind }
+                        n++
+                        var mark = kind === "ol" ? n + "." : "\u2022"
+                        out.push("<table cellspacing='0' cellpadding='0' style='margin-top:0px; margin-bottom:" + Theme.space2 + "px;'><tr>"
+                                 + "<td width='" + indent + "' valign='top'>" + mark + "</td><td valign='top'>" + inline(m[1]) + "</td></tr></table>")
+                        continue
+                    }
+                    if ((m = /^#{1,4}\s+(.*)$/.exec(l))) { flush(); closeList(); out.push("<p style='" + para + "'><b>" + inline(m[1]) + "</b></p>"); continue }
+                    closeList()
+                    buf.push(inline(l))
+                }
+                flush(); closeList()
+                return out.join("")
+            }
             TextEdit {
                 id: prose
                 Layout.fillWidth: true
                 Layout.maximumWidth: Theme.bubbleMaxWidth
                 visible: row.text.length > 0 || ab.streaming
-                text: row.text
-                textFormat: TextEdit.MarkdownText
+                // the agent writes a little Markdown; rendered here as rich text so paragraphs get real spacing and
+                // lists a proper indent (Qt's Markdown import sets neither)
+                text: ab.md2html(row.text)
+                textFormat: TextEdit.RichText
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap

@@ -115,6 +115,7 @@ Rectangle {
                 model: stack.ids          // changes only when pinning: delegates (and the cards' own state) survive updates
                 CardHost {
                     id: pinnedHost
+                    standIn: false
                     required property string modelData
                     required property int index
                     readonly property bool open: index === stack.openIndex

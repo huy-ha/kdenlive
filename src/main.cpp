@@ -664,7 +664,8 @@ int main(int argc, char *argv[])
         pCore->initGUI(parser.value(mltPathOption), app.url, clipsToLoad);
         // agentic fork: chat front end, tool registry and action trace (src/agent)
         AgentFrontend::init();
-        // Development / agent control endpoint; only active when KDENLIVE_AUTOMATION_SOCKET is set
+        // agentic fork: the private tool socket (agent bridge, ingest; token-gated) and, when KDENLIVE_AUTOMATION_SOCKET
+        // is set, the developer socket
         AutomationServer::startFromEnvironment(qApp);
         result = app.exec();
     }

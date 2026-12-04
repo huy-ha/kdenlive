@@ -34,16 +34,14 @@ Item {
 
     Component.onCompleted: {
         if (!preferImage && grade && gradeId.length) {
-            try {
-                lutItem = Qt.createQmlObject(
-                    'import QtQuick\nimport org.kde.kdenlive.grade\n'
-                    + 'GradeLut { width: 0; height: 0; function push(g) { return GradeService.setGrade(gradeId, g) } }',
-                    src, "LutSource.GradeLut")
-                lutItem.gradeId = gradeId
-                _service = true
-                _push()
-            } catch (e) {
-                lutItem = null
+            // compiled once per engine (cached by URL); Error where the grade module is missing (preview harness)
+            var comp = Qt.createComponent("GradeLutItem.qml")
+            if (comp.status === Component.Ready) {
+                lutItem = comp.createObject(src, { gradeId: gradeId })
+                if (lutItem) {
+                    _service = true
+                    _push()
+                }
             }
         }
         if (!lutItem)

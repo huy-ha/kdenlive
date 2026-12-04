@@ -11,6 +11,9 @@ import ".."
 // edited(temp, tint) on every change, committed(temp, tint) on release.
 FocusScope {
     id: p
+    Accessible.role: Accessible.Dial
+    Accessible.name: "White balance pad: temperature across, tint up and down"
+    Accessible.focusable: true
     property real temp: 0
     property real tint: 0
     property real baseKelvin: 5600

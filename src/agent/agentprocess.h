@@ -40,6 +40,7 @@ struct AgentConfig
     int wallClockMs = 10 * 60 * 1000; // whole task, per turn: cancels with an error when exceeded (0: none)
     double maxBudgetUsd = 3.0;  // --max-budget-usd per process run (0: none); a cap so one runaway task cannot cost much
     QString workingDirectory;   // empty dir with no CLAUDE.md; empty: a per-task dir under the temp location
+    QString socketToken;        // the private socket's agent token (AutomationServer::agentToken()), passed to the bridge
     QString sessionId;          // set to resume an earlier conversation; otherwise a fresh UUID is used
     bool persistSession = true; // false: --no-session-persistence (no resume after the process exits)
     QStringList toolFilter;     // optional registry name prefixes exposed to this task (bridge KDL_AGENT_TOOL_FILTER)
@@ -94,9 +95,13 @@ public:
     /** Routes this task's tool calls to another proposal from the next call on, without restarting (a warm session
      *  that serves a new request after Merge / Discard). Written to the bridge's context file. */
     void setProposalId(const QString &proposalId);
+    /** The task whose tool calls follow (a pre-started process gets its task when the request arrives). */
+    void setTaskId(const QString &taskId);
 
     State state() const { return m_state; }
     QString sessionId() const { return m_sessionId; }
+    /** @brief Delete what Claude Code keeps under ~/.claude/projects for @p workingDirectory (one of our task folders). */
+    static void removeClaudeProjectState(const QString &workingDirectory);
     AgentUsage usage() const { return m_usage; }
     QString taskId() const { return m_config.taskId; }
 

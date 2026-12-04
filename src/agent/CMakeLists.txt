@@ -6,9 +6,11 @@ set(kdenlive_SRCS
   agent/automationserver.cpp
   agent/toolregistry.cpp
   agent/tracerecorder.cpp
+  agent/timelinetrace.cpp
   agent/chatcontroller.cpp
   agent/chatdock.cpp
   agent/tools_common.cpp
+  agent/tools_shoots.cpp
   agent/tools_project.cpp
   agent/tools_sequence.cpp
   agent/tools_grade.cpp

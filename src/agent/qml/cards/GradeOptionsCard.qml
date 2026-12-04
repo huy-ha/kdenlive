@@ -157,6 +157,7 @@ CardFrame {
                        if (gr && (o.rev !== undefined ? s.rev !== o.rev : JSON.stringify(gr) !== JSON.stringify(s.grade))) s.grade = gr
                        if (o.rev !== undefined) s.rev = o.rev
                        if (li && url(li.image) !== String(s.image)) s.image = url(li.image) }
+                if (!s) continue                      // the card is being torn down (createObject found no parent)
                 m[key] = s.lutItem
                 used[key] = s
             }
@@ -348,7 +349,7 @@ CardFrame {
         // the colour card's own payload: frames of the shots, one target (every shot of the option in the sequence)
         var frames = [], ids = []
         for (var j = 0; j < cl.length; ++j) {
-            frames.push({ src: cl[j].frame, clipId: cl[j].clipIds && cl[j].clipIds.length ? cl[j].clipIds[0] : undefined,
+            frames.push({ src: cl[j].frame, key: cl[j].id, clipId: cl[j].clipIds && cl[j].clipIds.length ? cl[j].clipIds[0] : undefined,
                           label: cl[j].name, pixelAspect: cl[j].pixelAspect || 1 })
             if (cl[j].clipIds) ids = ids.concat(cl[j].clipIds)
         }

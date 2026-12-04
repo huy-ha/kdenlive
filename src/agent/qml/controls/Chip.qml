@@ -14,6 +14,11 @@ import ".."
 // icon is an Icons.js name; a one-character string is drawn as text for old callers.
 FocusScope {
     id: chip
+    Accessible.role: Accessible.Button
+    Accessible.name: chip.text.length ? chip.text : chip.tooltip
+    Accessible.description: chip.tooltip
+    Accessible.focusable: true
+    Accessible.onPressAction: chip.clicked()
     property string text: ""
     property string kind: "status"
     property string icon: ""

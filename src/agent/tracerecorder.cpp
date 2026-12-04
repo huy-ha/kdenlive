@@ -4,6 +4,8 @@
 */
 
 #include "tracerecorder.h"
+#include "timelinetrace.h"
+#include "tools_common.h"
 #include "toolregistry.h"
 
 #include "core.h"
@@ -75,6 +77,7 @@ TraceRecorder::TraceRecorder(QObject *parent)
     } else {
         base += QStringLiteral("/traces");
     }
+    m_root = base;
     QDir dir(base + QStringLiteral("/events/") + now.toString(QStringLiteral("yyyy/MM")));
     dir.mkpath(QStringLiteral("."));
     QFile::setPermissions(base, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -89,7 +92,8 @@ TraceRecorder::TraceRecorder(QObject *parent)
     m_seekTimer.setInterval(400);
     m_seekTimer.setSingleShot(true);
     connect(&m_seekTimer, &QTimer::timeout, this, &TraceRecorder::flushSeek);
-    m_watchTimer.setInterval(1000);
+    m_timelineTrace = new TimelineTrace(this);
+    m_watchTimer.setInterval(250);
     connect(&m_watchTimer, &QTimer::timeout, this, &TraceRecorder::watch);
 
     record(QStringLiteral("session.start"), QJsonObject{{QStringLiteral("app"), QCoreApplication::applicationName()},
@@ -116,15 +120,115 @@ QString TraceRecorder::filePath() const
     return m_path;
 }
 
+QStringList TraceRecorder::recentUserEdits(int n) const
+{
+    QStringList ring;
+    {
+        QMutexLocker lock(&m_mutex);
+        ring = m_ring;
+    }
+    QStringList out;
+    for (int i = ring.size() - 1; i >= 0 && out.size() < n; --i) {
+        const QString &line = ring.at(i);
+        if (!line.contains(QLatin1String("\"kind\":\"user\""))) {
+            continue;
+        }
+        const QJsonObject e = QJsonDocument::fromJson(line.toUtf8()).object();
+        const QString type = e.value(QLatin1String("type")).toString();
+        if (type == QLatin1String("timeline.edit")) {
+            QStringList ops;
+            for (const QJsonValue &v : e.value(QLatin1String("ops")).toArray()) {
+                const QJsonObject o = v.toObject();
+                const QString op = o.value(QLatin1String("op")).toString();
+                const QString clip = o.value(QLatin1String("clip")).toObject().value(QLatin1String("name")).toString();
+                QString d = op;
+                if (op == QLatin1String("trim")) {
+                    d = QStringLiteral("trim %1 %2%3f").arg(o.value(QLatin1String("edge")).toString(), o.value(QLatin1String("frames")).toInt() >= 0 ? QStringLiteral("+") : QString())
+                            .arg(o.value(QLatin1String("frames")).toInt());
+                } else if (op == QLatin1String("move") || op == QLatin1String("shift")) {
+                    d = QStringLiteral("%1 %2f").arg(op).arg(o.value(QLatin1String("frames")).toInt());
+                } else if (op == QLatin1String("effect_param")) {
+                    QStringList ch;
+                    for (const QJsonValue &c : o.value(QLatin1String("changes")).toArray()) {
+                        const QJsonObject co = c.toObject();
+                        if (co.value(QLatin1String("param")).toString().startsWith(QLatin1String("av.file"))) {
+                            continue;
+                        }
+                        ch << QStringLiteral("%1 %2>%3").arg(co.value(QLatin1String("param")).toString(), co.value(QLatin1String("before")).toString().left(60),
+                                                             co.value(QLatin1String("after")).toString().left(60));
+                    }
+                    d = QStringLiteral("%1 %2").arg(o.value(QLatin1String("effect")).toString(), ch.join(QStringLiteral(", ")));
+                } else if (op == QLatin1String("cut")) {
+                    d = QStringLiteral("cut at %1").arg(o.value(QLatin1String("at")).toInt());
+                }
+                ops << (clip.isEmpty() ? d : d + QStringLiteral(" (") + clip + QLatin1Char(')'));
+                if (ops.size() >= 3) {
+                    break;
+                }
+            }
+            out.prepend(QStringLiteral("%1 in \"%2\": %3").arg(e.value(QLatin1String("cause")).toArray().at(0).toObject().value(QLatin1String("text")).toString(),
+                                                              e.value(QLatin1String("sequenceName")).toString(), ops.join(QStringLiteral("; "))));
+        } else if (type == QLatin1String("grade.options") && e.value(QLatin1String("event")).toString() == QLatin1String("chosen")) {
+            out.prepend(QStringLiteral("chose grade option %1 (%2) of %3 offered").arg(e.value(QLatin1String("chosen")).toObject().value(QLatin1String("letter")).toString(),
+                                                                                    e.value(QLatin1String("chosen")).toObject().value(QLatin1String("name")).toString())
+                            .arg(e.value(QLatin1String("offered")).toArray().size()));
+        } else if (type == QLatin1String("proposal.lifecycle")) {
+            const QString ev = e.value(QLatin1String("event")).toString();
+            if (ev == QLatin1String("merge") || ev == QLatin1String("discard")) {
+                out.prepend(QStringLiteral("%1 proposal %2 (\"%3\")").arg(ev == QLatin1String("merge") ? QStringLiteral("merged") : QStringLiteral("discarded"),
+                                                                         e.value(QLatin1String("proposal")).toString(), e.value(QLatin1String("request")).toString().left(80)));
+            }
+        }
+    }
+    return out;
+}
+
+QString TraceRecorder::rootPath() const
+{
+    return m_root;
+}
+
 QString TraceRecorder::sessionId() const
 {
     return m_session;
 }
 
-void TraceRecorder::setLibraryId(const QString &id)
+void TraceRecorder::setLibrary(const QString &name, const QString &root)
+{
+    QString id;
+    if (!root.isEmpty() && QFileInfo(root).isDir()) {
+        QFile f(root + QStringLiteral("/.kdenlive-library-id"));
+        if (f.open(QIODevice::ReadOnly)) {
+            id = QString::fromUtf8(f.readAll()).trimmed();
+            f.close();
+        }
+        if (QUuid::fromString(id).isNull()) {
+            id = QUuid::createUuidV7().toString(QUuid::WithoutBraces);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                f.write(id.toUtf8() + '\n');
+                f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            }
+        }
+    } else if (!name.isEmpty()) {
+        // no folder (an empty chat): a name-derived id, stable for the name
+        id = QStringLiteral("name:") + QString::fromLatin1(QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    }
+    bool changed = false;
+    {
+        QMutexLocker lock(&m_mutex);
+        changed = id != m_libraryId;
+        m_libraryId = id;
+        m_libraryName = name;
+    }
+    if (changed && !id.isEmpty()) {
+        record(QStringLiteral("library.attach"), QJsonObject{{QStringLiteral("name"), name}}, QStringLiteral("system"));
+    }
+}
+
+QString TraceRecorder::libraryUuid() const
 {
     QMutexLocker lock(&m_mutex);
-    m_libraryId = id;
+    return m_libraryId;
 }
 
 int TraceRecorder::undoIndex()
@@ -210,7 +314,7 @@ QJsonObject TraceRecorder::summarize(const QJsonObject &result)
 
 QJsonObject TraceRecorder::envelope(const QString &type, const QString &actor)
 {
-    QJsonObject e{{QStringLiteral("schema"), QStringLiteral("kdtrace/0.1")},
+    QJsonObject e{{QStringLiteral("schema"), QStringLiteral("kdtrace/0.2")},
                   {QStringLiteral("id"), QUuid::createUuidV7().toString(QUuid::WithoutBraces)},
                   {QStringLiteral("type"), type},
                   {QStringLiteral("t"), QJsonObject{{QStringLiteral("wall"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
@@ -232,9 +336,11 @@ QJsonObject TraceRecorder::envelope(const QString &type, const QString &actor)
     e.insert(QStringLiteral("actor"), a);
     if (gui && pCore && pCore->projectManager() && pCore->currentDoc()) {
         e.insert(QStringLiteral("project"), pCore->currentDoc()->getDocumentProperty(QStringLiteral("documentid")));
+        // the sequence shown in the timeline; events about one sequence (timeline.edit, tool.call in a proposal ...)
+        // name the sequence they concern in "sequence"
         const QUuid seq = pCore->currentTimelineId();
         if (!seq.isNull()) {
-            e.insert(QStringLiteral("sequence"), seq.toString(QUuid::WithoutBraces));
+            e.insert(QStringLiteral("activeSequence"), seq.toString(QUuid::WithoutBraces));
         }
     }
     return e;
@@ -277,9 +383,21 @@ void TraceRecorder::record(const QString &type, const QJsonObject &fields, const
     append(e);
 }
 
+void TraceRecorder::checkStack()
+{
+    if (!m_attached || !pCore || QThread::currentThread() != qApp->thread()) {
+        return;
+    }
+    QUndoStack *stack = (pCore->projectManager() && pCore->currentDoc()) ? pCore->undoStack().get() : nullptr;
+    if (stack != m_stack.data()) {
+        attachUndoStack(stack);
+    }
+}
+
 void TraceRecorder::recordTool(const QString &tool, const QString &effect, const ToolContext &ctx, const QJsonObject &args, bool ok, const QJsonObject &result,
                                const QString &error, qint64 micros, int undoBefore, int undoAfter, bool async)
 {
+    checkStack();
     QJsonObject e = envelope(QStringLiteral("tool.call"), ctx.actor);
     QJsonObject a{{QStringLiteral("kind"), ctx.actor}, {QStringLiteral("call"), ctx.callId}};
     if (!ctx.taskId.isEmpty()) {
@@ -295,6 +413,20 @@ void TraceRecorder::recordTool(const QString &tool, const QString &effect, const
     e.insert(QStringLiteral("tool"), tool);
     e.insert(QStringLiteral("effect"), effect);
     e.insert(QStringLiteral("args"), sanitize(args));
+    // the sequence the call concerns (not the one on screen): the proposal's copy, or the sequence named in the arguments.
+    // Previous and new values of what an edit changed are in the timeline.edit / library.edit events with this call id.
+    if (QThread::currentThread() == qApp->thread() && pCore && pCore->currentDoc()) {
+        AgentTools::Proposal p;
+        if (!ctx.proposalId.isEmpty() && AgentTools::findProposal(ctx.proposalId, &p)) {
+            e.insert(QStringLiteral("sequence"), p.copy.toString(QUuid::WithoutBraces));
+        } else if (args.value(QLatin1String("sequence")).isString() && !args.value(QLatin1String("sequence")).toString().isEmpty()) {
+            QString err;
+            const QUuid u = AgentTools::sequenceUuid(args.value(QLatin1String("sequence")), &err);
+            if (!u.isNull()) {
+                e.insert(QStringLiteral("sequence"), u.toString(QUuid::WithoutBraces));
+            }
+        }
+    }
     e.insert(QStringLiteral("ok"), ok);
     if (ok) {
         e.insert(QStringLiteral("result"), summarize(result));
@@ -313,6 +445,7 @@ void TraceRecorder::recordTool(const QString &tool, const QString &effect, const
 
 void TraceRecorder::recordDeferred(const QString &tool, const ToolContext &ctx, qint64 micros, int undoBefore, int undoAfter)
 {
+    checkStack();
     QJsonObject e = envelope(QStringLiteral("tool.deferred"), ctx.actor);
     QJsonObject a{{QStringLiteral("kind"), ctx.actor}, {QStringLiteral("call"), ctx.callId}};
     if (!ctx.taskId.isEmpty()) {
@@ -334,7 +467,7 @@ void TraceRecorder::append(const QJsonObject &event)
     {
         QMutexLocker lock(&m_mutex);
         e.insert(QStringLiteral("seq"), double(m_seq++));
-        if (!m_libraryId.isEmpty()) {
+        if (!m_libraryId.isEmpty() && !e.contains(QLatin1String("library"))) {
             e.insert(QStringLiteral("library"), m_libraryId);
         }
         const QString line = QString::fromUtf8(QJsonDocument(e).toJson(QJsonDocument::Compact));
@@ -405,6 +538,13 @@ void TraceRecorder::flush()
     }
 }
 
+void TraceRecorder::flushEdits()
+{
+    if (m_timelineTrace) {
+        m_timelineTrace->flushPending();
+    }
+}
+
 QStringList TraceRecorder::tail(int n, const QString &typePrefix) const
 {
     QMutexLocker lock(&m_mutex);
@@ -439,6 +579,8 @@ void TraceRecorder::watch()
     QUndoStack *stack = (pCore->projectManager() && pCore->currentDoc()) ? pCore->undoStack().get() : nullptr;
     if (stack != m_stack.data()) {
         attachUndoStack(stack);
+    } else if (stack) {
+        m_timelineTrace->refreshIfNeeded();
     }
     // every named action, in every action collection (new collections appear as panels are built)
     const QList<KActionCollection *> collections = KActionCollection::allCollections();
@@ -500,9 +642,12 @@ void TraceRecorder::attachUndoStack(QUndoStack *stack)
     }
     m_stack = stack;
     m_known.clear();
+    m_timelineTrace->reset();
     if (!stack) {
         return;
     }
+    // the structured edit trace needs a baseline of the new document before its first change
+    m_timelineTrace->baseline();
     for (int i = 0; i < stack->count(); ++i) {
         m_known << stack->command(i);
     }
@@ -523,25 +668,34 @@ void TraceRecorder::onUndoIndexChanged(int index)
     const int count = stack->count();
     const QUndoCommand *top = index > 0 ? stack->command(index - 1) : nullptr;
     const bool isNew = top && (index - 1 >= m_known.size() || m_known.at(index - 1) != top);
+    const bool gui = QThread::currentThread() == qApp->thread();
+    const QJsonObject actor = gui ? currentActor() : QJsonObject{{QStringLiteral("kind"), QStringLiteral("system")}};
     if (count == 0 && m_lastCount > 0) {
+        m_timelineTrace->reset();
         record(QStringLiteral("undo.clear"), QJsonObject{{QStringLiteral("discarded"), m_lastCount}});
     } else if (isNew) {
         record(QStringLiteral("undo.push"), QJsonObject{{QStringLiteral("text"), stack->text(index - 1)},
                                                        {QStringLiteral("index"), index},
                                                        {QStringLiteral("count"), count},
                                                        {QStringLiteral("discardedRedo"), qMax(0, m_lastCount - m_lastIndex)}});
+        m_timelineTrace->stackChanged(QStringLiteral("push"), stack->text(index - 1), index, actor);
     } else if (index < m_lastIndex) {
         QJsonArray texts;
         for (int i = m_lastIndex - 1; i >= index && i < count; --i) {
             texts.append(stack->text(i));
         }
         record(QStringLiteral("undo.undo"), QJsonObject{{QStringLiteral("commands"), texts}, {QStringLiteral("index"), index}, {QStringLiteral("count"), count}});
+        m_timelineTrace->stackChanged(QStringLiteral("undo"), texts.isEmpty() ? QString() : texts.first().toString(), index, actor);
     } else if (index > m_lastIndex) {
         QJsonArray texts;
         for (int i = m_lastIndex; i < index && i < count; ++i) {
             texts.append(stack->text(i));
         }
         record(QStringLiteral("undo.redo"), QJsonObject{{QStringLiteral("commands"), texts}, {QStringLiteral("index"), index}, {QStringLiteral("count"), count}});
+        m_timelineTrace->stackChanged(QStringLiteral("redo"), texts.isEmpty() ? QString() : texts.last().toString(), index, actor);
+    } else if (top && index == m_lastIndex && count == m_lastCount) {
+        // the top command absorbed a new one (mergeWith: a dragged value): no undo event, but the values changed
+        m_timelineTrace->stackChanged(QStringLiteral("merge"), stack->text(index - 1), index, actor);
     }
     m_known.clear();
     for (int i = 0; i < count; ++i) {

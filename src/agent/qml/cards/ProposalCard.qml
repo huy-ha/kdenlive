@@ -106,17 +106,29 @@ CardFrame {
             emitEvent(show ? "preview" : "preview_off", { proposalId: p.proposalId })
         }, function (e) { localPreview = undefined; fail(show ? "Could not show the proposal" : "Could not switch back", e) })
     }
+    // set when a merge stopped because the original changed since this version was made: the next click merges anyway
+    property bool mergeNeedsForce: false
     function merge() {
         if (!open || revising || busyAction.length) return
-        actionError = ""; busyAction = "merge"
-        call("proposal.merge", { proposalId: p.proposalId }).then(function (r) {
+        var force = mergeNeedsForce
+        actionError = ""; busyAction = "merge"; mergeNeedsForce = false
+        call("proposal.merge", { proposalId: p.proposalId, force: force }).then(function (r) {
             busyAction = ""
             saveUi({ expanded: true, confirmDiscard: false })   // stay open so "Undo merge" is in reach
             if (typeof chat !== "undefined" && chat && cardId.length)
                 chat.updateCard(cardId, { status: "merged", previewing: false, mergedAt: (r && r.mergedAt) || Date.now(),
                                           archivedAs: (r && r.archivedAs) || p.archivedAs || "" }, "done")
             emitEvent("merged", { proposalId: p.proposalId })
-        }, function (e) { fail("Could not merge", e) })
+        }, function (e) {
+            var msg = String(e)
+            if (msg.indexOf("The original changed") === 0) {
+                // a plain question, not a failure: say what would be lost; Merge becomes "Merge anyway"
+                busyAction = ""; actionErrorRaw = msg; mergeNeedsForce = true
+                actionError = msg.replace(/ Merge anyway \(force: true\), or discard this version and ask again\.$/, " Merge anyway, or discard this version and ask again.")
+                return
+            }
+            fail("Could not merge", e)
+        })
     }
     function undoMerge() {
         if (status !== "merged" || busyAction.length) return
@@ -162,7 +174,7 @@ CardFrame {
         })
     }
     Component.onCompleted: fetchDiff()
-    onPayloadChanged: if (!p.diff && !fetchedDiff && !diffError.length) fetchDiff()
+    onPayloadChanged: if (p && !p.diff && !fetchedDiff && !diffError.length) fetchDiff()
 
     // ------------------------------------------------------------------ body
     ColumnLayout {
@@ -450,7 +462,7 @@ CardFrame {
             }
             Button {
                 visible: card.open && !(card.ui && card.ui.confirmDiscard)
-                text: "Merge"
+                text: card.mergeNeedsForce ? "Merge anyway" : "Merge"
                 icon: "merge"
                 primary: true
                 busy: card.busyAction === "merge"

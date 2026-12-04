@@ -34,6 +34,8 @@ struct AgentPromptContext
     QString selection;
     QStringList recentActions;
     QString playbookPath;    // optional Markdown file appended as a playbook (e.g. the colourist skill)
+    QString tasteDigestPath; // optional: the taste digest of recent sessions (agentic/tracetools/summarize.py --digest)
+    int maxDigestChars = 3000;
     int maxPlaybookChars = 24000;
     int maxSectionChars = 6000;
 };
@@ -49,6 +51,8 @@ QString systemPrompt(const AgentPromptContext &ctx);
 QString stateBlock(const AgentPromptContext &ctx);
 /** systemPrompt() plus the state, for a process that serves a single message only. */
 QString build(const AgentPromptContext &ctx);
+/** The artist's taste digest (what they changed after the agent's work in recent sessions), bounded; empty if none. */
+QString tasteDigest(const QString &path, int maxChars);
 /** <root>/.claude/skills/colorist/SKILL.md (root: the source tree or the application's data dir). */
 QString defaultPlaybookPath(const QString &root);
 }

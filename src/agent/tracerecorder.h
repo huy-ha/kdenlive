@@ -22,6 +22,7 @@ class QUndoStack;
 class QUndoCommand;
 class TimelineController;
 class KActionCollection;
+class TimelineTrace;
 
 /** @class TraceRecorder
     @brief Append-only JSON-lines trace of everything that happens in a session: every tool call (any actor) and what
@@ -51,11 +52,20 @@ public:
 
     /** @brief Last @p n lines (kept in memory), optionally only those whose type starts with @p typePrefix. */
     QStringList tail(int n, const QString &typePrefix = QString()) const;
+    /** @brief The artist's own recent edits in this session, one short line each (oldest first), for the agent's state. */
+    QStringList recentUserEdits(int n) const;
     QString filePath() const;
+    /** @brief The trace root (contains events/YYYY/MM/*.jsonl and taste-digest.md). */
+    QString rootPath() const;
     QString sessionId() const;
-    void setLibraryId(const QString &id);
+    /** @brief The library the session works in: @p name is the chat's library id (a readable name); the stable id is a
+        uuid kept in <root>/.kdenlive-library-id (created on first use), so renaming the folder or the chat keeps it. */
+    void setLibrary(const QString &name, const QString &root);
+    QString libraryUuid() const;
     /** @brief Write everything buffered now (blocking; used at exit and by tests). */
     void flush();
+    /** @brief Record pending structured edit events now (they are coalesced while a value is dragged). GUI thread. */
+    void flushEdits();
 
     static int undoIndex();
     /** @brief Make a value safe for the trace: shorten long strings, hide absolute paths, drop binary-ish payloads. */
@@ -71,6 +81,7 @@ private:
     void writePending();
 
     void watch();
+    void checkStack();
     void attachUndoStack(QUndoStack *stack);
     void onUndoIndexChanged(int index);
     void attachTimeline(TimelineController *controller);
@@ -80,7 +91,9 @@ private:
 
     QString m_session;
     QString m_libraryId;
+    QString m_libraryName;
     QString m_path;
+    QString m_root;
     QElapsedTimer m_clock;
     mutable QMutex m_mutex;
     QStringList m_pending;
@@ -108,6 +121,7 @@ private:
     int m_seekSteps{0};
     qint64 m_seekStart{0};
     bool m_attached{false};
+    TimelineTrace *m_timelineTrace{nullptr};
     QHash<QString, bool> m_playing;
     QJsonObject m_seekActor;
     QJsonObject m_selectionActor;

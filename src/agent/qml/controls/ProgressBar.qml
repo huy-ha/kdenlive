@@ -9,6 +9,9 @@ import ".."
 // tone "agent" uses agentMark while the agent works, "warn" / "danger" for a phase that has problems.
 Item {
     id: pb
+    Accessible.role: Accessible.ProgressBar
+    Accessible.name: "Progress"
+    Accessible.description: Math.round(pb.value * 100) + " %"
     property real value: 0
     property bool indeterminate: false
     property string tone: "neutral"

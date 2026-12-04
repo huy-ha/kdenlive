@@ -9,6 +9,11 @@ import ".."
 // The triangle rotates in Theme.duration; the caller animates the content height (see DESIGN.md, motion).
 FocusScope {
     id: d
+    Accessible.role: Accessible.Button
+    Accessible.name: d.text + (d.detail.length ? ", " + d.detail : "")
+    Accessible.description: d.expanded ? "expanded" : "collapsed"
+    Accessible.focusable: true
+    Accessible.onPressAction: d.flip()
     property bool expanded: false
     property string text: ""
     property string detail: ""          // tertiary text after the label, for example "neutral" or "3 changed"

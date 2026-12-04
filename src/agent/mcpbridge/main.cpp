@@ -17,6 +17,7 @@
 //
 // Environment:
 //   KDL_AGENT_SOCKET            automation socket path (required)
+//   KDL_AGENT_TOKEN             the editor's per-launch agent token for that socket (required by the private socket)
 //   KDL_AGENT_TASK_ID           task id passed in the call context
 //   KDL_AGENT_PROPOSAL_ID       proposal id passed in the call context (edits are routed to that proposal)
 //   KDL_AGENT_TIMEOUT_MS        per-call timeout (default 120000)
@@ -83,6 +84,7 @@ class Bridge : public QObject
 public:
     Bridge()
         : m_socketPath(qEnvironmentVariable("KDL_AGENT_SOCKET"))
+        , m_token(qEnvironmentVariable("KDL_AGENT_TOKEN"))
         , m_taskId(qEnvironmentVariable("KDL_AGENT_TASK_ID"))
         , m_proposalId(qEnvironmentVariable("KDL_AGENT_PROPOSAL_ID"))
         , m_nameMapPath(qEnvironmentVariable("KDL_AGENT_NAME_MAP"))
@@ -333,7 +335,7 @@ private:
             return;
         }
         const int myId = ++m_nextId;
-        const QJsonObject r{{QStringLiteral("id"), myId}, {QStringLiteral("cmd"), cmd}, {QStringLiteral("args"), args}};
+        const QJsonObject r{{QStringLiteral("id"), myId}, {QStringLiteral("cmd"), cmd}, {QStringLiteral("args"), args}, {QStringLiteral("token"), m_token}};
         Pending p;
         p.rpcId = rpcId;
         p.done = done;
@@ -416,7 +418,7 @@ private:
             args.insert(QStringLiteral("requestId"), editorId);
         }
         // fire and forget: the answer (or an "unknown command" error from an older editor) matches no pending id
-        const QJsonObject r{{QStringLiteral("id"), ++m_nextId}, {QStringLiteral("cmd"), QStringLiteral("cancel")}, {QStringLiteral("args"), args}};
+        const QJsonObject r{{QStringLiteral("id"), ++m_nextId}, {QStringLiteral("cmd"), QStringLiteral("cancel")}, {QStringLiteral("args"), args}, {QStringLiteral("token"), m_token}};
         m_socket.write(QJsonDocument(r).toJson(QJsonDocument::Compact) + '\n');
         m_socket.flush();
     }
@@ -674,7 +676,7 @@ private:
         }
     }
 
-    QString m_socketPath, m_taskId, m_proposalId, m_nameMapPath, m_contextPath, m_imageLogPath;
+    QString m_socketPath, m_token, m_taskId, m_proposalId, m_nameMapPath, m_contextPath, m_imageLogPath;
     quint64 m_imageSeq = 0;
     int m_timeoutMs, m_maxText, m_maxImages, m_maxImageBytes;
     QStringList m_filter;

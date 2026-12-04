@@ -31,7 +31,10 @@ def call(sock_path, cmd, args, timeout=30.0):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     s.connect(sock_path)
-    s.sendall((json.dumps({"id": 1, "cmd": cmd, "args": args}) + "\n").encode())
+    req = {"id": 1, "cmd": cmd, "args": args}
+    if os.environ.get("KDL_SOCKET_TOKEN"):  # only for the private (token-gated) socket; the developer socket needs none
+        req["token"] = os.environ["KDL_SOCKET_TOKEN"]
+    s.sendall((json.dumps(req) + "\n").encode())
     buf = b""
     while not buf.endswith(b"\n"):
         chunk = s.recv(1 << 16)
