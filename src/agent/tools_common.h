@@ -40,6 +40,9 @@ void registerGradeTools();
 void registerProposalTools();
 void registerMonitorTools();
 void registerGradeCardTools();
+void registerSetupTools();
+/** audio.normalize over every sequence of the open document, one undo step (tools_setup.cpp) */
+void normalizeDocument(const QJsonObject &args, const ToolContext &ctx, const ToolReply &reply);
 
 // ---- registration helpers -----------------------------------------------------------------------------------------
 void add(const QString &name, ToolSpec::Effect effect, const QString &description, const QJsonObject &schema, const RunFn &run,
@@ -68,6 +71,9 @@ std::shared_ptr<TimelineItemModel> resolveTimeline(const QJsonObject &args, cons
 /** @brief Resolve a sequence reference (uuid, bin id, name) to its uuid; empty value = active. */
 QUuid sequenceUuid(const QJsonValue &ref, QString *error);
 std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *error);
+/** Make a sequence (or, in a proposal context with an empty name, the proposal's copy) the current timeline and
+ *  bring the Project Monitor to the front, so the viewer follows what a card or tool just changed or showed. */
+void showSequenceInViewer(const QString &sequence, const ToolContext &ctx);
 std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid);
 QString sequenceName(const QUuid &uuid);
 /** @brief Track id from an id, a tag (V1, A2), or default: the first video (or audio) track. */

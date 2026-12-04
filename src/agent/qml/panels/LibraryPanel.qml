@@ -20,7 +20,7 @@ Rectangle {
     id: panel
     objectName: "libraryPanel"
     color: Theme.panel
-    implicitHeight: Theme.controlHeight + Theme.chipHeight + 3 * Theme.space3 + Theme.rowHeight
+    implicitHeight: docBar.height + Theme.controlHeight + Theme.chipHeight + 3 * Theme.space3 + Theme.rowHeight
                     + 2 * (Math.round(Theme.thumbWidth * 9 / 16) + Theme.rowHeight + Theme.fontSizeMeta + Theme.space5) + Theme.space5
 
     readonly property alias browser: libBrowser
@@ -49,8 +49,8 @@ Rectangle {
             if (panel.phase === "ready") libBrowser.say("Could not refresh the library: " + e, "danger")
         })
     }
-    Component.onCompleted: fetch()
-    Connections { target: chat; function onLibraryChanged() { refetch.restart() } }
+    Component.onCompleted: { fetch(); fetchDocuments() }
+    Connections { target: chat; function onLibraryChanged() { refetch.restart(); panel.fetchDocuments() } }
     Timer { id: refetch; interval: 250; onTriggered: panel.fetch() }
     Timer { interval: 3000; repeat: true; running: panel.lib.state === "running" && panel.visible; onTriggered: panel.fetch() }
 
@@ -60,9 +60,42 @@ Rectangle {
         property string state: "{}"
     }
 
+    // the library's documents (one per frame format): the switcher. Click to open that document.
+    property var documents: []
+    function fetchDocuments() {
+        Tools.call(chat, "library.documents", {}).then(function (r) { panel.documents = r && r.documents ? r.documents : [] }, function () {})
+    }
+    function docLabel(d) {
+        var p = d.profile || {}
+        var r = p.width && p.height ? p.width / p.height : 0
+        var shape = Math.abs(r - 16 / 9) < 0.01 ? "16:9" : r ? r.toFixed(2) + ":1" : (p.display_aspect || "")
+        return (p.width >= 3840 ? "UHD " : "") + shape + " · " + (d.sequences ? d.sequences.length : 0) + " string-outs"
+    }
+    RowLayout {
+        id: docBar
+        objectName: "libraryDocuments"
+        visible: panel.documents.length > 1
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Theme.space4; rightMargin: Theme.space4 }
+        height: visible ? Theme.controlHeight + Theme.space2 : 0
+        spacing: Theme.space3
+        UiText { role: "meta"; text: "Project" }
+        Segmented {
+            id: docSeg
+            Accessible.name: "Project documents"
+            model: panel.documents.map(function (d) { return { text: panel.docLabel(d) } })
+            currentIndex: { for (var i = 0; i < panel.documents.length; ++i) if (panel.documents[i].current) return i; return -1 }
+            onActivated: (i) => {
+                var d = panel.documents[i]
+                Tools.call(chat, "library.open_document", { document: d.id }).then(function () { panel.fetchDocuments() },
+                    function (e) { libBrowser.say("Could not open " + panel.docLabel(d) + ": " + e, "danger"); panel.fetchDocuments() })
+            }
+        }
+        Item { Layout.fillWidth: true }
+    }
+
     LibraryBrowser {
         id: libBrowser
-        anchors.fill: parent
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: docBar.bottom }
         visible: panel.phase === "ready"
         lib: panel.lib
         caller: function (tool, args) { return Tools.call(chat, tool, args) }

@@ -121,6 +121,16 @@ public:
         ~ScopedContext();
     };
     static void markActivity();
+    /** @brief Folders the built-in agent may read or write through path arguments (the library root, folders the
+        artist dropped). Paths outside are refused for actor "agent". */
+    static void allowAgentRoot(const QString &path);
+    /** @brief Lazy proposals: the first sequence edit of an agent task opens a proposal (traced as the agent) and every
+        later call of the task is routed into it. The runtime registers the request text and reads the proposal back. */
+    static void setTaskRequest(const QString &taskId, const QString &request);
+    static QString taskProposal(const QString &taskId);
+    static void forgetTask(const QString &taskId);
+    /** @brief Policy for actor "agent": refuses dangerous tools and paths outside the allowed roots; may rewrite @p args. */
+    static QString agentPolicy(const QString &tool, QJsonObject &args);
 
     /** @brief The context of the tool call currently executing on the GUI thread, or nullptr outside the tool layer. */
     static const ToolContext *current();

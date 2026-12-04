@@ -38,7 +38,7 @@ struct AgentConfig
     QString effort;             // optional: low, medium, high, xhigh, max
     int maxTurns = 40;          // --max-turns per user message (0: no limit)
     int wallClockMs = 10 * 60 * 1000; // whole task, per turn: cancels with an error when exceeded (0: none)
-    double maxBudgetUsd = 0;    // optional --max-budget-usd (0: none)
+    double maxBudgetUsd = 3.0;  // --max-budget-usd per process run (0: none); a cap so one runaway task cannot cost much
     QString workingDirectory;   // empty dir with no CLAUDE.md; empty: a per-task dir under the temp location
     QString sessionId;          // set to resume an earlier conversation; otherwise a fresh UUID is used
     bool persistSession = true; // false: --no-session-persistence (no resume after the process exits)

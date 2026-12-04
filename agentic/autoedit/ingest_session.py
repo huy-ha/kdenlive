@@ -143,6 +143,8 @@ def apply_setup(ed, lib_dir, setup, library, emit):
             ed.call('project.open', path=path, discard=True)
             have = {q.get('name'): q.get('uuid') for q in ed.call('sequence.list').get('sequences', [])}
             if all(s['name'] in have for s in d['sequences']):
+                _drop_default_sequence(ed, {have[s['name']] for s in d['sequences']}, have[d['sequences'][0]['name']] if d['sequences'] else None)
+                ed.call('project.save')
                 docs_out.append({'id': d['id'], 'path': path, 'file': d['file'], 'profile': pr, 'colour_pipeline': d.get('colour_pipeline'),
                                  'sequences': [{'name': s['name'], 'shoot': s['shoot'], 'uuid': have[s['name']]} for s in d['sequences']],
                                  'bins': [b['name'] for b in d['bins']]})
@@ -235,13 +237,49 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                             notes.append('gain on %s: %s' % (cid, e))
                             break
             seqs.append({'name': s['name'], 'shoot': s['shoot'], 'uuid': seq, 'clips': len(ids)})
+        _drop_default_sequence(ed, {q['uuid'] for q in seqs}, seqs[0]['uuid'] if seqs else None)
         ed.call('project.save')
         docs_out.append({'id': d['id'], 'path': path, 'file': d['file'], 'profile': pr, 'colour_pipeline': d.get('colour_pipeline'),
                          'sequences': seqs, 'bins': [b['name'] for b in d['bins']]})
     return docs_out, notes
 
 
+def _drop_default_sequence(ed, keep, first):
+    """Remove the empty 'Sequence 1' that project.create made: it is not part of the plan."""
+    if not first:
+        return
+    try:
+        for q in ed.call('sequence.list').get('sequences', []):
+            if q.get('uuid') not in keep and not q.get('clips') and q.get('bin') and q.get('name', '').startswith('Sequence'):
+                if q.get('active'):
+                    ed.call('sequence.activate', sequence=first)
+                ed.call('library.remove', binIds=[str(q['bin'])])
+    except Exception as e:  # noqa: BLE001
+        log('removing the default sequence:', e)
+
+
+def _watch_parent():
+    """Exit with the whole process group when the application dies (no orphan keeps the library lock)."""
+    import threading
+    parent = os.getppid()
+
+    def loop():
+        while True:
+            time.sleep(1.0)
+            if os.getppid() != parent:
+                try:
+                    os.killpg(0, signal.SIGTERM)
+                finally:
+                    os._exit(2)
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def main():
+    try:
+        os.setpgrp()  # own group: our ffmpeg/analysis children die with us
+    except OSError:
+        pass
+    _watch_parent()
     ap = argparse.ArgumentParser()
     ap.add_argument('--library', required=True)
     ap.add_argument('--socket', required=True)

@@ -127,7 +127,12 @@ CardFrame {
     property string error: payload.error || (ui && ui.lastError ? ui.lastError : "")
     property var retry: ui && ui.retryKeys ? { keys: ui.retryKeys, label: ui.retryLabel || "the change", kind: ui.retryKind || "set",
                                                undoes: ui.retryUndoes !== undefined ? ui.retryUndoes : -1 } : null
-    readonly property bool unsaved: !same(committedGrade, merged(committedGrade, grade))   // the frame shows more than the project holds
+    // the frame shows more than the project holds: set by a live preview, cleared when the gesture ends and its commit
+    // is queued (committing / commitQueue then say "Saving…" until grade.set replies)
+    // the chat column's default width is too small for controls beside the scopes: stack them below
+    readonly property bool compact: narrow || width < 720
+    property bool dirty: false
+    readonly property bool unsaved: dirty || commitQueue.length > 0
     property bool picking: false
     property bool pickBusy: false
     property var pickedRect: null
@@ -135,6 +140,7 @@ CardFrame {
     // live preview: one property update; GradePreview hands it to the grade service
     function preview(patch) {
         grade = merged(grade, patch)
+        dirty = true
         scopeThrottle.start()
     }
     // The end of a gesture: one undoable grade.set with before / after values. Commits go out ONE AT A TIME through a
@@ -146,11 +152,28 @@ CardFrame {
     property var history: ui && ui.history ? ui.history : (ui && ui.lastAction ? [ui.lastAction] : [])   // the card's own actions
     property int historySeq: { var n = 0; for (var i = 0; i < history.length; ++i) n = Math.max(n, (history[i].id || 0) + 1); return n }
     readonly property int historyMax: 20
-    function commit(patch, label, kind, undoes) {
+    // Adjusting an option that is NOT the applied one edits only its preview: the sequence keeps the applied look until
+    // the artist presses Apply (then the option goes to the whole sequence, and the adjustments follow as one step)
+    property bool optionAppliedNow: false
+    property bool applyingOption: false
+    property var pendingPatch: ({})
+    readonly property bool optionPending: payload.scope === "option" && payload.optionApplied === false && !optionAppliedNow
+    function applyOption() {
+        applyingOption = true
+        call("grade.apply_option", { card: String(payload.sourceCard), option: String(payload.option) }).then(function () {
+            card.applyingOption = false
+            card.optionAppliedNow = true
+            var p = card.pendingPatch; card.pendingPatch = ({})
+            if (Object.keys(p).length) card.commit(p, "Adjust option " + (card.payload.letter || ""), "set")
+        }, function (e) { card.applyingOption = false; card.error = "Could not apply the option: " + e })
+    }
+    function commit(patch, label, kind, undoes, onlyClip) {
         grade = merged(grade, patch)
+        dirty = false
         requestScopes()
+        if (optionPending) { pendingPatch = merged(pendingPatch, patch); return }
         if (!saveAvailable) return              // preview only: said in the card, nothing is queued
-        var q = commitQueue.slice(); q.push({ patch: patch, label: label, kind: kind || "set", undoes: undoes === undefined ? -1 : undoes }); commitQueue = q
+        var q = commitQueue.slice(); q.push({ patch: patch, label: label, kind: kind || "set", undoes: undoes === undefined ? -1 : undoes, onlyClip: onlyClip }); commitQueue = q
         error = ""; retry = null
         pumpCommits()
     }
@@ -164,6 +187,10 @@ CardFrame {
         }
         if (!changed) { if (job.kind === "undo") dropHistory(job.undoes); pumpCommits(); return }
         var args = targetArgs()
+        if (job.onlyClip !== undefined && !isNaN(job.onlyClip)) {
+            args.clipIds = [job.onlyClip]
+            delete args.clipId; delete args.sceneId; delete args.optionId; args.scope = "shot"
+        }
         args.set = job.patch; args.before = before; args.label = job.label
         // relative keys go as an offset (each shot keeps its own base exposure / balance), the rest as a merge
         var additive = ["exposure", "shadows", "highlights", "temp", "tint"], mult = ["contrast", "saturation"]
@@ -293,7 +320,8 @@ CardFrame {
                     if (hadTrim) label += ", temperature and tint trims reset"
                 }
                 if (r.clipped) label += " (the area is clipped: the result may be off)"
-                card.commit(p, label, "pick")
+                // a picked neutral belongs to the shot it was measured on: other shots keep their own white balance
+                card.commit(p, label, "pick", undefined, card.frame && card.frame.clipId !== undefined ? Number(card.frame.clipId) : undefined)
             }, function (e) {
                 card.pickBusy = false
                 if (card.isUnknownTool(e)) { card.measureAvailable = false; return }
@@ -477,16 +505,16 @@ CardFrame {
         // narrow: scopes under the picture, then the controls; wide: controls left, scopes right
         GridLayout {
             Layout.fillWidth: true
-            columns: card.narrow ? 1 : 2
+            columns: card.compact ? 1 : 2
             columnSpacing: Theme.space6
             rowSpacing: Theme.space4
             MiniScopes {
                 Layout.row: 0
-                Layout.column: card.narrow ? 0 : 1
+                Layout.column: card.compact ? 0 : 1
                 Layout.alignment: Qt.AlignTop
-                Layout.fillWidth: card.narrow
-                Layout.preferredWidth: card.narrow ? -1 : Theme.scopeSize * 2
-                stacked: !card.narrow
+                Layout.fillWidth: card.compact
+                Layout.preferredWidth: card.compact ? -1 : Theme.scopeSize * 2
+                stacked: !card.compact
                 waveform: card.waveformUrl
                 vectorscope: card.vectorscopeUrl
                 skin: card.skin
@@ -494,7 +522,7 @@ CardFrame {
                 live: card.scopesAvailable
             }
             ColorControls {
-                Layout.row: card.narrow ? 1 : 0
+                Layout.row: card.compact ? 1 : 0
                 Layout.column: 0
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
@@ -502,7 +530,7 @@ CardFrame {
                 grade: card.grade
                 base: card.base
                 baseKelvin: card.payload.baseKelvin || 5600
-                narrow: card.narrow
+                narrow: card.compact
                 picking: card.picking
                 pickBusy: card.pickBusy
                 pickAvailable: card.measureAvailable
@@ -531,8 +559,9 @@ CardFrame {
                 wrapMode: Text.WordWrap
                 color: statusRow.showError ? Theme.danger : Theme.text2
                 text: statusRow.showError ? card.error
-                     : card.lastAction ? card.lastAction.label + (card.lastAction.kind === "pick" ? " · white balance set from the area" : "") + " · applied to "
-                                         + card.target.label.toLowerCase()
+                     : card.lastAction ? card.lastAction.label + (card.lastAction.kind === "pick" ? " · white balance set from the area · applied to this shot ("
+                                         + (card.frame && card.frame.label ? card.frame.label : "the measured frame") + ")"
+                                         : " · applied to " + card.target.label.charAt(0).toLowerCase() + card.target.label.substring(1))
                      : ""
             }
             RowLayout {
@@ -570,11 +599,16 @@ CardFrame {
                 text: !card.canEdit ? ""
                       : !card.saveAvailable ? "Preview only · not saved"
                       : card.error.length ? ""
-                      : card.unsaved || card.committing ? "Saving…"
+                      : card.optionPending ? "Editing option " + (card.payload.letter || "") + " · not applied to the sequence"
+                      : card.commitQueue.length > 0 || card.committing ? "Saving…"
                       : Object.keys(card.changes).length ? Object.keys(card.changes).length + " change"
                         + (Object.keys(card.changes).length > 1 ? "s" : "") + " · each one is a step in Undo"
                       : "Every change is one step in Undo"
             }
+            Button { text: "Apply " + (card.payload.letter || "option"); visible: card.optionPending; enabled: card.canEdit && !card.applyingOption
+                     busy: card.applyingOption
+                     tooltip: "Apply option " + (card.payload.letter || "") + " with these adjustments to the whole sequence (one undo step each)"
+                     onClicked: card.applyOption() }
             Button { text: "Reset all"; icon: "reset"; enabled: card.canEdit && !card.atBase; onClicked: card.resetAll()
                      tooltip: card.saveAvailable ? "Back to the technical grade (one undo step)" : "Back to the technical grade" }
             Button { text: "Done"; primary: true; enabled: !card.loading; busy: card.pending; onClicked: card.finish() }

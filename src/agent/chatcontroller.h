@@ -84,7 +84,11 @@ class ChatController : public QObject
     Q_PROPERTY(bool picturesAllowed READ picturesAllowed WRITE setPicturesAllowed NOTIFY picturesAllowedChanged)
     /** names of the registered tools (cards hide or adapt controls whose tool does not exist) */
     Q_PROPERTY(QStringList tools READ tools NOTIFY toolsChanged)
+    /** true after Tab / Backtab, false after a pointer press: focus rings are drawn only for keyboard focus (macOS rule) */
+    Q_PROPERTY(bool keyboardFocus READ keyboardFocus NOTIFY keyboardFocusChanged)
 public:
+    bool keyboardFocus() const { return m_keyboardFocus; }
+    bool eventFilter(QObject *watched, QEvent *event) override;
     static ChatController *self();
 
     QObject *messagesObject();
@@ -143,6 +147,9 @@ public:
     void registerTools();
 
 Q_SIGNALS:
+    void keyboardFocusChanged();
+    /** any pointer press in the application (the chat view holds its scroll position for a while after a click on it) */
+    void pointerPressed();
     void toolResult(const QString &requestId, bool ok, const QVariant &result, const QString &error);
     /** the artist sent a message: the agent runtime listens to this */
     void messageSent(const QString &id, const QString &text, const QVariantList &attachments);
@@ -160,6 +167,7 @@ Q_SIGNALS:
     void retryRequested(const QString &taskId);
 
 private:
+    bool m_keyboardFocus{false};
     explicit ChatController(QObject *parent = nullptr);
     QString nextId(const QString &prefix);
     QString addMessage(ChatMessage m);

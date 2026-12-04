@@ -18,6 +18,6 @@ Rectangle {
     color: "transparent"
     border.width: Theme.focusWidth
     border.color: Theme.focusRing
-    visible: shown
+    visible: shown && Theme.keyboardFocus
     z: 10
 }

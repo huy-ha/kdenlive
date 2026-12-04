@@ -14,6 +14,8 @@
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "macros.hpp"
+#include "mainwindow.h"
+#include "monitor/monitormanager.h"
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "timeline2/model/trackmodel.hpp"
@@ -44,6 +46,7 @@ void registerAll()
     registerProposalTools();
     registerMonitorTools();
     registerGradeCardTools();
+    registerSetupTools();
 }
 
 QJsonObject fail(const QString &message)
@@ -283,8 +286,30 @@ std::shared_ptr<TimelineItemModel> resolveTimeline(const QJsonObject &args, cons
         if (uuid.isNull()) {
             return nullptr;
         }
+        // proposal isolation: inside a proposal, naming the original sequence means its copy; the original is never edited
+        Proposal p;
+        if (!ctx.proposalId.isEmpty() && findProposal(ctx.proposalId, &p) && p.state == QLatin1String("open") && uuid == p.original) {
+            uuid = p.copy;
+        }
     }
     return loadTimeline(uuid, error);
+}
+
+void showSequenceInViewer(const QString &sequence, const ToolContext &ctx)
+{
+    QString error;
+    auto t = resolveTimeline(sequence.isEmpty() ? QJsonObject() : QJsonObject{{QStringLiteral("sequence"), sequence}}, ctx, &error);
+    if (!t || !pCore->window()) {
+        return;
+    }
+    const QUuid uuid = t->uuid();
+    if (!pCore->window()->raiseTimeline(uuid)) {
+        pCore->projectManager()->setActiveTimeline(uuid);
+    }
+    pCore->window()->raiseMonitor(false, true);
+    if (pCore->monitorManager()) {
+        pCore->monitorManager()->activateMonitor(Kdenlive::ProjectMonitor, true);
+    }
 }
 
 int trackIndex(const std::shared_ptr<TimelineItemModel> &timeline, int trackId)

@@ -49,6 +49,8 @@ QtObject {
     readonly property color accentPressed: "#5754d0"
     readonly property color accentSoft: "#2f2e55"    // highlighted item in menus
     readonly property color focusRing: "#8a88f5"
+    // focus rings show only for keyboard focus (Tab / Backtab), never after a click, as on macOS
+    readonly property bool keyboardFocus: typeof chat !== "undefined" && chat ? chat.keyboardFocus : true
     readonly property color select: "#f0cd3c"        // picture selection outline (yellow); nothing else is yellow
     readonly property color skimmer: "#e8532e"       // skim line and playhead on pictures (red-orange)
     readonly property color ok: "#45b56d"
@@ -81,6 +83,7 @@ QtObject {
         case "error": return danger
         case "interrupted": return warn
         case "superseded": return text3
+        case "cancelled": return text3
         default: return "transparent"      // live
         }
     }

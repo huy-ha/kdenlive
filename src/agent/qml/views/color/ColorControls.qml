@@ -71,7 +71,7 @@ ColumnLayout {
     }
     GridLayout {   // wide: sliders | pad; narrow: the pad under the sliders, never hidden
         Layout.fillWidth: true
-        columns: cc.narrow ? 1 : 2
+        columns: cc.narrow || cc.width < 520 ? 1 : 2
         columnSpacing: Theme.space5
         rowSpacing: Theme.space2
         ColumnLayout {

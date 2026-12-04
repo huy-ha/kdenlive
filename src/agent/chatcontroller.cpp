@@ -4,6 +4,8 @@
 */
 
 #include "chatcontroller.h"
+#include <QApplication>
+#include <QKeyEvent>
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -234,6 +236,7 @@ ChatController::ChatController(QObject *parent)
     connect(&m_contextTimer, &QTimer::timeout, this, &ChatController::refreshContext);
     m_contextTimer.start();
     m_status = QVariantMap{{QStringLiteral("activity"), QStringLiteral("idle")}};
+    qApp->installEventFilter(this);
 
     // restore the conversation of the library used last
     QString current = QStringLiteral("default");
@@ -351,18 +354,19 @@ QString ChatController::addMessage(ChatMessage m)
 
 QString ChatController::send(const QString &text, const QVariantList &attachments)
 {
-    QString id;
+    // the registry may queue this call and run it after send() returns: never capture stack locals
+    auto id = std::make_shared<QString>();
     ToolContext ctx;
     ctx.actor = QStringLiteral("user");
     ctx.origin = QStringLiteral("qml:composer");
     ToolRegistry::self()->call(QStringLiteral("chat.send"),
                                QJsonObject{{QStringLiteral("text"), text}, {QStringLiteral("attachments"), QJsonArray::fromVariantList(attachments)}}, ctx,
-                               [&id](bool ok, const QJsonObject &result, const QString &) {
+                               [id](bool ok, const QJsonObject &result, const QString &) {
                                    if (ok) {
-                                       id = result.value(QLatin1String("id")).toString();
+                                       *id = result.value(QLatin1String("id")).toString();
                                    }
                                });
-    return id;
+    return *id; // empty when the call was queued; the message still arrives through the model
 }
 
 QString ChatController::sendImpl(const QString &text, const QVariantList &attachments)
@@ -372,6 +376,10 @@ QString ChatController::sendImpl(const QString &text, const QVariantList &attach
     m.text = text;
     m.attachments = attachments;
     const QString id = addMessage(m);
+    // the conversation is part of the trace: what the artist asked, in their words
+    TraceRecorder::self()->record(QStringLiteral("chat.user_message"), QJsonObject{{QStringLiteral("message"), id}, {QStringLiteral("text"), text},
+                                                                                  {QStringLiteral("attachments"), int(attachments.size())}},
+                                  QStringLiteral("user"));
     Q_EMIT messageSent(id, text, attachments);
     if (!agentConnected()) {
         ChatMessage s;
@@ -443,6 +451,14 @@ QString ChatController::call(const QString &tool, const QVariantMap &args, const
     ToolContext ctx = ToolContext::fromJson(QJsonObject::fromVariantMap(options), QStringLiteral("user"));
     if (ctx.origin.isEmpty()) {
         ctx.origin = QStringLiteral("qml");
+    }
+    if (ctx.actor == QLatin1String("user") && ctx.proposalId.isEmpty() && !args.contains(QStringLiteral("proposalId"))) {
+        // the artist's own action on a card: it belongs to the artist, not to the agent task that posted the card (the
+        // card's task is kept apart, so a reader can still see which card it came from)
+        if (!ctx.taskId.isEmpty()) {
+            ctx.origin += QStringLiteral(" card-of-task:") + ctx.taskId;
+            ctx.taskId.clear();
+        }
     }
     QPointer<ChatController> self(this);
     QString requestId;
@@ -1047,4 +1063,25 @@ void ChatController::registerTools()
         return QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("messages"), self->m_model.count()}};
     };
     r->add(exp);
+}
+
+bool ChatController::eventFilter(QObject *watched, QEvent *event)
+{
+    bool kb = m_keyboardFocus;
+    if (event->type() == QEvent::KeyPress) {
+        const int k = static_cast<QKeyEvent *>(event)->key();
+        if (k == Qt::Key_Tab || k == Qt::Key_Backtab) {
+            kb = true;
+        }
+    } else if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TabletPress || event->type() == QEvent::TouchBegin) {
+        kb = false;
+        if (event->type() == QEvent::MouseButtonPress) {
+            Q_EMIT pointerPressed();
+        }
+    }
+    if (kb != m_keyboardFocus) {
+        m_keyboardFocus = kb;
+        Q_EMIT keyboardFocusChanged();
+    }
+    return QObject::eventFilter(watched, event);
 }

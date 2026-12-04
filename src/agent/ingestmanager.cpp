@@ -40,6 +40,13 @@ IngestManager *IngestManager::self()
 IngestManager::IngestManager(QObject *parent)
     : QObject(parent)
 {
+    // the analysis child never outlives the application
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_proc) {
+            m_proc->kill();
+            m_proc->waitForFinished(1000);
+        }
+    });
 }
 
 void IngestManager::init()
@@ -128,6 +135,16 @@ void IngestManager::registerTools()
             }
         }
         if (m_proc) {
+            // never start a second analysis of the same library or a plain resume while one runs
+            if (lib == m_libraryDir || args.value(QLatin1String("resume")).toBool() || args.value(QLatin1String("paths")).toArray().isEmpty()) {
+                return QJsonObject{{QStringLiteral("running"), true}, {QStringLiteral("library"), lib}, {QStringLiteral("cardId"), m_cardId},
+                                   {QStringLiteral("note"), QStringLiteral("an analysis is already running; progress is in the ingest card; do not restart it")}};
+            }
+            for (const auto &q : std::as_const(m_queue)) {
+                if (q.second == lib) {
+                    return QJsonObject{{QStringLiteral("queued"), true}, {QStringLiteral("library"), lib}};
+                }
+            }
             m_queue.append({paths, lib});
             return QJsonObject{{QStringLiteral("queued"), true}, {QStringLiteral("library"), lib}};
         }
@@ -161,7 +178,17 @@ void IngestManager::registerTools()
         if (root.isEmpty() || !f.open(QIODevice::ReadOnly)) {
             return QJsonObject{{QStringLiteral("documents"), QJsonArray()}};
         }
-        return QJsonDocument::fromJson(f.readAll()).object();
+        QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        // mark the open document (the library panel's switcher shows it as current)
+        const QString cur = pCore->currentDoc() ? QFileInfo(pCore->currentDoc()->url().toLocalFile()).canonicalFilePath() : QString();
+        QJsonArray list = o.value(QLatin1String("documents")).toArray();
+        for (int i = 0; i < list.size(); ++i) {
+            QJsonObject d = list.at(i).toObject();
+            d.insert(QStringLiteral("current"), !cur.isEmpty() && QFileInfo(d.value(QLatin1String("path")).toString()).canonicalFilePath() == cur);
+            list[i] = d;
+        }
+        o.insert(QStringLiteral("documents"), list);
+        return o;
     };
     TR::self()->add(docs);
 
@@ -537,8 +564,13 @@ void IngestManager::onLine(const QByteArray &line)
     } else if (type == QLatin1String("busy")) {
         chat->setBusy(true, o.value(QLatin1String("text")).toString());
     } else if (type == QLatin1String("post")) {
-        chat->postCard(o.value(QLatin1String("card")).toString(), o.value(QLatin1String("payload")).toObject().toVariantMap(),
-                       o.value(QLatin1String("options")).toObject().toVariantMap());
+        // posted cards (set-up, notices) carry library-relative pictures (thumbs/...): give them the library as base,
+        // as the ingest card gets it (the set-up card's de-squeeze thumbnails were black without it)
+        QVariantMap payload = o.value(QLatin1String("payload")).toObject().toVariantMap();
+        if (!payload.contains(QStringLiteral("base"))) {
+            payload.insert(QStringLiteral("base"), chat->library().value(QStringLiteral("base")));
+        }
+        chat->postCard(o.value(QLatin1String("card")).toString(), payload, o.value(QLatin1String("options")).toObject().toVariantMap());
     } else if (type == QLatin1String("message")) {
         chat->postMessage(o.value(QLatin1String("kind")).toString(QStringLiteral("status")), o.value(QLatin1String("text")).toString());
     } else if (type == QLatin1String("timing")) {

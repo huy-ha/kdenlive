@@ -167,7 +167,12 @@ bool Core::build(LinuxPackageType packageType, bool testMode, bool debugMode, bo
         // TODO: Check for upgrades
 
         QFile lockFile(QDir::temp().absoluteFilePath(QStringLiteral("kdenlivelock")));
-        if (lockFile.exists()) {
+        // agentic fork: an unattended start (automation socket or explicit opt-out) must never block on the
+        // crash-recovery prompt; the lock file is also shared by every instance on this machine.
+        const bool unattended = qEnvironmentVariableIsSet("KDENLIVE_AUTOMATION_SOCKET") || qEnvironmentVariableIsSet("KDL_NO_RECOVERY_PROMPT");
+        if (unattended) {
+            // nothing: no prompt, and leave the shared lock file to interactive instances
+        } else if (lockFile.exists()) {
             // a previous instance crashed, propose some actions
             if (KdenliveSettings::gpu_accel()) {
                 // Propose to disable movit

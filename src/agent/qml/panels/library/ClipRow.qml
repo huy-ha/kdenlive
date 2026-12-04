@@ -100,7 +100,7 @@ Rectangle {
     }
     Rectangle {   // keyboard focus ring on the current row
         anchors.fill: parent; anchors.margins: Theme.space1
-        visible: row.current && row.browser.gridFocused
+        visible: row.current && row.browser.gridFocused && Theme.keyboardFocus
         radius: Theme.radiusSmall; color: "transparent"; border.width: Theme.focusWidth; border.color: Theme.focusRing
     }
     MouseArea {

@@ -4,6 +4,7 @@
 */
 
 #include "agentruntime.h"
+#include "tracerecorder.h"
 #include "agentprocess.h"
 #include "agentprompt.h"
 #include "automationserver.h"
@@ -164,6 +165,7 @@ void AgentRuntime::init()
     if (gs->cacheDir().isEmpty()) {
         gs->setCacheDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/grade"));
     }
+    ToolRegistry::allowAgentRoot(AgenticPaths::libraryRoot());
     if (gs->allowedRoots().isEmpty()) {
         gs->setAllowedRoots({AgenticPaths::libraryRoot(), QStandardPaths::writableLocation(QStandardPaths::CacheLocation), QDir::tempPath()});
     }
@@ -277,11 +279,9 @@ void AgentRuntime::startNext()
     ChatController::self()->setBusy(true, shortTitle(m_task.text));
     updateTaskCard({{QStringLiteral("startedAt"), double(m_task.startedAt)}, {QStringLiteral("status"), QStringLiteral("Reading the project")}},
                    QStringLiteral("running"));
-    if (wantsProposal(m_task.text)) {
-        beginProposal();
-    } else {
-        sendToAgent();
-    }
+    // the proposal is opened lazily by the tool layer at the task's first sequence edit (traced as the agent)
+    ToolRegistry::setTaskRequest(m_task.id, m_task.text);
+    sendToAgent();
 }
 
 void AgentRuntime::beginProposal()
@@ -353,7 +353,13 @@ void AgentRuntime::connectProcess(AgentProcess *p)
         chat->appendText(m_task.agentMessageId, text);
         m_task.lastText += text;
     });
-    connect(p, &AgentProcess::textBlock, this, [this](const QString &) {
+    connect(p, &AgentProcess::textBlock, this, [this](const QString &block) {
+        if (m_running && !block.trimmed().isEmpty()) {
+            // the agent's words go into the trace as their own events (one per text block)
+            TraceRecorder::self()->record(QStringLiteral("chat.agent_message"),
+                                          QJsonObject{{QStringLiteral("task"), m_task.id}, {QStringLiteral("message"), m_task.agentMessageId}, {QStringLiteral("text"), block}},
+                                          QStringLiteral("agent"));
+        }
         // the next block starts a new paragraph in the same message
         if (m_running && !m_task.agentMessageId.isEmpty()) {
             ChatController::self()->appendText(m_task.agentMessageId, QStringLiteral("\n\n"));
@@ -463,7 +469,15 @@ void AgentRuntime::finishTask(bool ok, const QString &error)
         patch.insert(QStringLiteral("error"), cancelled ? QStringLiteral("Cancelled.") : error);
         patch.insert(QStringLiteral("outcome"), cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Failed"));
     }
-    updateTaskCard(patch, ok ? QStringLiteral("done") : QStringLiteral("error"));
+    if (m_task.proposalId.isEmpty()) {
+        m_task.proposalId = ToolRegistry::taskProposal(m_task.id);
+        if (!m_task.proposalId.isEmpty()) {
+            patch.insert(QStringLiteral("outcome"), QStringLiteral("Made a proposal"));
+            patch.insert(QStringLiteral("proposalId"), m_task.proposalId);
+        }
+    }
+    ToolRegistry::forgetTask(m_task.id);
+    updateTaskCard(patch, ok ? QStringLiteral("done") : (cancelled ? QStringLiteral("cancelled") : QStringLiteral("error")));
     if (!m_task.proposalId.isEmpty()) {
         postProposal();
     } else {
@@ -477,16 +491,18 @@ void AgentRuntime::postProposal()
 {
     const Task t = m_task;
     callTool(QStringLiteral("proposal.diff"), {{QStringLiteral("id"), t.proposalId}}, t.id, QString(), [this, t](bool ok, const QJsonObject &diff, const QString &error) {
-        const QJsonObject data = diff.value(QLatin1String("data")).toObject();
-        bool changed = !ok;
-        for (const char *k : {"added", "removed", "moved", "trimmed", "regraded", "gain", "effects"}) {
-            if (!data.value(QLatin1String(k)).toArray().isEmpty()) {
-                changed = true;
-            }
-        }
-        if (data.contains(QLatin1String("length")) && data.value(QLatin1String("length")).toObject().value(QLatin1String("before"))
-            != data.value(QLatin1String("length")).toObject().value(QLatin1String("after"))) {
+        // proposal.diff returns its fields at the top level (older builds wrapped them in "data")
+        const QJsonObject data = diff.contains(QLatin1String("data")) ? diff.value(QLatin1String("data")).toObject() : diff;
+        // only an explicit, successful "no change" outcome may discard; anything else keeps the proposal for the artist
+        bool changed = !ok || data.value(QLatin1String("changes")).toInt(1) > 0;
+        const QJsonArray dur = data.value(QLatin1String("duration")).toArray();
+        if (dur.size() == 2 && dur.at(0) != dur.at(1)) {
             changed = true;
+        }
+        for (const ChatMessage &m : ChatController::self()->model()->messages()) {
+            if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == t.proposalId) {
+                changed = true; // the agent posted a card: never discard under it
+            }
         }
         if (!changed) {
             // nothing was edited: the duplicate is not worth a card

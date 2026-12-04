@@ -89,6 +89,10 @@ bool TimelineTabs::raiseTimeline(const QUuid &uuid)
         if (timeline->getUuid() == uuid) {
             if (i != currentIndex()) {
                 setCurrentIndex(i);
+            } else if (m_activeTimeline != timeline || pCore->currentTimelineId() != uuid) {
+                // agentic fork: a tab opened without being connected (openInMonitor false) is in front but not the
+                // active sequence; connect it the same way a user tab click does
+                connectCurrent(i);
             }
             return true;
         }

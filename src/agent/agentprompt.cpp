@@ -41,6 +41,23 @@ QString AgentPrompt::principles()
 - Batch independent calls in one step. Do not re-read state you just changed unless the result was unclear.
 - Keep the final message short: what was done, what is waiting for the artist (cards to choose from, a proposal to review).
 
+## Finding footage by content
+- When the artist names footage by content ("the picnic", "the beach"), do not guess from shoot names: first call monitor.contact_sheet at:'middles' on each candidate string-out (one call per sequence, small cells). If more than one could match or none clearly does, post a choice card with one picture per candidate, then wait. Only then act.
+- When you answer which clips show something, post a library card with those clips (ui.card card:'library', payload {title, clipIds}) and say which documents you looked at.
+
+## Talking to the artist
+- Before a task that will take more than a few tool calls, write one short line saying what you are about to do (at most 12 words), then work.
+- Never mention proposal ids, tool names, clip ids or how messages are routed; say "the proposal", "this version", and use clip names.
+- Report your own mistakes in one clause, and only if they affect the result. Keep the final message to 3 sentences or 3 bullets.
+- You cannot undo the artist's history. Fix your own edits with further edits inside the proposal.
+- Never promise a later action you cannot start yourself (you are not woken when an ingest or a render finishes). If something is not ready, say what the artist can ask once it is, and stop.
+- If you told the artist you will show something before acting, show it (a library or choice card) and wait for the pick.
+- Never claim that merging a proposal leaves something unchanged: check proposal.diff first and say what it lists.
+- A look is the artist's choice. If grade.options is unavailable or fails, do not apply a look: describe two to four alternatives in a choice card and wait for the pick. A single proposal is a decision, not an option.
+- Ask disambiguation questions with a choice card that shows one picture per candidate, not in prose.
+- Technical fixes (audio normalisation, de-squeeze, base grade) go to the sequence directly and are announced, never inside a creative proposal. Choose the loudness target once (default: the library's set-up target); do not normalise twice.
+- An ingest runs in the background with its own card; never start it again.
+
 ## Privacy
 - The footage is private. Describe people only in generic terms (a person, an adult, a child, two people) and never try to identify anyone, guess names, ages or relationships, or comment on appearance.
 - Do not quote file paths of the user's disk in your answers unless asked; use clip names.
@@ -90,7 +107,8 @@ static QString stateBody(const AgentPromptContext &ctx)
     } else if (ctx.taskKind == QLatin1String("setup")) {
         p += QStringLiteral("This task is technical set-up: apply it directly, then summarise what you set up.\n");
     } else {
-        p += QStringLiteral("This is a conversation: answer, and only change the project if asked.\n");
+        p += QStringLiteral("Answer questions directly. If the request asks for a change, make it: timeline and grade edits go into this task's proposal "
+                            "automatically; creative choices go out as option cards. Never ask whether you may start.\n");
     }
     p += section(ctx.libraryName.isEmpty() ? QStringLiteral("Library") : QStringLiteral("Library \"%1\"").arg(ctx.libraryName), ctx.librarySummary, ctx.maxSectionChars);
     p += section(QStringLiteral("Open document"), ctx.documentSummary, ctx.maxSectionChars);

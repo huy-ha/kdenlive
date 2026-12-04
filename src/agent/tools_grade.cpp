@@ -26,6 +26,7 @@
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "kdenlivesettings.h"
 #include "macros.hpp"
+#include "bin/projectitemmodel.h"
 #include "monitor/monitor.h"
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
@@ -404,12 +405,16 @@ void registerGradeTools()
                  p.insert(QStringLiteral("offset"), TR::obj({}, {}, QStringLiteral("relative change applied to each clip's own current grade: exposure, shadows, highlights, temp, tint "
                                                                                      "are added; contrast, saturation multiplied (e.g. {\"exposure\": 0.3, \"temp\": 5}). Implies merge.")));
                  p.insert(QStringLiteral("size"), TR::integer(QStringLiteral("LUT size, 33 (default) or 65 for final renders")));
+                 p.insert(QStringLiteral("look"), TR::obj({}, {}, QStringLiteral("replace the look of each clip's current grade ({} removes it); implies merge")));
+                 p.insert(QStringLiteral("exact"), TR::obj({}, {}, QStringLiteral("clip id -> full grade dict for those clips (overrides the rest for them)")));
+                 p.insert(QStringLiteral("label"), TR::str(QStringLiteral("undo step name")));
                  return p;
              }(),
                      {}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
-                 if (!args.contains(QLatin1String("grade")) && !args.contains(QLatin1String("offset"))) {
-                     reply.fail(QStringLiteral("give grade (a grade dict) or offset (a relative change)"));
+                 if (!args.contains(QLatin1String("grade")) && !args.contains(QLatin1String("offset")) && !args.contains(QLatin1String("look"))
+                     && !args.contains(QLatin1String("exact"))) {
+                     reply.fail(QStringLiteral("give grade (a grade dict), offset (a relative change), look or exact"));
                      return;
                  }
                  QList<Target> list;
@@ -422,7 +427,20 @@ void registerGradeTools()
                  }
                  const QJsonObject patch = args.value(QLatin1String("grade")).toObject();
                  const QJsonObject offset = args.value(QLatin1String("offset")).toObject();
-                 const bool merge = args.value(QLatin1String("merge")).toBool() || !offset.isEmpty();
+                 const bool setLook = args.contains(QLatin1String("look"));
+                 const QJsonObject look = args.value(QLatin1String("look")).toObject();
+                 const bool merge = args.value(QLatin1String("merge")).toBool() || !offset.isEmpty() || setLook || !args.contains(QLatin1String("grade"));
+                 // exact grades per clip: keys are clip ids as the caller knows them (translated into a proposal like any clip ref)
+                 QHash<int, QJsonObject> exact;
+                 const QJsonObject exactArg = args.value(QLatin1String("exact")).toObject();
+                 for (auto it = exactArg.constBegin(); it != exactArg.constEnd(); ++it) {
+                     QString e;
+                     const int id = timeline ? resolveClip(timeline, QJsonValue(it.key().toInt()), ctx, &e) : -1;
+                     if (id > -1) {
+                         exact.insert(id, it.value().toObject());
+                     }
+                 }
+                 const QString label = args.value(QLatin1String("label")).toString();
                  const int size = qBound(9, integer(args, "size", 33), 65);
                  // the grade per target (merge may differ per target); group targets by identical grade to bake once
                  struct Job
@@ -435,7 +453,9 @@ void registerGradeTools()
                  const QString dir = lutDir();
                  for (int i = 0; i < list.size(); ++i) {
                      QJsonObject g = patch;
-                     if (merge) {
+                     if (list.at(i).clipId > -1 && exact.contains(list.at(i).clipId)) {
+                         g = exact.value(list.at(i).clipId);
+                     } else if (merge) {
                          auto e = findEffect(list.at(i).stack, s_lut, QStringLiteral("grade"));
                          QJsonObject current = e ? QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object() : QJsonObject();
                          for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
@@ -448,6 +468,14 @@ void registerGradeTools()
                                  current.insert(k, current.value(k).toDouble(1.0) * v);
                              } else {
                                  current.insert(k, current.value(k).toDouble(0.0) + v);
+                             }
+                         }
+                         if (setLook) {
+                             if (look.isEmpty()) {
+                                 current.remove(QStringLiteral("look"));
+                             } else {
+                                 current.insert(QStringLiteral("version"), 2);
+                                 current.insert(QStringLiteral("look"), look);
                              }
                          }
                          g = current;
@@ -467,7 +495,8 @@ void registerGradeTools()
                  }
                  auto remaining = std::make_shared<int>(jobs->size());
                  auto failed = std::make_shared<QString>();
-                 auto apply = [reply, jobs, list, failed]() {
+                 const QString shownSeq = timeline ? timeline->uuid().toString() : QString();
+                 auto apply = [reply, jobs, list, failed, label, shownSeq]() {
                      const ToolRegistry::ScopedContext scope(reply.context(), QStringLiteral("grade.set"));
                      if (!failed->isEmpty()) {
                          reply.fail(*failed);
@@ -497,7 +526,11 @@ void registerGradeTools()
                              out.append(r);
                          }
                      }
-                     push(undo, redo, out.size() == 1 ? QStringLiteral("Grade %1").arg(list.first().label) : QStringLiteral("Grade %1 clips").arg(out.size()));
+                     push(undo, redo, !label.isEmpty() ? label : out.size() == 1 ? QStringLiteral("Grade %1").arg(list.first().label) : QStringLiteral("Grade %1 clips").arg(out.size()));
+                     if (reply.context().actor == QLatin1String("user") && !shownSeq.isEmpty()) {
+                         // the artist graded from a card: the viewer follows (the graded sequence in the Project Monitor)
+                         showSequenceInViewer(shownSeq, ToolContext());
+                     }
                      if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
                          m->refreshMonitor(true);
                      }
@@ -554,6 +587,54 @@ void registerGradeTools()
             push(undo, redo, args.contains(QLatin1String("enabled")) ? QStringLiteral("Toggle grade") : QStringLiteral("Remove grade"));
             return QJsonObject{{QStringLiteral("changed"), n}};
         });
+
+    // set-up overrides: the technical base grade of every sequence of the open document on or off, one undo step
+    for (const bool on : {true, false}) {
+        add(on ? QStringLiteral("grade.apply_base") : QStringLiteral("grade.remove_base"), ToolSpec::Edit,
+            on ? QStringLiteral("Switch the technical base grade (log decode, matched exposure and white balance) back on for every clip of every "
+                                "sequence of the open document. One undo step.")
+               : QStringLiteral("Bypass the technical base grade of every clip of every sequence of the open document (the grade is kept and can be "
+                                "switched back on with grade.apply_base). One undo step."),
+            TR::obj({{QStringLiteral("document"), TR::str(QStringLiteral("ignored: always the open document"))}}),
+            [on](const QJsonObject &, const ToolContext &) -> QJsonObject {
+                const QString gate = editGate();
+                if (!gate.isEmpty()) {
+                    return fail(gate);
+                }
+                Fun undo = []() { return true; };
+                Fun redo = []() { return true; };
+                int n = 0;
+                int sequences = 0;
+                const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+                for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+                    QString error;
+                    auto t = loadTimeline(it.key(), &error);
+                    if (!t) {
+                        continue;
+                    }
+                    ++sequences;
+                    for (const QJsonValue &v : listClips(t, false)) {
+                        const int id = v.toObject().value(QLatin1String("id")).toInt();
+                        if (t->isAudioTrack(t->getClipTrackId(id))) {
+                            continue;
+                        }
+                        auto stack = t->getClipEffectStackModel(id);
+                        auto e = stack ? findEffect(stack, s_lut, QStringLiteral("grade")) : nullptr;
+                        if (e && e->isAssetEnabled() != on) {
+                            e->markEnabled(on, undo, redo);
+                            ++n;
+                        }
+                    }
+                }
+                if (n > 0) {
+                    push(undo, redo, on ? QStringLiteral("Base grade on (%1 clips)").arg(n) : QStringLiteral("Base grade off (%1 clips)").arg(n));
+                    if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
+                        m->refreshMonitor(true);
+                    }
+                }
+                return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("sequences"), sequences}, {QStringLiteral("baseGrade"), on}};
+            });
+    }
 
     // ---- audio --------------------------------------------------------------------------------------------------------
 
@@ -759,9 +840,21 @@ void registerGradeTools()
                  QJsonObject p = audioTargets;
                  p.insert(QStringLiteral("target"), TR::any(QStringLiteral("LUFS or preset name")));
                  p.insert(QStringLiteral("peak"), TR::num(QStringLiteral("true-peak ceiling in dBTP, default -1")));
+                 p.insert(QStringLiteral("target_lufs"), TR::num(QStringLiteral("same as target (set-up card)")));
+                 p.insert(QStringLiteral("scope"), TR::str(QStringLiteral("library / document: every sequence of the open document, one undo step")));
                  return p;
              }()),
-             [](const QJsonObject &args0, const ToolContext &ctx, ToolReply reply) {
+             [](const QJsonObject &args00, const ToolContext &ctx, ToolReply reply) {
+                 QJsonObject args0 = args00;
+                 if (args0.contains(QLatin1String("target_lufs")) && !args0.contains(QLatin1String("target"))) {
+                     args0.insert(QStringLiteral("target"), args0.value(QLatin1String("target_lufs")));
+                 }
+                 args0.remove(QStringLiteral("target_lufs"));
+                 if (args0.value(QLatin1String("scope")).toString() == QLatin1String("library")
+                     || args0.value(QLatin1String("scope")).toString() == QLatin1String("document")) {
+                     normalizeDocument(args0, ctx, reply);
+                     return;
+                 }
                  QJsonObject args = args0;
                  if (!args.contains(QLatin1String("clipId")) && !args.contains(QLatin1String("clipIds"))) {
                      args.insert(QStringLiteral("all"), true);
@@ -795,6 +888,10 @@ void registerGradeTools()
                              Fun undo = []() { return true; };
                              Fun redo = []() { return true; };
                              QJsonArray out;
+                             int nLimited = 0;
+                             int nDone = 0;
+                             double lo = 1e9;
+                             double hi = -1e9;
                              for (const Target &y : std::as_const(list)) {
                                  const Loudness m = measured->value(y.clipId);
                                  QJsonObject o{{QStringLiteral("clipId"), y.clipId}};
@@ -817,11 +914,30 @@ void registerGradeTools()
                                  o.insert(QStringLiteral("lufs"), qRound(m.lufs * 10.) / 10.);
                                  o.insert(QStringLiteral("truePeak"), qRound(m.truePeak * 10.) / 10.);
                                  o.insert(QStringLiteral("gain"), gain);
-                                 o.insert(QStringLiteral("peakLimited"), (ceiling - m.truePeak) < (target - m.lufs));
+                                 const bool limited = (ceiling - m.truePeak) < (target - m.lufs) - 0.05;
+                                 const double reached = qRound((m.lufs + gain) * 10.) / 10.;
+                                 o.insert(QStringLiteral("peakLimited"), limited);
+                                 o.insert(QStringLiteral("reached"), reached);
+                                 nLimited += limited ? 1 : 0;
+                                 lo = qMin(lo, reached);
+                                 hi = qMax(hi, reached);
+                                 ++nDone;
                                  out.append(o);
                              }
                              push(undo, redo, QStringLiteral("Normalise audio to %1 LUFS").arg(target, 0, 'f', 0));
-                             reply.ok(QJsonObject{{QStringLiteral("target"), target}, {QStringLiteral("peak"), ceiling}, {QStringLiteral("clips"), out}});
+                             // say what was reached, never only the target: without a limiter the -1 dBTP ceiling caps loud-peaked clips
+                             QString text;
+                             if (nDone == 0) {
+                                 text = QStringLiteral("No clip with sound to normalise");
+                             } else if (nLimited == 0) {
+                                 text = QStringLiteral("Normalised %1 clip%2 to %3 LUFS").arg(nDone).arg(nDone == 1 ? QString() : QStringLiteral("s")).arg(target, 0, 'f', 0);
+                             } else {
+                                 text = QStringLiteral("%1 of %2 clips reached %3 LUFS; %4 limited by peaks (reached %5 to %6 LUFS, ceiling %7 dBTP)")
+                                            .arg(nDone - nLimited).arg(nDone).arg(target, 0, 'f', 0).arg(nLimited).arg(lo, 0, 'f', 1).arg(hi, 0, 'f', 1).arg(ceiling, 0, 'f', 0);
+                             }
+                             reply.ok(QJsonObject{{QStringLiteral("target"), target}, {QStringLiteral("peak"), ceiling}, {QStringLiteral("clips"), out},
+                                                  {QStringLiteral("limited"), nLimited}, {QStringLiteral("text"), text},
+                                                  {QStringLiteral("reachedMin"), nDone ? lo : 0.}, {QStringLiteral("reachedMax"), nDone ? hi : 0.}});
                          });
                      });
                  }

@@ -16,6 +16,7 @@
 #include "bin/projectitemmodel.h"
 #include "core.h"
 #include "doc/kdenlivedoc.h"
+#include "doc/docundostack.hpp"
 #include "kdenlivesettings.h"
 #include "monitor/monitor.h"
 #include "profiles/profilemodel.hpp"
@@ -1095,12 +1096,29 @@ void registerLibraryTools()
         QStringLiteral("Remove bin clips (binIds). A clip used in a sequence is refused unless force:true (its timeline clips are removed too). "
                        "Sequences cannot be removed here (the application cannot undo that). One undo step."),
         TR::obj({{QStringLiteral("binIds"), TR::array(TR::str())}, {QStringLiteral("force"), TR::boolean()}}, {QStringLiteral("binIds")}),
-        [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 return fail(gate);
             }
             auto model = pCore->projectItemModel();
+            // set-up only: the empty default sequence of a new document goes (deleting a sequence clears the undo
+            // history, which is empty at that point anyway)
+            if (ctx.actor == QLatin1String("system") && args.value(QLatin1String("binIds")).toArray().size() == 1) {
+                auto clip = model->getClipByBinID(args.value(QLatin1String("binIds")).toArray().first().toString());
+                if (clip && clip->clipType() == ClipType::Timeline) {
+                    const QUuid uuid = clip->getSequenceUuid();
+                    auto tl = pCore->currentDoc()->getTimeline(uuid, true);
+                    if (uuid == pCore->currentTimelineId() || model->sequenceCount() < 2 || (tl && tl->getClipsCount() > 0)) {
+                        return fail(QStringLiteral("only an empty sequence that is not shown can be removed"));
+                    }
+                    pCore->projectManager()->closeTimeline(uuid, true, true, true);
+                    Fun u = []() { return true; }, r = []() { return true; };
+                    model->requestBinClipDeletion(clip, u, r);
+                    pCore->undoStack()->clear();
+                    return QJsonObject{{QStringLiteral("removed"), QJsonArray{clip->clipId()}}};
+                }
+            }
             Fun undo = []() { return true; };
             Fun redo = []() { return true; };
             QJsonArray removed;

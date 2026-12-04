@@ -6,7 +6,7 @@ import QtQuick
 import ".."
 
 // The inspector parameter row:  [label] [track ..............] [number] [reset]
-//   drag the knob or the track          Option (Alt) = fine (x0.1); clicking the track jumps there
+//   drag the knob or the track          Option (Alt) = fine (x0.1); Cmd-click on the track jumps there
 //   drag the number to scrub it, click it to type, double-click it to reset (NumberField)
 //   double-click the label or the track resets; the reset button shows only when value != defaultValue
 //   keyboard: Left / Right one step, Shift x10, Option x0.1; Return types a value
@@ -117,14 +117,20 @@ FocusScope {
             property real pv
             onPressed: (m) => {
                 s.forceActiveFocus()
-                px = m.x; pv = s.value
-                var kx = knob.x + knob.width / 2 + Theme.space1
-                if (Math.abs(m.x - kx) > knob.width) { s.set(s.from + (m.x - Theme.space1) / track.width * (s.to - s.from), false); pv = s.value }
+                px = m.x
+                pv = s.value
+                // a press never jumps the value (precise tool): Cmd-click jumps to the point, double-click resets
+                if (m.modifiers & Qt.ControlModifier) { s.set(s.from + (m.x - Theme.space1) / track.width * (s.to - s.from), false); pv = s.value }
             }
             onPositionChanged: (m) => {
                 if (!pressed) return
+                // relative and incremental: Option (fine, x0.1) can be pressed or released mid-drag without a jump;
+                // the whole range spans at least 300 px of travel, so a short drag is a small change
                 var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-                s.set(pv + (m.x - px) / track.width * (s.to - s.from) * f, false)
+                var span = Math.max(track.width, 300)
+                pv = Math.max(Math.min(s.from, s.to), Math.min(Math.max(s.from, s.to), pv + (m.x - px) / span * (s.to - s.from) * f))
+                px = m.x
+                s.set(pv, false)
             }
             onReleased: s.committed(s.value)
             onDoubleClicked: s.reset()

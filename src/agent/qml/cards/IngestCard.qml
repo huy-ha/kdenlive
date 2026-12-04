@@ -96,7 +96,9 @@ CardFrame {
         if (!name) return false
         if (missingLocal[name] || (card.ui.missingTools && card.ui.missingTools[name])) return false
         if (Array.isArray(payload.tools)) return payload.tools.indexOf(name) >= 0
-        if (typeof chat !== "undefined" && chat && chat.tools) return Array.isArray(chat.tools) ? chat.tools.indexOf(name) >= 0 : !!chat.tools[name]
+        if (typeof chat !== "undefined" && chat && chat.tools) { var t = chat.tools
+            for (var i = 0; i < t.length; ++i) if (t[i] === name) return true
+            return false }
         return true
     }
     function noteMissing(name, e) {

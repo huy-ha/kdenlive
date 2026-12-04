@@ -151,7 +151,7 @@ Rectangle {
             }
         }
         Rectangle { anchors.fill: parent; color: "transparent"; radius: Theme.radius; border.width: Theme.focusWidth
-                    border.color: Theme.focusRing; visible: bar.activeFocus }
+                    border.color: Theme.focusRing; visible: bar.activeFocus && Theme.keyboardFocus }
     }
 
     // ---------------------------------------------------------------- body

@@ -770,6 +770,11 @@ void ProjectManager::openLastFile()
 // to find autosaved files (in ~/.local/share/stalefiles/kdenlive) and recover it
 bool ProjectManager::checkForBackupFile(const QUrl &url, bool newFile)
 {
+    // agentic: an unattended (automation-driven) start must never block on a recovery dialog, nor pick up another
+    // session's stale autosave for a new document
+    if (qEnvironmentVariableIsSet("KDENLIVE_AUTOMATION_SOCKET") || (newFile && qEnvironmentVariableIsSet("KDL_NO_RECOVERY_PROMPT"))) {
+        return false;
+    }
     // Check for autosave file that belong to the url we passed in.
     const QString projectId = QCryptographicHash::hash(url.fileName().toUtf8(), QCryptographicHash::Md5).toHex();
     QUrl autosaveUrl = newFile ? url : QUrl::fromLocalFile(QFileInfo(url.toLocalFile()).absoluteDir().absoluteFilePath(projectId));

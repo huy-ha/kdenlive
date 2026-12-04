@@ -314,7 +314,8 @@ CardFrame {
                 undoSnapshot = snapshot
                 undoIndex = res && res.undoIndex !== undefined && res.undoIndex !== null ? res.undoIndex : -1
                 revision++
-                lastNote = "Normalised " + n + " clip" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
+                // the tool says what was actually reached (peak-limited clips stay below the target); never claim the target
+                lastNote = res && res.text ? res.text : "Normalised " + n + " clip" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
                 saveNormalised()
                 card.emitEvent("normalized", { preset: t.id, target_lufs: reached, clips: n })
                 if (!measuredProgramme) measureProgramme()
@@ -459,12 +460,16 @@ CardFrame {
                 BusyDots { running: parent.visible }
                 UiText { text: "The agent is working; changes here still apply in order." }
             }
+            // the outcome line keeps its height reserved while the card is live, so the rows below never move under the
+            // pointer when a result arrives (one line, elided; the full text is the tooltip)
             RowLayout {
-                visible: card.undoSnapshot !== null
+                visible: card.undoSnapshot !== null || card.interactive
+                opacity: card.undoSnapshot !== null ? 1 : 0
                 Layout.fillWidth: true
+                Layout.preferredHeight: Theme.rowHeight
                 spacing: Theme.space3
                 Icon { name: "check"; color: Theme.ok; size: Theme.iconSize - 2 }
-                UiText { color: Theme.textPrimary; text: card.lastNote; Layout.fillWidth: true }
+                UiText { color: Theme.textPrimary; text: card.lastNote; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
                 Button { variant: "quiet"; small: true; icon: "undo"; text: "Undo"; visible: card.canUndoNormalise
                          tooltip: "Undo the normalisation (only while nothing else has changed since)"; enabled: card.interactive; onClicked: card.undoNormalise() }
                 UiText { role: "label"; visible: !card.canUndoNormalise; text: "Edit › Undo reverses it" }

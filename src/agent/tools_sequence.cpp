@@ -553,11 +553,10 @@ void registerSequenceTools()
             const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
             if (pCore->currentDoc()->getTimeline(uuid, true)) {
                 // bring its tab to the front (that also makes it the active timeline)
-                if (!pCore->window() || !pCore->window()->raiseTimeline(uuid)) {
-                    pCore->projectManager()->setActiveTimeline(uuid);
-                }
+                showSequenceInViewer(uuid.toString(), ToolContext());
             } else {
                 pCore->projectManager()->openTimeline(binId, -1, uuid);
+                showSequenceInViewer(uuid.toString(), ToolContext());
             }
             return sequenceSummary(uuid);
         });
@@ -850,9 +849,19 @@ void registerSequenceTools()
                 }
                 result.insert(QStringLiteral("neighbour"), clipFacts(t, other, false));
             } else {
-                if (!resizeTo(t, id, newSize, out, mode == QLatin1String("ripple"), undo, redo, &error)) {
+                const bool ripple = mode == QLatin1String("ripple");
+                const int partner = t->getClipSplitPartner(id);
+                const int partnerDur = partner > -1 ? t->getClipPlaytime(partner) : 0;
+                if (!resizeTo(t, id, newSize, out, ripple, undo, redo, &error)) {
                     undo();
                     return fail(error);
+                }
+                // ripple works on one track: give the audio/video partner the same edge change so the pair stays in sync
+                if (partner > -1 && t->isClip(partner) && t->getClipPlaytime(partner) == partnerDur && partnerDur + (newSize - dur) != partnerDur) {
+                    if (!resizeTo(t, partner, partnerDur + (newSize - dur), out, ripple, undo, redo, &error)) {
+                        undo();
+                        return fail(QStringLiteral("the partner clip could not follow: ") + error);
+                    }
                 }
             }
             push(undo, redo, mode == QLatin1String("roll") ? QStringLiteral("Roll edit") : (mode == QLatin1String("ripple") ? QStringLiteral("Ripple trim") : QStringLiteral("Trim clip")));

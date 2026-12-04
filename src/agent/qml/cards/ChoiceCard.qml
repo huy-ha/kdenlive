@@ -165,7 +165,7 @@ CardFrame {
                             anchors { fill: parent; margins: -Theme.focusGap - Theme.selectWidth }
                             color: "transparent"; radius: Theme.radius
                             border.width: Theme.focusWidth; border.color: Theme.focusRing
-                            visible: grid.activeFocus && card.highlight === tile.index
+                            visible: grid.activeFocus && Theme.keyboardFocus && card.highlight === tile.index
                         }
                     }
                 }

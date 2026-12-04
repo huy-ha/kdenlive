@@ -35,6 +35,8 @@
 #include <mlt++/MltProducer.h>
 #include <mlt++/MltProfile.h>
 
+QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId);
+
 namespace AgentTools {
 
 namespace {
@@ -441,13 +443,29 @@ void registerMonitorTools()
                     const int other = t->getClipByPosition(t->getClipTrackId(clipId), out ? edgePos : edgePos - 1);
                     if (other > -1 && other != clipId) {
                         payload.insert(out ? QStringLiteral("incoming") : QStringLiteral("outgoing"), clipFacts(t, other));
+                        payload.insert(QStringLiteral("cutId"), out ? QStringLiteral("%1-%2").arg(clipId).arg(other) : QStringLiteral("%1-%2").arg(other).arg(clipId));
                     }
                     payload.insert(QStringLiteral("cut"), edgePos);
                 } else if (panel == QLatin1String("color")) {
                     auto e = findEffect(t->getClipEffectStackModel(clipId), QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
                     if (e) {
-                        payload.insert(QStringLiteral("grade"), QJsonDocument::fromJson(filterProperty(e, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object());
+                        const QJsonObject g = QJsonDocument::fromJson(filterProperty(e, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object();
+                        payload.insert(QStringLiteral("grade"), g);
+                        if (!payload.contains(QLatin1String("base"))) {
+                            payload.insert(QStringLiteral("base"), g);
+                        }
                     }
+                    // pictures: without frames the card would wait forever
+                    const QJsonObject facts = clipFacts(t, clipId);
+                    const double f = qMax(1.0, fps());
+                    const QJsonArray frames = agenticColorFrames(facts.value(QLatin1String("name")).toString(), facts.value(QLatin1String("in")).toDouble() / f,
+                                                                 facts.value(QLatin1String("out")).toDouble() / f, clipId);
+                    if (frames.isEmpty()) {
+                        payload.insert(QStringLiteral("error"), QStringLiteral("No analysed frames for this clip: ingest it first."));
+                    }
+                    payload.insert(QStringLiteral("frames"), frames);
+                    payload.insert(QStringLiteral("targets"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("shot")}, {QStringLiteral("label"), QStringLiteral("This shot")},
+                                                                                     {QStringLiteral("clipIds"), QJsonArray{clipId}}}});
                 } else if (panel == QLatin1String("audio")) {
                     QJsonArray clips;
                     QSet<int> only;
@@ -480,6 +498,21 @@ void registerMonitorTools()
             }
             if (!ctx.proposalId.isEmpty()) {
                 payload.insert(QStringLiteral("proposalId"), ctx.proposalId);
+            }
+            if (panel == QLatin1String("trim") && payload.contains(QLatin1String("cutId"))) {
+                // the trim card needs the same facts as sequence.cut_info (outgoing / incoming, media around the cut)
+                QJsonObject a{{QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
+                if (!str(args, "sequence").isEmpty()) {
+                    a.insert(QStringLiteral("sequence"), str(args, "sequence"));
+                }
+                ToolRegistry::self()->call(QStringLiteral("sequence.cut_info"), a, ctx, [options](bool ok, const QJsonObject &info, const QString &e) {
+                    QVariantMap p = info.toVariantMap();
+                    if (!ok) {
+                        p.insert(QStringLiteral("error"), e);
+                    }
+                    ChatController::self()->postCard(QStringLiteral("trim"), p, options);
+                });
+                return QJsonObject{{QStringLiteral("card"), panel}, {QStringLiteral("posting"), true}, {QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
             }
             const QString id = chat->postCard(panel, payload.toVariantMap(), options);
             return QJsonObject{{QStringLiteral("cardId"), id}, {QStringLiteral("card"), panel}};

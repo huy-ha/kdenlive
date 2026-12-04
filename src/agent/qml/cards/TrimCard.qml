@@ -92,7 +92,7 @@ CardFrame {
     actions: [
         IconButton { icon: "chevron-left"; small: true; tooltip: "Previous cut (Up)"; visible: card.canTrim
                      enabled: card.canTrim && (cut.index || 0) > 1 && !card.navigating; onClicked: card.navigate(-1) },
-        UiText { role: "value"; visible: card.canTrim && (cut.count || 0) > 0; text: (cut.index || 0) + " of " + (cut.count || 0)
+        UiText { role: "value"; visible: card.canTrim && (cut.count || 0) > 0; text: (cut.index || 0) + " of " + (cut.count || 0)   // 1-based (sequence.cut_info)
                  color: Theme.text2; anchors.verticalCenter: parent ? parent.verticalCenter : undefined },
         IconButton { icon: "chevron-right"; small: true; tooltip: "Next cut (Down)"; visible: card.canTrim
                      enabled: card.canTrim && (cut.index || 0) < (cut.count || 0) && !card.navigating; onClicked: card.navigate(1) }
@@ -201,7 +201,10 @@ CardFrame {
         inflight[side] = true; setRequesting(side, true)
         var gen = cutGen
         var args = { frame: f, width: px }
-        if (s.binId) args.binId = String(s.binId); else args.clipId = s.clipId
+        // both: the tool renders through the sequence (graded, framed) when the frame is inside the timeline clip
+        if (s.binId) args.binId = String(s.binId)
+        if (s.clipId !== undefined && s.clipId !== null) args.clipId = s.clipId
+        if (seq && seq.id) args.sequence = String(seq.id)
         call("monitor.render_frame", args).then(function (r) {
             if (gen !== cutGen) return               // the cut changed meanwhile: inflight was reset
             var url = res(r.url || r.path)

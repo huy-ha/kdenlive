@@ -130,7 +130,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
     }
     Rectangle {   // keyboard focus: the shared focus ring geometry, outside the selection
-        visible: st.focusShown && st.current
+        visible: st.focusShown && st.current && Theme.keyboardFocus
         x: pic.x - Theme.selectWidth - Theme.focusGap - Theme.focusWidth; y: pic.y - Theme.selectWidth - Theme.focusGap - Theme.focusWidth
         width: pic.width + 2 * (Theme.selectWidth + Theme.focusGap + Theme.focusWidth); height: pic.height + 2 * (Theme.selectWidth + Theme.focusGap + Theme.focusWidth)
         radius: Theme.radius + Theme.focusGap; color: "transparent"

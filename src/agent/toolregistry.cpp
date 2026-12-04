@@ -7,6 +7,10 @@
 #include "tracerecorder.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QSet>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 
 #include <algorithm>
@@ -150,6 +154,137 @@ ToolRegistry::ToolRegistry(QObject *parent)
 {
 }
 
+namespace {
+QStringList &agentRoots()
+{
+    static QStringList roots;
+    return roots;
+}
+// tools the agent must never run: they cross the artist's history, merge for them, or move private data
+const QStringList &agentDenied()
+{
+    static const QStringList d{QStringLiteral("project.undo_stack"), QStringLiteral("proposal.merge"),  QStringLiteral("proposal.undo_merge"),
+                               QStringLiteral("chat.set_library"),   QStringLiteral("project.create"),  QStringLiteral("library.ingest_cancel"),
+                               QStringLiteral("chat.set_busy"),      QStringLiteral("chat.set_status"), QStringLiteral("app.ping")};
+    return d;
+}
+QString canonical(const QString &path)
+{
+    QFileInfo fi(path);
+    QString c = fi.canonicalFilePath();
+    if (c.isEmpty()) {
+        // not existing yet: resolve the parent
+        const QString parent = QFileInfo(fi.absolutePath()).canonicalFilePath();
+        c = parent.isEmpty() ? QString() : parent + QLatin1Char('/') + fi.fileName();
+    }
+    return c;
+}
+bool underRoots(const QString &path)
+{
+    const QString c = canonical(path);
+    if (c.isEmpty() || path.contains(QLatin1String(".."))) {
+        return false;
+    }
+    for (const QString &r : std::as_const(agentRoots())) {
+        if (c == r || c.startsWith(r + QLatin1Char('/'))) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
+namespace {
+QHash<QString, QString> &taskRequests()
+{
+    static QHash<QString, QString> h;
+    return h;
+}
+QHash<QString, QString> &taskProposals()
+{
+    static QHash<QString, QString> h;
+    return h;
+}
+bool editsSequence(const ToolSpec &spec)
+{
+    if (spec.effect != ToolSpec::Edit) {
+        return false;
+    }
+    static const QStringList excluded{QStringLiteral("sequence.create"), QStringLiteral("sequence.activate"), QStringLiteral("sequence.duplicate"),
+                                      QStringLiteral("sequence.create_string_out")};
+    if (excluded.contains(spec.name)) {
+        return false;
+    }
+    static const QStringList exact{QStringLiteral("grade.set"), QStringLiteral("grade.remove"), QStringLiteral("grade.apply_option"),
+                                   QStringLiteral("audio.set_gain"), QStringLiteral("audio.mute")};
+    return spec.name.startsWith(QLatin1String("sequence.")) || spec.name.startsWith(QLatin1String("transform.")) || exact.contains(spec.name);
+}
+}
+
+void ToolRegistry::setTaskRequest(const QString &taskId, const QString &request)
+{
+    taskRequests().insert(taskId, request);
+}
+
+QString ToolRegistry::taskProposal(const QString &taskId)
+{
+    return taskProposals().value(taskId);
+}
+
+void ToolRegistry::forgetTask(const QString &taskId)
+{
+    taskRequests().remove(taskId);
+    taskProposals().remove(taskId);
+}
+
+void ToolRegistry::allowAgentRoot(const QString &path)
+{
+    QString c = QFileInfo(path).canonicalFilePath();
+    if (c.isEmpty()) {
+        QDir().mkpath(path);
+        c = QFileInfo(path).canonicalFilePath();
+    }
+    if (!c.isEmpty() && !agentRoots().contains(c)) {
+        agentRoots().append(c);
+    }
+}
+
+QString ToolRegistry::agentPolicy(const QString &tool, QJsonObject &args)
+{
+    if (agentDenied().contains(tool)) {
+        return QStringLiteral("%1 is not available to the assistant; the artist does this from the card or the menu").arg(tool);
+    }
+    if (tool == QLatin1String("monitor.frame") || tool == QLatin1String("monitor.contact_sheet")) {
+        args.remove(QStringLiteral("path")); // the app chooses where pictures go
+        return QString();
+    }
+    if (tool == QLatin1String("project.open")) {
+        args.remove(QStringLiteral("discard")); // never throw away the artist's unsaved work
+    }
+    if (tool == QLatin1String("project.save") && args.contains(QLatin1String("path"))) {
+        return QStringLiteral("project.save takes no path from the assistant; it saves the open document in place");
+    }
+    QStringList paths;
+    if (args.contains(QLatin1String("path"))) {
+        paths << args.value(QLatin1String("path")).toString();
+    }
+    for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
+        paths << v.toString();
+    }
+    for (const QString &p : std::as_const(paths)) {
+        if (p.isEmpty()) {
+            continue;
+        }
+        if (!underRoots(p)) {
+            return QStringLiteral("path refused: the assistant may only use files the artist dropped or files inside the library");
+        }
+        if (tool == QLatin1String("project.open") && !p.endsWith(QLatin1String(".kdenlive"))) {
+            return QStringLiteral("project.open needs a .kdenlive document of the library");
+        }
+    }
+    return QString();
+}
+
 ToolRegistry *ToolRegistry::self()
 {
     static QPointer<ToolRegistry> s_self;
@@ -210,7 +345,7 @@ QJsonArray ToolRegistry::describe(bool agentOnly, const QString &prefix) const
 {
     QList<const ToolSpec *> sorted;
     for (const ToolSpec &t : m_tools) {
-        if ((agentOnly && !t.agent) || (!prefix.isEmpty() && !t.name.startsWith(prefix))) {
+        if ((agentOnly && (!t.agent || agentDenied().contains(t.name))) || (!prefix.isEmpty() && !t.name.startsWith(prefix))) {
             continue;
         }
         sorted << &t;
@@ -260,8 +395,66 @@ void ToolRegistry::execute(const Queued &q)
         return;
     }
     const ToolSpec spec = *found; // the registry may change while the tool runs
+    if (q.ctx.actor == QLatin1String("agent") && !q.ctx.taskId.isEmpty() && q.ctx.proposalId.isEmpty() && !q.args.contains(QLatin1String("proposalId"))) {
+        const QString open = taskProposals().value(q.ctx.taskId);
+        if (!open.isEmpty() && spec.name != QLatin1String("audio.normalize")) { // technical fixes go to the sequence directly
+            Queued routed = q;
+            routed.ctx.proposalId = open;
+            execute(routed);
+            return;
+        }
+        static QSet<QString> pending;
+        if (editsSequence(spec) && pending.contains(q.ctx.taskId)) {
+            if (q.done) {
+                q.done(false, QJsonObject(), QStringLiteral("the proposal for this task is being opened; call again in a moment"));
+            }
+            return;
+        }
+        if (editsSequence(spec) && taskRequests().contains(q.ctx.taskId)) {
+            pending.insert(q.ctx.taskId);
+            // first edit of this task: open its proposal now (as the agent), then run the edit inside it
+            ToolContext pc = q.ctx;
+            pc.origin = QStringLiteral("lazy-proposal");
+            QJsonObject pa{{QStringLiteral("request"), taskRequests().value(q.ctx.taskId)}};
+            if (q.args.contains(QLatin1String("sequence"))) {
+                pa.insert(QStringLiteral("sequence"), q.args.value(QLatin1String("sequence")));
+            }
+            Queued begin{QStringLiteral("proposal.begin"), pa, pc,
+                         [this, q](bool ok, const QJsonObject &r, const QString &err) {
+                             pending.remove(q.ctx.taskId);
+                             if (!ok) {
+                                 if (q.done) {
+                                     q.done(false, QJsonObject(), QStringLiteral("could not open a proposal for this change: ") + err);
+                                 }
+                                 return;
+                             }
+                             Queued routed = q;
+                             routed.ctx.proposalId = r.value(QLatin1String("proposalId")).toString();
+                             taskProposals().insert(q.ctx.taskId, routed.ctx.proposalId);
+                             routed.args.remove(QStringLiteral("sequence")); // the proposal copy replaces the original
+                             m_queue.prepend(routed);
+                             QTimer::singleShot(0, this, &ToolRegistry::drain);
+                         }};
+            begin.ctx.callId = QStringLiteral("c%1").arg(m_nextCall++);
+            execute(begin);
+            return;
+        }
+    }
     QJsonObject args = q.args;
-    const QString invalid = validate(args, spec.schema.isEmpty() ? obj() : spec.schema);
+    QString invalid = validate(args, spec.schema.isEmpty() ? obj() : spec.schema);
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && q.ctx.origin == QLatin1String("mcp") && !spec.agent) {
+        // a direct call from the assistant (through the bridge) to a tool that is not offered to it: refuse here too,
+        // the bridge's own filter is not the only guard (nested calls made by an agent tool keep working)
+        invalid = QStringLiteral("%1 is not available to the assistant").arg(spec.name);
+    }
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent")) {
+        invalid = agentPolicy(spec.name, args);
+    } else if (invalid.isEmpty() && (spec.name == QLatin1String("chat.drop") || spec.name == QLatin1String("library.ingest") || spec.name == QLatin1String("library.import"))) {
+        // folders the artist (or the system on their behalf) brought in become readable for the agent
+        for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
+            allowAgentRoot(v.toString());
+        }
+    }
     TraceRecorder *trace = TraceRecorder::self();
     if (!invalid.isEmpty()) {
         trace->recordTool(spec.name, ToolSpec::effectName(spec.effect), q.ctx, args, false, QJsonObject(), invalid, 0, -1, -1, false);
@@ -278,6 +471,12 @@ void ToolRegistry::execute(const Queued &q)
     const ToolContext ctx = q.ctx;
     QPointer<ToolRegistry> guard(this);
     auto finish = [guard, spec, ctx, args, undoBefore, timer, isAsync, done = q.done](bool ok, const QJsonObject &result, const QString &error) {
+        if (ok && spec.name == QLatin1String("proposal.begin") && !ctx.taskId.isEmpty()) {
+            taskProposals().insert(ctx.taskId, result.value(QLatin1String("proposalId")).toString());
+        }
+        // automation polls (tests, kdlctl) that only read are not part of the artist's story
+        const bool quietRead = spec.effect == ToolSpec::Read && ctx.actor == QLatin1String("automation");
+        if (!quietRead)
         TraceRecorder::self()->recordTool(spec.name, ToolSpec::effectName(spec.effect), ctx, args, ok, result, error, timer.nsecsElapsed() / 1000,
                                           spec.effect == ToolSpec::Edit ? undoBefore : -1,
                                           spec.effect == ToolSpec::Edit ? TraceRecorder::undoIndex() : -1, isAsync);

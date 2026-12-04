@@ -344,7 +344,7 @@ void registerProposalTools()
                      }
                  }
                  QString request = str(args, "request").simplified();
-                 const QString shortRequest = request.length() > 40 ? request.left(39) + QChar(0x2026) : request;
+                 const QString shortRequest = request.length() > 24 ? request.left(23) + QChar(0x2026) : request;
                  const QString name = QStringLiteral("%1 (proposal: %2)").arg(sequenceName(original), shortRequest);
                  int n = 1;
                  for (const Proposal &p : proposals()) {
@@ -433,9 +433,7 @@ void registerProposalTools()
             if (!loadTimeline(uuid, &error)) {
                 return fail(error);
             }
-            if (!pCore->window() || !pCore->window()->raiseTimeline(uuid)) {
-                pCore->projectManager()->setActiveTimeline(uuid);
-            }
+            showSequenceInViewer(uuid.toString(), ToolContext());
             return sequenceSummary(uuid);
         });
 

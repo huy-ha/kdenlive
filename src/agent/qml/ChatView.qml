@@ -218,8 +218,8 @@ Rectangle {
                 maximumFlickVelocity: 4000
                 pixelAligned: true
                 header: Item { height: Theme.space4; width: 1 }
-                // a short conversation sits next to the composer, as in chat apps (topMargin is outside contentHeight)
-                topMargin: Math.max(0, height - contentHeight)
+                // the conversation is top-aligned: a bottom-aligned short conversation moved every card whenever any card grew
+                topMargin: 0
                 footer: Item { height: Theme.space6; width: 1 }
                 delegate: MessageDelegate { chatView: root }
 
@@ -232,10 +232,16 @@ Rectangle {
                 onMovingChanged: if (!moving && !following) { stick = nearEnd(); if (stick) unseen = 0 }
                 onDraggingChanged: if (dragging) { stick = false; follow.stop() }
                 onContentYChanged: if ((moving || dragging) && !following) stick = nearEnd()
+                // never move the conversation under the pointer: while the pointer is over the list (or within a second of
+                // a click or key) auto-follow waits; contentY stays, so the card being worked on keeps its place
+                property bool workedOn: false
+                readonly property bool holding: inputHold.running || pressHold.running || workedOn || list.dragging || list.flicking
+                onHoldingChanged: if (!holding && stick) Qt.callLater(scrollToEnd)
                 onContentHeightChanged: if (stick) Qt.callLater(scrollToEnd)
                 onHeightChanged: if (stick) Qt.callLater(scrollToEnd)
                 onCountChanged: if (stick) Qt.callLater(scrollToEnd)
                 function scrollToEnd() {
+                    if (holding) return
                     if (!stick || endY <= contentY + 0.5 && endY >= contentY - 0.5) return
                     if (endY - contentY > height * 1.5 || endY < contentY || Theme.motionScale === 0) {
                         follow.stop()
@@ -266,8 +272,19 @@ Rectangle {
                     list.stick = list.nearEnd()
                     event.accepted = true
                 }
-                FocusRing { anchors.fill: parent; target: list; shown: list.activeFocus; targetRadius: 0 }
+                FocusRing { anchors.fill: parent; target: list; shown: list.activeFocus && Theme.keyboardFocus; targetRadius: 0 }
             }
+            // the pointer is "working" over the list while it moved within the last 1.5 s (a resting pointer does not
+            // stop new replies from coming into view)
+            HoverHandler { id: pointerOver; onPointChanged: inputHold.restart() }   // on the list's parent (same area); a handler targeting the ListView crashed its destructor
+            Timer { id: inputHold; interval: 1500 }
+            // after a click on a card, its result (a status line, a re-layout) arrives seconds later: keep still meanwhile
+            Timer { id: pressHold; interval: 6000 }
+            Connections { target: typeof chat !== "undefined" ? chat : null; ignoreUnknownSignals: true
+                          function onPointerPressed() { if (pointerOver.hovered) { pressHold.restart(); list.workedOn = true } } }
+            // after a click in the list, the list stays where it is until the pointer leaves it (the artist is working on a
+            // card); new messages then show the "new messages" pill instead of moving the card
+            Connections { target: pointerOver; function onHoveredChanged() { if (!pointerOver.hovered) list.workedOn = false } }
 
             // a slim scroll indicator (overlay, macOS style: visible while scrolling)
             Rectangle {

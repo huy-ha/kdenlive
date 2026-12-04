@@ -20,4 +20,5 @@ set(kdenlive_SRCS
   agent/agentruntime.cpp
   agent/ingestmanager.cpp
   agent/tools_gradecards.cpp
+  agent/tools_setup.cpp
   PARENT_SCOPE)

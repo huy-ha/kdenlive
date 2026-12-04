@@ -84,10 +84,10 @@ Item {
                  tooltip: "Send the same request to the agent again"; onClicked: ol.retry() }
         IconButton { small: true; icon: "close"; visible: ol.showDismiss; tooltip: ol.status === "pending" ? "Stop waiting for this row" : "Dismiss this row"
                      onClicked: ol.dismiss() }
-        IconButton { small: true; icon: "refine"; visible: !ol.showDismiss; tooltip: "Refine " + (ol.option.letter || "") + " with a prompt"; shortcut: "R"
-                     enabled: ol.canAct; onClicked: ol.refine() }
-        IconButton { small: true; icon: "wheel"; tooltip: "Adjust " + (ol.option.letter || "") + " by hand"; shortcut: "E"
-                     enabled: ol.canAct; visible: !ol.showDismiss; onClicked: ol.adjust() }
+        Button { small: true; variant: "quiet"; text: "Refine"; visible: !ol.showDismiss
+                 tooltip: "Refine " + (ol.option.letter || "") + " with a prompt"; shortcut: "R"; enabled: ol.canAct; onClicked: ol.refine() }
+        Button { small: true; variant: "quiet"; text: "Adjust"; tooltip: "Adjust " + (ol.option.letter || "") + " by hand"; shortcut: "E"
+                 enabled: ol.canAct; visible: !ol.showDismiss; onClicked: ol.adjust() }
         IconButton { small: true; icon: "preview"; tooltip: ol.large ? "Back to the grid" : "Show this row large"; shortcut: "L"; visible: !ol.showDismiss
                      checkable: true; checked: ol.large; enabled: ol.status !== "error"; onClicked: ol.toggleLarge() }
     }

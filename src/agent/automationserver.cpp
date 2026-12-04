@@ -259,6 +259,16 @@ AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
 
 bool AutomationServer::listen(const QString &socketPath)
 {
+    // never unlink a socket another live instance is answering on; remove only a stale file
+    {
+        QLocalSocket probe;
+        probe.connectToServer(socketPath);
+        if (probe.waitForConnected(200)) {
+            probe.abort();
+            qWarning() << "automation socket" << socketPath << "is in use by another instance; not listening";
+            return false;
+        }
+    }
     QLocalServer::removeServer(socketPath);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     return m_server.listen(socketPath);
@@ -496,7 +506,7 @@ void AutomationServer::registerTools()
         QStringLiteral("The open project: file, frame format (profile), bin clips (binId, name, frames), sequences with tracks and clips "
                        "(id, binId, position, in, duration, all in frames), monitor positions. clips:false omits timeline clips."),
         TR::obj({{QStringLiteral("clips"), TR::boolean()}}), &AutomationServer::cmdProject);
-    add(QStringLiteral("project.undo_stack"), QStringLiteral("undostack"), E, true,
+    add(QStringLiteral("project.undo_stack"), QStringLiteral("undostack"), E, false, // never the agent: global undo crosses the artist's history
         QStringLiteral("The undo history (last commands, current index); do: undo | redo steps once."),
         TR::obj({{QStringLiteral("do"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("enum"), QJsonArray{QStringLiteral("undo"), QStringLiteral("redo"), QString()}}}},
                  {QStringLiteral("last"), TR::integer()}}),

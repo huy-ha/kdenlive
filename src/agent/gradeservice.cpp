@@ -120,7 +120,12 @@ void GradeService::registerQmlTypes()
 {
     GradeService *svc = instance();
     QQmlEngine::setObjectOwnership(svc, QQmlEngine::CppOwnership);
-    qmlRegisterSingletonInstance("org.kde.kdenlive.grade", 1, 0, "GradeService", svc);
+    // a callback rather than qmlRegisterSingletonInstance: the instance form serves only the first engine, and the chat
+    // view creates a new engine on reload (the grade wells then stayed empty)
+    qmlRegisterSingletonType<GradeService>("org.kde.kdenlive.grade", 1, 0, "GradeService", [svc](QQmlEngine *, QJSEngine *) -> QObject * {
+        QQmlEngine::setObjectOwnership(svc, QQmlEngine::CppOwnership);
+        return svc;
+    });
     qmlRegisterType<GradeLut>("org.kde.kdenlive.grade", 1, 0, "GradeLut");
 }
 

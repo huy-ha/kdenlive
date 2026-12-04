@@ -357,7 +357,7 @@ CardFrame {
         var b0 = (opts.length && opts[0].grades && opts[0].grades[first]) || opts.length && opts[0].grade || {}
         call("ui.card", { op: "post", card: "color", payload: {
                  title: "Colour · option " + o.letter, subtitle: "on: option " + o.letter + ", " + o.name,
-                 scope: "option", option: o.id, sourceCard: cardId, clips: cl, frames: frames,
+                 scope: "option", option: o.id, letter: o.letter, optionApplied: appliedId === o.id, sourceCard: cardId, clips: cl, frames: frames,
                  targets: [{ id: "option", label: "Option " + o.letter + " · all " + cl.length + " shots", clipIds: ids,
                              sequence: target.sequence || (target.kind !== "proposal" ? target.id : undefined) }],
                  target: "option", grade: g0, base: b0, sequence: target.sequence,
@@ -614,11 +614,8 @@ CardFrame {
                     onRefine: card.openRefine(index)
                     onAdjust: card.adjust(index)
                     onToggleLarge: card.toggleLarge(index)
-                    onHoverChanged: (on) => {
-                        if (card.narrow) return
-                        if (on && card.largeRow < 0) { largeTimer.row = index; largeTimer.restart() }
-                        else if (!on) { largeTimer.stop(); if (card.largeByHover) card.largeRow = -1 }
-                    }
+                    // the comparison matrix stays stable: hovering or clicking a row never switches to the single-row view;
+                    // only the row's eye button or L does (an explicit toggle)
                 }
             }
 

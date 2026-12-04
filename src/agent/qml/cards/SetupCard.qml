@@ -53,7 +53,10 @@ CardFrame {
         if (!name) return false
         if (missingLocal[name] || (card.ui.missingTools && card.ui.missingTools[name])) return false
         if (Array.isArray(payload.tools)) return payload.tools.indexOf(name) >= 0
-        if (typeof chat !== "undefined" && chat && chat.tools) return Array.isArray(chat.tools) ? chat.tools.indexOf(name) >= 0 : !!chat.tools[name]
+        // chat.tools is a QStringList: a sequence wrapper that is not always a JS Array, so index it generically
+        if (typeof chat !== "undefined" && chat && chat.tools) { var t = chat.tools
+            for (var i = 0; i < t.length; ++i) if (t[i] === name) return true
+            return false }
         return true
     }
     function noteMissing(name, e) {
@@ -198,7 +201,8 @@ CardFrame {
         readonly property bool busy: st.state === "applying"
         readonly property bool failed: st.state === "failed"
         readonly property string by: st.state === "applied" && st.by ? st.by : (row.by || "agent")
-        readonly property bool editable: card.interactive && !!c
+        // set-up stays overridable after it is done ("applied; override any row"); only superseded / failed cards are frozen
+        readonly property bool editable: (card.interactive || card.cardState === "done") && !!c
         readonly property bool overridable: !!c && card.canOverride(c)
         readonly property real squeezeNow: !c || c.type !== "squeeze" ? 1 : st.enabled === false || (st.enabled === undefined && c.enabled === false) ? 1 : (st.factor || c.factor || 1)
         readonly property string valueText: {

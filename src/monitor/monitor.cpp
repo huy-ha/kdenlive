@@ -3111,6 +3111,10 @@ void Monitor::requestSeekIfVisible(int pos)
 
 void Monitor::updateTimelineProducer()
 {
+    // agentic: the timer can fire while ProjectManager::doOpenFile pumps events with no document or timeline
+    if (!pCore->currentDoc() || !pCore->window() || !pCore->window()->getCurrentTimeline() || !pCore->window()->getCurrentTimeline()->model()) {
+        return;
+    }
     const QUuid sequenceUuid = pCore->currentTimelineId();
     int position = pCore->currentDoc()->getSequenceProperty(sequenceUuid, QStringLiteral("position"), QString::number(0)).toInt();
     QMetaObject::invokeMethod(this, "setProducer", Q_ARG(QUuid, sequenceUuid),
