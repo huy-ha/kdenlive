@@ -1,0 +1,234 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+import QtQuick
+import QtQuick.Layouts
+import ".."
+import "../controls"
+
+// task: one running subagent (a requested change, or technical set-up). Posted and updated by the agent runtime.
+// payload:
+//   title       the request in a few words ("Tighten the beach")
+//   request     the artist's full request (shown under the title, two lines at most)
+//   subtitle    what it works in ("in 'Beach (proposal: tighten)'")
+//   startedAt   epoch ms; finishedAt epoch ms once finished (elapsed time freezes)
+//   status      the current activity in human words, streamed ("Looking at the frames around cut 7")
+//   steps       [{text, tool, state: running|ok|error, ms}] one line per tool call, oldest first, human words in text
+//   outcome     one line when done ("Made a proposal: beach 4:10 to 1:32"); becomes the collapsed summary
+//   error       plain message when it failed
+// card state: running (Cancel shown), done (collapses to the outcome), error, interrupted (Try again).
+// Cancel calls chat.cancelTask(taskId); the runtime answers by setting the state. ui: {cancelling, showAll}.
+CardFrame {
+    id: card
+    readonly property var p: payload || ({})
+    readonly property var steps: p.steps || []
+    readonly property bool running: cardState === "running" || cardState === "pending" || cardState === "live"
+    readonly property bool cancelling: running && ui && ui.cancelling === true
+    readonly property bool showAll: ui && ui.showAll === true
+    // while running, the status line above the list stands for the step in progress: do not list it twice
+    readonly property var listSteps: running && steps.length && steps[steps.length - 1].state === "running" ? steps.slice(0, -1) : steps
+    readonly property int tailRows: 4
+    readonly property int maxRows: 10
+    property real now: Date.now()
+
+    title: "Task · " + (p.title || "working")
+    subtitle: p.subtitle || ""
+    summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "")
+           : cardState === "error" ? "Failed: " + (p.error || "the task stopped")
+           : cardState === "interrupted" ? "Interrupted when the editor quit" : ""
+
+    // one format throughout: m:ss, h:mm:ss past an hour
+    function fmtElapsed(ms) {
+        if (!(ms >= 0)) return ""
+        function two(n) { return (n < 10 ? "0" : "") + n }
+        var s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60)
+        s = s % 60
+        return h > 0 ? h + ":" + two(m % 60) + ":" + two(s) : m + ":" + two(s)
+    }
+    // tasks that work in a proposal leave the original untouched; technical set-up applies directly
+    readonly property bool inProposal: !!p.proposalId || /proposal/i.test(p.subtitle || "")
+    readonly property bool retried: ui && ui.retried === true
+    readonly property bool runningStep: running && steps.length > 0 && steps[steps.length - 1].state === "running"
+    readonly property string elapsedText: p.startedAt ? fmtElapsed((p.finishedAt || (running ? now : p.startedAt)) - p.startedAt) : ""
+
+    // one tick per second while running and on screen: the only periodic work of this card
+    Timer { interval: 1000; repeat: true; running: card.running && card.visible && card.p.startedAt !== undefined
+            onTriggered: card.now = Date.now() }
+
+    function cancel() {
+        if (!running || cancelling) return
+        saveUi({ cancelling: true })
+        cancelGuard.restart()
+        if (typeof chat !== "undefined" && chat) {
+            var r = chat.cancelTask(taskId || p.taskId || "")
+            if (r === false) saveUi({ cancelling: false })
+        }
+    }
+    // if the runtime never answers the cancel, give the button back after a while
+    Timer { id: cancelGuard; interval: 10000; onTriggered: if (card.cancelling) card.saveUi({ cancelling: false }) }
+    // one path only: chat.send (traced); no card event, so the request cannot go out twice
+    function retry() {
+        if (retried || typeof chat === "undefined" || !chat) return
+        saveUi({ retried: true })
+        chat.send(p.request || p.title || "", [])
+    }
+
+    ColumnLayout {
+        width: parent.width
+        spacing: Theme.space3
+
+        UiText {   // the request, in the artist's words
+            Layout.fillWidth: true
+            visible: (card.p.request || "").length > 0
+            text: "“" + (card.p.request || "") + "”"
+            role: "label"
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+
+        // the live status line: what it is doing right now
+        RowLayout {
+            Layout.fillWidth: true
+            visible: card.running || card.cancelling
+            spacing: Theme.space3
+            BusyDots { Layout.alignment: Qt.AlignVCenter; running: card.running && card.visible }
+            UiText {
+                Layout.fillWidth: true
+                role: "body"
+                color: Theme.textAgent
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
+                text: card.cancelling ? "Cancelling…" : (card.p.status || (card.steps.length ? card.steps[card.steps.length - 1].text : "Starting"))
+            }
+        }
+
+        // the steps: a virtualised list; the last few while it runs, all of them on request
+        Item {
+            Layout.fillWidth: true
+            visible: card.listSteps.length > 0
+            implicitHeight: stepList.height + (moreRow.visible ? moreRow.height : 0)
+            Disclosure {
+                id: moreRow
+                visible: card.listSteps.length > card.tailRows
+                height: visible ? Theme.rowHeight : 0
+                expanded: card.showAll
+                text: card.showAll ? "All " + card.listSteps.length + " steps" : (card.listSteps.length - card.tailRows) + " earlier steps"
+                onToggled: (e) => card.saveUi({ showAll: e })
+            }
+            ListView {
+                id: stepList
+                anchors.top: moreRow.visible ? moreRow.bottom : parent.top
+                width: parent.width
+                readonly property int rows: card.showAll ? Math.min(card.listSteps.length, card.maxRows) : Math.min(card.listSteps.length, card.tailRows)
+                height: rows * Theme.rowHeight
+                clip: true
+                interactive: card.showAll && card.listSteps.length > card.maxRows
+                boundsBehavior: Flickable.StopAtBounds
+                model: card.listSteps
+                // without showAll the view shows the tail; with it, it starts at the end and scrolls back
+                // follow new steps only when the view was already at the end (the artist may have scrolled back)
+                property bool wasAtEnd: true
+                onContentYChanged: wasAtEnd = atYEnd
+                onCountChanged: if (wasAtEnd || !card.showAll) Qt.callLater(positionViewAtEnd)
+                onHeightChanged: Qt.callLater(positionViewAtEnd)
+                Component.onCompleted: positionViewAtEnd()
+                delegate: Item {
+                    id: stepRow
+                    required property var modelData
+                    readonly property string st: modelData.state || "ok"
+                    width: ListView.view.width
+                    height: Theme.rowHeight
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Theme.space3
+                        Item {
+                            Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
+                            Spinner { anchors.centerIn: parent; running: stepRow.st === "running" && card.running; visible: running; color: Theme.agentMark }
+                            Icon { anchors.centerIn: parent; visible: stepRow.st !== "running" || !card.running
+                                   name: stepRow.st === "error" ? "close" : "check"; size: Theme.iconSize - 2
+                                   color: stepRow.st === "error" ? Theme.danger : Theme.agentMark }
+                        }
+                        UiText {
+                            Layout.fillWidth: true
+                            text: stepRow.modelData.text || stepRow.modelData.tool || ""
+                            color: stepRow.st === "running" ? Theme.textPrimary : Theme.text2
+                        }
+                        UiText {   // the tool, for those who want to know; dim and monospaced, never the headline
+                            visible: !card.narrow && (stepRow.modelData.tool || "").length > 0
+                            role: "mono"
+                            text: stepRow.modelData.tool || ""
+                            color: Theme.text3
+                        }
+                        UiText {
+                            Layout.preferredWidth: Theme.fieldWidth / 1.5
+                            horizontalAlignment: Text.AlignRight
+                            role: "meta"
+                            text: stepRow.modelData.ms !== undefined ? (stepRow.modelData.ms < 1000 ? stepRow.modelData.ms + " ms"
+                                                                                                     : (stepRow.modelData.ms / 1000).toFixed(1) + " s") : ""
+                        }
+                    }
+                }
+            }
+        }
+
+        // failure: what failed, and what still works
+        Rectangle {
+            Layout.fillWidth: true
+            visible: card.cardState === "error" || card.cardState === "interrupted"
+            implicitHeight: errText.implicitHeight + 2 * Theme.space3
+            radius: Theme.radiusSmall
+            color: Theme.panelAlt
+            Rectangle { width: Theme.stripeWidth; height: parent.height; color: card.cardState === "error" ? Theme.danger : Theme.warn }
+            UiText {
+                id: errText
+                x: Theme.space4; y: Theme.space3
+                width: parent.width - Theme.space4 - Theme.space3
+                role: "label"
+                color: Theme.textPrimary
+                wrapMode: Text.Wrap
+                text: card.cardState === "interrupted"
+                      ? (card.inProposal ? "The editor quit while this was running. Edits made so far are in the proposal; nothing else changed."
+                                         : "The editor quit while this was running. Changes made so far stay; use Undo to revert them.")
+                      : (card.p.error || "The task stopped.") + (card.inProposal ? " Nothing outside the proposal changed."
+                                                                                  : " Changes made so far stay; use Undo to revert them.")
+            }
+        }
+
+        UiText {   // the outcome, when done and expanded
+            Layout.fillWidth: true
+            visible: card.cardState === "done" && (card.p.outcome || "").length > 0
+            role: "body"
+            wrapMode: Text.Wrap
+            text: card.p.outcome || ""
+        }
+
+        // footer: elapsed time, Cancel / Try again
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            Icon { name: "clock"; color: Theme.text3; visible: card.elapsedText.length > 0 }
+            UiText { role: "value"; color: Theme.text2; text: card.elapsedText; visible: text.length > 0 }
+            UiText { role: "meta"; visible: card.steps.length > 0
+                     text: card.listSteps.length + (card.listSteps.length === 1 ? " step" : " steps") + (card.runningStep ? " + 1 running" : "") }
+            Item { Layout.fillWidth: true }
+            Button {
+                visible: card.running
+                text: card.cancelling ? "Cancelling…" : "Cancel"
+                enabled: !card.cancelling
+                tooltip: card.inProposal ? "Stop this task; the proposal keeps what it did so far"
+                                         : "Stop this task; changes made so far stay and can be undone"
+                onClicked: card.cancel()
+            }
+            Button {
+                visible: card.cardState === "error" || card.cardState === "interrupted"
+                text: "Try again"
+                icon: "reset"
+                enabled: !card.retried
+                tooltip: card.retried ? "Asked again in the conversation" : "Send the request to the agent again"
+                onClicked: card.retry()
+            }
+        }
+    }
+}

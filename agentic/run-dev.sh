@@ -29,6 +29,9 @@ start)
     ln -sfn "$LOG" "$RUN/app.log"
     cd / || exit 1
     # no wrapper subshell: $! must be the application itself, and nothing may keep our stdout open
+    # the colour engine for grade.set (tools_grade.cpp bakes LUTs with agentic/autoedit/colorsci.py)
+    export KDL_AUTOEDIT_DIR="${KDL_AUTOEDIT_DIR:-$(cd "$(dirname "$0")" && pwd)/autoedit}"
+    [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$(dirname "$0")/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$(dirname "$0")/../../_venv/bin" && pwd)/python"; }
     LANG=en_US.UTF-8 KDENLIVE_AUTOMATION_SOCKET="$SOCK" nohup "$APP" --no-welcome --config "$CONFIG" "$@" > "$LOG" 2>&1 < /dev/null &
     echo $! > "$RUN/pid"
     # keep the system from idle-sleeping while the app is alive (the display may still sleep)

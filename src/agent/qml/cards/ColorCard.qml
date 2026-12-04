@@ -1,0 +1,566 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+import QtQuick
+import QtQuick.Layouts
+import ".."
+import "../controls"
+import "../views/color"
+
+// The manual colour card: "tune the white balance perfectly".
+// A large live frame (before / after wipe, frame picker), the controls in a colourist's order, a pick-a-neutral
+// eyedropper, mini scopes with the skin line, and where the change applies (this shot / the scene / an option).
+//
+// Live: every drag updates `grade` (one object, one property) -> GradeService.setGrade (coalesced bakes, see
+// GradePreview.qml). Commit: the end of each gesture makes ONE undoable grade.set call with the before / after values.
+//
+// Payload (all optional except frames):
+//   title, subtitle
+//   clip: {id, name}                     the shot being graded
+//   targets: [{id: "shot" | "scene" | "option", label, clipIds?, sceneId?, optionId?}]   where a change applies
+//   target: "shot"                       the initial target (ui.target overrides)
+//   frames: [{src, label, clipId, shot: "this" | "neighbour", anamorphic, pixelAspect}]   src: file URL, absolute
+//                                        path, or a path relative to this file (committed fixtures only)
+//   frame: 0                             initial frame (ui.frame overrides)
+//   grade: {...}                         the current grade (colorsci v2 keys); grades: {shot: {...}, scene: {...}}
+//   base: {...}                          the technical grade every reset returns to
+//   baseKelvin: 5600                     the white the temperature readout is relative to
+//   scopes: {waveform, vectorscope}      initial traces; skin: {faces, hue, level, swatch}
+//   loading: true                        frames are still being extracted;  error: "..." the card could not be set up
+//   proposalId                           edits are routed to that proposal
+CardFrame {
+    id: card
+    title: payload.title || "Colour"
+    icon: "color"
+    subtitle: payload.subtitle || ((target ? "on: " + target.label : "") + (payload.clip && payload.clip.name ? " · " + payload.clip.name : ""))
+    summary: payload.summary || ""
+    busyOverlay: false
+
+    // ---------------------------------------------------------------- state
+    readonly property var frames: payload.frames || []
+    readonly property var targets: payload.targets && payload.targets.length ? payload.targets : [{ id: "shot", label: "This shot" }]
+    property int targetIndex: {
+        var want = ui && ui.target ? ui.target : (payload.target || "shot")
+        for (var i = 0; i < targets.length; ++i) if (targets[i].id === want) return i
+        return 0
+    }
+    readonly property var target: targets[Math.max(0, Math.min(targetIndex, targets.length - 1))]
+    property int frameIndex: ui && ui.frame !== undefined ? ui.frame : (payload.frame || 0)
+    readonly property var frame: frames.length ? frames[Math.max(0, Math.min(frameIndex, frames.length - 1))] : null
+    property string compare: ui && ui.compare ? ui.compare : "graded"
+    property real split: ui && ui.split !== undefined ? ui.split : 0.5
+    property bool wheelsOpen: ui && ui.wheels === true
+
+    readonly property var base: payload.base || ({})
+    property var grade: initialGrade()           // the working grade: what the frame shows
+    readonly property bool loading: payload.loading === true || (frames.length === 0 && error.length === 0)
+    readonly property bool canEdit: interactive && !loading && (payload.error || "").length === 0 && frame !== null
+    readonly property bool chatBusy: agentBusy || (typeof chat !== "undefined" && chat && chat.busy === true)
+
+    // ---------------------------------------------------------------- helpers
+    function initialGrade() {
+        var g = payload.grades && targets.length ? payload.grades[(ui && ui.target) || payload.target || "shot"] : null
+        return copy(g || payload.grade || base || {})
+    }
+    function copy(o) { return JSON.parse(JSON.stringify(o || {})) }
+    function merged(g, patch) { var o = {}; for (var k in g) o[k] = g[k]; for (var p in patch) o[p] = patch[p]; return o }
+    function same(a, b) { return JSON.stringify(a) === JSON.stringify(b) }
+    // file URL, absolute path, or a path relative to this file (committed fixtures)
+    function resolve(u) {
+        if (!u) return ""
+        u = String(u)
+        if (u.charAt(0) === "/") return "file://" + u
+        if (/^[a-z]+:/.test(u)) return u
+        return Qt.resolvedUrl(u)
+    }
+    function rawPath(u) { u = String(u || ""); return u.indexOf("file://") === 0 ? decodeURIComponent(u.substring(7)) : u }
+    function targetArgs() {
+        var a = { scope: target.id }
+        if (payload.clip && payload.clip.id !== undefined) a.clipId = String(payload.clip.id)
+        if (target.clipIds) a.clipIds = target.clipIds
+        if (target.sceneId !== undefined) a.sceneId = String(target.sceneId)
+        if (target.optionId !== undefined) a.optionId = String(target.optionId)
+        if (payload.proposalId) a.proposalId = String(payload.proposalId)
+        return a
+    }
+
+    // ---------------------------------------------------------------- which tools exist
+    // grade.set / grade.measure / grade.scopes may not be registered in every build. The card asks once (app.tools, a
+    // proposed read tool {} -> {tools: [names]}; when that is missing too, the registry's "unknown tool 'x'; available:
+    // a, b" error lists the names) and degrades in plain words: without grade.set the frame still previews every change
+    // but nothing is written, and the card says so; without grade.measure Pick neutral is off; without grade.scopes
+    // the scopes keep the traces they came with. payload.tools (a list of names) overrides the probe (fixtures).
+    property bool saveAvailable: true
+    property bool measureAvailable: true
+    property bool scopesAvailable: true
+    function applyToolList(names) {
+        if (!names || !names.length) return
+        saveAvailable = names.indexOf("grade.set") >= 0
+        measureAvailable = names.indexOf("grade.measure") >= 0
+        scopesAvailable = names.indexOf("grade.scopes") >= 0
+    }
+    function toolsFromError(e) {           // "unknown tool 'x'; available: a, b, c" -> [a, b, c]
+        var m = /available:\s*(.*)$/.exec(String(e || ""))
+        return m ? m[1].split(/\s*,\s*/) : null
+    }
+    function isUnknownTool(e) { return /unknown tool|no such tool|not available/i.test(String(e || "")) }
+    function probeTools() {
+        if (payload.tools) { applyToolList(payload.tools); return }
+        readCall("app.tools", {}).then(function (r) {
+            if (r && r.tools) card.applyToolList(r.tools.map(function (t) { return typeof t === "string" ? t : t.name }))
+        }, function (e) { card.applyToolList(card.toolsFromError(e)) })
+    }
+    Component.onCompleted: { committedGrade = copy(grade); probeTools(); if (!payload.scopes) requestScopes() }
+
+    // ---------------------------------------------------------------- live preview and commits
+    // what the project holds (after the last successful grade.set). Set ONCE at start, never bound to `grade`: a binding
+    // would make it follow every preview, so `before` would equal the new value and nothing would ever be saved.
+    property var committedGrade: ({})
+    property var changes: ui && ui.changes ? ui.changes : ({})           // key -> label, for the outcome line
+    property string error: payload.error || (ui && ui.lastError ? ui.lastError : "")
+    property var retry: ui && ui.retryKeys ? { keys: ui.retryKeys, label: ui.retryLabel || "the change", kind: ui.retryKind || "set",
+                                               undoes: ui.retryUndoes !== undefined ? ui.retryUndoes : -1 } : null
+    readonly property bool unsaved: !same(committedGrade, merged(committedGrade, grade))   // the frame shows more than the project holds
+    property bool picking: false
+    property bool pickBusy: false
+    property var pickedRect: null
+
+    // live preview: one property update; GradePreview hands it to the grade service
+    function preview(patch) {
+        grade = merged(grade, patch)
+        scopeThrottle.start()
+    }
+    // The end of a gesture: one undoable grade.set with before / after values. Commits go out ONE AT A TIME through a
+    // queue, and `before` is computed when a commit is sent, from what the project is known to hold (committedGrade is
+    // only advanced when grade.set succeeds). So a failure never rolls back over a later success.
+    // job: {patch, label, kind: set | pick | reset | undo, undoes: history id the job reverses (kind undo) or -1}
+    property var commitQueue: []
+    property bool committing: false
+    property var history: ui && ui.history ? ui.history : (ui && ui.lastAction ? [ui.lastAction] : [])   // the card's own actions
+    property int historySeq: { var n = 0; for (var i = 0; i < history.length; ++i) n = Math.max(n, (history[i].id || 0) + 1); return n }
+    readonly property int historyMax: 20
+    function commit(patch, label, kind, undoes) {
+        grade = merged(grade, patch)
+        requestScopes()
+        if (!saveAvailable) return              // preview only: said in the card, nothing is queued
+        var q = commitQueue.slice(); q.push({ patch: patch, label: label, kind: kind || "set", undoes: undoes === undefined ? -1 : undoes }); commitQueue = q
+        error = ""; retry = null
+        pumpCommits()
+    }
+    function pumpCommits() {
+        if (committing || !commitQueue.length) return
+        var q = commitQueue.slice(), job = q.shift(); commitQueue = q
+        var before = {}, changed = false
+        for (var k in job.patch) {
+            before[k] = committedGrade[k] !== undefined ? copy(committedGrade)[k] : (base[k] !== undefined ? copy(base)[k] : null)
+            if (!same(before[k], job.patch[k])) changed = true
+        }
+        if (!changed) { if (job.kind === "undo") dropHistory(job.undoes); pumpCommits(); return }
+        var args = targetArgs()
+        args.set = job.patch; args.before = before; args.label = job.label
+        committing = true
+        call("grade.set", args).then(function (r) {
+            card.committing = false
+            card.committedGrade = card.merged(card.committedGrade, job.patch)
+            if (job.kind === "undo") {
+                card.dropHistory(job.undoes)      // only now: a failed undo keeps the entry, so it can be undone again
+            } else {
+                var ch = card.copy(card.changes)
+                for (var key in job.patch) ch[key] = job.label
+                card.changes = ch
+                var h = card.history.slice()
+                h.push({ id: card.historySeq++, label: job.label, kind: job.kind, set: job.patch, before: before,
+                         undoIndex: r && r.undo && r.undo.index !== undefined ? r.undo.index : null })
+                if (h.length > card.historyMax) h.shift()
+                card.history = h
+            }
+            card.saveUi({ history: card.history, lastAction: card.lastAction, changes: card.changes, lastError: null, retryKeys: null })
+            if (typeof chat !== "undefined" && chat && chat.updateCard) chat.updateCard(card.cardId, { grade: card.committedGrade }, "")
+            card.pumpCommits()
+        }, function (e) {
+            card.committing = false
+            if (card.isUnknownTool(e)) {          // this build has no grade.set: say so once, keep previewing
+                card.saveAvailable = false
+                card.commitQueue = []
+                card.applyToolList(card.toolsFromError(e))
+                card.saveAvailable = false
+                return
+            }
+            card.error = "Could not apply " + job.label.charAt(0).toLowerCase() + job.label.substring(1) + ": " + e
+                       + ". The frame still shows your change."
+            card.retry = { keys: Object.keys(job.patch), label: job.label, kind: job.kind, undoes: job.undoes }
+            card.saveUi({ lastError: card.error, retryKeys: card.retry.keys, retryLabel: job.label, retryKind: job.kind, retryUndoes: job.undoes })
+            card.pumpCommits()
+        })
+    }
+    function dropHistory(id) {
+        if (id === undefined || id < 0) return
+        card.history = card.history.filter(function (h) { return h.id !== id })
+        card.saveUi({ history: card.history, lastAction: card.lastAction })
+    }
+    // retry re-sends what the frame shows NOW for the failed keys (never stale values)
+    function retryFailed() {
+        var r = retry
+        if (!r) return
+        retry = null
+        var p = {}
+        for (var i = 0; i < r.keys.length; ++i) p[r.keys[i]] = copy(grade)[r.keys[i]]
+        commit(p, r.label, r.kind, r.undoes)
+    }
+    readonly property var gradeKeys: ["exposure", "temp", "tint", "contrast", "pivot", "shadows", "highlights", "saturation", "balance", "neutral"]
+    readonly property var defaults: ({ exposure: 0, temp: 0, tint: 0, contrast: 1, pivot: 0.18, shadows: 0, highlights: 0,
+                                       saturation: 1, neutral: [0, 0],
+                                       balance: { shadows: [0, 0], midtones: [0, 0], highlights: [0, 0] } })
+    function baseOf(k) { return base[k] !== undefined ? copy(base)[k] : copy(defaults)[k] }
+    readonly property bool atBase: { for (var i = 0; i < gradeKeys.length; ++i) { var k = gradeKeys[i]
+                                         if (grade[k] !== undefined && !same(grade[k], baseOf(k))) return false } return true }
+    function resetAll() {
+        var p = {}
+        for (var i = 0; i < gradeKeys.length; ++i) if (base[gradeKeys[i]] !== undefined || grade[gradeKeys[i]] !== undefined)
+            p[gradeKeys[i]] = baseOf(gradeKeys[i])
+        commit(p, "Reset to technical", "reset")
+    }
+    // Undo the card's OWN last action, never someone else's.
+    // A true undo (stepping the project's undo stack back) is only safe if nothing was pushed since: the card asks for
+    // it with expectIndex, and only when project.undo_stack says it honours expectIndex (its read result carries
+    // expectIndex: true) and still sits at the index grade.set returned. In every other case (unknown index, the agent
+    // or the user did something since, an older build that would ignore expectIndex) it applies the inverse as a new
+    // grade.set (set = before), which is always correct. The history entry is removed only when the undo succeeded.
+    readonly property var lastAction: history.length ? history[history.length - 1] : null
+    property bool undoing: false
+    readonly property bool canUndo: saveAvailable && lastAction !== null && !undoing && !committing && commitQueue.length === 0
+    function undoLast() {
+        var a = lastAction
+        if (!canUndo) return
+        error = ""; retry = null
+        function inverse() {
+            card.undoing = false
+            card.commit(a.before, "Undo " + a.label.charAt(0).toLowerCase() + a.label.substring(1), "undo", a.id)
+        }
+        if (a.undoIndex === null || a.undoIndex === undefined) { inverse(); return }
+        undoing = true
+        readCall("project.undo_stack", { last: 1 }).then(function (s) {
+            if (!s || s.expectIndex !== true || s.index !== a.undoIndex) { inverse(); return }
+            card.call("project.undo_stack", { do: "undo", expectIndex: a.undoIndex }).then(function (r) {
+                if (r && r.refused) { inverse(); return }           // something was pushed in between: no harm done
+                card.grade = card.merged(card.grade, a.before)
+                card.committedGrade = card.merged(card.committedGrade, a.before)
+                card.pickedRect = null
+                card.undoing = false
+                card.dropHistory(a.id)
+                card.requestScopes()
+            }, function (e) { card.undoing = false; card.error = "Could not undo: " + e })
+        }, function () { inverse() })
+    }
+    // Pick a neutral: grade.measure reads the rectangle on the log frame under the current grade and returns the
+    // correction that makes it neutral. If it returns the full white balance (temp / tint relative to the base white)
+    // that is applied as is; otherwise the temperature / tint trims are set to 0 so the patch is strictly neutral, and
+    // the label says so, never silently.
+    function pick(rect) {
+        picking = false
+        if (!measureAvailable) return
+        pickBusy = true
+        error = ""
+        call("grade.measure", { frame: rawPath(resolve(frame.src)), rect: rect, grade: grade, clipId: frame.clipId !== undefined ? String(frame.clipId) : "" })
+            .then(function (r) {
+                card.pickBusy = false
+                if (!r || !r.neutral) { card.error = "The picked area could not be measured. Try a larger grey or white area."; return }
+                var p = { neutral: r.neutral }
+                var label = "Picked neutral"
+                if (r.temp !== undefined || r.tint !== undefined) {
+                    p.temp = r.temp !== undefined ? r.temp : 0; p.tint = r.tint !== undefined ? r.tint : 0
+                } else {
+                    var hadTrim = Math.abs(card.grade.temp || 0) > 1e-6 || Math.abs(card.grade.tint || 0) > 1e-6
+                    p.temp = 0; p.tint = 0
+                    if (hadTrim) label += ", temperature and tint trims reset"
+                }
+                if (r.clipped) label += " (the area is clipped: the result may be off)"
+                card.commit(p, label, "pick")
+            }, function (e) {
+                card.pickBusy = false
+                if (card.isUnknownTool(e)) { card.measureAvailable = false; return }
+                card.error = "Could not measure the picked area: " + e + ". The sliders still work."
+            })
+    }
+
+    // ---------------------------------------------------------------- scopes
+    // Why images from a tool and not a shader: a waveform and a vectorscope are scatter operations (every source pixel
+    // adds to one bin). In a fragment shader that is a gather: each scope pixel would loop over a whole column (waveform)
+    // or the whole frame (vectorscope) of the LUT-graded image. That is feasible on this GPU for the waveform, but the
+    // LUT texture lives inside GradedFrame (controls/, not this card's) and the preview harness has no LUT path at all.
+    // So grade.scopes (scopes.py, numpy, in the grade worker) renders small transparent traces from the graded frame,
+    // at most one request in flight, re-asked every Theme.durationSlow while dragging and once on release. The traces are
+    // drawn dimmed while they lag the frame, and the scope header says "follows on release" during a drag.
+    property url waveformUrl: payload.scopes && payload.scopes.waveform ? resolve(payload.scopes.waveform) : ""
+    property url vectorscopeUrl: payload.scopes && payload.scopes.vectorscope ? resolve(payload.scopes.vectorscope) : ""
+    property var skin: payload.skin || null
+    property bool scopesInFlight: false
+    property bool scopesDirty: false
+    property int scopesGen: 0
+    function requestScopes() {
+        if (!scopesAvailable || !frame) return
+        if (scopesInFlight) { scopesDirty = true; return }
+        scopesInFlight = true; scopesDirty = false
+        var gen = ++scopesGen
+        scopesTimeout.restart()
+        readCall("grade.scopes", { frame: rawPath(resolve(frame.src)), grade: grade, width: Theme.scopeSize * 2,
+                                     clipId: frame.clipId !== undefined ? String(frame.clipId) : "" }).then(function (r) {
+            if (gen !== card.scopesGen) return            // timed out: a newer request owns the state
+            scopesTimeout.stop()
+            card.scopesInFlight = false
+            if (r && r.waveform) card.waveformUrl = card.resolve(r.waveform)
+            if (r && r.vectorscope) card.vectorscopeUrl = card.resolve(r.vectorscope)
+            if (r && r.skin !== undefined) card.skin = r.skin
+            if (card.scopesDirty) card.requestScopes()
+        }, function (e) {
+            if (gen !== card.scopesGen) return
+            scopesTimeout.stop()
+            card.scopesInFlight = false
+            if (card.isUnknownTool(e)) card.scopesAvailable = false
+        })
+    }
+    // a lost result must not leave the scopes dimmed forever: give up after 3 s and ask again if needed
+    Timer {
+        id: scopesTimeout; interval: 3000
+        onTriggered: { card.scopesGen++; card.scopesInFlight = false; if (card.scopesDirty) card.requestScopes() }
+    }
+    // Reads go through the chat directly (no busy spinner). One handler for all of them: pending reads live in a map
+    // keyed by request id; a sweep rejects any read older than 5 s, so nothing waits forever and no handler leaks.
+    property var _reads: ({})
+    function readCall(tool, args) {
+        return new Promise((ok, fail) => {
+            if (typeof chat === "undefined" || !chat) { fail("no chat"); return }
+            var id = chat.call(tool, args, { taskId: card.taskId, origin: "qml:" + card.kind })
+            if (!id) { fail("the call could not be started"); return }
+            card._reads[id] = { ok: ok, fail: fail, t: Date.now() }
+            readSweep.start()
+        })
+    }
+    function _readDone(rid, ok, result, err) {
+        var r = _reads[rid]
+        if (!r) return
+        delete _reads[rid]
+        if (ok) r.ok(result); else r.fail(err)
+    }
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        function onToolResult(rid, ok, result, err) { card._readDone(rid, ok, result, err) }
+    }
+    Timer {
+        id: readSweep; interval: 1000; repeat: true
+        onTriggered: {
+            var now = Date.now(), left = 0
+            for (var id in card._reads) {
+                if (now - card._reads[id].t > 5000) { var r = card._reads[id]; delete card._reads[id]; r.fail("timed out") } else left++
+            }
+            if (!left) stop()
+        }
+    }
+    Timer { id: scopeThrottle; interval: Theme.durationSlow; onTriggered: card.requestScopes() }
+    onFrameChanged: requestScopes()
+
+    function summaryText() {
+        var labels = []
+        for (var k in changes) if (labels.indexOf(changes[k]) < 0) labels.push(changes[k])
+        if (!labels.length) return "No changes"
+        return labels.join(", ") + " · " + target.label.toLowerCase()
+    }
+    function finish() {
+        var s = summaryText()
+        call("ui.card", { op: "update", id: cardId, state: "done", payload: { summary: s } })
+        emitEvent("done", { target: target.id, changes: Object.keys(changes) })
+    }
+
+    // one global reset only: "Reset all" in the footer (the title bar stays quiet)
+
+    // ---------------------------------------------------------------- body
+    ColumnLayout {
+        width: parent.width
+        spacing: Theme.space4
+
+        // error that keeps the card from working at all
+        RowLayout {
+            visible: card.error.length > 0 && (card.payload.error || "").length > 0
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            Icon { name: "warning"; color: Theme.danger }
+            UiText { Layout.fillWidth: true; text: card.error; color: Theme.danger; wrapMode: Text.WordWrap }
+        }
+
+        // this build cannot save grades: say it once, in plain words, before anything is touched
+        RowLayout {
+            visible: card.interactive && !card.saveAvailable && (card.payload.error || "").length === 0
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            Icon { name: "warning"; color: Theme.warn; Layout.alignment: Qt.AlignTop }
+            UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2
+                     text: "Preview only: this version of the editor cannot save grades yet. The frame shows your changes, "
+                           + "but nothing is written to the project and there is nothing to undo." }
+        }
+
+        // where the change applies, and how the frame is compared
+        Flow {
+            Layout.fillWidth: true
+            spacing: Theme.space4
+            visible: card.interactive
+            Segmented {
+                id: targetSeg
+                model: card.targets.map(function (t) { return { text: t.label, tooltip: t.tooltip || "" } })
+                currentIndex: card.targetIndex
+                enabled: card.canEdit
+                onActivated: (i) => {
+                    card.targetIndex = i
+                    card.saveUi({ target: card.targets[i].id })
+                    if (card.payload.grades && card.payload.grades[card.targets[i].id]) {
+                        card.grade = card.copy(card.payload.grades[card.targets[i].id]); card.committedGrade = card.copy(card.grade)
+                    }
+                    card.emitEvent("target", { target: card.targets[i].id })
+                }
+            }
+            Segmented {
+                model: [{ text: "Graded", tooltip: "Show the grade" }, { text: "Split", tooltip: "Before / after wipe: drag the line" },
+                        { text: "Original", tooltip: "Show the frame without this card's changes" }]
+                currentIndex: ["graded", "split", "original"].indexOf(card.compare)
+                enabled: !card.loading
+                onActivated: (i) => { card.compare = ["graded", "split", "original"][i]; card.saveUi({ compare: card.compare }) }
+            }
+        }
+
+        ColorViewer {
+            id: viewer
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            source: card.frame ? card.resolve(card.frame.src) : ""
+            grade: card.compare === "original" ? card.base : card.grade
+            gradeId: "colorcard-" + card.cardId
+            pixelAspect: card.frame ? (card.frame.pixelAspect || (card.frame.anamorphic ? 1.6 : 1)) : 1
+            compare: card.compare
+            split: card.split
+            picking: card.picking
+            pickedRect: card.pickedRect
+            loading: card.loading
+            badge: card.frame && card.frame.anamorphic ? "1.6×" : ""
+            label: card.frame ? (card.frame.label || "") : ""
+            placeholder: card.loading ? "Extracting frames" : card.error.length ? "No frame" : ""
+            onPicked: (r) => { card.pickedRect = r; card.pick(r) }
+            onPickCancelled: card.picking = false
+            onSplitMoved: (s) => { card.split = s; splitSave.restart() }
+            Timer { id: splitSave; interval: Theme.durationSlow; onTriggered: card.saveUi({ split: card.split }) }
+        }
+
+        FramePicker {
+            Layout.fillWidth: true
+            model: card.frames
+            currentIndex: card.frameIndex
+            resolve: card.resolve
+            onChosen: (i) => { card.frameIndex = i; card.pickedRect = null; card.saveUi({ frame: i }) }
+        }
+
+        // narrow: scopes under the picture, then the controls; wide: controls left, scopes right
+        GridLayout {
+            Layout.fillWidth: true
+            columns: card.narrow ? 1 : 2
+            columnSpacing: Theme.space6
+            rowSpacing: Theme.space4
+            MiniScopes {
+                Layout.row: 0
+                Layout.column: card.narrow ? 0 : 1
+                Layout.alignment: Qt.AlignTop
+                Layout.fillWidth: card.narrow
+                Layout.preferredWidth: card.narrow ? -1 : Theme.scopeSize * 2
+                stacked: !card.narrow
+                waveform: card.waveformUrl
+                vectorscope: card.vectorscopeUrl
+                skin: card.skin
+                stale: card.scopesInFlight
+                live: card.scopesAvailable
+            }
+            ColorControls {
+                Layout.row: card.narrow ? 1 : 0
+                Layout.column: 0
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                enabled: card.canEdit
+                grade: card.grade
+                base: card.base
+                baseKelvin: card.payload.baseKelvin || 5600
+                narrow: card.narrow
+                picking: card.picking
+                pickBusy: card.pickBusy
+                pickAvailable: card.measureAvailable
+                wheelsOpen: card.wheelsOpen
+                onEdited: (p) => card.preview(p)
+                onCommitted: (p, label) => card.commit(p, label)
+                onPickRequested: (on) => { card.picking = on; if (on) viewer.forceActiveFocus() }
+                onWheelsToggled: (o) => { card.wheelsOpen = o; card.saveUi({ wheels: o }) }
+            }
+        }
+
+        // what happened last, or the error of a single action, with its button right after the words
+        RowLayout {
+            id: statusRow
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            readonly property bool showError: card.error.length > 0 && !(card.payload.error || "").length
+            visible: card.interactive && (showError || (card.lastAction !== null && card.saveAvailable))
+            Rectangle { Layout.preferredWidth: Theme.space2; Layout.preferredHeight: Theme.space2; radius: width / 2
+                        Layout.alignment: Qt.AlignVCenter
+                        color: statusRow.showError ? Theme.danger : Theme.userMark }
+            UiText {
+                id: statusText
+                Layout.fillWidth: false
+                Layout.maximumWidth: statusRow.width - statusBtns.implicitWidth - Theme.space2 - 2 * statusRow.spacing
+                wrapMode: Text.WordWrap
+                color: statusRow.showError ? Theme.danger : Theme.text2
+                text: statusRow.showError ? card.error
+                     : card.lastAction ? card.lastAction.label + (card.lastAction.kind === "pick" ? " · white balance set from the area" : "") + " · applied to "
+                                         + card.target.label.toLowerCase()
+                     : ""
+            }
+            RowLayout {
+                id: statusBtns
+                spacing: Theme.space2
+                Layout.alignment: Qt.AlignVCenter
+                Button { small: true; variant: "quiet"; text: "Retry"; visible: card.retry !== null; enabled: card.canEdit && !card.committing
+                         onClicked: card.retryFailed() }
+                Button { small: true; variant: "quiet"; icon: "undo"; text: "Undo"; visible: card.lastAction !== null && !statusRow.showError && card.saveAvailable
+                         enabled: card.canUndo
+                         busy: card.undoing
+                         tooltip: "Undo this card's last change: " + (card.lastAction ? card.lastAction.label.toLowerCase() : "")
+                         onClicked: card.undoLast() }
+            }
+            Item { Layout.fillWidth: true }
+        }
+        RowLayout {
+            visible: card.chatBusy && card.interactive
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            BusyDots { color: Theme.agentMark }
+            UiText { Layout.fillWidth: true; role: "label"; color: Theme.text3; elide: Text.ElideRight
+                     text: "The agent is working. Your adjustments still apply and run first." }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: card.interactive
+            spacing: Theme.space3
+            UiText {
+                Layout.fillWidth: true
+                role: "meta"
+                elide: Text.ElideRight
+                // the Undo promise only when it is true: saving works, nothing failed, nothing waits to be saved
+                text: !card.canEdit ? ""
+                      : !card.saveAvailable ? "Preview only · not saved"
+                      : card.error.length ? ""
+                      : card.unsaved || card.committing ? "Saving…"
+                      : Object.keys(card.changes).length ? Object.keys(card.changes).length + " change"
+                        + (Object.keys(card.changes).length > 1 ? "s" : "") + " · each one is a step in Undo"
+                      : "Every change is one step in Undo"
+            }
+            Button { text: "Reset all"; icon: "reset"; enabled: card.canEdit && !card.atBase; onClicked: card.resetAll()
+                     tooltip: card.saveAvailable ? "Back to the technical grade (one undo step)" : "Back to the technical grade" }
+            Button { text: "Done"; primary: true; enabled: !card.loading; busy: card.pending; onClicked: card.finish() }
+        }
+    }
+}

@@ -1,0 +1,318 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Synthetic library"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "color",
+   "state": "live",
+   "taskId": "t1",
+   "text": "Here is shot 3 with its technical grade. Adjust anything by hand; each change is one undo step.",
+   "payload": {
+    "clip": {
+     "id": "12",
+     "name": "S1-03 Kitchen window, afternoon, handheld follow (anamorphic test)"
+    },
+    "targets": [
+     {
+      "id": "shot",
+      "label": "This shot"
+     },
+     {
+      "id": "scene",
+      "label": "Scene · 6 shots",
+      "sceneId": "s1-sc2"
+     },
+     {
+      "id": "option",
+      "label": "Option B",
+      "optionId": "B"
+     },
+     {
+      "id": "option2",
+      "label": "Option C · Soft filmic"
+     }
+    ],
+    "target": "shot",
+    "frames": [
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-03 · 00:00 long descriptive shot name 0",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-03 · 00:07 long descriptive shot name 1",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-03 · 00:14 long descriptive shot name 2",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-03 · 00:21 long descriptive shot name 3",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-04 · 00:28 long descriptive shot name 4",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-04 · 00:35 long descriptive shot name 5",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-04 · 00:42 long descriptive shot name 6",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-04 · 00:49 long descriptive shot name 7",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-05 · 00:56 long descriptive shot name 8",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-05 · 00:03 long descriptive shot name 9",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-05 · 00:10 long descriptive shot name 10",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-05 · 00:17 long descriptive shot name 11",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-06 · 00:24 long descriptive shot name 12",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-06 · 00:31 long descriptive shot name 13",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-06 · 00:38 long descriptive shot name 14",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-06 · 00:45 long descriptive shot name 15",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-07 · 00:52 long descriptive shot name 16",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-07 · 00:59 long descriptive shot name 17",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-07 · 00:06 long descriptive shot name 18",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-07 · 00:13 long descriptive shot name 19",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-08 · 00:20 long descriptive shot name 20",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-08 · 00:27 long descriptive shot name 21",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-08 · 00:34 long descriptive shot name 22",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-08 · 00:41 long descriptive shot name 23",
+      "clipId": "13",
+      "shot": "neighbour"
+     }
+    ],
+    "frame": 6,
+    "grade": {
+     "version": 2,
+     "exposure": 0.5,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 4.0,
+     "tint": -1.0,
+     "contrast": 1.12,
+     "pivot": 0.22,
+     "shadows": 0.24,
+     "highlights": -0.4,
+     "saturation": 1.08,
+     "balance": {
+      "shadows": [
+       -3.0,
+       1.0
+      ],
+      "midtones": [
+       1.5,
+       0.0
+      ],
+      "highlights": [
+       4.0,
+       -2.0
+      ]
+     }
+    },
+    "base": {
+     "version": 2,
+     "exposure": 0.35,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 0,
+     "tint": 0,
+     "contrast": 1.0,
+     "pivot": 0.18,
+     "shadows": 0,
+     "highlights": 0,
+     "saturation": 1.0,
+     "balance": {
+      "shadows": [
+       0,
+       0
+      ],
+      "midtones": [
+       0,
+       0
+      ],
+      "highlights": [
+       0,
+       0
+      ]
+     }
+    },
+    "baseKelvin": 5600,
+    "scopes": {
+     "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+     "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png"
+    },
+    "skin": {
+     "faces": 3,
+     "hue": 136.0,
+     "level": 72,
+     "swatch": "#d3a27e"
+    }
+   },
+   "ui": {
+    "wheels": true,
+    "compare": "split",
+    "split": 0.42,
+    "frame": 6,
+    "changes": {
+     "exposure": "Exposure +0.50 stops",
+     "temp": "Temperature 5810 K",
+     "shadows": "Shadows +0.24"
+    }
+   }
+  }
+ ],
+ "toolResponses": {
+  "grade.set": {
+   "ok": true,
+   "delayMs": 80,
+   "result": {
+    "clips": 1,
+    "undo": {
+     "index": 42
+    }
+   }
+  },
+  "grade.measure": {
+   "ok": true,
+   "delayMs": 200,
+   "result": {
+    "neutral": [
+     0.21,
+     -0.25
+    ],
+    "patch_stops": -0.4,
+    "clipped": false
+   }
+  },
+  "grade.scopes": {
+   "ok": true,
+   "delayMs": 120,
+   "result": {
+    "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+    "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png",
+    "skin": {
+     "faces": 1,
+     "hue": 125.0,
+     "level": 63,
+     "swatch": "#c49c86"
+    }
+   }
+  },
+  "project.undo_stack": {
+   "ok": true,
+   "result": {
+    "index": 41
+   }
+  },
+  "ui.card": {
+   "ok": true
+  }
+ }
+}

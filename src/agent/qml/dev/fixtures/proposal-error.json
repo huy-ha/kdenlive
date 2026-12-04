@@ -1,0 +1,57 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "proposal",
+   "state": "error",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Beach (proposal: tighten)",
+    "original": "Beach",
+    "summary": "",
+    "error": "The agent stopped after 3 of 14 trims: the sequence was closed."
+   },
+   "ui": {},
+   "text": ""
+  }
+ ],
+ "toolResponses": {
+  "proposal.diff": {
+   "ok": true,
+   "result": {
+    "clips": [
+     {
+      "op": "trimmed",
+      "name": "C003",
+      "detail": "−2.1 s at the head",
+      "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+      "after": "../dev/fixtures/agent-cards/clip_0.jpg"
+     },
+     {
+      "op": "removed",
+      "name": "C004",
+      "detail": "repeated wide",
+      "before": "../dev/fixtures/agent-cards/clip_1.jpg"
+     },
+     {
+      "op": "moved",
+      "name": "C009",
+      "detail": "before C006",
+      "before": "../dev/fixtures/agent-cards/clip_2.jpg",
+      "after": "../dev/fixtures/agent-cards/clip_2.jpg"
+     }
+    ]
+   },
+   "delayMs": 50
+  }
+ }
+}

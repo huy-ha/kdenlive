@@ -8,4 +8,10 @@ set(kdenlive_SRCS
   agent/tracerecorder.cpp
   agent/chatcontroller.cpp
   agent/chatdock.cpp
+  agent/tools_common.cpp
+  agent/tools_project.cpp
+  agent/tools_sequence.cpp
+  agent/tools_grade.cpp
+  agent/tools_proposal.cpp
+  agent/tools_monitor.cpp
   PARENT_SCOPE)

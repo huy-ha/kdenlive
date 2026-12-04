@@ -1,0 +1,137 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+import QtQuick
+import QtQuick.Layouts
+import QtCore
+import ".."
+import "../controls"
+import "../controls/Tools.js" as Tools
+import "library"
+import "library/LibraryData.js" as LD
+
+// The library browser pinned under the chat header (ChatView.qml loads this file while the library is expanded).
+// Fetches the library with the tool library.get when it appears, when chat.library changes and, while an ingest is
+// running, every few seconds; the parsing (LD.normalise) runs once per result, never on scroll or hover.
+// States: loading (first fetch), empty (nothing ingested: drop prompt), ingesting (progress line, placeholders fill in),
+// error (what failed, Try again), ready.
+Rectangle {
+    id: panel
+    objectName: "libraryPanel"
+    color: Theme.panel
+    implicitHeight: Theme.controlHeight + Theme.chipHeight + 3 * Theme.space3 + Theme.rowHeight
+                    + 2 * (Math.round(Theme.thumbWidth * 9 / 16) + Theme.rowHeight + Theme.fontSizeMeta + Theme.space5) + Theme.space5
+
+    readonly property alias browser: libBrowser
+    property var lib: LD.normalise(null)
+    property string phase: "loading"         // loading | ready | empty | error
+    property string error: ""
+    property int fetchSerial: 0
+    readonly property int pendingCount: {
+        var n = 0
+        for (var i = 0; i < lib.clips.length; ++i) if (lib.clips[i].pending) n++
+        return n
+    }
+
+    function fetch() {
+        var serial = ++fetchSerial
+        Tools.call(chat, "library.get", { id: chat.library && chat.library.id ? chat.library.id : "" }).then(function (r) {
+            if (serial !== panel.fetchSerial) return
+            var raw = r && r.clips ? r : (r ? r.library : null)
+            if (!raw || !raw.clips || raw.clips.length === 0) { panel.phase = "empty"; panel.lib = LD.normalise(null); return }
+            panel.lib = LD.normalise(raw, function (rel) { return Qt.resolvedUrl(rel).toString() })
+            panel.phase = "ready"
+        }, function (e) {
+            if (serial !== panel.fetchSerial) return
+            panel.error = String(e)
+            panel.phase = panel.lib.clips.length ? "ready" : "error"      // keep showing what we had
+            if (panel.phase === "ready") libBrowser.say("Could not refresh the library: " + e, "danger")
+        })
+    }
+    Component.onCompleted: fetch()
+    Connections { target: chat; function onLibraryChanged() { refetch.restart() } }
+    Timer { id: refetch; interval: 250; onTriggered: panel.fetch() }
+    Timer { interval: 3000; repeat: true; running: panel.lib.state === "running" && panel.visible; onTriggered: panel.fetch() }
+
+    Settings {   // view state survives folding the library (this item is destroyed) and restarts
+        id: settings
+        category: "agentLibraryPanel"
+        property string state: "{}"
+    }
+
+    LibraryBrowser {
+        id: libBrowser
+        anchors.fill: parent
+        visible: panel.phase === "ready"
+        lib: panel.lib
+        caller: function (tool, args) { return Tools.call(chat, tool, args) }
+        initial: { try { return JSON.parse(settings.state) } catch (e) { return ({}) } }
+        onViewStateChanged: (s) => settings.state = JSON.stringify(s)
+        editable: true
+    }
+
+    // ingest progress over the top of the browser (thin, does not move the layout)
+    Rectangle {
+        visible: panel.phase === "ready" && panel.lib.state === "running"
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: Theme.rowHeight + Theme.borderWidth }
+        height: Theme.rowHeight
+        color: Theme.bar
+        RowLayout {
+            anchors { fill: parent; leftMargin: Theme.space4; rightMargin: Theme.space4 }
+            spacing: Theme.space3
+            Spinner { running: parent.visible; color: Theme.agentMark }
+            UiText {
+                text: "Analysing · " + (panel.lib.clips.length - panel.pendingCount) + " of " + panel.lib.clips.length + " clips ready"
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                tone: "agent"
+                value: panel.lib.clips.length ? (panel.lib.clips.length - panel.pendingCount) / panel.lib.clips.length : 0
+            }
+        }
+    }
+
+    // loading: skeleton wells where the pictures will be, so the panel does not jump when they arrive
+    Item {
+        anchors.fill: parent
+        visible: panel.phase === "loading"
+        Grid {
+            x: Theme.space4; y: Theme.controlHeight + 2 * Theme.space3
+            columns: Math.max(1, Math.floor((panel.width - 2 * Theme.space4) / (Theme.thumbWidth + Theme.space4)))
+            spacing: Theme.space4
+            Repeater {
+                model: 8
+                Column {
+                    spacing: Theme.space2
+                    Rectangle { width: Theme.thumbWidth; height: Theme.thumbHeight; radius: Theme.radiusFrame; color: Theme.well }
+                    Rectangle { width: Theme.thumbWidth * 0.6; height: Theme.fontSizeMeta; radius: Theme.radiusSmall; color: Theme.panelAlt }
+                }
+            }
+        }
+        Row {
+            anchors { left: parent.left; leftMargin: Theme.space4; top: parent.top; topMargin: Theme.space3 }
+            spacing: Theme.space3
+            Spinner { running: panel.phase === "loading" }
+            UiText { text: "Loading the library" }
+        }
+    }
+
+    EmptyState {
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 2 * Theme.margin, Theme.cardMaxWidth / 2)
+        visible: panel.phase === "empty"
+        icon: "drop"
+        title: "No footage yet"
+        text: "Drop clips or folders anywhere on the chat. The agent sorts them into shoots and scenes and tags them while you describe the film."
+    }
+    EmptyState {
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 2 * Theme.margin, Theme.cardMaxWidth / 2)
+        visible: panel.phase === "error"
+        icon: "warning"
+        title: "The library could not be read"
+        text: panel.error + ". The conversation and the project are not affected."
+        Button { text: "Try again"; onClicked: { panel.phase = "loading"; panel.fetch() } }
+    }
+}

@@ -1,0 +1,85 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "choice",
+   "state": "pending",
+   "taskId": "t7",
+   "payload": {
+    "title": "Opening shot",
+    "question": "Which shot should open the beach scene? These four work technically; the choice is about the feel.",
+    "options": [
+     {
+      "id": "a",
+      "label": "Wide of the beach",
+      "description": "Establishes the place; slow, calm start",
+      "image": "../dev/fixtures/agent-cards/shot_0.jpg",
+      "action": {
+       "tool": "sequence.move_clip",
+       "args": {
+        "clipId": 3,
+        "position": 0
+       }
+      }
+     },
+     {
+      "id": "b",
+      "label": "Close-up, first swing",
+      "description": "Straight into the action; the laugh comes sooner",
+      "image": "../dev/fixtures/agent-cards/shot_1.jpg",
+      "action": {
+       "tool": "sequence.move_clip",
+       "args": {
+        "clipId": 4,
+        "position": 0
+       }
+      }
+     },
+     {
+      "id": "c",
+      "label": "The walk down",
+      "description": "Builds anticipation; adds 6 seconds",
+      "image": "../dev/fixtures/agent-cards/shot_2.jpg",
+      "action": {
+       "tool": "sequence.move_clip",
+       "args": {
+        "clipId": 5,
+        "position": 0
+       }
+      }
+     },
+     {
+      "id": "d",
+      "label": "Sunset silhouette",
+      "description": "Moody; matches the ending",
+      "image": "../dev/fixtures/agent-cards/shot_3.jpg",
+      "action": {
+       "tool": "sequence.move_clip",
+       "args": {
+        "clipId": 6,
+        "position": 0
+       }
+      }
+     }
+    ]
+   },
+   "ui": {
+    "highlight": 2
+   },
+   "text": ""
+  }
+ ],
+ "toolResponses": {
+  "sequence.move_clip": {
+   "ok": false,
+   "error": "no clip 5",
+   "delayMs": 50
+  }
+ }
+}

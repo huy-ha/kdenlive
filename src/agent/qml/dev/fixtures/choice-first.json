@@ -1,0 +1,48 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "choice",
+   "state": "pending",
+   "taskId": "t7",
+   "payload": {
+    "title": "Opening shot",
+    "question": "Which shot should open the beach scene? These four work technically; the choice is about the feel.",
+    "options": [
+     {
+      "id": "a",
+      "label": "Wide of the beach",
+      "description": "Establishes the place; slow, calm start",
+      "image": "../dev/fixtures/agent-cards/shot_0.jpg"
+     },
+     {
+      "id": "b",
+      "label": "Close-up, first swing",
+      "description": "Straight into the action; the laugh comes sooner",
+      "image": "../dev/fixtures/agent-cards/shot_1.jpg"
+     },
+     {
+      "id": "c",
+      "label": "The walk down",
+      "description": "Builds anticipation; adds 6 seconds",
+      "image": "../dev/fixtures/agent-cards/shot_2.jpg"
+     },
+     {
+      "id": "d",
+      "label": "Sunset silhouette",
+      "description": "Moody; matches the ending",
+      "image": "../dev/fixtures/agent-cards/shot_3.jpg"
+     }
+    ]
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

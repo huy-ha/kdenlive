@@ -1,0 +1,4856 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Family footage",
+  "summary": {
+   "clips": 48,
+   "shoots": 5
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [],
+ "toolResponses": {
+  "library.get": {
+   "ok": true,
+   "result": {
+    "library": {
+     "schema": "kdenlive-agentic/ingest-library",
+     "version": 2,
+     "library": {
+      "name": "Family footage",
+      "root": "../dev/fixtures/library"
+     },
+     "status": {
+      "state": "done"
+     },
+     "clips": [
+      {
+       "id": "C0100",
+       "name": "C0100.MP4",
+       "source": {
+        "path": "footage/C0100.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 14.063,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -29.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-animals",
+         "low-light",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S01.jpg"
+       },
+       "strip": {
+        "path": "strips/S01.jpg",
+        "count": 8,
+        "cols": 8,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.758,
+         3.516,
+         5.274,
+         7.032,
+         8.789,
+         10.547,
+         12.305
+        ]
+       },
+       "binId": "10",
+       "scene": "shoot-01/scene-01"
+      },
+      {
+       "id": "C0101",
+       "name": "C0101.MP4",
+       "source": {
+        "path": "footage/C0101.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 43.527,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -39.4
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "interior-or-night",
+         "has-animals",
+         "audio:activity",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S02.jpg"
+       },
+       "strip": {
+        "path": "strips/S02.jpg",
+        "count": 13,
+        "cols": 13,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.348,
+         6.696,
+         10.045,
+         13.393,
+         16.741,
+         20.089,
+         23.438,
+         26.786,
+         30.134,
+         33.482,
+         36.831,
+         40.179
+        ]
+       },
+       "binId": "11",
+       "scene": "shoot-01/scene-01"
+      },
+      {
+       "id": "C0102",
+       "name": "C0102.MP4",
+       "source": {
+        "path": "footage/C0102.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 79.644,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -24.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-faces",
+         "audio:ambience",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S03.jpg"
+       },
+       "strip": {
+        "path": "strips/S03.jpg",
+        "count": 18,
+        "cols": 18,
+        "rows": 1,
+        "times": [
+         0.0,
+         4.425,
+         8.849,
+         13.274,
+         17.699,
+         22.123,
+         26.548,
+         30.973,
+         35.397,
+         39.822,
+         44.247,
+         48.671,
+         53.096,
+         57.521,
+         61.945,
+         66.37,
+         70.795,
+         75.219
+        ]
+       },
+       "binId": "12",
+       "scene": "shoot-01/scene-01"
+      },
+      {
+       "id": "C0103",
+       "name": "C0103.MP4",
+       "source": {
+        "path": "footage/C0103.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 22.889,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.71
+        },
+        "audio": {
+         "integrated_lufs": -28.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:handheld",
+         "has-faces",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S04.jpg"
+       },
+       "strip": {
+        "path": "strips/S04.jpg",
+        "count": 23,
+        "cols": 23,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.995,
+         1.99,
+         2.986,
+         3.981,
+         4.976,
+         5.971,
+         6.966,
+         7.961,
+         8.957,
+         9.952,
+         10.947,
+         11.942,
+         12.937,
+         13.932,
+         14.928,
+         15.923,
+         16.918,
+         17.913,
+         18.908,
+         19.903,
+         20.899,
+         21.894
+        ]
+       },
+       "binId": "13",
+       "scene": "shoot-01/scene-01"
+      },
+      {
+       "id": "C0104",
+       "name": "C0104.MP4",
+       "source": {
+        "path": "footage/C0104.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 89.31,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -39.4
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "interior-or-night",
+         "motion:steady",
+         "motion:handheld",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S05.jpg"
+       },
+       "strip": {
+        "path": "strips/S05.jpg",
+        "count": 11,
+        "cols": 11,
+        "rows": 1,
+        "times": [
+         0.0,
+         8.119,
+         16.238,
+         24.357,
+         32.476,
+         40.595,
+         48.715,
+         56.834,
+         64.953,
+         73.072,
+         81.191
+        ]
+       },
+       "binId": "14",
+       "scene": "shoot-01/scene-01"
+      },
+      {
+       "id": "C0105",
+       "name": "C0105.MP4",
+       "source": {
+        "path": "footage/C0105.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 22.228,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -34.9
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:ambience",
+         "interior-or-night",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S06.jpg"
+       },
+       "strip": {
+        "path": "strips/S06.jpg",
+        "count": 16,
+        "cols": 16,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.389,
+         2.779,
+         4.168,
+         5.557,
+         6.946,
+         8.335,
+         9.725,
+         11.114,
+         12.503,
+         13.893,
+         15.282,
+         16.671,
+         18.06,
+         19.45,
+         20.839
+        ]
+       },
+       "binId": "15",
+       "scene": "shoot-01/scene-02"
+      },
+      {
+       "id": "C0106",
+       "name": "C0106.MP4",
+       "source": {
+        "path": "footage/C0106.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 21.956,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -21.6
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "low-light",
+         "has-faces",
+         "interior-or-night"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S07.jpg"
+       },
+       "strip": {
+        "path": "strips/S07.jpg",
+        "count": 21,
+        "cols": 21,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.046,
+         2.091,
+         3.137,
+         4.182,
+         5.228,
+         6.273,
+         7.319,
+         8.364,
+         9.41,
+         10.455,
+         11.501,
+         12.546,
+         13.592,
+         14.637,
+         15.683,
+         16.728,
+         17.774,
+         18.819,
+         19.865,
+         20.91
+        ]
+       },
+       "binId": "16",
+       "scene": "shoot-01/scene-02"
+      },
+      {
+       "id": "C0107",
+       "name": "C0107.MP4",
+       "source": {
+        "path": "footage/C0107.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 53.528,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.9
+        },
+        "audio": {
+         "integrated_lufs": -20.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "exterior",
+         "low-light",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         5.948,
+         11.895,
+         17.843,
+         23.79,
+         29.738,
+         35.685,
+         41.633,
+         47.58
+        ]
+       },
+       "binId": "17",
+       "scene": "shoot-01/scene-02"
+      },
+      {
+       "id": "C0108",
+       "name": "C0108.MP4",
+       "source": {
+        "path": "footage/C0108.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 92.499,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -33.7
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:steady",
+         "interior-or-night",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-01",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S09.jpg"
+       },
+       "strip": {
+        "path": "strips/S09.jpg",
+        "count": 14,
+        "cols": 14,
+        "rows": 1,
+        "times": [
+         0.0,
+         6.607,
+         13.214,
+         19.821,
+         26.428,
+         33.035,
+         39.642,
+         46.249,
+         52.857,
+         59.464,
+         66.071,
+         72.678,
+         79.285,
+         85.892
+        ]
+       },
+       "binId": "18",
+       "scene": "shoot-01/scene-02"
+      },
+      {
+       "id": "C0109",
+       "name": "C0109.MP4",
+       "source": {
+        "path": "footage/C0109.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 92.518,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -21.2
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:activity",
+         "motion:steady",
+         "low-light",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S10.jpg"
+       },
+       "strip": {
+        "path": "strips/S10.jpg",
+        "count": 19,
+        "cols": 19,
+        "rows": 1,
+        "times": [
+         0.0,
+         4.869,
+         9.739,
+         14.608,
+         19.477,
+         24.347,
+         29.216,
+         34.086,
+         38.955,
+         43.824,
+         48.694,
+         53.563,
+         58.432,
+         63.302,
+         68.171,
+         73.041,
+         77.91,
+         82.779,
+         87.649
+        ]
+       },
+       "binId": "19",
+       "scene": "shoot-02/scene-01"
+      },
+      {
+       "id": "C0110",
+       "name": "C0110.MP4",
+       "source": {
+        "path": "footage/C0110.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 46.401,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -36.2
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:steady",
+         "audio:activity",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S11.jpg"
+       },
+       "strip": {
+        "path": "strips/S11.jpg",
+        "count": 24,
+        "cols": 24,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.933,
+         3.867,
+         5.8,
+         7.734,
+         9.667,
+         11.6,
+         13.534,
+         15.467,
+         17.4,
+         19.334,
+         21.267,
+         23.201,
+         25.134,
+         27.067,
+         29.001,
+         30.934,
+         32.867,
+         34.801,
+         36.734,
+         38.668,
+         40.601,
+         42.534,
+         44.468
+        ]
+       },
+       "binId": "20",
+       "scene": "shoot-02/scene-01"
+      },
+      {
+       "id": "C0111",
+       "name": "C0111.MP4",
+       "source": {
+        "path": "footage/C0111.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 52.813,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.88
+        },
+        "audio": {
+         "integrated_lufs": -37.6
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:handheld",
+         "has-animals",
+         "interior-or-night"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         4.401,
+         8.802,
+         13.203,
+         17.604,
+         22.005,
+         26.407,
+         30.808,
+         35.209,
+         39.61,
+         44.011,
+         48.412
+        ]
+       },
+       "binId": "21",
+       "scene": "shoot-02/scene-01"
+      },
+      {
+       "id": "C0112",
+       "name": "C0112.MP4",
+       "source": {
+        "path": "footage/C0112.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 16.806,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -39.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:handheld",
+         "audio:ambience",
+         "audio:activity",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S13.jpg"
+       },
+       "strip": {
+        "path": "strips/S13.jpg",
+        "count": 17,
+        "cols": 17,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.989,
+         1.977,
+         2.966,
+         3.954,
+         4.943,
+         5.932,
+         6.92,
+         7.909,
+         8.897,
+         9.886,
+         10.874,
+         11.863,
+         12.852,
+         13.84,
+         14.829,
+         15.817
+        ]
+       },
+       "binId": "22",
+       "scene": "shoot-02/scene-01"
+      },
+      {
+       "id": "C0113",
+       "name": "C0113.MP4",
+       "source": {
+        "path": "footage/C0113.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 5.566,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -29.0
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:steady",
+         "exterior",
+         "has-animals"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S14.jpg"
+       },
+       "strip": {
+        "path": "strips/S14.jpg",
+        "count": 22,
+        "cols": 22,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.253,
+         0.506,
+         0.759,
+         1.012,
+         1.265,
+         1.518,
+         1.771,
+         2.024,
+         2.277,
+         2.53,
+         2.783,
+         3.036,
+         3.289,
+         3.542,
+         3.795,
+         4.048,
+         4.301,
+         4.554,
+         4.807,
+         5.06,
+         5.313
+        ]
+       },
+       "binId": "23",
+       "scene": "shoot-02/scene-01"
+      },
+      {
+       "id": "C0114",
+       "name": "C0114.MP4",
+       "source": {
+        "path": "footage/C0114.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 93.324,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -28.7
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:activity",
+         "interior-or-night",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S15.jpg"
+       },
+       "strip": {
+        "path": "strips/S15.jpg",
+        "count": 10,
+        "cols": 10,
+        "rows": 1,
+        "times": [
+         0.0,
+         9.332,
+         18.665,
+         27.997,
+         37.33,
+         46.662,
+         55.994,
+         65.327,
+         74.659,
+         83.992
+        ]
+       },
+       "binId": "24",
+       "scene": "shoot-02/scene-02"
+      },
+      {
+       "id": "C0115",
+       "name": "C0115.MP4",
+       "source": {
+        "path": "footage/C0115.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 90.556,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.85
+        },
+        "audio": {
+         "integrated_lufs": -18.9
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "audio:ambience",
+         "low-light",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S16.jpg"
+       },
+       "strip": {
+        "path": "strips/S16.jpg",
+        "count": 15,
+        "cols": 15,
+        "rows": 1,
+        "times": [
+         0.0,
+         6.037,
+         12.074,
+         18.111,
+         24.148,
+         30.185,
+         36.222,
+         42.259,
+         48.297,
+         54.334,
+         60.371,
+         66.408,
+         72.445,
+         78.482,
+         84.519
+        ]
+       },
+       "binId": "25",
+       "scene": "shoot-02/scene-02"
+      },
+      {
+       "id": "C0116",
+       "name": "C0116.MP4",
+       "source": {
+        "path": "footage/C0116.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 2.034,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -22.9
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:activity",
+         "exterior",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S01.jpg"
+       },
+       "strip": {
+        "path": "strips/S01.jpg",
+        "count": 8,
+        "cols": 8,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.254,
+         0.508,
+         0.763,
+         1.017,
+         1.271,
+         1.525,
+         1.78
+        ]
+       },
+       "binId": "26",
+       "scene": "shoot-02/scene-02"
+      },
+      {
+       "id": "C0117",
+       "name": "C0117.MP4",
+       "source": {
+        "path": "footage/C0117.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 20.713,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -27.8
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:ambience",
+         "motion:handheld",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-02",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S02.jpg"
+       },
+       "strip": {
+        "path": "strips/S02.jpg",
+        "count": 13,
+        "cols": 13,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.593,
+         3.187,
+         4.78,
+         6.373,
+         7.967,
+         9.56,
+         11.153,
+         12.746,
+         14.34,
+         15.933,
+         17.526,
+         19.12
+        ]
+       },
+       "binId": "27",
+       "scene": "shoot-02/scene-02"
+      },
+      {
+       "id": "C0118",
+       "name": "C0118.MP4",
+       "source": {
+        "path": "footage/C0118.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 89.485,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.7
+        },
+        "audio": {
+         "integrated_lufs": -28.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:handheld",
+         "motion:steady",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S04.jpg"
+       },
+       "strip": {
+        "path": "strips/S04.jpg",
+        "count": 23,
+        "cols": 23,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.891,
+         7.781,
+         11.672,
+         15.563,
+         19.453,
+         23.344,
+         27.235,
+         31.125,
+         35.016,
+         38.907,
+         42.797,
+         46.688,
+         50.578,
+         54.469,
+         58.36,
+         62.25,
+         66.141,
+         70.032,
+         73.922,
+         77.813,
+         81.704,
+         85.594
+        ]
+       },
+       "binId": "28",
+       "scene": "shoot-03/scene-01"
+      },
+      {
+       "id": "C0119",
+       "name": "C0119.MP4",
+       "source": {
+        "path": "footage/C0119.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 75.033,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.75
+        },
+        "audio": {
+         "integrated_lufs": -27.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "has-faces",
+         "interior-or-night",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S04.jpg"
+       },
+       "strip": {
+        "path": "strips/S04.jpg",
+        "count": 23,
+        "cols": 23,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.262,
+         6.525,
+         9.787,
+         13.049,
+         16.312,
+         19.574,
+         22.836,
+         26.098,
+         29.361,
+         32.623,
+         35.885,
+         39.148,
+         42.41,
+         45.672,
+         48.935,
+         52.197,
+         55.459,
+         58.721,
+         61.984,
+         65.246,
+         68.508,
+         71.771
+        ]
+       },
+       "binId": "29",
+       "scene": "shoot-03/scene-01"
+      },
+      {
+       "id": "C0120",
+       "name": "C0120.MP4",
+       "source": {
+        "path": "footage/C0120.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 82.004,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.95
+        },
+        "audio": {
+         "integrated_lufs": -38.5
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "low-light",
+         "has-faces",
+         "motion:steady"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         9.112,
+         18.223,
+         27.335,
+         36.446,
+         45.558,
+         54.669,
+         63.781,
+         72.892
+        ]
+       },
+       "binId": "30",
+       "scene": "shoot-03/scene-01"
+      },
+      {
+       "id": "C0121",
+       "name": "C0121.MP4",
+       "source": {
+        "path": "footage/C0121.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 82.665,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.73
+        },
+        "audio": {
+         "integrated_lufs": -26.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "low-light",
+         "interior-or-night",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         9.185,
+         18.37,
+         27.555,
+         36.74,
+         45.925,
+         55.11,
+         64.295,
+         73.48
+        ]
+       },
+       "binId": "31",
+       "scene": "shoot-03/scene-01"
+      },
+      {
+       "id": "C0122",
+       "name": "C0122.MP4",
+       "source": {
+        "path": "footage/C0122.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 33.704,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.96
+        },
+        "audio": {
+         "integrated_lufs": -25.6
+        }
+       },
+       "flags": [
+        "overexposed"
+       ],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "exterior",
+         "low-light",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.745,
+         7.49,
+         11.235,
+         14.98,
+         18.724,
+         22.469,
+         26.214,
+         29.959
+        ]
+       },
+       "binId": "32",
+       "scene": "shoot-03/scene-01"
+      },
+      {
+       "id": "C0123",
+       "name": "C0123.MP4",
+       "source": {
+        "path": "footage/C0123.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 62.107,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.73
+        },
+        "audio": {
+         "integrated_lufs": -33.1
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:handheld",
+         "audio:ambience",
+         "interior-or-night"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         6.901,
+         13.802,
+         20.702,
+         27.603,
+         34.504,
+         41.405,
+         48.305,
+         55.206
+        ]
+       },
+       "binId": "33",
+       "scene": "shoot-03/scene-02"
+      },
+      {
+       "id": "C0124",
+       "name": "C0124.MP4",
+       "source": {
+        "path": "footage/C0124.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 33.603,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.94
+        },
+        "audio": {
+         "integrated_lufs": -28.8
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "low-light",
+         "has-animals",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         2.8,
+         5.601,
+         8.401,
+         11.201,
+         14.001,
+         16.802,
+         19.602,
+         22.402,
+         25.202,
+         28.003,
+         30.803
+        ]
+       },
+       "binId": "34",
+       "scene": "shoot-03/scene-02"
+      },
+      {
+       "id": "C0125",
+       "name": "C0125.MP4",
+       "source": {
+        "path": "footage/C0125.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 21.05,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.81
+        },
+        "audio": {
+         "integrated_lufs": -39.2
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "has-faces",
+         "interior-or-night",
+         "audio:activity"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.754,
+         3.508,
+         5.263,
+         7.017,
+         8.771,
+         10.525,
+         12.279,
+         14.033,
+         15.788,
+         17.542,
+         19.296
+        ]
+       },
+       "binId": "35",
+       "scene": "shoot-03/scene-02"
+      },
+      {
+       "id": "C0126",
+       "name": "C0126.MP4",
+       "source": {
+        "path": "footage/C0126.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 91.25,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.92
+        },
+        "audio": {
+         "integrated_lufs": -18.5
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "audio:activity",
+         "motion:steady",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-03",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         7.604,
+         15.208,
+         22.812,
+         30.417,
+         38.021,
+         45.625,
+         53.229,
+         60.833,
+         68.438,
+         76.042,
+         83.646
+        ]
+       },
+       "binId": "36",
+       "scene": "shoot-03/scene-02"
+      },
+      {
+       "id": "C0127",
+       "name": "C0127.MP4",
+       "source": {
+        "path": "footage/C0127.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 60.477,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.88
+        },
+        "audio": {
+         "integrated_lufs": -31.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "audio:ambience",
+         "interior-or-night",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         5.04,
+         10.079,
+         15.119,
+         20.159,
+         25.199,
+         30.238,
+         35.278,
+         40.318,
+         45.358,
+         50.398,
+         55.437
+        ]
+       },
+       "binId": "37",
+       "scene": "shoot-04/scene-01"
+      },
+      {
+       "id": "C0128",
+       "name": "C0128.MP4",
+       "source": {
+        "path": "footage/C0128.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 55.342,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -33.4
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:steady",
+         "has-faces",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S13.jpg"
+       },
+       "strip": {
+        "path": "strips/S13.jpg",
+        "count": 17,
+        "cols": 17,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.255,
+         6.511,
+         9.766,
+         13.022,
+         16.277,
+         19.532,
+         22.788,
+         26.043,
+         29.299,
+         32.554,
+         35.81,
+         39.065,
+         42.32,
+         45.576,
+         48.831,
+         52.087
+        ]
+       },
+       "binId": "38",
+       "scene": "shoot-04/scene-01"
+      },
+      {
+       "id": "C0129",
+       "name": "C0129.MP4",
+       "source": {
+        "path": "footage/C0129.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 91.999,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -38.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "low-light",
+         "has-animals",
+         "motion:steady"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S14.jpg"
+       },
+       "strip": {
+        "path": "strips/S14.jpg",
+        "count": 22,
+        "cols": 22,
+        "rows": 1,
+        "times": [
+         0.0,
+         4.182,
+         8.364,
+         12.545,
+         16.727,
+         20.909,
+         25.091,
+         29.272,
+         33.454,
+         37.636,
+         41.818,
+         45.999,
+         50.181,
+         54.363,
+         58.545,
+         62.727,
+         66.908,
+         71.09,
+         75.272,
+         79.454,
+         83.635,
+         87.817
+        ]
+       },
+       "binId": "39",
+       "scene": "shoot-04/scene-01"
+      },
+      {
+       "id": "C0130",
+       "name": "C0130.MP4",
+       "source": {
+        "path": "footage/C0130.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 87.256,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -34.4
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "exterior",
+         "motion:steady",
+         "low-light",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S15.jpg"
+       },
+       "strip": {
+        "path": "strips/S15.jpg",
+        "count": 10,
+        "cols": 10,
+        "rows": 1,
+        "times": [
+         0.0,
+         8.726,
+         17.451,
+         26.177,
+         34.902,
+         43.628,
+         52.354,
+         61.079,
+         69.805,
+         78.53
+        ]
+       },
+       "binId": "40",
+       "scene": "shoot-04/scene-01"
+      },
+      {
+       "id": "C0131",
+       "name": "C0131.MP4",
+       "source": {
+        "path": "footage/C0131.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 2.293,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.82
+        },
+        "audio": {
+         "integrated_lufs": -21.8
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "has-faces",
+         "interior-or-night",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S16.jpg"
+       },
+       "strip": {
+        "path": "strips/S16.jpg",
+        "count": 15,
+        "cols": 15,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.153,
+         0.306,
+         0.459,
+         0.611,
+         0.764,
+         0.917,
+         1.07,
+         1.223,
+         1.376,
+         1.529,
+         1.682,
+         1.834,
+         1.987,
+         2.14
+        ]
+       },
+       "binId": "41",
+       "scene": "shoot-04/scene-01"
+      },
+      {
+       "id": "C0132",
+       "name": "C0132.MP4",
+       "source": {
+        "path": "footage/C0132.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 82.834,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -35.6
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:activity",
+         "has-faces",
+         "interior-or-night"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S01.jpg"
+       },
+       "strip": {
+        "path": "strips/S01.jpg",
+        "count": 8,
+        "cols": 8,
+        "rows": 1,
+        "times": [
+         0.0,
+         10.354,
+         20.709,
+         31.063,
+         41.417,
+         51.771,
+         62.126,
+         72.48
+        ]
+       },
+       "binId": "42",
+       "scene": "shoot-04/scene-02"
+      },
+      {
+       "id": "C0133",
+       "name": "C0133.MP4",
+       "source": {
+        "path": "footage/C0133.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 10.759,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -37.7
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "motion:steady",
+         "interior-or-night",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S02.jpg"
+       },
+       "strip": {
+        "path": "strips/S02.jpg",
+        "count": 13,
+        "cols": 13,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.828,
+         1.655,
+         2.483,
+         3.31,
+         4.138,
+         4.966,
+         5.793,
+         6.621,
+         7.449,
+         8.276,
+         9.104,
+         9.931
+        ]
+       },
+       "binId": "43",
+       "scene": "shoot-04/scene-02"
+      },
+      {
+       "id": "C0134",
+       "name": "C0134.MP4",
+       "source": {
+        "path": "footage/C0134.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 63.767,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -26.5
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:ambience",
+         "has-faces",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S03.jpg"
+       },
+       "strip": {
+        "path": "strips/S03.jpg",
+        "count": 18,
+        "cols": 18,
+        "rows": 1,
+        "times": [
+         0.0,
+         3.543,
+         7.085,
+         10.628,
+         14.17,
+         17.713,
+         21.256,
+         24.798,
+         28.341,
+         31.884,
+         35.426,
+         38.969,
+         42.511,
+         46.054,
+         49.597,
+         53.139,
+         56.682,
+         60.224
+        ]
+       },
+       "binId": "44",
+       "scene": "shoot-04/scene-02"
+      },
+      {
+       "id": "C0135",
+       "name": "C0135.MP4",
+       "source": {
+        "path": "footage/C0135.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 39.117,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.79
+        },
+        "audio": {
+         "integrated_lufs": -18.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "exterior",
+         "interior-or-night",
+         "motion:steady"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-04",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S04.jpg"
+       },
+       "strip": {
+        "path": "strips/S04.jpg",
+        "count": 23,
+        "cols": 23,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.701,
+         3.401,
+         5.102,
+         6.803,
+         8.504,
+         10.204,
+         11.905,
+         13.606,
+         15.307,
+         17.007,
+         18.708,
+         20.409,
+         22.11,
+         23.81,
+         25.511,
+         27.212,
+         28.913,
+         30.613,
+         32.314,
+         34.015,
+         35.716,
+         37.416
+        ]
+       },
+       "binId": "45",
+       "scene": "shoot-04/scene-02"
+      },
+      {
+       "id": "C0136",
+       "name": "C0136.MP4",
+       "source": {
+        "path": "footage/C0136.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 74.682,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -37.9
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "interior-or-night",
+         "low-light",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S05.jpg"
+       },
+       "strip": {
+        "path": "strips/S05.jpg",
+        "count": 11,
+        "cols": 11,
+        "rows": 1,
+        "times": [
+         0.0,
+         6.789,
+         13.579,
+         20.368,
+         27.157,
+         33.946,
+         40.736,
+         47.525,
+         54.314,
+         61.103,
+         67.893
+        ]
+       },
+       "binId": "46",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0137",
+       "name": "C0137.MP4",
+       "source": {
+        "path": "footage/C0137.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 36.958,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -18.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:activity",
+         "audio:ambience",
+         "motion:steady"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S06.jpg"
+       },
+       "strip": {
+        "path": "strips/S06.jpg",
+        "count": 16,
+        "cols": 16,
+        "rows": 1,
+        "times": [
+         0.0,
+         2.31,
+         4.62,
+         6.93,
+         9.239,
+         11.549,
+         13.859,
+         16.169,
+         18.479,
+         20.789,
+         23.099,
+         25.409,
+         27.718,
+         30.028,
+         32.338,
+         34.648
+        ]
+       },
+       "binId": "47",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0138",
+       "name": "C0138.MP4",
+       "source": {
+        "path": "footage/C0138.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 23.439,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -36.3
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-animals",
+         "exterior",
+         "audio:activity"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S07.jpg"
+       },
+       "strip": {
+        "path": "strips/S07.jpg",
+        "count": 21,
+        "cols": 21,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.116,
+         2.232,
+         3.348,
+         4.465,
+         5.581,
+         6.697,
+         7.813,
+         8.929,
+         10.045,
+         11.161,
+         12.278,
+         13.394,
+         14.51,
+         15.626,
+         16.742,
+         17.858,
+         18.974,
+         20.091,
+         21.207,
+         22.323
+        ]
+       },
+       "binId": "48",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0139",
+       "name": "C0139.MP4",
+       "source": {
+        "path": "footage/C0139.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 51.823,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.79
+        },
+        "audio": {
+         "integrated_lufs": -37.5
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:handheld",
+         "low-light",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S08.jpg"
+       },
+       "strip": {
+        "path": "strips/S08.jpg",
+        "count": 9,
+        "cols": 9,
+        "rows": 1,
+        "times": [
+         0.0,
+         5.758,
+         11.516,
+         17.274,
+         23.032,
+         28.791,
+         34.549,
+         40.307,
+         46.065
+        ]
+       },
+       "binId": "49",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0140",
+       "name": "C0140.MP4",
+       "source": {
+        "path": "footage/C0140.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 23.49,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -27.9
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:ambience",
+         "exterior",
+         "low-light"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S09.jpg"
+       },
+       "strip": {
+        "path": "strips/S09.jpg",
+        "count": 14,
+        "cols": 14,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.678,
+         3.356,
+         5.034,
+         6.711,
+         8.389,
+         10.067,
+         11.745,
+         13.423,
+         15.101,
+         16.779,
+         18.456,
+         20.134,
+         21.812
+        ]
+       },
+       "binId": "50",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0141",
+       "name": "C0141.MP4",
+       "source": {
+        "path": "footage/C0141.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 11.25,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -18.2
+        }
+       },
+       "flags": [
+        "shaky-start"
+       ],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-animals",
+         "motion:steady",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S10.jpg"
+       },
+       "strip": {
+        "path": "strips/S10.jpg",
+        "count": 19,
+        "cols": 19,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.592,
+         1.184,
+         1.776,
+         2.368,
+         2.961,
+         3.553,
+         4.145,
+         4.737,
+         5.329,
+         5.921,
+         6.513,
+         7.105,
+         7.697,
+         8.289,
+         8.882,
+         9.474,
+         10.066,
+         10.658
+        ]
+       },
+       "binId": "51",
+       "scene": "shoot-05/scene-01"
+      },
+      {
+       "id": "C0142",
+       "name": "C0142.MP4",
+       "source": {
+        "path": "footage/C0142.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 15.275,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -27.4
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-animals",
+         "motion:steady",
+         "has-faces"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S11.jpg"
+       },
+       "strip": {
+        "path": "strips/S11.jpg",
+        "count": 24,
+        "cols": 24,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.636,
+         1.273,
+         1.909,
+         2.546,
+         3.182,
+         3.819,
+         4.455,
+         5.092,
+         5.728,
+         6.365,
+         7.001,
+         7.638,
+         8.274,
+         8.91,
+         9.547,
+         10.183,
+         10.82,
+         11.456,
+         12.093,
+         12.729,
+         13.366,
+         14.002,
+         14.639
+        ]
+       },
+       "binId": "52",
+       "scene": "shoot-05/scene-02"
+      },
+      {
+       "id": "C0143",
+       "name": "C0143.MP4",
+       "source": {
+        "path": "footage/C0143.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 22.417,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.85
+        },
+        "audio": {
+         "integrated_lufs": -19.6
+        }
+       },
+       "flags": [
+        "overexposed"
+       ],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "low-light",
+         "motion:handheld",
+         "exterior"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S12.jpg"
+       },
+       "strip": {
+        "path": "strips/S12.jpg",
+        "count": 12,
+        "cols": 12,
+        "rows": 1,
+        "times": [
+         0.0,
+         1.868,
+         3.736,
+         5.604,
+         7.472,
+         9.34,
+         11.209,
+         13.077,
+         14.945,
+         16.813,
+         18.681,
+         20.549
+        ]
+       },
+       "binId": "53",
+       "scene": "shoot-05/scene-02"
+      },
+      {
+       "id": "C0144",
+       "name": "C0144.MP4",
+       "source": {
+        "path": "footage/C0144.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 44.301,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -26.5
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-faces",
+         "low-light",
+         "audio:activity"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S13.jpg"
+       },
+       "strip": {
+        "path": "strips/S13.jpg",
+        "count": 17,
+        "cols": 17,
+        "rows": 1,
+        "times": [
+         0.0,
+         2.606,
+         5.212,
+         7.818,
+         10.424,
+         13.03,
+         15.636,
+         18.242,
+         20.848,
+         23.453,
+         26.059,
+         28.665,
+         31.271,
+         33.877,
+         36.483,
+         39.089,
+         41.695
+        ]
+       },
+       "binId": "54",
+       "scene": "shoot-05/scene-02"
+      },
+      {
+       "id": "C0145",
+       "name": "C0145.MP4",
+       "source": {
+        "path": "footage/C0145.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 2.86,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -22.7
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "has-faces",
+         "interior-or-night",
+         "has-animals"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S14.jpg"
+       },
+       "strip": {
+        "path": "strips/S14.jpg",
+        "count": 22,
+        "cols": 22,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.13,
+         0.26,
+         0.39,
+         0.52,
+         0.65,
+         0.78,
+         0.91,
+         1.04,
+         1.17,
+         1.3,
+         1.43,
+         1.56,
+         1.69,
+         1.82,
+         1.95,
+         2.08,
+         2.21,
+         2.34,
+         2.47,
+         2.6,
+         2.73
+        ]
+       },
+       "binId": "55",
+       "scene": "shoot-05/scene-02"
+      },
+      {
+       "id": "C0146",
+       "name": "C0146.MP4",
+       "source": {
+        "path": "footage/C0146.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 56.365,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 1.7778,
+        "squeeze_applied": 1.0
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": false,
+         "confidence": 0.05
+        },
+        "audio": {
+         "integrated_lufs": -34.7
+        }
+       },
+       "flags": [],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "spherical",
+         "audio:ambience",
+         "exterior",
+         "motion:handheld"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S15.jpg"
+       },
+       "strip": {
+        "path": "strips/S15.jpg",
+        "count": 10,
+        "cols": 10,
+        "rows": 1,
+        "times": [
+         0.0,
+         5.636,
+         11.273,
+         16.91,
+         22.546,
+         28.182,
+         33.819,
+         39.456,
+         45.092,
+         50.729
+        ]
+       },
+       "binId": "56",
+       "scene": "shoot-05/scene-02"
+      },
+      {
+       "id": "C0147",
+       "name": "C0147.MP4",
+       "source": {
+        "path": "footage/C0147.MP4"
+       },
+       "done": [
+        "probe",
+        "thumbnail",
+        "decode",
+        "quality",
+        "audio"
+       ],
+       "facts": {
+        "duration_s": 1.329,
+        "video": {
+         "width": 3840,
+         "height": 2160,
+         "fps": 23.976
+        },
+        "camera": {
+         "model": "A-CAM"
+        },
+        "log": {
+         "gamma": "S-Log3",
+         "is_log": true
+        }
+       },
+       "display": {
+        "aspect": 2.8444,
+        "squeeze_applied": 1.6
+       },
+       "analysis": {
+        "anamorphic": {
+         "is_anamorphic": true,
+         "confidence": 0.77
+        },
+        "audio": {
+         "integrated_lufs": -29.5
+        }
+       },
+       "flags": [
+        "very-short"
+       ],
+       "tags": {
+        "auto": [
+         "camera:A-CAM",
+         "log:S-Log3",
+         "anamorphic",
+         "motion:steady",
+         "low-light",
+         "audio:ambience"
+        ],
+        "model": [],
+        "user": []
+       },
+       "shoot": "shoot-05",
+       "rating": 0,
+       "thumbnail": {
+        "path": "thumbs/S16.jpg"
+       },
+       "strip": {
+        "path": "strips/S16.jpg",
+        "count": 15,
+        "cols": 15,
+        "rows": 1,
+        "times": [
+         0.0,
+         0.089,
+         0.177,
+         0.266,
+         0.354,
+         0.443,
+         0.532,
+         0.62,
+         0.709,
+         0.797,
+         0.886,
+         0.975,
+         1.063,
+         1.152,
+         1.24
+        ]
+       },
+       "binId": "57",
+       "scene": "shoot-05/scene-02"
+      }
+     ],
+     "groups": {
+      "shoots": [
+       {
+        "id": "shoot-01",
+        "title": "Day 1 – exterior",
+        "clips": [
+         "C0100",
+         "C0101",
+         "C0102",
+         "C0103",
+         "C0104",
+         "C0105",
+         "C0106",
+         "C0107",
+         "C0108"
+        ],
+        "scenes": [
+         {
+          "id": "shoot-01/scene-01",
+          "title": "09:00 · exterior",
+          "clips": [
+           "C0100",
+           "C0101",
+           "C0102",
+           "C0103",
+           "C0104"
+          ]
+         },
+         {
+          "id": "shoot-01/scene-02",
+          "title": "10:35 · exterior",
+          "clips": [
+           "C0105",
+           "C0106",
+           "C0107",
+           "C0108"
+          ]
+         }
+        ]
+       },
+       {
+        "id": "shoot-02",
+        "title": "Day 2 – low light",
+        "clips": [
+         "C0109",
+         "C0110",
+         "C0111",
+         "C0112",
+         "C0113",
+         "C0114",
+         "C0115",
+         "C0116",
+         "C0117"
+        ],
+        "scenes": [
+         {
+          "id": "shoot-02/scene-01",
+          "title": "09:00 · low light",
+          "clips": [
+           "C0109",
+           "C0110",
+           "C0111",
+           "C0112",
+           "C0113"
+          ]
+         },
+         {
+          "id": "shoot-02/scene-02",
+          "title": "10:35 · low light",
+          "clips": [
+           "C0114",
+           "C0115",
+           "C0116",
+           "C0117"
+          ]
+         }
+        ]
+       },
+       {
+        "id": "shoot-03",
+        "title": "Day 3 – interior, anamorphic",
+        "clips": [
+         "C0118",
+         "C0119",
+         "C0120",
+         "C0121",
+         "C0122",
+         "C0123",
+         "C0124",
+         "C0125",
+         "C0126"
+        ],
+        "scenes": [
+         {
+          "id": "shoot-03/scene-01",
+          "title": "09:00 · interior",
+          "clips": [
+           "C0118",
+           "C0119",
+           "C0120",
+           "C0121",
+           "C0122"
+          ]
+         },
+         {
+          "id": "shoot-03/scene-02",
+          "title": "10:35 · interior",
+          "clips": [
+           "C0123",
+           "C0124",
+           "C0125",
+           "C0126"
+          ]
+         }
+        ]
+       },
+       {
+        "id": "shoot-04",
+        "title": "Day 4 – golden hour",
+        "clips": [
+         "C0127",
+         "C0128",
+         "C0129",
+         "C0130",
+         "C0131",
+         "C0132",
+         "C0133",
+         "C0134",
+         "C0135"
+        ],
+        "scenes": [
+         {
+          "id": "shoot-04/scene-01",
+          "title": "09:00 · golden hour",
+          "clips": [
+           "C0127",
+           "C0128",
+           "C0129",
+           "C0130",
+           "C0131"
+          ]
+         },
+         {
+          "id": "shoot-04/scene-02",
+          "title": "10:35 · golden hour",
+          "clips": [
+           "C0132",
+           "C0133",
+           "C0134",
+           "C0135"
+          ]
+         }
+        ]
+       },
+       {
+        "id": "shoot-05",
+        "title": "Day 5 – beach",
+        "clips": [
+         "C0136",
+         "C0137",
+         "C0138",
+         "C0139",
+         "C0140",
+         "C0141",
+         "C0142",
+         "C0143",
+         "C0144",
+         "C0145",
+         "C0146",
+         "C0147"
+        ],
+        "scenes": [
+         {
+          "id": "shoot-05/scene-01",
+          "title": "09:00 · beach",
+          "clips": [
+           "C0136",
+           "C0137",
+           "C0138",
+           "C0139",
+           "C0140",
+           "C0141"
+          ]
+         },
+         {
+          "id": "shoot-05/scene-02",
+          "title": "10:42 · beach",
+          "clips": [
+           "C0142",
+           "C0143",
+           "C0144",
+           "C0145",
+           "C0146",
+           "C0147"
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "collections": [
+      {
+       "id": "tag:needs-attention",
+       "title": "Needs attention",
+       "kind": "tag",
+       "tag": "needs-attention",
+       "clips": [
+        "C0122",
+        "C0141",
+        "C0143",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:has-faces",
+       "title": "Has faces",
+       "kind": "tag",
+       "tag": "has-faces",
+       "clips": [
+        "C0100",
+        "C0101",
+        "C0102",
+        "C0103",
+        "C0104",
+        "C0106",
+        "C0107",
+        "C0109",
+        "C0112",
+        "C0119",
+        "C0120",
+        "C0125",
+        "C0128",
+        "C0130",
+        "C0131",
+        "C0132",
+        "C0134",
+        "C0142",
+        "C0144",
+        "C0145"
+       ]
+      },
+      {
+       "id": "tag:anamorphic",
+       "title": "Anamorphic",
+       "kind": "tag",
+       "tag": "anamorphic",
+       "clips": [
+        "C0103",
+        "C0107",
+        "C0111",
+        "C0115",
+        "C0118",
+        "C0119",
+        "C0120",
+        "C0121",
+        "C0122",
+        "C0123",
+        "C0124",
+        "C0125",
+        "C0126",
+        "C0127",
+        "C0131",
+        "C0135",
+        "C0139",
+        "C0143",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:has-animals",
+       "title": "Has animals",
+       "kind": "tag",
+       "tag": "has-animals",
+       "clips": [
+        "C0100",
+        "C0101",
+        "C0111",
+        "C0113",
+        "C0124",
+        "C0129",
+        "C0138",
+        "C0141",
+        "C0142",
+        "C0145"
+       ]
+      },
+      {
+       "id": "tag:low-light",
+       "title": "Low light",
+       "kind": "tag",
+       "tag": "low-light",
+       "clips": [
+        "C0100",
+        "C0106",
+        "C0107",
+        "C0109",
+        "C0115",
+        "C0116",
+        "C0117",
+        "C0120",
+        "C0121",
+        "C0122",
+        "C0124",
+        "C0126",
+        "C0127",
+        "C0129",
+        "C0130",
+        "C0131",
+        "C0136",
+        "C0139",
+        "C0140",
+        "C0143",
+        "C0144",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:interior-or-night",
+       "title": "Interior or night",
+       "kind": "tag",
+       "tag": "interior-or-night",
+       "clips": [
+        "C0101",
+        "C0104",
+        "C0105",
+        "C0106",
+        "C0108",
+        "C0111",
+        "C0114",
+        "C0119",
+        "C0121",
+        "C0123",
+        "C0125",
+        "C0127",
+        "C0131",
+        "C0132",
+        "C0133",
+        "C0135",
+        "C0136",
+        "C0145"
+       ]
+      },
+      {
+       "id": "tag:exterior",
+       "title": "Exterior",
+       "kind": "tag",
+       "tag": "exterior",
+       "clips": [
+        "C0102",
+        "C0105",
+        "C0107",
+        "C0108",
+        "C0113",
+        "C0116",
+        "C0118",
+        "C0121",
+        "C0122",
+        "C0124",
+        "C0130",
+        "C0134",
+        "C0135",
+        "C0138",
+        "C0139",
+        "C0140",
+        "C0143",
+        "C0146"
+       ]
+      },
+      {
+       "id": "tag:audio:activity",
+       "title": "Audio: activity",
+       "kind": "tag",
+       "tag": "audio:activity",
+       "clips": [
+        "C0101",
+        "C0109",
+        "C0110",
+        "C0112",
+        "C0114",
+        "C0116",
+        "C0125",
+        "C0126",
+        "C0132",
+        "C0137",
+        "C0138",
+        "C0144"
+       ]
+      },
+      {
+       "id": "tag:audio:ambience",
+       "title": "Audio: ambience",
+       "kind": "tag",
+       "tag": "audio:ambience",
+       "clips": [
+        "C0102",
+        "C0103",
+        "C0105",
+        "C0112",
+        "C0114",
+        "C0115",
+        "C0117",
+        "C0122",
+        "C0123",
+        "C0127",
+        "C0133",
+        "C0134",
+        "C0137",
+        "C0140",
+        "C0141",
+        "C0146",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:camera:A-CAM",
+       "title": "Camera: a-cam",
+       "kind": "tag",
+       "tag": "camera:A-CAM",
+       "clips": [
+        "C0100",
+        "C0101",
+        "C0102",
+        "C0103",
+        "C0104",
+        "C0105",
+        "C0106",
+        "C0107",
+        "C0108",
+        "C0109",
+        "C0110",
+        "C0111",
+        "C0112",
+        "C0113",
+        "C0114",
+        "C0115",
+        "C0116",
+        "C0117",
+        "C0118",
+        "C0119",
+        "C0120",
+        "C0121",
+        "C0122",
+        "C0123",
+        "C0124",
+        "C0125",
+        "C0126",
+        "C0127",
+        "C0128",
+        "C0129",
+        "C0130",
+        "C0131",
+        "C0132",
+        "C0133",
+        "C0134",
+        "C0135",
+        "C0136",
+        "C0137",
+        "C0138",
+        "C0139",
+        "C0140",
+        "C0141",
+        "C0142",
+        "C0143",
+        "C0144",
+        "C0145",
+        "C0146",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:log:S-Log3",
+       "title": "Log: s-log3",
+       "kind": "tag",
+       "tag": "log:S-Log3",
+       "clips": [
+        "C0100",
+        "C0101",
+        "C0102",
+        "C0103",
+        "C0104",
+        "C0105",
+        "C0106",
+        "C0107",
+        "C0108",
+        "C0109",
+        "C0110",
+        "C0111",
+        "C0112",
+        "C0113",
+        "C0114",
+        "C0115",
+        "C0116",
+        "C0117",
+        "C0118",
+        "C0119",
+        "C0120",
+        "C0121",
+        "C0122",
+        "C0123",
+        "C0124",
+        "C0125",
+        "C0126",
+        "C0127",
+        "C0128",
+        "C0129",
+        "C0130",
+        "C0131",
+        "C0132",
+        "C0133",
+        "C0134",
+        "C0135",
+        "C0136",
+        "C0137",
+        "C0138",
+        "C0139",
+        "C0140",
+        "C0141",
+        "C0142",
+        "C0143",
+        "C0144",
+        "C0145",
+        "C0146",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:motion:handheld",
+       "title": "Motion: handheld",
+       "kind": "tag",
+       "tag": "motion:handheld",
+       "clips": [
+        "C0103",
+        "C0104",
+        "C0110",
+        "C0111",
+        "C0112",
+        "C0115",
+        "C0117",
+        "C0118",
+        "C0119",
+        "C0123",
+        "C0128",
+        "C0136",
+        "C0139",
+        "C0143",
+        "C0146"
+       ]
+      },
+      {
+       "id": "tag:motion:steady",
+       "title": "Motion: steady",
+       "kind": "tag",
+       "tag": "motion:steady",
+       "clips": [
+        "C0104",
+        "C0108",
+        "C0109",
+        "C0110",
+        "C0113",
+        "C0118",
+        "C0120",
+        "C0126",
+        "C0128",
+        "C0129",
+        "C0130",
+        "C0133",
+        "C0135",
+        "C0137",
+        "C0141",
+        "C0142",
+        "C0147"
+       ]
+      },
+      {
+       "id": "tag:spherical",
+       "title": "Spherical lens",
+       "kind": "tag",
+       "tag": "spherical",
+       "clips": [
+        "C0100",
+        "C0101",
+        "C0102",
+        "C0104",
+        "C0105",
+        "C0106",
+        "C0108",
+        "C0109",
+        "C0110",
+        "C0112",
+        "C0113",
+        "C0114",
+        "C0116",
+        "C0117",
+        "C0128",
+        "C0129",
+        "C0130",
+        "C0132",
+        "C0133",
+        "C0134",
+        "C0136",
+        "C0137",
+        "C0138",
+        "C0140",
+        "C0141",
+        "C0142",
+        "C0144",
+        "C0145",
+        "C0146"
+       ]
+      }
+     ],
+     "plan": {
+      "documents": [
+       {
+        "id": "doc-wide",
+        "file": "Family footage - 16x9.kdenlive",
+        "profile": {
+         "name": "UHD 16:9 3840x2160 23.976p",
+         "display_aspect": "16:9",
+         "fps": 23.976
+        },
+        "bins": [
+         {
+          "shoot": "shoot-01"
+         },
+         {
+          "shoot": "shoot-02"
+         },
+         {
+          "shoot": "shoot-04"
+         },
+         {
+          "shoot": "shoot-05"
+         }
+        ]
+       },
+       {
+        "id": "doc-scope",
+        "file": "Family footage - 2.39.kdenlive",
+        "profile": {
+         "name": "UHD 2.39:1 3840x1606 23.976p",
+         "display_aspect": "2.39:1",
+         "fps": 23.976
+        },
+        "bins": [
+         {
+          "shoot": "shoot-03"
+         }
+        ]
+       }
+      ]
+     },
+     "summary": {
+      "clips": 48,
+      "duration_s": 2289.3,
+      "needs_attention": [
+       {
+        "clip": "C0122",
+        "flags": [
+         "overexposed"
+        ]
+       },
+       {
+        "clip": "C0141",
+        "flags": [
+         "shaky-start"
+        ]
+       },
+       {
+        "clip": "C0143",
+        "flags": [
+         "overexposed"
+        ]
+       },
+       {
+        "clip": "C0147",
+        "flags": [
+         "very-short"
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "error": "",
+   "delayMs": 600000
+  },
+  "library.open_clip": {
+   "ok": true,
+   "result": {
+    "opened": true
+   }
+  },
+  "library.rename_clip": {
+   "ok": true,
+   "result": {
+    "name": "renamed"
+   }
+  },
+  "library.tag_clips": {
+   "ok": true,
+   "result": {
+    "count": 1
+   }
+  },
+  "library.rate_clips": {
+   "ok": true,
+   "result": {
+    "count": 1
+   }
+  },
+  "library.reveal": {
+   "ok": true,
+   "result": {}
+  },
+  "library.select": {
+   "ok": true,
+   "result": {}
+  },
+  "sequence.insert_clip": {
+   "ok": true,
+   "result": {
+    "clipId": 12
+   }
+  },
+  "ui.end_clip_drag": {
+   "ok": false,
+   "error": "unknown tool ui.end_clip_drag"
+  }
+ }
+}

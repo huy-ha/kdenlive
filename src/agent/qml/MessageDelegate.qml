@@ -6,77 +6,121 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "controls"
+import "views"
 import "controls/Tools.js" as Tools
+import "views/Labels.js" as Labels
 
-// One row of the conversation (a delegate of the chat's message model).
+// One row of the conversation (a delegate of chat.messages; DESIGN.md section 6):
+//   user   a panelAlt block with a userMark rule, "You  10:11", the text, attachment and context chips
+//   agent  plain prose in textAgent (Markdown, selectable), a caret while streaming, tool lines underneath
+//          (payload.tools, see views/ToolActivity.qml), each linking to the card it produced
+//   status a dim one-line note (a spinner while state is running, red when error)
+//   card   optional caption, then the card (views/CardHost.qml); a pinned card leaves a slim "pinned above" line here
+//   tool   (fallback) a single ToolLine from payload {tool, args, status, ms, cardId, cardTitle, cardKind}
+// The list is virtualised: rows are destroyed when scrolled away; nothing here keeps state that is not in the model.
 Item {
     id: row
-    // model roles (see README: id, kind, text, card, payload, state, ui, time, taskId, attachments)
+    // model roles (README: id, kind, text, card, payload, state, ui, time, taskId, attachments)
     readonly property string mid: model.id
     readonly property string kind: model.kind
     readonly property string text: model.text || ""
     readonly property string card: model.card || ""
-    readonly property var payload: model.payload
+    readonly property var payload: Tools.obj(model.payload)
     readonly property string mstate: model.state || ""
-    readonly property var ui: model.ui
+    readonly property var ui: Tools.obj(model.ui)
     readonly property string taskId: model.taskId || ""
-    readonly property var attachments: model.attachments
-    property real contentWidth: ListView.view ? ListView.view.width : 400
+    readonly property var attachments: Tools.obj(model.attachments, [])
+    readonly property var time: model.time
+    readonly property bool pinned: kind === "card" && ui.pinned === true
 
-    width: contentWidth
-    height: loader.item ? loader.item.implicitHeight + Theme.spacing : 0
+    // set by ChatView
+    property Item chatView: null
+    readonly property bool highlighted: chatView !== null && chatView.highlightId === mid && mid.length > 0
+    // appear animation only for rows that are new since the view was shown (not for rows re-created by scrolling)
+    property bool fresh: false
+    Component.onCompleted: fresh = chatView ? chatView.claimFresh(mid) : false
+
+    width: ListView.view ? ListView.view.width : 400
+    height: loader.item ? loader.item.implicitHeight + topGap : 0
+    readonly property int topGap: kind === "user" ? Theme.turnGap : (kind === "card" ? Theme.space5 : Theme.space3)
+    readonly property real innerWidth: width - 2 * Theme.margin
 
     Loader {
         id: loader
         x: Theme.margin
-        width: row.width - 2 * Theme.margin
-        sourceComponent: row.kind === "user" ? userBubble
-                       : row.kind === "card" ? cardHost
-                       : row.kind === "status" ? statusLine : agentText
+        y: row.topGap
+        width: row.innerWidth
+        sourceComponent: row.kind === "user" ? userBlock
+                       : row.kind === "card" ? (row.pinned ? pinnedLine : cardBlock)
+                       : row.kind === "status" ? statusLine
+                       : row.kind === "tool" ? toolLine : agentBlock
+        // a short fade for new text rows (cards do their own rise + fade in CardFrame)
+        NumberAnimation on opacity { id: fadeIn; running: false; from: 0; to: 1; duration: Theme.durationFast; easing.type: Theme.easing }
+        Component.onCompleted: if (row.fresh && row.kind !== "card" && Theme.motionScale > 0) fadeIn.start()
     }
 
+    // the brief outline when a tool line or the stack scrolled here
+    Rectangle {
+        x: loader.x - Theme.space2; y: loader.y - Theme.space2
+        width: loader.width + 2 * Theme.space2; height: (loader.item ? loader.item.implicitHeight : 0) + 2 * Theme.space2
+        radius: Theme.radiusLarge
+        color: "transparent"
+        border.width: Theme.focusWidth
+        border.color: Theme.focusRing
+        opacity: row.highlighted ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.durationSlow; easing.type: Theme.easing } }
+    }
+
+    function timeText() {
+        if (time === undefined || time === null || time === "") return ""
+        var d = (time instanceof Date) ? time : new Date(Number(time))
+        return isNaN(d.getTime()) ? "" : Qt.formatTime(d, "hh:mm")
+    }
+
+    // ---------------------------------------------------------------- user
     Component {
-        id: userBubble
-        Item {
-            implicitHeight: bubble.height
-            Rectangle {
-                id: bubble
-                anchors.right: parent.right
-                width: Math.min(parent.width * 0.85, Theme.bubbleMaxWidth, Math.max(msg.implicitWidth, files.implicitWidth) + 2 * Theme.spacingLarge)
-                height: col.implicitHeight + 2 * Theme.spacing
-                radius: Theme.radiusLarge
-                color: Theme.userBubble
-                Column {
-                    id: col
-                    anchors.fill: parent
-                    anchors.margins: Theme.spacing
-                    anchors.leftMargin: Theme.spacingLarge
-                    anchors.rightMargin: Theme.spacingLarge
-                    spacing: Theme.spacingSmall
-                    Text {
-                        id: msg
-                        width: Math.min(implicitWidth, parent.width)
-                        visible: row.text.length > 0
-                        text: row.text
-                        wrapMode: Text.Wrap
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSize
-                        lineHeight: Theme.lineHeight
-                    }
-                    Flow {
-                        id: files
-                        width: parent.width
-                        spacing: Theme.spacingSmall
-                        visible: atts.length > 0
-                        property var atts: Tools.obj(row.attachments, [])
-                        Repeater {
-                            model: files.atts
-                            Chip {
-                                text: modelData.name || modelData.path || String(modelData)
-                                icon: modelData.kind === "folder" ? "▤" : "▣"
-                                tint: Qt.darker(Theme.userBubble, 1.3)
-                            }
+        id: userBlock
+        Rectangle {
+            implicitHeight: ucol.implicitHeight + 2 * Theme.space4
+            color: Theme.panelAlt
+            radius: Theme.radiusSmall
+            Rectangle { width: Theme.stripeWidth; height: parent.height; color: Theme.userMark }
+            ColumnLayout {
+                id: ucol
+                x: Theme.stripeWidth + Theme.margin - Theme.space1
+                y: Theme.space4
+                width: parent.width - x - Theme.margin
+                spacing: Theme.space2
+                UiText { role: "meta"; text: "You" + (row.timeText().length ? "  " + row.timeText() : "") }
+                TextEdit {
+                    Layout.fillWidth: true
+                    visible: row.text.length > 0
+                    text: row.text
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.PlainText
+                    color: Theme.textPrimary
+                    selectionColor: Theme.accentSoft
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeBody
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.topMargin: row.text.length > 0 ? Theme.space2 : 0
+                    spacing: Theme.space2
+                    visible: row.attachments.length > 0
+                    Repeater {
+                        model: row.attachments
+                        Chip {
+                            kind: modelData.kind === "context" ? "context" : "attach"
+                            text: modelData.label || modelData.name || modelData.path || String(modelData)
+                            icon: modelData.kind === "folder" ? "folder"
+                                : modelData.kind === "context" ? (modelData.contextKind === "sequence" ? "sequence"
+                                                                 : modelData.contextKind === "range" ? "range" : "film")
+                                : "film"
+                            activeFocusOnTab: false
                         }
                     }
                 }
@@ -84,77 +128,170 @@ Item {
         }
     }
 
+    // ---------------------------------------------------------------- agent
     Component {
-        id: agentText
-        Text {
-            // a caret while the text is still streaming in
-            text: row.text + (row.mstate === "streaming" ? " ▍" : "")
-            textFormat: Text.MarkdownText
-            wrapMode: Text.Wrap
-            color: Theme.text
-            linkColor: Theme.accent
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize
-            lineHeight: Theme.lineHeight
-            onLinkActivated: function (link) { Qt.openUrlExternally(link) }
-        }
-    }
-
-    Component {
-        id: statusLine
-        Row {
-            spacing: Theme.spacing
-            Rectangle { width: 6; height: 6; radius: 3; color: Theme.textTertiary; anchors.verticalCenter: parent.verticalCenter }
-            Text {
-                width: row.width - 4 * Theme.margin
+        id: agentBlock
+        ColumnLayout {
+            id: ab
+            spacing: Theme.space3
+            readonly property bool streaming: row.mstate === "streaming"
+            TextEdit {
+                id: prose
+                Layout.fillWidth: true
+                Layout.maximumWidth: Theme.bubbleMaxWidth
+                visible: row.text.length > 0 || ab.streaming
                 text: row.text
-                wrapMode: Text.Wrap
-                color: Theme.textSecondary
+                textFormat: TextEdit.MarkdownText
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                color: Theme.textAgent
+                selectionColor: Theme.accentSoft
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeSmall
-            }
-        }
-    }
-
-    Component {
-        id: cardHost
-        Item {
-            id: host
-            implicitHeight: (caption.visible ? caption.implicitHeight + Theme.spacingSmall : 0) + (cardLoader.item ? cardLoader.item.implicitHeight : 0)
-            Text {
-                id: caption
-                visible: row.text.length > 0
-                width: parent.width
-                text: row.text
-                wrapMode: Text.Wrap
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-            }
-            Loader {
-                id: cardLoader
-                y: caption.visible ? caption.implicitHeight + Theme.spacingSmall : 0
-                width: Math.min(parent.width, Theme.cardMaxWidth)
-                asynchronous: false
-                property bool fellBack: false
-                source: Qt.resolvedUrl("cards/" + Tools.cardFile(row.card))
-                onStatusChanged: {
-                    if (status === Loader.Error && !fellBack) {
-                        fellBack = true
-                        source = Qt.resolvedUrl("cards/PlaceholderCard.qml")
+                font.pixelSize: Theme.fontSizeBody
+                onLinkActivated: function (link) {
+                    if (link.indexOf("card:") === 0 && row.chatView) row.chatView.revealCard(link.substring(5))
+                    else Qt.openUrlExternally(link)
+                }
+                HoverHandler { cursorShape: prose.hoveredLink.length ? Qt.PointingHandCursor : Qt.IBeamCursor }
+                // the caret at the end of the streamed text: a thin agentMark bar that breathes, nothing more
+                Rectangle {
+                    id: caret
+                    visible: ab.streaming
+                    readonly property rect r: (prose.contentHeight + prose.contentWidth + prose.length) >= 0 ? prose.positionToRectangle(prose.length) : Qt.rect(0, 0, 0, 0)
+                    x: row.text.length ? r.x + Theme.space1 : 0
+                    y: r.y + Theme.space1
+                    width: Theme.space1
+                    height: Math.max(Theme.fontSizeBody, r.height - Theme.space2)
+                    radius: Theme.space1 / 2
+                    color: Theme.agentMark
+                    SequentialAnimation on opacity {
+                        running: caret.visible && Theme.motionScale > 0
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.4; duration: Theme.durationPulse; easing.type: Theme.easingAmbient }
+                        NumberAnimation { to: 1; duration: Theme.durationPulse; easing.type: Theme.easingAmbient }
                     }
                 }
-                onLoaded: {
-                    item.width = Qt.binding(function () { return cardLoader.width })
-                    item.cardId = row.mid
-                    item.kind = row.card
-                    item.taskId = Qt.binding(function () { return row.taskId })
-                    item.payload = Qt.binding(function () { return Tools.obj(row.payload) })
-                    item.cardState = Qt.binding(function () { return row.mstate || "live" })
-                    item.ui = Qt.binding(function () { return Tools.obj(row.ui) })
-                    item.agentBusy = Qt.binding(function () { return chat.busy })
+            }
+            ToolActivity {
+                Layout.fillWidth: true
+                tools: row.payload.tools || []
+                turnRunning: ab.streaming || row.mstate === "running"
+                // open by default when a call failed, so the failure is not folded away
+                expanded: row.ui.toolsExpanded !== undefined ? row.ui.toolsExpanded === true
+                                                             : (row.payload.tools || []).some(function (t) { return t.status === "error" })
+                onToggled: function (e) { if (typeof chat !== "undefined") chat.setCardUi(row.mid, { toolsExpanded: e }) }
+                onLinkActivated: function (id) { if (row.chatView) row.chatView.revealCard(id) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- status
+    Component {
+        id: statusLine
+        RowLayout {
+            spacing: Theme.space3
+            Item {
+                Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
+                Layout.alignment: Qt.AlignTop
+                Spinner { anchors.centerIn: parent; running: row.mstate === "running"; size: Theme.spinnerSize - 4; color: Theme.agentMark }
+                Icon {
+                    anchors.centerIn: parent; visible: row.mstate !== "running"; size: Theme.iconSize - 4
+                    name: row.mstate === "error" ? "warning" : row.mstate === "done" ? "check" : "info"
+                    color: row.mstate === "error" ? Theme.danger : Theme.text3
                 }
             }
+            UiText {
+                Layout.fillWidth: true
+                text: row.text
+                wrapMode: Text.Wrap
+                color: row.mstate === "error" ? Theme.danger : Theme.text2
+            }
+            // an error is never a dead end: re-send the request (ChatView.retryLast)
+            Button {
+                objectName: "statusRetry"
+                visible: row.mstate === "error" && row.chatView !== null
+                Layout.alignment: Qt.AlignTop
+                small: true
+                icon: "reset"
+                text: "Retry"
+                tooltip: "Send your last request again"
+                onClicked: row.chatView.retryLast(row.taskId)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- card
+    Component {
+        id: cardBlock
+        ColumnLayout {
+            spacing: Theme.space3
+            UiText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Theme.bubbleMaxWidth
+                visible: row.text.length > 0
+                role: "agent"
+                text: row.text
+                wrapMode: Text.Wrap
+                lineHeight: Theme.lineHeight
+            }
+            CardHost {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                cardId: row.mid
+                cardKind: row.card
+                payload: row.payload
+                cardState: row.mstate || "live"
+                ui: row.ui
+                taskId: row.taskId
+                animateAppear: row.fresh
+                asynchronous: !row.fresh && row.chatView !== null && row.chatView.ready
+                onPinToggled: function (id, p) { if (row.chatView) row.chatView.setPinned(id, p) }
+            }
+        }
+    }
+
+    // a pinned card keeps its place in the stream as one line
+    Component {
+        id: pinnedLine
+        Rectangle {
+            implicitHeight: Theme.titleBarHeight
+            radius: Theme.radius
+            color: "transparent"
+            border.width: Theme.borderWidth
+            border.color: Theme.hairline
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.space4
+                anchors.rightMargin: Theme.space2
+                spacing: Theme.space3
+                Icon { name: row.card.length ? row.card : "placeholder"; size: Theme.iconSize - 2; color: Theme.text3 }
+                UiText {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    color: Theme.text3
+                    text: Labels.cardTitle(row.card, row.payload) + "  ·  pinned above"
+                }
+                Button { text: "Show"; variant: "quiet"; small: true; tooltip: "Show the pinned card"
+                         onClicked: if (row.chatView) row.chatView.revealCard(row.mid) }
+                Button { text: "Unpin"; variant: "quiet"; small: true; tooltip: "Return the card to the conversation"
+                         onClicked: if (row.chatView) row.chatView.setPinned(row.mid, false) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- tool (fallback: one line per message)
+    Component {
+        id: toolLine
+        ToolLine {
+            tool: row.payload.tool || row.text
+            args: row.payload.args || ""
+            status: row.payload.status || (row.mstate === "error" ? "error" : row.mstate === "done" ? "ok" : "running")
+            ms: row.payload.ms !== undefined ? row.payload.ms : -1
+            cardId: row.payload.cardId || ""
+            cardTitle: row.payload.cardTitle || ""
+            cardKind: row.payload.cardKind || ""
+            onLinkActivated: function (id) { if (row.chatView) row.chatView.revealCard(id) }
         }
     }
 }

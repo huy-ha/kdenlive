@@ -1,0 +1,273 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Summer at the lake",
+  "summary": {
+   "clips": 48,
+   "shoots": 5,
+   "duration": "20 min",
+   "attention": 3
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709",
+  "activity": "busy"
+ },
+ "context": [
+  {
+   "kind": "sequence",
+   "label": "Shoot 2 string-out",
+   "id": "seq2"
+  },
+  {
+   "kind": "selection",
+   "label": "3 clips",
+   "ids": [
+    11,
+    12,
+    13
+   ]
+  },
+  {
+   "kind": "range",
+   "label": "00:42–01:10",
+   "range": [
+    1007,
+    1678
+   ]
+  }
+ ],
+ "busy": true,
+ "busyText": "Tightening the jetty",
+ "messages": [
+  {
+   "kind": "user",
+   "text": "",
+   "time": 1796380200000,
+   "attachments": [
+    {
+     "name": "Lake weekend",
+     "kind": "folder"
+    },
+    {
+     "name": "Card B dump",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "kind": "card",
+   "card": "ingest",
+   "time": 1796380282000,
+   "state": "done",
+   "payload": {
+    "title": "Ingest",
+    "phase": "done",
+    "files": 48,
+    "summary": "48 clips in 5 shoots · Sony a6500, S-Log3 · 15 anamorphic 1.6× · 3 need attention"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-ingest"
+  },
+  {
+   "kind": "agent",
+   "text": "I found **5 shoots** (Friday evening, the jetty, the swim, dinner, the morning after). 15 clips were shot with the 1.6× anamorphic lens; I de-squeezed them into their own 2.39:1 project. Three clips need your attention: two are badly underexposed and one has no audio.",
+   "time": 1796380282000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.ingest",
+      "args": "2 folders",
+      "ms": 41200,
+      "status": "ok",
+      "cardId": "c-ingest",
+      "cardTitle": "Ingest",
+      "cardKind": "ingest"
+     },
+     {
+      "tool": "project.new",
+      "args": "3840x2160 23.976",
+      "ms": 820,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "project.new",
+      "args": "2.39:1 anamorphic",
+      "ms": 790,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "sequence.create_stringout",
+      "args": "5 shoots",
+      "ms": 2300,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "grade.apply_base",
+      "args": "S-Log3 > Rec.709, 48 clips",
+      "ms": 3100,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.normalize",
+      "args": "−23 LUFS, 48 clips",
+      "ms": 1900,
+      "status": "ok",
+      "cardId": "c-setup",
+      "cardTitle": "Project set-up",
+      "cardKind": "setup"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "setup",
+   "time": 1796380323000,
+   "state": "done",
+   "payload": {
+    "title": "Project set-up",
+    "subtitle": "2 projects · 5 string-outs",
+    "summary": "UHD 23.976 and 2.39:1 anamorphic · S-Log3 > Rec.709 · audio at −23 LUFS"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-setup"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the jetty scene to about a minute. Keep the long shot of the water.",
+   "time": 1796380446000,
+   "attachments": [
+    {
+     "kind": "context",
+     "contextKind": "sequence",
+     "label": "Shoot 2 string-out"
+    }
+   ]
+  },
+  {
+   "kind": "agent",
+   "text": "I'll work in a proposal, so the string-out stays as it is. Looking at the 14 clips of the jetty: the long water shot stays whole; I'm dropping the two shaky",
+   "time": 1796380487000,
+   "state": "streaming",
+   "taskId": "t2",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.create",
+      "args": "Shoot 2 string-out",
+      "ms": 140,
+      "status": "ok",
+      "cardId": "c-task",
+      "cardTitle": "Task",
+      "cardKind": "task"
+     },
+     {
+      "tool": "library.contact_sheet",
+      "args": "14 clips",
+      "ms": 1800,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "sequence.remove_clips",
+      "args": "C0213, C0214",
+      "ms": -1,
+      "status": "running",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "task",
+   "time": 1796380487000,
+   "state": "running",
+   "payload": {
+    "title": "Tighten the jetty",
+    "request": "Tighten the jetty scene to about a minute. Keep the long shot of the water.",
+    "subtitle": "in ‘Shoot 2 (proposal: tighten)’",
+    "status": "Removing the two shaky takes (C0213, C0214)",
+    "steps": [
+     {
+      "text": "Made a proposal of Shoot 2 string-out",
+      "tool": "proposal.create",
+      "state": "ok",
+      "ms": 140
+     },
+     {
+      "text": "Looked at a contact sheet of the 14 clips",
+      "tool": "library.contact_sheet",
+      "state": "ok",
+      "ms": 1800
+     },
+     {
+      "text": "Removing the two shaky takes",
+      "tool": "sequence.remove_clips",
+      "state": "running"
+     }
+    ]
+   },
+   "taskId": "t2",
+   "text": "",
+   "id": "c-task"
+  }
+ ],
+ "preview": {
+  "composerText": "Also try a version without the dog"
+ },
+ "toolResponses": {
+  "grade.apply_option": {
+   "ok": true,
+   "result": {
+    "applied": true,
+    "option": "o1",
+    "clips": 4,
+    "undoIndex": 12
+   },
+   "delayMs": 500
+  },
+  "grade.refine": {
+   "ok": true,
+   "result": {
+    "requestId": "rq1",
+    "taskId": "t2"
+   },
+   "delayMs": 300
+  },
+  "grade.more_options": {
+   "ok": true,
+   "result": {
+    "requestId": "rq2",
+    "taskId": "t3"
+   },
+   "delayMs": 300
+  },
+  "ui.card": {
+   "ok": true
+  }
+ }
+}

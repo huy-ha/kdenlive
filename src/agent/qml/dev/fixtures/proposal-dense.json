@@ -1,0 +1,291 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "proposal",
+   "state": "live",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach and warm it",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Beach (proposal: tighten the beach, warm it and level the dialogue)",
+    "original": "Beach",
+    "summary": "I kept the three swings and the laugh and dropped the repeated wides. The beach now runs 1:32; the cut lands on the second swing.",
+    "diff": {
+     "duration": {
+      "before": "4:10",
+      "after": "1:32"
+     },
+     "strips": {
+      "before": {
+       "source": "../dev/fixtures/agent-cards/strip_before.jpg",
+       "frames": 12
+      },
+      "after": {
+       "source": "../dev/fixtures/agent-cards/strip_after.jpg",
+       "frames": 12
+      }
+     },
+     "clips": [
+      {
+       "op": "trimmed",
+       "name": "C001",
+       "detail": "−1.0 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C002",
+       "detail": "after C001",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C003",
+       "detail": "out of focus",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C004",
+       "detail": "alternate take",
+       "after": "../dev/fixtures/agent-cards/clip_3_after.jpg"
+      },
+      {
+       "op": "split",
+       "name": "C005",
+       "detail": "at 00:00:12:04",
+       "before": "../dev/fixtures/agent-cards/clip_4.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_4_after.jpg"
+      },
+      {
+       "op": "replaced",
+       "name": "C006",
+       "detail": "with C045",
+       "before": "../dev/fixtures/agent-cards/clip_5.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_5_after.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C007",
+       "detail": "−3.6 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C008",
+       "detail": "after C007",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C009",
+       "detail": "out of focus",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C010",
+       "detail": "alternate take",
+       "after": "../dev/fixtures/agent-cards/clip_3_after.jpg"
+      },
+      {
+       "op": "split",
+       "name": "C011",
+       "detail": "at 00:00:12:04",
+       "before": "../dev/fixtures/agent-cards/clip_4.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_4_after.jpg"
+      },
+      {
+       "op": "replaced",
+       "name": "C012",
+       "detail": "with C051",
+       "before": "../dev/fixtures/agent-cards/clip_5.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_5_after.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C013",
+       "detail": "−1.2 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C014",
+       "detail": "after C013",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C015",
+       "detail": "out of focus",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C016",
+       "detail": "alternate take",
+       "after": "../dev/fixtures/agent-cards/clip_3_after.jpg"
+      },
+      {
+       "op": "split",
+       "name": "C017",
+       "detail": "at 00:00:12:04",
+       "before": "../dev/fixtures/agent-cards/clip_4.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_4_after.jpg"
+      },
+      {
+       "op": "replaced",
+       "name": "C018",
+       "detail": "with C057",
+       "before": "../dev/fixtures/agent-cards/clip_5.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_5_after.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C019",
+       "detail": "−3.8 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C020",
+       "detail": "after C019",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C021",
+       "detail": "out of focus",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C022",
+       "detail": "alternate take",
+       "after": "../dev/fixtures/agent-cards/clip_3_after.jpg"
+      },
+      {
+       "op": "split",
+       "name": "C023",
+       "detail": "at 00:00:12:04",
+       "before": "../dev/fixtures/agent-cards/clip_4.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_4_after.jpg"
+      },
+      {
+       "op": "replaced",
+       "name": "C024",
+       "detail": "with C063",
+       "before": "../dev/fixtures/agent-cards/clip_5.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_5_after.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C025",
+       "detail": "−1.4 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C026",
+       "detail": "after C025",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C027",
+       "detail": "out of focus",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C028",
+       "detail": "alternate take",
+       "after": "../dev/fixtures/agent-cards/clip_3_after.jpg"
+      },
+      {
+       "op": "split",
+       "name": "C029",
+       "detail": "at 00:00:12:04",
+       "before": "../dev/fixtures/agent-cards/clip_4.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_4_after.jpg"
+      },
+      {
+       "op": "replaced",
+       "name": "C030",
+       "detail": "with C069",
+       "before": "../dev/fixtures/agent-cards/clip_5.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_5_after.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C031",
+       "detail": "−3.0 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      }
+     ],
+     "grades": [
+      {
+       "name": "C001",
+       "detail": "warmer +300 K",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "name": "C002",
+       "detail": "softer blacks",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "name": "C003",
+       "detail": "matched to C001",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_2_after.jpg"
+      }
+     ],
+     "audio": [
+      {
+       "name": "C003",
+       "before": "−31.4 LUFS",
+       "after": "−23.0 LUFS",
+       "detail": "+8.4 dB"
+      },
+      {
+       "name": "C011",
+       "before": "−17.9 LUFS",
+       "after": "−23.0 LUFS",
+       "detail": "−5.1 dB"
+      },
+      {
+       "name": "Music",
+       "before": "−14.0 LUFS",
+       "after": "−23.0 LUFS",
+       "detail": "ducked under dialogue"
+      }
+     ]
+    }
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

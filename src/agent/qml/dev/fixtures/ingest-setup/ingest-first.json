@@ -1,0 +1,192 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Library"
+ },
+ "messages": [
+  {
+   "kind": "card",
+   "card": "ingest",
+   "state": "running",
+   "taskId": "ingest-1",
+   "payload": {
+    "title": "Ingest",
+    "phase": "running",
+    "base": "../dev/fixtures/ingest-setup/",
+    "library": {
+     "name": "Library"
+    },
+    "t": 1.4,
+    "files": 48,
+    "stages": [
+     {
+      "id": "probe",
+      "label": "Metadata",
+      "done": 7,
+      "total": 48,
+      "first_t": 0.5,
+      "last_t": 1.4
+     },
+     {
+      "id": "thumbnail",
+      "label": "Thumbnails",
+      "done": 1,
+      "total": 48,
+      "first_t": 1.4,
+      "last_t": 1.4
+     },
+     {
+      "id": "groups",
+      "label": "Shoots and scenes",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "decode",
+      "label": "Frames and strips",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "audio",
+      "label": "Audio loudness",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "quality",
+      "label": "Exposure, focus, shake",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "vision",
+      "label": "Content tags",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "grade",
+      "label": "Base grade",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "plan",
+      "label": "Set-up plan",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     }
+    ],
+    "clips": [
+     {
+      "id": "S001",
+      "name": "S001.MP4",
+      "thumb": "thumbs/S001.jpg",
+      "aspect": 1.7778,
+      "duration": 59.576,
+      "anamorphic": false,
+      "confidence": 0.9,
+      "flags": []
+     },
+     {
+      "id": "S002",
+      "name": "S002.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 53.783,
+      "anamorphic": false,
+      "confidence": 0.9,
+      "flags": []
+     },
+     {
+      "id": "S003",
+      "name": "S003.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 31.178,
+      "anamorphic": true,
+      "confidence": 0.85,
+      "flags": []
+     },
+     {
+      "id": "S004",
+      "name": "S004.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 20.347,
+      "anamorphic": true,
+      "confidence": 0.85,
+      "flags": []
+     },
+     {
+      "id": "S005",
+      "name": "S005.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 37.255,
+      "anamorphic": false,
+      "confidence": 0.9,
+      "flags": []
+     },
+     {
+      "id": "S006",
+      "name": "S006.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 30.131,
+      "anamorphic": false,
+      "confidence": 0.9,
+      "flags": []
+     },
+     {
+      "id": "S007",
+      "name": "S007.MP4",
+      "thumb": "",
+      "aspect": 1.7777777777777777,
+      "duration": 55.515,
+      "anamorphic": false,
+      "confidence": 0.9,
+      "flags": []
+     }
+    ],
+    "facts": {
+     "cameras": [
+      "ILCE-6500"
+     ],
+     "log_formats": {
+      "S-Log3": 7
+     },
+     "duration_s": 287.785,
+     "format": "3840×2160 23.976p",
+     "anamorphic": {
+      "clips": 2,
+      "confidence": 0.85,
+      "squeeze": 1.6
+     }
+    },
+    "attention": [],
+    "errors": [],
+    "warnings": [],
+    "failed": [],
+    "missing": [],
+    "cached": 0
+   },
+   "ui": {}
+  }
+ ]
+}

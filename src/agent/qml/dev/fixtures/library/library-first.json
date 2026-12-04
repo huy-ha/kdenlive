@@ -1,0 +1,26 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "New library",
+  "summary": {
+   "clips": 0,
+   "shoots": 0
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [],
+ "toolResponses": {
+  "library.get": {
+   "ok": true,
+   "result": {
+    "library": null
+   }
+  }
+ }
+}

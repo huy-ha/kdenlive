@@ -1,0 +1,56 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "choice",
+   "state": "pending",
+   "taskId": "t7",
+   "payload": {
+    "title": "Look for the evening",
+    "question": "Five looks for the evening scene. Pick one, or tell me what is missing.",
+    "options": [
+     {
+      "id": "A",
+      "label": "Neutral technical",
+      "description": "Exposure and white balance only",
+      "image": "../dev/fixtures/agent-cards/look_A.jpg"
+     },
+     {
+      "id": "B",
+      "label": "Warm morning",
+      "description": "Warmer mids, soft highlights",
+      "image": "../dev/fixtures/agent-cards/look_B.jpg"
+     },
+     {
+      "id": "C",
+      "label": "Cool and quiet",
+      "description": "Cooler, lifted blacks",
+      "image": "../dev/fixtures/agent-cards/look_C.jpg"
+     },
+     {
+      "id": "D",
+      "label": "Faded film",
+      "description": "Low saturation, milky blacks",
+      "image": "../dev/fixtures/agent-cards/look_D.jpg"
+     },
+     {
+      "id": "E",
+      "label": "Your style",
+      "description": "Learned from your last three grades",
+      "image": "../dev/fixtures/agent-cards/look_B.jpg"
+     }
+    ]
+   },
+   "ui": {
+    "highlight": 4
+   },
+   "text": ""
+  }
+ ]
+}

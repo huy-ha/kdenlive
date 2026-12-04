@@ -80,6 +80,15 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TERM="${TERM:-
     do_test() {
       do_build "" || return 1
       ln -sfn "$KDEROOT/plugins" "$BLD/PlugIns"; ln -sfn "$BLD/bin/kdenlive.app/Contents/Resources" "$BLD/Resources"
+      # The tests run with the working directory BLD/tests and open "../tests/dataset/..." and "../data/effects/...",
+      # which upstream resolve because their build directory sits inside the source tree. Point them at the sources.
+      [ -e "$BLD/tests/dataset" ] || ln -sfn "$SRC/tests/dataset" "$BLD/tests/dataset"
+      mkdir -p "$BLD/data/effects"
+      for f in "$SRC"/data/effects/*.xml; do [ -e "$BLD/data/effects/${f##*/}" ] || ln -sfn "$f" "$BLD/data/effects/${f##*/}"; done
+      # MLT: TestMain looks for KDEROOT/lib/mlt (Craft has plugins/mlt) and falls back to the relocatable lookup, which
+      # finds the modules through BLD/PlugIns but not their metadata and profiles (Empty metadata, dv_pal not found,
+      # then an abort). MLT_DATA, MLT_PROFILES_PATH and MLT_PRESETS_PATH are honoured on macOS, so set them.
+      export MLT_DATA="$KDEROOT/share/mlt" MLT_PROFILES_PATH="$KDEROOT/share/mlt/profiles/" MLT_PRESETS_PATH="$KDEROOT/share/mlt/presets"
       ( cd "$BLD" && QT_QPA_PLATFORM=offscreen ctest --output-on-failure -j 6 --timeout 300 $ARGS > "$LOG/ctest.log" 2>&1 )
       grep -E "tests passed|tests failed" "$LOG/ctest.log"; grep -E "^\s*[0-9]+ - .*\((Failed|Timeout|SEGFAULT|Subprocess aborted|Not Run)" "$LOG/ctest.log" | head -40
     }

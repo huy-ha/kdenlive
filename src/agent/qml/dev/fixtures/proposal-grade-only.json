@@ -1,0 +1,48 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "proposal",
+   "state": "live",
+   "taskId": "t7",
+   "payload": {
+    "title": "Warm the morning",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Morning (proposal: warmer)",
+    "original": "Morning",
+    "summary": "Warmer by about 300 K across the scene, with softer blacks. Skin stays on the line.",
+    "diff": {
+     "grades": [
+      {
+       "name": "C001",
+       "detail": "warmer +300 K",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0_after.jpg"
+      },
+      {
+       "name": "C002",
+       "detail": "softer blacks",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_1_after.jpg"
+      },
+      {
+       "name": "C003",
+       "detail": "matched to C001",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_2_after.jpg"
+      }
+     ]
+    }
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "notice",
+   "state": "live",
+   "taskId": "t7",
+   "payload": {
+    "title": "Normalised dialogue to −23 LUFS",
+    "icon": "speaker",
+    "subtitle": "string-out shoot 2",
+    "text": "14 clips; the loudest peak is −1.2 dBTP",
+    "undo": {
+     "tool": "audio.set_gain",
+     "args": {
+      "clipIds": [
+       3,
+       4
+      ],
+      "db": 0
+     }
+    }
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

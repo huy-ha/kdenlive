@@ -1,0 +1,26 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": true,
+ "busyText": "Tighten the beach",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "task",
+   "state": "running",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "subtitle": "in ‘Beach (proposal: tighten)’",
+    "startedAt": 1765000000000,
+    "status": "Starting: connecting the editor's tools",
+    "steps": []
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

@@ -1,0 +1,115 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Library"
+ },
+ "messages": [
+  {
+   "kind": "card",
+   "card": "ingest",
+   "state": "error",
+   "taskId": "ingest-1",
+   "payload": {
+    "title": "Ingest",
+    "phase": "failed",
+    "base": "../dev/fixtures/ingest-setup/",
+    "library": {
+     "name": "Library"
+    },
+    "t": 0.05,
+    "files": 48,
+    "stages": [
+     {
+      "id": "probe",
+      "label": "Metadata",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "thumbnail",
+      "label": "Thumbnails",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "groups",
+      "label": "Shoots and scenes",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "decode",
+      "label": "Frames and strips",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "audio",
+      "label": "Audio loudness",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "quality",
+      "label": "Exposure, focus, shake",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "vision",
+      "label": "Content tags",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "grade",
+      "label": "Base grade",
+      "done": 0,
+      "total": 48,
+      "first_t": null,
+      "last_t": null
+     },
+     {
+      "id": "plan",
+      "label": "Set-up plan",
+      "done": 0,
+      "total": 1,
+      "first_t": null,
+      "last_t": null
+     }
+    ],
+    "clips": [],
+    "facts": {},
+    "attention": [],
+    "errors": [],
+    "warnings": [],
+    "failed": [],
+    "missing": [],
+    "cached": 0,
+    "reason": "fatal",
+    "message": "ffprobe could not be started: the path given is not an executable"
+   },
+   "ui": {}
+  }
+ ],
+ "toolResponses": {
+  "library.ingest": {
+   "ok": false,
+   "error": "no running application in the preview"
+  }
+ }
+}

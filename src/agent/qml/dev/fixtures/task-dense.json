@@ -1,0 +1,190 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "task",
+   "state": "running",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh. Also the sunset part drags, and I'd like the cut to land on the music; keep the wide of the pier as the last shot, and let the laugh breathe for a second before the cut.",
+    "subtitle": "in ‘Beach (proposal: tighten)’",
+    "startedAt": 1765000000000,
+    "status": "Checking the pacing against the music beats",
+    "steps": [
+     {
+      "text": "Trimmed C001: head, −1.0 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 80
+     },
+     {
+      "text": "Trimmed C002: tail, −2.1 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 93
+     },
+     {
+      "text": "Trimmed C003: both ends, −3.2 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 106
+     },
+     {
+      "text": "Trimmed C004: head, −4.3 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 119
+     },
+     {
+      "text": "Trimmed C005: tail, −5.4 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 132
+     },
+     {
+      "text": "Trimmed C006: both ends, −1.5 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 145
+     },
+     {
+      "text": "Trimmed C007: head, −2.6 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 158
+     },
+     {
+      "text": "Could not read the audio of C008; kept it as it was",
+      "tool": "audio.measure",
+      "state": "error",
+      "ms": 2210
+     },
+     {
+      "text": "Trimmed C009: both ends, −4.8 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 184
+     },
+     {
+      "text": "Trimmed C010: head, −5.9 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 197
+     },
+     {
+      "text": "Trimmed C011: tail, −1.0 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 210
+     },
+     {
+      "text": "Trimmed C012: both ends, −2.1 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 223
+     },
+     {
+      "text": "Trimmed C013: head, −3.2 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 236
+     },
+     {
+      "text": "Trimmed C014: tail, −4.3 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 249
+     },
+     {
+      "text": "Trimmed C015: both ends, −5.4 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 262
+     },
+     {
+      "text": "Trimmed C016: head, −1.5 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 275
+     },
+     {
+      "text": "Trimmed C017: tail, −2.6 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 288
+     },
+     {
+      "text": "Trimmed C018: both ends, −3.7 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 301
+     },
+     {
+      "text": "Trimmed C019: head, −4.8 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 314
+     },
+     {
+      "text": "Trimmed C020: tail, −5.9 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 327
+     },
+     {
+      "text": "Trimmed C021: both ends, −1.0 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 340
+     },
+     {
+      "text": "Trimmed C022: head, −2.1 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 353
+     },
+     {
+      "text": "Trimmed C023: tail, −3.2 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 366
+     },
+     {
+      "text": "Trimmed C024: both ends, −4.3 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 379
+     },
+     {
+      "text": "Trimmed C025: head, −5.4 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 392
+     },
+     {
+      "text": "Trimmed C026: tail, −1.5 s",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 405
+     },
+     {
+      "text": "Checking the pacing against the music beats of the whole sequence before finishing the proposal",
+      "tool": "sequence.analyze_rhythm",
+      "state": "running"
+     }
+    ]
+   },
+   "ui": {
+    "showAll": true
+   },
+   "text": ""
+  }
+ ]
+}

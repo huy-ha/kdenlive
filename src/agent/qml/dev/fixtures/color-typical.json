@@ -1,0 +1,192 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Synthetic library"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "color",
+   "state": "live",
+   "taskId": "t1",
+   "text": "Here is shot 3 with its technical grade. Adjust anything by hand; each change is one undo step.",
+   "payload": {
+    "clip": {
+     "id": "12",
+     "name": "S1-03"
+    },
+    "targets": [
+     {
+      "id": "shot",
+      "label": "This shot"
+     },
+     {
+      "id": "scene",
+      "label": "Scene · 6 shots",
+      "sceneId": "s1-sc2"
+     },
+     {
+      "id": "option",
+      "label": "Option B",
+      "optionId": "B"
+     }
+    ],
+    "target": "shot",
+    "frames": [
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-03 · 00:04",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-03 · 00:11",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-02",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-04",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_anam.jpg",
+      "label": "S1-05",
+      "clipId": "14",
+      "shot": "neighbour",
+      "anamorphic": true,
+      "pixelAspect": 1.6
+     }
+    ],
+    "frame": 0,
+    "grade": {
+     "version": 2,
+     "exposure": 0.5,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 4.0,
+     "tint": -1.0,
+     "contrast": 1.12,
+     "pivot": 0.18,
+     "shadows": 0,
+     "highlights": 0,
+     "saturation": 1.08,
+     "balance": {
+      "shadows": [
+       0,
+       0
+      ],
+      "midtones": [
+       0,
+       0
+      ],
+      "highlights": [
+       0,
+       0
+      ]
+     }
+    },
+    "base": {
+     "version": 2,
+     "exposure": 0.35,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 0,
+     "tint": 0,
+     "contrast": 1.0,
+     "pivot": 0.18,
+     "shadows": 0,
+     "highlights": 0,
+     "saturation": 1.0,
+     "balance": {
+      "shadows": [
+       0,
+       0
+      ],
+      "midtones": [
+       0,
+       0
+      ],
+      "highlights": [
+       0,
+       0
+      ]
+     }
+    },
+    "baseKelvin": 5600,
+    "scopes": {
+     "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+     "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png"
+    },
+    "skin": {
+     "faces": 1,
+     "hue": 128.5,
+     "level": 61,
+     "swatch": "#c99a80"
+    }
+   },
+   "ui": {}
+  }
+ ],
+ "toolResponses": {
+  "grade.set": {
+   "ok": true,
+   "delayMs": 80,
+   "result": {
+    "clips": 1,
+    "undo": {
+     "index": 42
+    }
+   }
+  },
+  "grade.measure": {
+   "ok": true,
+   "delayMs": 200,
+   "result": {
+    "neutral": [
+     0.21,
+     -0.25
+    ],
+    "patch_stops": -0.4,
+    "clipped": false
+   }
+  },
+  "grade.scopes": {
+   "ok": true,
+   "delayMs": 120,
+   "result": {
+    "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+    "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png",
+    "skin": {
+     "faces": 1,
+     "hue": 125.0,
+     "level": 63,
+     "swatch": "#c49c86"
+    }
+   }
+  },
+  "project.undo_stack": {
+   "ok": true,
+   "result": {
+    "index": 41
+   }
+  },
+  "ui.card": {
+   "ok": true
+  }
+ }
+}

@@ -1,0 +1,5689 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Summer at the lake",
+  "summary": {
+   "clips": 48,
+   "shoots": 5,
+   "duration": "20 min",
+   "attention": 3
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "context": [
+  {
+   "kind": "sequence",
+   "label": "Shoot 2 string-out",
+   "id": "seq2"
+  },
+  {
+   "kind": "selection",
+   "label": "3 clips",
+   "ids": [
+    11,
+    12,
+    13
+   ]
+  }
+ ],
+ "messages": [
+  {
+   "kind": "user",
+   "text": "",
+   "time": 1796380200000,
+   "attachments": [
+    {
+     "name": "Lake weekend",
+     "kind": "folder"
+    },
+    {
+     "name": "Card B dump",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "kind": "card",
+   "card": "ingest",
+   "time": 1796380282000,
+   "state": "done",
+   "payload": {
+    "title": "Ingest",
+    "phase": "done",
+    "files": 48,
+    "summary": "48 clips in 5 shoots · Sony a6500, S-Log3 · 15 anamorphic 1.6× · 3 need attention"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-ingest"
+  },
+  {
+   "kind": "agent",
+   "text": "I found **5 shoots** (Friday evening, the jetty, the swim, dinner, the morning after). 15 clips were shot with the 1.6× anamorphic lens; I de-squeezed them into their own 2.39:1 project. Three clips need your attention: two are badly underexposed and one has no audio.",
+   "time": 1796380282000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.ingest",
+      "args": "2 folders",
+      "ms": 41200,
+      "status": "ok",
+      "cardId": "c-ingest",
+      "cardTitle": "Ingest",
+      "cardKind": "ingest"
+     },
+     {
+      "tool": "project.new",
+      "args": "3840x2160 23.976",
+      "ms": 820,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "project.new",
+      "args": "2.39:1 anamorphic",
+      "ms": 790,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "sequence.create_stringout",
+      "args": "5 shoots",
+      "ms": 2300,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "grade.apply_base",
+      "args": "S-Log3 > Rec.709, 48 clips",
+      "ms": 3100,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.normalize",
+      "args": "−23 LUFS, 48 clips",
+      "ms": 1900,
+      "status": "ok",
+      "cardId": "c-setup",
+      "cardTitle": "Project set-up",
+      "cardKind": "setup"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "setup",
+   "time": 1796380323000,
+   "state": "done",
+   "payload": {
+    "title": "Project set-up",
+    "subtitle": "2 projects · 5 string-outs",
+    "summary": "UHD 23.976 and 2.39:1 anamorphic · S-Log3 > Rec.709 · audio at −23 LUFS"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-setup"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796380405000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip the shot light shot jetty water the light cut the shot two two shot cut shot light two the water shot cut clip clip water the water water two the cut the light warmer frames two.",
+   "time": 1796380446000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 2",
+      "ms": 2254,
+      "status": "ok",
+      "cardId": "c005",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796380446000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 5"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c005"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796380528000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water clip cut jetty shot light earlier shot water the water cut keeps clip light two level jetty keeps water keeps jetty frames cut level warmer earlier level cut shot water frames light keeps jetty earlier keeps frames water shot shot light two warmer level jetty warmer keeps two.",
+   "time": 1796380569000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 1",
+      "ms": 2777,
+      "status": "ok",
+      "cardId": "c008",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796380569000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 8"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c008"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796380651000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty water keeps water level keeps shot shot frames keeps earlier clip shot the earlier earlier frames clip water clip keeps frames earlier two clip jetty the keeps jetty warmer water shot keeps the cut level frames warmer earlier cut two two keeps shot warmer keeps two light frames warmer two light frames earlier two jetty.",
+   "time": 1796380692000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 4",
+      "ms": 985,
+      "status": "ok",
+      "cardId": "c011",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796380692000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 11"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c011"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796380733000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796380774000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut the keeps water warmer frames frames the warmer two light jetty water water jetty warmer earlier light water clip clip earlier the keeps level clip level light two two two two shot keeps clip two the cut shot cut keeps warmer shot jetty water the shot the water warmer light shot jetty water.",
+   "time": 1796380815000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 1",
+      "ms": 328,
+      "status": "ok",
+      "cardId": "c014",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796380815000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 14"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c014"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796380897000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty water jetty keeps shot shot keeps keeps keeps keeps frames shot warmer shot earlier jetty earlier frames keeps earlier warmer light the cut light jetty warmer earlier.",
+   "time": 1796380938000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 5",
+      "ms": 150,
+      "status": "ok",
+      "cardId": "c017",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796380938000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 17"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c017"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796380979000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796381020000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Light jetty warmer jetty level cut light light level light jetty clip cut water level level level cut level cut two earlier level cut cut light keeps jetty.",
+   "time": 1796381061000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 1",
+      "ms": 154,
+      "status": "ok",
+      "cardId": "c020",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796381061000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 20"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c020"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796381143000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty keeps level earlier jetty jetty shot cut shot cut keeps cut jetty cut keeps water water the keeps clip jetty level clip shot clip shot two level earlier level cut keeps warmer two level clip jetty shot level earlier two keeps two earlier shot earlier warmer warmer warmer the.",
+   "time": 1796381184000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 2",
+      "ms": 2459,
+      "status": "ok",
+      "cardId": "c023",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796381184000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 23"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c023"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796381266000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps clip jetty warmer light light warmer the the level earlier clip shot light earlier warmer two cut cut the frames cut frames light cut level water jetty frames light two warmer the earlier jetty keeps clip water light two light warmer light warmer light light the keeps level warmer.",
+   "time": 1796381307000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 5",
+      "ms": 56,
+      "status": "ok",
+      "cardId": "c026",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796381307000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 26"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c026"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796381348000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Put the sunset shots in shooting order",
+   "time": 1796381389000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot light the jetty clip light light light keeps level level shot light the cut cut frames the level shot light keeps light the level shot keeps jetty water light water light cut earlier frames keeps light light level keeps light cut earlier light frames light cut keeps warmer two shot two keeps jetty shot clip cut two.",
+   "time": 1796381430000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 1",
+      "ms": 911,
+      "status": "ok",
+      "cardId": "c029",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796381430000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 29"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c029"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796381512000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip jetty warmer frames warmer keeps cut earlier shot two keeps warmer clip cut warmer earlier two light two jetty two cut jetty jetty shot earlier jetty the jetty light keeps keeps earlier the two jetty light water frames light shot shot level cut shot shot frames frames the level warmer frames level.",
+   "time": 1796381553000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 2",
+      "ms": 1769,
+      "status": "ok",
+      "cardId": "c032",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796381553000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 32"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c032"
+  },
+  {
+   "kind": "user",
+   "text": "Put the sunset shots in shooting order",
+   "time": 1796381635000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot frames the level earlier warmer two shot frames the clip shot level frames shot water cut shot frames shot keeps the jetty light two frames water warmer the light earlier cut.",
+   "time": 1796381676000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 1",
+      "ms": 701,
+      "status": "ok",
+      "cardId": "c035",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796381676000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 35"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c035"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796381717000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796381758000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames light level cut frames keeps light clip warmer frames jetty level the frames the the the earlier light light cut light keeps cut keeps shot clip clip two clip keeps light two light frames earlier cut cut jetty cut earlier earlier clip warmer two jetty the warmer the shot clip earlier.",
+   "time": 1796381799000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 3",
+      "ms": 1804,
+      "status": "ok",
+      "cardId": "c038",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796381799000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 38"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c038"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796381840000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796381881000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip frames water cut earlier frames the keeps warmer warmer frames keeps the frames jetty jetty light jetty cut the frames cut jetty warmer the jetty two shot keeps frames light clip cut cut light level the shot frames shot warmer two water the.",
+   "time": 1796381922000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 4",
+      "ms": 132,
+      "status": "ok",
+      "cardId": "c041",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796381922000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 41"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c041"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796382004000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Light level warmer clip earlier level water two level jetty earlier keeps warmer frames earlier water clip warmer the earlier light clip two earlier earlier level light warmer light level light water level the clip water level earlier clip earlier clip cut shot the the warmer clip jetty shot.",
+   "time": 1796382045000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 4",
+      "ms": 1888,
+      "status": "ok",
+      "cardId": "c044",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796382045000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 44"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c044"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796382086000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796382127000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip cut keeps frames the keeps level shot earlier light light shot clip light shot earlier earlier keeps frames level shot frames cut earlier level cut cut earlier clip keeps keeps two shot keeps clip frames level the water clip clip cut shot water warmer jetty.",
+   "time": 1796382168000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 3",
+      "ms": 2708,
+      "status": "ok",
+      "cardId": "c047",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796382168000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 47"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c047"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796382250000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "The keeps frames clip shot earlier cut clip keeps frames earlier light frames keeps keeps keeps level shot light cut frames shot keeps the frames keeps shot light keeps frames two cut cut shot water shot warmer earlier light frames jetty warmer.",
+   "time": 1796382291000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 5",
+      "ms": 2627,
+      "status": "ok",
+      "cardId": "c050",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796382291000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 50"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c050"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796382332000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796382373000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut keeps keeps two the warmer the keeps clip keeps two frames earlier warmer two jetty two jetty shot jetty the jetty level jetty two shot cut earlier the earlier frames frames jetty shot two.",
+   "time": 1796382414000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 4",
+      "ms": 2453,
+      "status": "ok",
+      "cardId": "c053",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796382414000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 53"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c053"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796382496000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "The frames shot the clip frames clip warmer cut frames two light jetty cut level jetty level two the level level clip two light light cut earlier shot the.",
+   "time": 1796382537000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 4",
+      "ms": 1886,
+      "status": "ok",
+      "cardId": "c056",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796382537000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 56"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c056"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796382619000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Light warmer warmer keeps two jetty frames frames frames earlier earlier clip frames two clip.",
+   "time": 1796382660000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 2",
+      "ms": 1272,
+      "status": "ok",
+      "cardId": "c059",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796382660000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 59"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c059"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796382742000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip warmer shot cut light level keeps light cut keeps jetty level keeps two warmer light cut cut shot warmer jetty light.",
+   "time": 1796382783000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 1",
+      "ms": 1347,
+      "status": "ok",
+      "cardId": "c062",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796382783000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 62"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c062"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796382865000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Two two two earlier light cut two frames jetty level the keeps frames water jetty warmer clip light light clip level cut shot frames cut two two clip keeps two frames the warmer the two earlier level level keeps water keeps the shot two light keeps keeps cut level shot cut warmer warmer light clip shot earlier earlier clip.",
+   "time": 1796382906000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 4",
+      "ms": 388,
+      "status": "ok",
+      "cardId": "c065",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796382906000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 65"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c065"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796382988000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut water the clip earlier frames warmer clip frames light clip two earlier level shot shot shot frames light water.",
+   "time": 1796383029000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 2",
+      "ms": 1629,
+      "status": "ok",
+      "cardId": "c068",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796383029000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 68"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c068"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383070000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796383111000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames keeps frames jetty clip cut keeps light cut light cut the two earlier clip frames the the cut keeps clip clip two shot frames cut clip two jetty cut keeps the earlier jetty earlier two jetty clip two cut the level frames earlier light shot.",
+   "time": 1796383152000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 2",
+      "ms": 2070,
+      "status": "ok",
+      "cardId": "c071",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796383152000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 71"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c071"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796383234000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut frames level frames shot water keeps water warmer cut keeps two clip the water warmer two the cut the water warmer two the earlier the warmer two keeps earlier jetty earlier shot shot warmer jetty cut warmer clip light earlier.",
+   "time": 1796383275000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 4",
+      "ms": 170,
+      "status": "ok",
+      "cardId": "c074",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796383275000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 74"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c074"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796383357000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty keeps warmer shot the shot frames shot jetty two shot light level cut two jetty level frames level two shot the earlier keeps cut jetty light keeps cut jetty jetty earlier keeps the clip.",
+   "time": 1796383398000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 4",
+      "ms": 1055,
+      "status": "ok",
+      "cardId": "c077",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796383398000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 77"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c077"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383439000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796383480000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Level the frames cut earlier shot water jetty jetty frames jetty water the frames earlier earlier.",
+   "time": 1796383521000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 3",
+      "ms": 1168,
+      "status": "ok",
+      "cardId": "c080",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796383521000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 80"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c080"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383562000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796383603000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot keeps earlier keeps level two level frames two keeps warmer keeps warmer the level earlier frames earlier level warmer water cut jetty jetty keeps jetty.",
+   "time": 1796383644000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 5",
+      "ms": 363,
+      "status": "ok",
+      "cardId": "c083",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796383644000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 83"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c083"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383685000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796383726000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot clip the keeps light light jetty warmer two shot shot frames water shot cut shot two keeps earlier keeps warmer cut warmer two keeps water clip cut earlier light level clip level shot level frames frames frames.",
+   "time": 1796383767000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 5",
+      "ms": 1136,
+      "status": "ok",
+      "cardId": "c086",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796383767000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 86"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c086"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383808000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796383849000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut warmer cut cut warmer frames water cut jetty shot two frames cut light light cut clip level shot clip keeps the shot the keeps cut keeps jetty the frames cut shot the cut water water cut shot jetty light.",
+   "time": 1796383890000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 2",
+      "ms": 1879,
+      "status": "ok",
+      "cardId": "c089",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796383890000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 89"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c089"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796383931000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796383972000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water earlier water jetty cut the jetty jetty warmer the cut frames the water earlier clip cut the jetty two clip jetty warmer water frames shot cut the level keeps light keeps shot two shot level two clip light warmer clip light shot clip warmer two earlier frames two frames clip frames.",
+   "time": 1796384013000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 4",
+      "ms": 250,
+      "status": "ok",
+      "cardId": "c092",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796384013000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 92"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c092"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796384095000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "The level level jetty clip cut two earlier two cut the two warmer two shot shot two water jetty keeps level warmer warmer the the light warmer clip level two shot water water jetty earlier light warmer warmer.",
+   "time": 1796384136000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 3",
+      "ms": 1200,
+      "status": "ok",
+      "cardId": "c095",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796384136000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 95"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c095"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796384218000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps level level level level cut frames warmer the keeps jetty the water clip two shot earlier water earlier warmer clip level cut water two water cut keeps warmer water cut the two light warmer two.",
+   "time": 1796384259000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 3",
+      "ms": 544,
+      "status": "ok",
+      "cardId": "c098",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796384259000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 98"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c098"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796384300000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796384341000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Level clip the clip jetty shot two water keeps light clip level frames clip two frames water cut two two clip jetty keeps light keeps warmer the the water keeps keeps cut keeps level water level keeps warmer level keeps two shot shot warmer jetty two jetty.",
+   "time": 1796384382000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 1",
+      "ms": 1850,
+      "status": "ok",
+      "cardId": "c101",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796384382000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 101"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c101"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796384464000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Warmer shot earlier jetty level earlier light shot the level light two clip level warmer the shot water earlier earlier shot cut warmer keeps frames level level warmer clip level earlier cut shot jetty water level frames warmer jetty water frames keeps warmer frames light keeps cut water frames water light cut.",
+   "time": 1796384505000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 3",
+      "ms": 1564,
+      "status": "ok",
+      "cardId": "c104",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796384505000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 104"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c104"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796384546000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796384587000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames clip jetty two warmer level level frames shot level light the clip jetty keeps light light water earlier shot frames light clip two earlier level jetty frames two jetty water warmer jetty jetty level shot keeps cut warmer water earlier the frames light frames frames clip water clip jetty earlier the.",
+   "time": 1796384628000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 1",
+      "ms": 947,
+      "status": "ok",
+      "cardId": "c107",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796384628000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 107"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c107"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796384669000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796384710000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty the warmer keeps cut water clip the the the the water jetty frames shot light jetty light cut two water frames water warmer cut jetty water keeps warmer warmer the level cut earlier warmer keeps shot shot clip warmer clip level frames two.",
+   "time": 1796384751000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 3",
+      "ms": 87,
+      "status": "ok",
+      "cardId": "c110",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796384751000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 110"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c110"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796384833000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water keeps water light earlier keeps cut warmer the the the light the two warmer cut warmer the level shot the water light clip cut warmer two cut light water clip light clip clip two water warmer light frames shot frames clip the earlier level keeps earlier light the two two earlier keeps.",
+   "time": 1796384874000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 1",
+      "ms": 2725,
+      "status": "ok",
+      "cardId": "c113",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796384874000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 113"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c113"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796384915000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796384956000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip the shot jetty earlier earlier frames earlier the frames clip light clip two clip level light frames frames clip cut shot light the warmer frames.",
+   "time": 1796384997000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 2",
+      "ms": 870,
+      "status": "ok",
+      "cardId": "c116",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796384997000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 116"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c116"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796385079000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty water cut two clip earlier clip light keeps keeps light earlier the the two earlier cut water frames level cut two water water shot water warmer warmer the the shot shot water warmer jetty warmer.",
+   "time": 1796385120000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 1",
+      "ms": 166,
+      "status": "ok",
+      "cardId": "c119",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796385120000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 119"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c119"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796385161000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796385202000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Earlier the shot water level jetty cut light clip shot level earlier two shot cut cut.",
+   "time": 1796385243000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 2",
+      "ms": 498,
+      "status": "ok",
+      "cardId": "c122",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796385243000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 122"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c122"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796385284000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796385325000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip clip frames keeps shot warmer shot level level clip cut frames jetty jetty two frames the jetty frames frames the earlier level jetty jetty level water light keeps frames water earlier the level two the two light level shot jetty keeps earlier the light water cut earlier shot water frames warmer two the light cut frames level level the.",
+   "time": 1796385366000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 1",
+      "ms": 1464,
+      "status": "ok",
+      "cardId": "c125",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796385366000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 125"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c125"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796385407000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796385448000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty light frames water warmer frames cut earlier cut keeps warmer shot clip level shot keeps level earlier light level shot clip jetty jetty shot two two earlier shot two clip the jetty cut frames frames two light light warmer two clip cut keeps warmer light water level earlier.",
+   "time": 1796385489000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 5",
+      "ms": 2687,
+      "status": "ok",
+      "cardId": "c128",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796385489000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 128"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c128"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796385571000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps clip light earlier jetty warmer keeps keeps earlier level frames water cut warmer jetty keeps clip earlier cut light cut.",
+   "time": 1796385612000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 3",
+      "ms": 1274,
+      "status": "ok",
+      "cardId": "c131",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796385612000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 131"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c131"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796385653000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796385694000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty water light jetty warmer cut jetty cut frames earlier shot warmer clip shot cut two warmer warmer level frames earlier frames two frames cut shot clip shot frames cut two keeps the the two level two earlier cut light clip frames keeps the warmer frames water earlier two the earlier cut two earlier water water earlier clip.",
+   "time": 1796385735000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 4",
+      "ms": 976,
+      "status": "ok",
+      "cardId": "c134",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796385735000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 134"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c134"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796385817000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps two jetty frames clip earlier shot two cut level two earlier earlier clip warmer frames two keeps keeps.",
+   "time": 1796385858000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 1",
+      "ms": 2585,
+      "status": "ok",
+      "cardId": "c137",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796385858000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 137"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c137"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796385940000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Level the two keeps shot the frames light cut warmer earlier level cut light jetty shot water keeps light cut earlier keeps light the clip level jetty light jetty two earlier keeps.",
+   "time": 1796385981000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 2",
+      "ms": 2843,
+      "status": "ok",
+      "cardId": "c140",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796385981000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 140"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c140"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796386063000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty clip the frames frames two two the the shot two two clip earlier clip jetty water frames shot cut frames earlier two light cut level two keeps cut warmer warmer level shot level level clip cut keeps clip light earlier cut warmer jetty clip clip level two keeps frames level.",
+   "time": 1796386104000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 5",
+      "ms": 2700,
+      "status": "ok",
+      "cardId": "c143",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796386104000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 143"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c143"
+  },
+  {
+   "kind": "user",
+   "text": "Put the sunset shots in shooting order",
+   "time": 1796386186000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames earlier two clip frames two clip warmer keeps the level earlier level frames jetty cut clip frames jetty keeps keeps two water clip shot clip.",
+   "time": 1796386227000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 3",
+      "ms": 665,
+      "status": "ok",
+      "cardId": "c146",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796386227000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 146"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c146"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796386309000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty level warmer light jetty clip water the clip the cut shot clip frames frames water shot water warmer cut warmer level keeps jetty level warmer cut two level light warmer water earlier water level shot clip light level clip frames cut keeps earlier cut light shot earlier.",
+   "time": 1796386350000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 4",
+      "ms": 2789,
+      "status": "ok",
+      "cardId": "c149",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796386350000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 149"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c149"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796386432000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Warmer keeps keeps light the keeps keeps warmer earlier keeps cut keeps warmer light water earlier the warmer jetty keeps earlier water keeps clip frames keeps.",
+   "time": 1796386473000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 3",
+      "ms": 1784,
+      "status": "ok",
+      "cardId": "c152",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796386473000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 152"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c152"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796386555000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty clip clip the the water the clip earlier jetty level shot light keeps keeps level warmer the cut earlier two clip warmer jetty shot clip jetty jetty keeps level light light level cut frames two jetty two frames light the frames frames jetty keeps two jetty light frames light jetty cut.",
+   "time": 1796386596000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 4",
+      "ms": 523,
+      "status": "ok",
+      "cardId": "c155",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796386596000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 155"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c155"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796386637000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796386678000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip shot level the two earlier light two light water the two frames shot the the cut keeps water level clip the level light light water two water warmer clip clip earlier earlier water clip shot cut the clip clip keeps clip level warmer shot clip warmer the two.",
+   "time": 1796386719000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 1",
+      "ms": 2725,
+      "status": "ok",
+      "cardId": "c158",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796386719000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 158"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c158"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796386801000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Light earlier frames frames warmer two the jetty the two water clip water the keeps water light the shot level level two water earlier two keeps shot the clip two water.",
+   "time": 1796386842000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 5",
+      "ms": 2740,
+      "status": "ok",
+      "cardId": "c161",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796386842000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 161"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c161"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796386924000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot clip keeps cut warmer clip the two the the clip clip shot shot cut shot warmer keeps.",
+   "time": 1796386965000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 1",
+      "ms": 1168,
+      "status": "ok",
+      "cardId": "c164",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796386965000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 164"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c164"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796387006000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796387047000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Level earlier earlier earlier warmer earlier level shot frames clip light earlier keeps keeps clip frames the earlier the the the the clip clip water shot two frames frames earlier water warmer keeps water the.",
+   "time": 1796387088000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 3",
+      "ms": 1545,
+      "status": "ok",
+      "cardId": "c167",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796387088000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 167"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c167"
+  },
+  {
+   "kind": "user",
+   "text": "Put the sunset shots in shooting order",
+   "time": 1796387170000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Warmer level shot jetty clip warmer clip level two keeps two level level keeps frames level level water jetty frames frames the.",
+   "time": 1796387211000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 5",
+      "ms": 2706,
+      "status": "ok",
+      "cardId": "c170",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796387211000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 170"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c170"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796387293000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water frames water two cut two two clip two water level cut level keeps frames earlier the jetty frames frames two.",
+   "time": 1796387334000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 2",
+      "ms": 2442,
+      "status": "ok",
+      "cardId": "c173",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796387334000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 173"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c173"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796387375000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796387416000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Warmer frames level level light clip level keeps jetty light shot light light keeps level two cut level level earlier cut frames water the clip two keeps earlier cut frames water level the level two keeps light shot light level jetty level shot cut two water light frames.",
+   "time": 1796387457000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 5",
+      "ms": 1354,
+      "status": "ok",
+      "cardId": "c176",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796387457000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 176"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c176"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796387539000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut shot warmer level earlier frames jetty water water jetty two level light warmer cut the keeps jetty shot jetty clip keeps level shot warmer.",
+   "time": 1796387580000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 3",
+      "ms": 2486,
+      "status": "ok",
+      "cardId": "c179",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796387580000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 179"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c179"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796387662000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Cut water keeps water water cut frames level frames two shot keeps level water.",
+   "time": 1796387703000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 5",
+      "ms": 576,
+      "status": "ok",
+      "cardId": "c182",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796387703000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 182"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c182"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796387785000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Two shot the the the light jetty earlier keeps keeps shot water clip two shot earlier shot frames jetty water cut clip shot.",
+   "time": 1796387826000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 5",
+      "ms": 1650,
+      "status": "ok",
+      "cardId": "c185",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796387826000,
+   "state": "done",
+   "payload": {
+    "title": "Trim",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 185"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c185"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796387908000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Earlier cut warmer the frames jetty the light the the frames level light earlier earlier clip level keeps the shot warmer jetty level the cut clip earlier.",
+   "time": 1796387949000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 3",
+      "ms": 2455,
+      "status": "ok",
+      "cardId": "c188",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796387949000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 188"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c188"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796388031000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty frames two shot jetty keeps two warmer keeps cut level warmer clip the keeps earlier cut level the warmer cut shot water jetty earlier warmer level keeps shot two the clip.",
+   "time": 1796388072000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 1",
+      "ms": 1892,
+      "status": "ok",
+      "cardId": "c191",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796388072000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 191"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c191"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796388154000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Clip jetty warmer jetty cut earlier the warmer earlier keeps light warmer keeps warmer frames two two cut warmer.",
+   "time": 1796388195000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 1",
+      "ms": 1150,
+      "status": "ok",
+      "cardId": "c194",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796388195000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 194"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c194"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796388277000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames keeps shot jetty keeps keeps shot warmer light the clip level clip cut light keeps frames shot frames level cut jetty.",
+   "time": 1796388318000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 4",
+      "ms": 1111,
+      "status": "ok",
+      "cardId": "c197",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796388318000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 197"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c197"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796388400000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Two warmer the earlier frames warmer clip the keeps level light jetty light warmer keeps the level light frames warmer jetty two the two cut frames water warmer warmer warmer.",
+   "time": 1796388441000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 5",
+      "ms": 983,
+      "status": "ok",
+      "cardId": "c200",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796388441000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 200"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c200"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796388482000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796388523000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water earlier keeps level frames warmer cut warmer water clip earlier clip level cut water frames cut.",
+   "time": 1796388564000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 1",
+      "ms": 309,
+      "status": "ok",
+      "cardId": "c203",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796388564000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 203"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c203"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796388646000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty frames clip keeps shot the two level keeps warmer clip frames cut warmer water jetty the warmer earlier jetty water water the jetty light keeps light shot shot jetty earlier cut jetty level.",
+   "time": 1796388687000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.run",
+      "args": "scene 4",
+      "ms": 2400,
+      "status": "ok",
+      "cardId": "c206",
+      "cardTitle": "Library",
+      "cardKind": "library"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "library",
+   "time": 1796388687000,
+   "state": "done",
+   "payload": {
+    "title": "Library",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 206"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c206"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796388728000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796388769000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps light the light level light warmer the cut shot cut water warmer warmer shot frames frames light the the shot earlier earlier cut frames the water clip water keeps light cut earlier keeps shot jetty shot earlier warmer the frames shot keeps.",
+   "time": 1796388810000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 4",
+      "ms": 2439,
+      "status": "ok",
+      "cardId": "c209",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796388810000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 209"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c209"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796388892000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Two warmer light water cut cut warmer clip water keeps earlier two warmer the clip two earlier two water.",
+   "time": 1796388933000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 5",
+      "ms": 2192,
+      "status": "ok",
+      "cardId": "c212",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796388933000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 212"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c212"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796389015000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty two cut jetty earlier two water level jetty two light the jetty light warmer clip jetty cut two clip clip the jetty shot light warmer shot jetty two cut light clip the cut warmer.",
+   "time": 1796389056000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 4",
+      "ms": 1666,
+      "status": "ok",
+      "cardId": "c215",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796389056000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 215"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c215"
+  },
+  {
+   "kind": "user",
+   "text": "Show me looks for the swim",
+   "time": 1796389138000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water frames clip water frames clip light level the water shot frames shot light the two cut the frames shot frames jetty clip warmer shot the water light frames shot keeps water light warmer keeps shot light warmer frames two water frames frames cut earlier shot earlier light frames keeps water earlier water.",
+   "time": 1796389179000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 2",
+      "ms": 2703,
+      "status": "ok",
+      "cardId": "c218",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796389179000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 218"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c218"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796389220000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796389261000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames water keeps keeps frames the cut jetty cut cut light light two water two the jetty warmer cut jetty light jetty keeps frames frames cut frames the level the warmer light shot water jetty keeps clip the light two keeps jetty earlier level shot light cut.",
+   "time": 1796389302000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 2",
+      "ms": 1747,
+      "status": "ok",
+      "cardId": "c221",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796389302000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 221"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c221"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796389384000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water water frames light shot earlier earlier level keeps frames level clip earlier clip earlier warmer two shot the two level light water shot.",
+   "time": 1796389425000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 4",
+      "ms": 1668,
+      "status": "ok",
+      "cardId": "c224",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796389425000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 224"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c224"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796389466000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796389507000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water shot two keeps earlier keeps frames earlier jetty frames jetty two light light water two clip jetty the level earlier keeps two keeps frames warmer light frames level warmer two water two water cut shot jetty jetty water cut jetty cut two the the the frames water keeps frames light.",
+   "time": 1796389548000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "choice.run",
+      "args": "scene 3",
+      "ms": 2245,
+      "status": "ok",
+      "cardId": "c227",
+      "cardTitle": "Choice",
+      "cardKind": "choice"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "choice",
+   "time": 1796389548000,
+   "state": "done",
+   "payload": {
+    "title": "Choice",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 227"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c227"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796389630000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty the water clip jetty keeps the clip shot light cut shot two jetty light two clip light water warmer cut two keeps two keeps level water water jetty earlier light earlier shot warmer jetty jetty jetty shot frames light warmer.",
+   "time": 1796389671000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 1",
+      "ms": 2726,
+      "status": "ok",
+      "cardId": "c230",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796389671000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 230"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c230"
+  },
+  {
+   "kind": "user",
+   "text": "Try a black and white version of the jetty",
+   "time": 1796389753000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Light frames light cut light cut two warmer the clip water water shot jetty water clip clip earlier the earlier two the.",
+   "time": 1796389794000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 1",
+      "ms": 1296,
+      "status": "ok",
+      "cardId": "c233",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796389794000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 5",
+    "summary": "Outcome of request 233"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c233"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796389835000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796389876000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water the clip the cut warmer keeps level light water frames clip light light warmer water cut two.",
+   "time": 1796389917000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.run",
+      "args": "scene 5",
+      "ms": 537,
+      "status": "ok",
+      "cardId": "c236",
+      "cardTitle": "Audio",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796389917000,
+   "state": "done",
+   "payload": {
+    "title": "Audio",
+    "subtitle": "scene 2",
+    "summary": "Outcome of request 236"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c236"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796389958000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796389999000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot warmer light keeps keeps water two level level the clip the clip level water jetty warmer earlier.",
+   "time": 1796390040000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 2",
+      "ms": 1489,
+      "status": "ok",
+      "cardId": "c239",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796390040000,
+   "state": "done",
+   "payload": {
+    "title": "Grade options",
+    "subtitle": "scene 3",
+    "summary": "Outcome of request 239"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c239"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796390081000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796390122000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Water shot jetty cut keeps water two the the cut two water level the keeps the water cut.",
+   "time": 1796390163000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 2",
+      "ms": 952,
+      "status": "ok",
+      "cardId": "c242",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796390163000,
+   "state": "done",
+   "payload": {
+    "title": "Proposal",
+    "subtitle": "scene 1",
+    "summary": "Outcome of request 242"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c242"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796390204000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Make the morning cooler",
+   "time": 1796390245000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Keeps frames two water frames keeps shot cut clip two clip earlier.",
+   "time": 1796390286000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 5",
+      "ms": 946,
+      "status": "ok",
+      "cardId": "c245",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796390286000,
+   "state": "done",
+   "payload": {
+    "title": "Color",
+    "subtitle": "scene 4",
+    "summary": "Outcome of request 245"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c245"
+  },
+  {
+   "kind": "user",
+   "text": "Put the sunset shots in shooting order",
+   "time": 1796390368000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot warmer warmer jetty two warmer the frames two light jetty shot jetty light two jetty two clip shot shot two jetty light cut two cut keeps.",
+   "time": 1796390409000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 3",
+      "ms": 1450,
+      "status": "ok",
+      "cardId": "c248",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796390409000,
+   "state": "live",
+   "payload": {
+    "clips": [
+     {
+      "id": "S01",
+      "name": "Wide, shoreline",
+      "frame": "../dev/fixtures/grade-options/frames/f0.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:03:00"
+     },
+     {
+      "id": "S02",
+      "name": "Close, hands",
+      "frame": "../dev/fixtures/grade-options/frames/f1.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:05:00"
+     },
+     {
+      "id": "S03",
+      "name": "Medium, walk",
+      "frame": "../dev/fixtures/grade-options/frames/f2.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:07:00"
+     },
+     {
+      "id": "S04",
+      "name": "Dusk, porch",
+      "frame": "../dev/fixtures/grade-options/frames/f3.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:09:00"
+     }
+    ],
+    "options": [
+     {
+      "id": "tech",
+      "letter": "A",
+      "name": "Neutral technical",
+      "description": "Log decoded to Rec.709, exposure and white balance matched across shots",
+      "kind": "technical",
+      "look": {},
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       }
+      }
+     },
+     {
+      "id": "o1",
+      "letter": "B",
+      "name": "Warm morning",
+      "description": "Golden mid-tones, cream highlights, gentle contrast",
+      "kind": "look",
+      "look": {
+       "balance": {
+        "shadows": [
+         0,
+         0
+        ],
+        "midtones": [
+         6,
+         1
+        ],
+        "highlights": [
+         4,
+         0
+        ]
+       },
+       "saturation": 1.05
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       }
+      }
+     },
+     {
+      "id": "o2",
+      "letter": "C",
+      "name": "Filmic soft",
+      "description": "Lifted blacks, rolled highlights, muted greens",
+      "kind": "look",
+      "look": {
+       "look": {
+        "name": "filmic-soft",
+        "strength": 1.0
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       }
+      }
+     },
+     {
+      "id": "o3",
+      "letter": "D",
+      "name": "Cool contrast",
+      "description": "Cleaner whites, deeper shadows, cooler sky",
+      "kind": "look",
+      "look": {
+       "contrast": 1.2,
+       "saturation": 0.92,
+       "balance": {
+        "shadows": [
+         -4,
+         0
+        ],
+        "midtones": [
+         -3,
+         0
+        ],
+        "highlights": [
+         0,
+         0
+        ]
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "target": {
+     "kind": "sequence",
+     "id": "seq-2",
+     "label": "shoot 2 string-out"
+    },
+    "scene": "Beach",
+    "selected": "o1",
+    "title": "Grade options · beach",
+    "subtitle": "string-out shoot 2",
+    "summary": "Outcome of request 248"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c248"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796390491000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Jetty level warmer cut earlier warmer shot cut frames light level warmer light.",
+   "time": 1796390532000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "proposal.run",
+      "args": "scene 4",
+      "ms": 1953,
+      "status": "ok",
+      "cardId": "c251",
+      "cardTitle": "Proposal",
+      "cardKind": "proposal"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "proposal",
+   "time": 1796390532000,
+   "state": "live",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Beach (proposal: tighten)",
+    "original": "Beach",
+    "summary": "Outcome of request 251",
+    "diff": {
+     "duration": {
+      "before": "4:10",
+      "after": "1:32"
+     },
+     "strips": {
+      "before": {
+       "source": "../dev/fixtures/agent-cards/strip_before.jpg",
+       "frames": 12
+      },
+      "after": {
+       "source": "../dev/fixtures/agent-cards/strip_after.jpg",
+       "frames": 12
+      }
+     },
+     "clips": [
+      {
+       "op": "trimmed",
+       "name": "C003",
+       "detail": "−2.1 s at the head",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C004",
+       "detail": "repeated wide",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C009",
+       "detail": "before C006",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C011",
+       "detail": "−4.0 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_3.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_3.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C017",
+       "detail": "the laugh, 3.2 s",
+       "after": "../dev/fixtures/agent-cards/clip_4.jpg"
+      }
+     ]
+    }
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c251"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796390573000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796390614000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Two two clip water cut frames keeps light cut cut keeps clip warmer earlier frames water keeps water jetty light cut two water light cut warmer level shot clip light shot light frames earlier level level two the clip earlier water warmer frames the two earlier shot earlier warmer level cut jetty cut clip shot shot light jetty.",
+   "time": 1796390655000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 5",
+      "ms": 1256,
+      "status": "ok",
+      "cardId": "c254",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796390655000,
+   "state": "live",
+   "payload": {
+    "sequence": {
+     "id": "seq-shoot2",
+     "name": "Shoot 2 string-out"
+    },
+    "fps": 23.976,
+    "aspect": 1.7777777777777777,
+    "cut": {
+     "id": "cut-7",
+     "index": 7,
+     "count": 23,
+     "track": "V1",
+     "position": 4321,
+     "out": {
+      "clipId": 41,
+      "binId": "12",
+      "name": "C015",
+      "in": 100,
+      "end": 412,
+      "mediaStart": 0,
+      "mediaEnd": 460,
+      "frameTemplate": "../dev/fixtures/trim/out_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 75,
+      "frameMax": 114,
+      "strip": {
+       "source": "../dev/fixtures/trim/out_strip.jpg",
+       "from": 300,
+       "to": 460
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/out_wave.png",
+       "from": 300,
+       "to": 460
+      }
+     },
+     "in": {
+      "clipId": 42,
+      "binId": "13",
+      "name": "C016",
+      "start": 60,
+      "end": 400,
+      "mediaStart": 0,
+      "mediaEnd": 400,
+      "frameTemplate": "../dev/fixtures/trim/in_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 0,
+      "frameMax": 39,
+      "strip": {
+       "source": "../dev/fixtures/trim/in_strip.jpg",
+       "from": 0,
+       "to": 160
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/in_wave.png",
+       "from": 0,
+       "to": 160
+      }
+     }
+    },
+    "summary": "Outcome of request 254"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c254"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796390696000,
+   "state": "done"
+  },
+  {
+   "kind": "user",
+   "text": "Which clips have the dog?",
+   "time": 1796390737000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Frames warmer earlier two frames jetty two keeps level clip clip warmer frames warmer the jetty clip level clip earlier jetty two the clip earlier earlier.",
+   "time": 1796390778000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 4",
+      "ms": 1057,
+      "status": "ok",
+      "cardId": "c257",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796390778000,
+   "state": "live",
+   "payload": {
+    "clips": [
+     {
+      "id": "S01",
+      "name": "Wide, shoreline",
+      "frame": "../dev/fixtures/grade-options/frames/f0.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:03:00"
+     },
+     {
+      "id": "S02",
+      "name": "Close, hands",
+      "frame": "../dev/fixtures/grade-options/frames/f1.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:05:00"
+     },
+     {
+      "id": "S03",
+      "name": "Medium, walk",
+      "frame": "../dev/fixtures/grade-options/frames/f2.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:07:00"
+     },
+     {
+      "id": "S04",
+      "name": "Dusk, porch",
+      "frame": "../dev/fixtures/grade-options/frames/f3.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:09:00"
+     }
+    ],
+    "options": [
+     {
+      "id": "tech",
+      "letter": "A",
+      "name": "Neutral technical",
+      "description": "Log decoded to Rec.709, exposure and white balance matched across shots",
+      "kind": "technical",
+      "look": {},
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       }
+      }
+     },
+     {
+      "id": "o1",
+      "letter": "B",
+      "name": "Warm morning",
+      "description": "Golden mid-tones, cream highlights, gentle contrast",
+      "kind": "look",
+      "look": {
+       "balance": {
+        "shadows": [
+         0,
+         0
+        ],
+        "midtones": [
+         6,
+         1
+        ],
+        "highlights": [
+         4,
+         0
+        ]
+       },
+       "saturation": 1.05
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       }
+      }
+     },
+     {
+      "id": "o2",
+      "letter": "C",
+      "name": "Filmic soft",
+      "description": "Lifted blacks, rolled highlights, muted greens",
+      "kind": "look",
+      "look": {
+       "look": {
+        "name": "filmic-soft",
+        "strength": 1.0
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       }
+      }
+     },
+     {
+      "id": "o3",
+      "letter": "D",
+      "name": "Cool contrast",
+      "description": "Cleaner whites, deeper shadows, cooler sky",
+      "kind": "look",
+      "look": {
+       "contrast": 1.2,
+       "saturation": 0.92,
+       "balance": {
+        "shadows": [
+         -4,
+         0
+        ],
+        "midtones": [
+         -3,
+         0
+        ],
+        "highlights": [
+         0,
+         0
+        ]
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "target": {
+     "kind": "sequence",
+     "id": "seq-2",
+     "label": "shoot 2 string-out"
+    },
+    "scene": "Beach",
+    "selected": "o1",
+    "title": "Grade options · beach",
+    "subtitle": "string-out shoot 2",
+    "summary": "Outcome of request 257"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c257"
+  },
+  {
+   "kind": "user",
+   "text": "Trim the cut after the dive by a few frames",
+   "time": 1796390860000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot frames water earlier cut earlier clip the two the water warmer two cut level frames warmer two earlier the light frames clip clip warmer water cut water keeps earlier.",
+   "time": 1796390901000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "trim.run",
+      "args": "scene 5",
+      "ms": 1083,
+      "status": "ok",
+      "cardId": "c260",
+      "cardTitle": "Trim",
+      "cardKind": "trim"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "trim",
+   "time": 1796390901000,
+   "state": "live",
+   "payload": {
+    "sequence": {
+     "id": "seq-shoot2",
+     "name": "Shoot 2 string-out"
+    },
+    "fps": 23.976,
+    "aspect": 1.7777777777777777,
+    "cut": {
+     "id": "cut-7",
+     "index": 7,
+     "count": 23,
+     "track": "V1",
+     "position": 4321,
+     "out": {
+      "clipId": 41,
+      "binId": "12",
+      "name": "C015",
+      "in": 100,
+      "end": 412,
+      "mediaStart": 0,
+      "mediaEnd": 460,
+      "frameTemplate": "../dev/fixtures/trim/out_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 75,
+      "frameMax": 114,
+      "strip": {
+       "source": "../dev/fixtures/trim/out_strip.jpg",
+       "from": 300,
+       "to": 460
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/out_wave.png",
+       "from": 300,
+       "to": 460
+      }
+     },
+     "in": {
+      "clipId": 42,
+      "binId": "13",
+      "name": "C016",
+      "start": 60,
+      "end": 400,
+      "mediaStart": 0,
+      "mediaEnd": 400,
+      "frameTemplate": "../dev/fixtures/trim/in_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 0,
+      "frameMax": 39,
+      "strip": {
+       "source": "../dev/fixtures/trim/in_strip.jpg",
+       "from": 0,
+       "to": 160
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/in_wave.png",
+       "from": 0,
+       "to": 160
+      }
+     }
+    },
+    "summary": "Outcome of request 260"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c260"
+  },
+  {
+   "kind": "user",
+   "text": "Tighten the evening to 40 seconds",
+   "time": 1796390983000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Level level clip frames the water water earlier the cut clip shot the level jetty cut level jetty earlier.",
+   "time": 1796391024000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 1",
+      "ms": 1748,
+      "status": "ok",
+      "cardId": "c263",
+      "cardTitle": "Grade-options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796391024000,
+   "state": "live",
+   "payload": {
+    "clips": [
+     {
+      "id": "S01",
+      "name": "Wide, shoreline",
+      "frame": "../dev/fixtures/grade-options/frames/f0.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:03:00"
+     },
+     {
+      "id": "S02",
+      "name": "Close, hands",
+      "frame": "../dev/fixtures/grade-options/frames/f1.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:05:00"
+     },
+     {
+      "id": "S03",
+      "name": "Medium, walk",
+      "frame": "../dev/fixtures/grade-options/frames/f2.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:07:00"
+     },
+     {
+      "id": "S04",
+      "name": "Dusk, porch",
+      "frame": "../dev/fixtures/grade-options/frames/f3.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:09:00"
+     }
+    ],
+    "options": [
+     {
+      "id": "tech",
+      "letter": "A",
+      "name": "Neutral technical",
+      "description": "Log decoded to Rec.709, exposure and white balance matched across shots",
+      "kind": "technical",
+      "look": {},
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       }
+      }
+     },
+     {
+      "id": "o1",
+      "letter": "B",
+      "name": "Warm morning",
+      "description": "Golden mid-tones, cream highlights, gentle contrast",
+      "kind": "look",
+      "look": {
+       "balance": {
+        "shadows": [
+         0,
+         0
+        ],
+        "midtones": [
+         6,
+         1
+        ],
+        "highlights": [
+         4,
+         0
+        ]
+       },
+       "saturation": 1.05
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       }
+      }
+     },
+     {
+      "id": "o2",
+      "letter": "C",
+      "name": "Filmic soft",
+      "description": "Lifted blacks, rolled highlights, muted greens",
+      "kind": "look",
+      "look": {
+       "look": {
+        "name": "filmic-soft",
+        "strength": 1.0
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       }
+      }
+     },
+     {
+      "id": "o3",
+      "letter": "D",
+      "name": "Cool contrast",
+      "description": "Cleaner whites, deeper shadows, cooler sky",
+      "kind": "look",
+      "look": {
+       "contrast": 1.2,
+       "saturation": 0.92,
+       "balance": {
+        "shadows": [
+         -4,
+         0
+        ],
+        "midtones": [
+         -3,
+         0
+        ],
+        "highlights": [
+         0,
+         0
+        ]
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "target": {
+     "kind": "sequence",
+     "id": "seq-2",
+     "label": "shoot 2 string-out"
+    },
+    "scene": "Beach",
+    "selected": "o1",
+    "title": "Grade options · beach",
+    "subtitle": "string-out shoot 2",
+    "summary": "Outcome of request 263"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c263"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio",
+   "time": 1796391106000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "Shot jetty two keeps jetty earlier light earlier earlier clip clip keeps light the clip earlier cut two clip light level warmer keeps level cut the earlier level light frames warmer light warmer level clip cut light frames cut the warmer jetty jetty two shot.",
+   "time": 1796391147000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "color.run",
+      "args": "scene 2",
+      "ms": 2647,
+      "status": "ok",
+      "cardId": "c266",
+      "cardTitle": "Color",
+      "cardKind": "color"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "color",
+   "time": 1796391147000,
+   "state": "live",
+   "payload": {
+    "clip": {
+     "id": "12",
+     "name": "S1-03"
+    },
+    "targets": [
+     {
+      "id": "shot",
+      "label": "This shot"
+     },
+     {
+      "id": "scene",
+      "label": "Scene · 6 shots",
+      "sceneId": "s1-sc2"
+     },
+     {
+      "id": "option",
+      "label": "Option B",
+      "optionId": "B"
+     }
+    ],
+    "target": "shot",
+    "frames": [
+     {
+      "src": "../dev/fixtures/color/frame_0.jpg",
+      "label": "S1-03 · 00:04",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_1.jpg",
+      "label": "S1-03 · 00:11",
+      "clipId": "12",
+      "shot": "this"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_2.jpg",
+      "label": "S1-02",
+      "clipId": "11",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_3.jpg",
+      "label": "S1-04",
+      "clipId": "13",
+      "shot": "neighbour"
+     },
+     {
+      "src": "../dev/fixtures/color/frame_anam.jpg",
+      "label": "S1-05",
+      "clipId": "14",
+      "shot": "neighbour",
+      "anamorphic": true,
+      "pixelAspect": 1.6
+     }
+    ],
+    "frame": 0,
+    "grade": {
+     "version": 2,
+     "exposure": 0.5,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 4.0,
+     "tint": -1.0,
+     "contrast": 1.12,
+     "pivot": 0.18,
+     "shadows": 0,
+     "highlights": 0,
+     "saturation": 1.08,
+     "balance": {
+      "shadows": [
+       0,
+       0
+      ],
+      "midtones": [
+       0,
+       0
+      ],
+      "highlights": [
+       0,
+       0
+      ]
+     }
+    },
+    "base": {
+     "version": 2,
+     "exposure": 0.35,
+     "neutral": [
+      0.12,
+      -0.18
+     ],
+     "temp": 0,
+     "tint": 0,
+     "contrast": 1.0,
+     "pivot": 0.18,
+     "shadows": 0,
+     "highlights": 0,
+     "saturation": 1.0,
+     "balance": {
+      "shadows": [
+       0,
+       0
+      ],
+      "midtones": [
+       0,
+       0
+      ],
+      "highlights": [
+       0,
+       0
+      ]
+     }
+    },
+    "baseKelvin": 5600,
+    "scopes": {
+     "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+     "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png"
+    },
+    "skin": {
+     "faces": 1,
+     "hue": 128.5,
+     "level": 61,
+     "swatch": "#c99a80"
+    },
+    "summary": "Outcome of request 266"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c266"
+  },
+  {
+   "kind": "status",
+   "text": "Saved",
+   "time": 1796391188000,
+   "state": "done"
+  }
+ ],
+ "toolResponses": {
+  "grade.apply_option": {
+   "ok": true,
+   "result": {
+    "applied": true,
+    "option": "o1",
+    "clips": 4,
+    "undoIndex": 12
+   },
+   "delayMs": 500
+  },
+  "grade.refine": {
+   "ok": true,
+   "result": {
+    "requestId": "rq1",
+    "taskId": "t2"
+   },
+   "delayMs": 300
+  },
+  "grade.more_options": {
+   "ok": true,
+   "result": {
+    "requestId": "rq2",
+    "taskId": "t3"
+   },
+   "delayMs": 300
+  },
+  "ui.card": {
+   "ok": true
+  },
+  "audio.set_gain": {
+   "ok": false,
+   "error": "tool audio.set_gain is not registered"
+  },
+  "audio.normalize": {
+   "ok": false,
+   "error": "tool audio.normalize is not registered"
+  },
+  "audio.measure": {
+   "ok": true,
+   "result": {
+    "clips": [
+     {
+      "clipId": 100,
+      "gain": 8.8
+     },
+     {
+      "clipId": 101,
+      "gain": -4.8
+     },
+     {
+      "clipId": 102,
+      "gain": 20
+     },
+     {
+      "clipId": 103,
+      "gain": 0.0
+     },
+     {
+      "clipId": 104,
+      "gain": 2.6
+     },
+     {
+      "clipId": 105,
+      "gain": 0.0
+     }
+    ]
+   }
+  },
+  "monitor.seek": {
+   "ok": true
+  },
+  "monitor.play_clip": {
+   "ok": false,
+   "error": "tool monitor.play_clip is not registered"
+  },
+  "grade.set": {
+   "ok": true,
+   "delayMs": 80,
+   "result": {
+    "clips": 1,
+    "undo": {
+     "index": 42
+    }
+   }
+  },
+  "grade.measure": {
+   "ok": true,
+   "delayMs": 200,
+   "result": {
+    "neutral": [
+     0.21,
+     -0.25
+    ],
+    "patch_stops": -0.4,
+    "clipped": false
+   }
+  },
+  "grade.scopes": {
+   "ok": true,
+   "delayMs": 120,
+   "result": {
+    "waveform": "../dev/fixtures/color/frame_0_wf_graded.png",
+    "vectorscope": "../dev/fixtures/color/frame_0_vs_graded.png",
+    "skin": {
+     "faces": 1,
+     "hue": 125.0,
+     "level": 63,
+     "swatch": "#c49c86"
+    }
+   }
+  },
+  "project.undo_stack": {
+   "ok": true,
+   "result": {
+    "index": 41
+   }
+  },
+  "sequence.trim_cut": {
+   "ok": true,
+   "result": {
+    "undoIndex": 12
+   },
+   "delayMs": 150
+  },
+  "monitor.play_range": {
+   "ok": true,
+   "result": {
+    "playing": true
+   }
+  },
+  "sequence.cut_info": {
+   "ok": true,
+   "result": {
+    "cut": {
+     "id": "cut-8",
+     "index": 8,
+     "count": 23,
+     "track": "V1",
+     "position": 4661,
+     "out": {
+      "clipId": 42,
+      "binId": "13",
+      "name": "C016",
+      "end": 140,
+      "mediaStart": 0,
+      "mediaEnd": 160,
+      "frameTemplate": "../dev/fixtures/trim/in_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 0,
+      "frameMax": 39,
+      "strip": {
+       "source": "../dev/fixtures/trim/in_strip.jpg",
+       "from": 0,
+       "to": 160
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/in_wave.png",
+       "from": 0,
+       "to": 160
+      },
+      "in": 60
+     },
+     "in": {
+      "clipId": 43,
+      "binId": "12",
+      "name": "C017",
+      "end": 700,
+      "mediaStart": 0,
+      "mediaEnd": 700,
+      "frameTemplate": "../dev/fixtures/trim/out_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 75,
+      "frameMax": 114,
+      "strip": {
+       "source": "../dev/fixtures/trim/out_strip.jpg",
+       "from": 300,
+       "to": 460
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/out_wave.png",
+       "from": 300,
+       "to": 460
+      },
+      "start": 412
+     }
+    }
+   },
+   "delayMs": 400
+  },
+  "monitor.render_frame": {
+   "ok": false,
+   "error": "no render in preview"
+  }
+ }
+}

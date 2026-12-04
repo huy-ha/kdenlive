@@ -1,0 +1,223 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+import QtQuick
+import QtQuick.Layouts
+import "../.."
+import "../../controls"
+
+// The colour card's controls, in the order a colourist works: exposure; white balance (temperature in K, tint, the
+// pad, pick a neutral); tone (contrast about a pivot, shadows, highlights); saturation; three-way balance behind a
+// disclosure. Values are colorsci v2 grade keys. Each control is "controlled": it shows grade[key] and reports
+//   edited(patch)            on every change (the card previews it: one property update + GradeService.setGrade)
+//   committed(patch, label)  once at the end of a gesture (the card makes one undoable grade.set call)
+// `base` holds the technical values every reset goes back to.
+ColumnLayout {
+    id: cc
+    property var grade: ({})
+    property var base: ({})
+    property real baseKelvin: 5600
+    property bool narrow: false
+    property bool picking: false
+    property bool pickBusy: false
+    property bool pickAvailable: true        // grade.measure exists
+    property bool wheelsOpen: false
+    signal edited(var patch)
+    signal committed(var patch, string label)
+    signal pickRequested(bool on)
+    signal wheelsToggled(bool open)
+    spacing: Theme.space1
+
+    function v(k, d) { return grade && grade[k] !== undefined ? grade[k] : (base && base[k] !== undefined ? base[k] : d) }
+    function b(k, d) { return base && base[k] !== undefined ? base[k] : d }
+    function one(k, x) { var p = {}; p[k] = x; return p }
+    function signedStr(x, n) { return (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(n) }
+    // temperature: colorsci v2 'temp' steps of 0.002 u'v' (about 3.9 mired), shown as kelvin around the base white;
+    // a positive step is warmer, so it reads as a higher setting, as on a camera's white-balance dial
+    readonly property real miredPerStep: 3.9
+    function kelvin(t) { var m = 1e6 / baseKelvin - t * miredPerStep; return m > 0 ? 1e6 / m : 1e5 }
+    function tempOf(k) { return (1e6 / baseKelvin - 1e6 / Math.max(1000, k)) / miredPerStep }
+    readonly property int changedTone: ["contrast", "pivot", "shadows", "highlights"].filter(function (k) { return Math.abs(v(k, 0) - b(k, k === "contrast" ? 1 : k === "pivot" ? 0.18 : 0)) > 1e-6 }).length
+
+    // ---------------------------------------------------------------- exposure
+    SectionHeader { text: "Exposure"; Layout.fillWidth: true }
+    Slider {
+        Layout.fillWidth: true
+        label: "Exposure"; unit: "st"
+        from: -4; to: 4; step: 0.05; decimals: 2
+        defaultValue: cc.b("exposure", 0)
+        Binding on value { value: cc.v("exposure", 0) }
+        onEdited: (x) => cc.edited(cc.one("exposure", x))
+        onCommitted: (x) => cc.committed(cc.one("exposure", x), "Exposure " + cc.signedStr(x, 2) + " stops")
+    }
+
+    // ---------------------------------------------------------------- white balance
+    SectionHeader {
+        text: "White balance"; Layout.fillWidth: true; Layout.topMargin: Theme.space3
+        detail: Math.abs(cc.v("temp", 0)) < 0.05 && Math.abs(cc.v("tint", 0)) < 0.05 ? "" : Math.round(cc.kelvin(cc.v("temp", 0)) / 10) * 10 + " K"
+        Button {
+            small: true; variant: "quiet"
+            icon: "eyedropper"
+            text: "Pick neutral"            // always labelled, also in a narrow column: an icon alone is hard to find
+            checkable: true
+            checked: cc.picking
+            busy: cc.pickBusy
+            enabled: cc.pickAvailable
+            tooltip: cc.pickAvailable ? "Pick neutral: click or drag over something that should be grey or white (Esc cancels)"
+                                      : "Pick neutral needs the grade.measure tool, which this version of the editor does not have yet"
+            onClicked: cc.pickRequested(checked)
+        }
+    }
+    GridLayout {   // wide: sliders | pad; narrow: the pad under the sliders, never hidden
+        Layout.fillWidth: true
+        columns: cc.narrow ? 1 : 2
+        columnSpacing: Theme.space5
+        rowSpacing: Theme.space2
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
+            spacing: Theme.space1
+            Slider {
+                id: tempSlider
+                Layout.fillWidth: true
+                label: "Temperature"
+                gradient: "temperature"
+                from: -40; to: 40; step: 0.5; decimals: 1
+                defaultValue: cc.b("temp", 0)
+                format: function (t) { return Math.round(cc.kelvin(t) / 10) * 10 + " K" }
+                parse: function (s) { var k = parseFloat(String(s).replace(/[^0-9.]/g, "")); return isNaN(k) ? NaN : cc.tempOf(k) }
+                Binding on value { value: cc.v("temp", 0) }
+                onEdited: (x) => cc.edited(cc.one("temp", x))
+                onCommitted: (x) => cc.committed(cc.one("temp", x), "Temperature " + Math.round(cc.kelvin(x) / 10) * 10 + " K")
+            }
+            Slider {
+                Layout.fillWidth: true
+                label: "Tint"
+                gradient: "tint"
+                from: -40; to: 40; step: 0.5; decimals: 1
+                defaultValue: cc.b("tint", 0)
+                Binding on value { value: cc.v("tint", 0) }
+                onEdited: (x) => cc.edited(cc.one("tint", x))
+                onCommitted: (x) => cc.committed(cc.one("tint", x), "Tint " + cc.signedStr(x, 1) + (x > 0 ? " (magenta)" : x < 0 ? " (green)" : ""))
+            }
+            UiText {
+                Layout.leftMargin: Theme.labelWidth
+                role: "meta"
+                text: cc.narrow ? "Relative to " + Math.round(cc.baseKelvin) + " K" : "Relative to " + Math.round(cc.baseKelvin) + " K · Option drags in fine steps"
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+        }
+        TempTintPad {   // the two sliders as one 2-D control; the pad's -1..1 spans ±20 steps
+            id: pad
+            Layout.alignment: cc.narrow ? Qt.AlignHCenter : Qt.AlignVCenter
+            Layout.preferredWidth: Theme.padSize * 3 / 4
+            Layout.preferredHeight: Theme.padSize * 3 / 4
+            readonly property real span: 20
+            baseKelvin: cc.baseKelvin
+            Binding on temp { value: Math.max(-1, Math.min(1, cc.v("temp", 0) / pad.span)) }
+            Binding on tint { value: Math.max(-1, Math.min(1, cc.v("tint", 0) / pad.span)) }
+            function patch(t, n) { return { temp: Math.round(t * span * 10) / 10, tint: Math.round(n * span * 10) / 10 } }
+            onEdited: (t, n) => cc.edited(patch(t, n))
+            onCommitted: (t, n) => cc.committed(patch(t, n), "White balance " + Math.round(cc.kelvin(t * span) / 10) * 10 + " K, tint " + cc.signedStr(n * span, 1))
+        }
+    }
+
+    // ---------------------------------------------------------------- tone
+    SectionHeader { text: "Tone"; Layout.fillWidth: true; Layout.topMargin: Theme.space3
+                    detail: cc.changedTone > 0 ? cc.changedTone + " changed" : "" }
+    Slider {
+        Layout.fillWidth: true
+        label: "Contrast"
+        from: 0.5; to: 2; step: 0.01; decimals: 2
+        defaultValue: cc.b("contrast", 1)
+        format: function (x) { return Math.round(x * 100) + " %" }
+        parse: function (s) { return parseFloat(s) / 100 }
+        Binding on value { value: cc.v("contrast", 1) }
+        onEdited: (x) => cc.edited(cc.one("contrast", x))
+        onCommitted: (x) => cc.committed(cc.one("contrast", x), "Contrast " + Math.round(x * 100) + " %")
+    }
+    Slider {
+        Layout.fillWidth: true
+        label: "Pivot"
+        bipolar: false
+        from: 0.05; to: 0.6; step: 0.01; decimals: 2
+        defaultValue: cc.b("pivot", 0.18)
+        format: function (x) { return Math.round(x * 100) + " %" }
+        parse: function (s) { return parseFloat(s) / 100 }
+        Binding on value { value: cc.v("pivot", 0.18) }
+        onEdited: (x) => cc.edited(cc.one("pivot", x))
+        onCommitted: (x) => cc.committed(cc.one("pivot", x), "Contrast pivot " + Math.round(x * 100) + " % grey")
+    }
+    Slider {
+        Layout.fillWidth: true
+        label: "Shadows"
+        from: -1.8; to: 1.8; step: 0.02; decimals: 2
+        defaultValue: cc.b("shadows", 0)
+        Binding on value { value: cc.v("shadows", 0) }
+        onEdited: (x) => cc.edited(cc.one("shadows", x))
+        onCommitted: (x) => cc.committed(cc.one("shadows", x), "Shadows " + cc.signedStr(x, 2))
+    }
+    Slider {
+        Layout.fillWidth: true
+        label: "Highlights"
+        from: -1.8; to: 1.8; step: 0.02; decimals: 2
+        defaultValue: cc.b("highlights", 0)
+        Binding on value { value: cc.v("highlights", 0) }
+        onEdited: (x) => cc.edited(cc.one("highlights", x))
+        onCommitted: (x) => cc.committed(cc.one("highlights", x), "Highlights " + cc.signedStr(x, 2))
+    }
+
+    // ---------------------------------------------------------------- colour
+    SectionHeader { text: "Colour"; Layout.fillWidth: true; Layout.topMargin: Theme.space3 }
+    Slider {
+        Layout.fillWidth: true
+        label: "Saturation"
+        bipolar: false
+        from: 0; to: 2; step: 0.01; decimals: 2
+        defaultValue: cc.b("saturation", 1)
+        format: function (x) { return Math.round(x * 100) + " %" }
+        parse: function (s) { return parseFloat(s) / 100 }
+        Binding on value { value: cc.v("saturation", 1) }
+        onEdited: (x) => cc.edited(cc.one("saturation", x))
+        onCommitted: (x) => cc.committed(cc.one("saturation", x), "Saturation " + Math.round(x * 100) + " %")
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space2
+        Disclosure {
+            id: wheelsDisc
+            Layout.fillWidth: true
+            text: "Colour balance"
+            detail: wheels.changedCount === 0 ? "neutral" : wheels.changedCount + " changed"
+            expanded: cc.wheelsOpen
+            onToggled: (e) => cc.wheelsToggled(e)
+        }
+        IconButton {   // reset the three zones' colour (the level strips are the Exposure / Shadows / Highlights rows)
+            small: true; icon: "reset"
+            opacity: wheels.changedCount > 0 ? 1 : 0
+            enabled: wheels.changedCount > 0
+            tooltip: "Reset colour balance to neutral"
+            onClicked: cc.committed({ balance: cc.b("balance", { shadows: [0, 0], midtones: [0, 0], highlights: [0, 0] }) }, "Colour balance reset")
+        }
+    }
+    Item {   // the wheels, behind the disclosure; height animates (DESIGN.md 10)
+        Layout.fillWidth: true
+        Layout.preferredHeight: cc.wheelsOpen ? wheels.implicitHeight + Theme.space3 : 0
+        clip: true
+        Behavior on Layout.preferredHeight { NumberAnimation { duration: Theme.durationSlow; easing.type: Theme.easing } }
+        BalanceWheels {
+            id: wheels
+            y: Theme.space3
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: cc.narrow ? Theme.space3 : Theme.space6
+            visible: parent.height > 0
+            opacity: cc.wheelsOpen ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+            grade: cc.grade
+            onEdited: (p) => cc.edited(p)
+            onCommitted: (p) => cc.committed(p, "Colour balance")
+        }
+    }
+}

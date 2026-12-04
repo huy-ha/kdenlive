@@ -1,0 +1,33 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "proposal",
+   "state": "live",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Beach (proposal: tighten)",
+    "original": "Beach",
+    "summary": "I kept the three swings and the laugh and dropped the repeated wides. The beach now runs 1:32; the cut lands on the second swing."
+   },
+   "ui": {},
+   "text": ""
+  }
+ ],
+ "toolResponses": {
+  "proposal.diff": {
+   "ok": false,
+   "error": "unknown tool proposal.diff",
+   "delayMs": 50
+  }
+ }
+}

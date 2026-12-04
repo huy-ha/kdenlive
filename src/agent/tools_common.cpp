@@ -1,0 +1,779 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+#include "tools_common.h"
+
+#include "bin/projectclip.h"
+#include "bin/projectitemmodel.h"
+#include "core.h"
+#include "doc/docundostack.hpp"
+#include "doc/kdenlivedoc.h"
+#include "jobs/taskmanager.h"
+#include "effects/effectstack/model/effectitemmodel.hpp"
+#include "effects/effectstack/model/effectstackmodel.hpp"
+#include "macros.hpp"
+#include "project/projectmanager.h"
+#include "timeline2/model/timelineitemmodel.hpp"
+#include "timeline2/model/trackmodel.hpp"
+
+#include <QApplication>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QWidget>
+
+namespace AgentTools {
+
+void registerAll()
+{
+    static bool done = false;
+    if (done) {
+        return;
+    }
+    done = true;
+    // older tools whose names became aliases of the tools below
+    for (const char *old : {"project.new", "sequence.insert_clip", "library.set_clip_property"}) {
+        ToolRegistry::self()->remove(QString::fromLatin1(old));
+    }
+    registerProjectTools();
+    registerLibraryTools();
+    registerSequenceTools();
+    registerGradeTools();
+    registerProposalTools();
+    registerMonitorTools();
+}
+
+QJsonObject fail(const QString &message)
+{
+    return TR::error(message);
+}
+
+void add(const QString &name, ToolSpec::Effect effect, const QString &description, const QJsonObject &schema, const RunFn &run, const QStringList &aliases,
+         bool agent)
+{
+    ToolSpec t;
+    t.name = name;
+    t.effect = effect;
+    t.description = description;
+    t.schema = schema;
+    t.aliases = aliases;
+    t.agent = agent;
+    t.run = run;
+    ToolRegistry::self()->add(t);
+}
+
+void addAsync(const QString &name, ToolSpec::Effect effect, const QString &description, const QJsonObject &schema, const AsyncFn &run,
+              const QStringList &aliases, bool agent)
+{
+    ToolSpec t;
+    t.name = name;
+    t.effect = effect;
+    t.description = description;
+    t.schema = schema;
+    t.aliases = aliases;
+    t.agent = agent;
+    t.runAsync = run;
+    ToolRegistry::self()->add(t);
+}
+
+QJsonObject enumOf(const QStringList &values, const QString &description)
+{
+    QJsonObject o{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("enum"), QJsonArray::fromStringList(values)}};
+    if (!description.isEmpty()) {
+        o.insert(QStringLiteral("description"), description);
+    }
+    return o;
+}
+
+QJsonObject timeArg(const QString &description)
+{
+    return TR::any(QString(description + QStringLiteral(" (integer frames, or \"2.5s\" seconds, or timecode \"00:00:01:12\")")));
+}
+
+QJsonObject sequenceArg()
+{
+    return TR::str(QStringLiteral("sequence uuid, bin id or exact name; default: the active sequence, or the proposal's copy when the call carries a proposal id"));
+}
+
+QString str(const QJsonObject &args, const char *key, const QString &def)
+{
+    const QJsonValue v = args.value(QLatin1String(key));
+    if (v.isString()) {
+        return v.toString();
+    }
+    if (v.isDouble()) {
+        return QString::number(v.toDouble());
+    }
+    return def;
+}
+
+int integer(const QJsonObject &args, const char *key, int def)
+{
+    const QJsonValue v = args.value(QLatin1String(key));
+    return v.isDouble() ? v.toInt() : def;
+}
+
+double fps()
+{
+    return pCore ? pCore->getCurrentFps() : 25.;
+}
+
+bool toFrames(const QJsonValue &v, int *frames, QString *error)
+{
+    if (v.isDouble()) {
+        *frames = int(qRound(v.toDouble()));
+        return true;
+    }
+    if (v.isString()) {
+        QString s = v.toString().trimmed();
+        if (s.endsWith(QLatin1Char('s'))) {
+            bool ok = false;
+            const double sec = s.chopped(1).toDouble(&ok);
+            if (ok) {
+                *frames = int(qRound(sec * fps()));
+                return true;
+            }
+        }
+        static const QRegularExpression tc(QStringLiteral("^(\\d+):(\\d+):(\\d+)[:;.](\\d+)$"));
+        const auto m = tc.match(s);
+        if (m.hasMatch()) {
+            const int base = int(qRound(fps()));
+            *frames = int(qRound((m.captured(1).toInt() * 3600 + m.captured(2).toInt() * 60 + m.captured(3).toInt()) * fps())) + m.captured(4).toInt();
+            Q_UNUSED(base)
+            return true;
+        }
+        bool ok = false;
+        const int f = s.toInt(&ok);
+        if (ok) {
+            *frames = f;
+            return true;
+        }
+    }
+    if (error) {
+        *error = QStringLiteral("not a time value: %1 (use frames, \"2.5s\" or \"hh:mm:ss:ff\")").arg(QString::fromUtf8(QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact)));
+    }
+    return false;
+}
+
+QString editGate()
+{
+    if (!pCore || !pCore->currentDoc() || !pCore->projectManager()) {
+        return QStringLiteral("no project is open");
+    }
+    if (pCore->projectCloseRequested()) {
+        return QStringLiteral("the project is closing");
+    }
+    if (QWidget *modal = QApplication::activeModalWidget()) {
+        return QStringLiteral("a dialog is open (%1); close it first").arg(modal->windowTitle());
+    }
+    return QString();
+}
+
+std::shared_ptr<ProjectClip> binClip(const QString &binId)
+{
+    if (!pCore || !pCore->projectItemModel() || binId.isEmpty()) {
+        return nullptr;
+    }
+    return pCore->projectItemModel()->getClipByBinID(binId);
+}
+
+bool clipLoading(const std::shared_ptr<ProjectClip> &clip)
+{
+    return !clip->statusReady() || pCore->taskManager.hasPendingJob(ObjectId(KdenliveObjectType::BinClip, clip->clipId().toInt(), QUuid()), AbstractTask::LOADJOB);
+}
+
+std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid)
+{
+    if (!pCore || !pCore->projectItemModel()) {
+        return nullptr;
+    }
+    const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
+    return binClip(binId);
+}
+
+QString sequenceName(const QUuid &uuid)
+{
+    auto clip = sequenceBinClip(uuid);
+    return clip ? clip->clipName() : QString();
+}
+
+QUuid sequenceUuid(const QJsonValue &ref, QString *error)
+{
+    if (!pCore || !pCore->currentDoc()) {
+        *error = QStringLiteral("no project is open");
+        return QUuid();
+    }
+    const QString s = ref.isDouble() ? QString::number(ref.toInt()) : ref.toString().trimmed();
+    if (s.isEmpty()) {
+        return pCore->currentTimelineId();
+    }
+    const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+    const QUuid asUuid(s);
+    if (!asUuid.isNull() && all.contains(asUuid)) {
+        return asUuid;
+    }
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (it.value() == s) {
+            return it.key();
+        }
+    }
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        auto clip = binClip(it.value());
+        if (clip && clip->clipName() == s) {
+            return it.key();
+        }
+    }
+    QStringList names;
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        names << sequenceName(it.key());
+    }
+    *error = QStringLiteral("no sequence '%1' (sequences: %2)").arg(s, names.join(QStringLiteral(", ")));
+    return QUuid();
+}
+
+std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *error)
+{
+    KdenliveDoc *doc = pCore->currentDoc();
+    if (auto t = doc->getTimeline(uuid, true)) {
+        return t;
+    }
+    const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
+    if (binId.isEmpty()) {
+        *error = QStringLiteral("sequence %1 does not exist").arg(uuid.toString());
+        return nullptr;
+    }
+    // opens it in a tab (the application builds sequence models only for open tabs)
+    const QUuid active = pCore->currentTimelineId();
+    pCore->projectManager()->openTimeline(binId, -1, uuid, -1, false, nullptr, false);
+    if (active != uuid && !active.isNull() && doc->getTimeline(active, true)) {
+        pCore->projectManager()->setActiveTimeline(active);
+    }
+    auto t = doc->getTimeline(uuid, true);
+    if (!t) {
+        *error = QStringLiteral("could not load sequence %1").arg(sequenceName(uuid));
+    }
+    return t;
+}
+
+std::shared_ptr<TimelineItemModel> resolveTimeline(const QJsonObject &args, const ToolContext &ctx, QString *error)
+{
+    const QString gate = editGate();
+    if (!gate.isEmpty()) {
+        *error = gate;
+        return nullptr;
+    }
+    const QJsonValue ref = args.value(QLatin1String("sequence"));
+    QUuid uuid;
+    if ((ref.isUndefined() || ref.isNull() || ref.toString().isEmpty()) && !ctx.proposalId.isEmpty()) {
+        Proposal p;
+        if (!findProposal(ctx.proposalId, &p)) {
+            *error = QStringLiteral("unknown proposal '%1' (proposal.list shows the open ones)").arg(ctx.proposalId);
+            return nullptr;
+        }
+        if (p.state != QLatin1String("open")) {
+            *error = QStringLiteral("proposal %1 is %2; begin a new one").arg(p.id, p.state);
+            return nullptr;
+        }
+        uuid = p.copy;
+    } else {
+        uuid = sequenceUuid(ref, error);
+        if (uuid.isNull()) {
+            return nullptr;
+        }
+    }
+    return loadTimeline(uuid, error);
+}
+
+int trackIndex(const std::shared_ptr<TimelineItemModel> &timeline, int trackId)
+{
+    return timeline->getTrackPosition(trackId);
+}
+
+int resolveTrack(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonValue &ref, bool audio, QString *error)
+{
+    const int count = timeline->getTracksCount();
+    if (ref.isDouble()) {
+        const int id = ref.toInt();
+        if (timeline->isTrack(id)) {
+            return id;
+        }
+    } else if (ref.isString() && !ref.toString().isEmpty()) {
+        const QString tag = ref.toString().toUpper();
+        for (int i = 0; i < count; ++i) {
+            const int id = timeline->getTrackIndexFromPosition(i);
+            if (timeline->getTrackTagById(id).toUpper() == tag) {
+                return id;
+            }
+        }
+    } else {
+        // default: the lowest video track (V1), or the highest audio track (A1)
+        if (audio) {
+            for (int i = count - 1; i >= 0; --i) {
+                const int id = timeline->getTrackIndexFromPosition(i);
+                if (timeline->isAudioTrack(id)) {
+                    return id;
+                }
+            }
+        } else {
+            for (int i = 0; i < count; ++i) {
+                const int id = timeline->getTrackIndexFromPosition(i);
+                if (!timeline->isAudioTrack(id)) {
+                    return id;
+                }
+            }
+        }
+    }
+    QStringList tags;
+    for (int i = 0; i < count; ++i) {
+        tags << timeline->getTrackTagById(timeline->getTrackIndexFromPosition(i));
+    }
+    *error = QStringLiteral("no track %1 (tracks: %2)").arg(ref.isDouble() ? QString::number(ref.toInt()) : ref.toString(), tags.join(QStringLiteral(", ")));
+    return -1;
+}
+
+int resolveClip(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonValue &ref, const ToolContext &ctx, QString *error)
+{
+    if (!ref.isDouble()) {
+        *error = QStringLiteral("clipId must be a timeline clip id (integer) from sequence.get");
+        return -1;
+    }
+    const int id = ref.toInt();
+    if (timeline->isClip(id)) {
+        return id;
+    }
+    // in a proposal, translate ids of the original sequence to the copy
+    if (!ctx.proposalId.isEmpty()) {
+        Proposal p;
+        if (findProposal(ctx.proposalId, &p)) {
+            QString err;
+            if (auto original = pCore->currentDoc()->getTimeline(p.original, true)) {
+                if (original->isClip(id)) {
+                    const int tix = original->getTrackPosition(original->getClipTrackId(id));
+                    const int pos = original->getClipPosition(id);
+                    const QString bin = original->getClipBinId(id);
+                    if (tix >= 0 && tix < timeline->getTracksCount()) {
+                        const int trackId = timeline->getTrackIndexFromPosition(tix);
+                        const int candidate = timeline->getClipByPosition(trackId, pos);
+                        if (candidate > -1 && timeline->getClipPosition(candidate) == pos && timeline->getClipBinId(candidate) == bin) {
+                            return candidate;
+                        }
+                    }
+                    *error = QStringLiteral("clip %1 of the original has no unchanged counterpart in proposal %2; use the ids from sequence.get in the proposal")
+                                 .arg(id)
+                                 .arg(p.id);
+                    return -1;
+                }
+            }
+        }
+    }
+    *error = QStringLiteral("no clip %1 in sequence '%2' (sequence.get lists the clip ids)").arg(id).arg(sequenceName(timeline->uuid()));
+    return -1;
+}
+
+QString animatedValue(const QString &value)
+{
+    // "0=-3.00" or "00:00:00.000=-3;..." -> last value
+    QString v = value.section(QLatin1Char(';'), -1);
+    const int eq = v.indexOf(QLatin1Char('='));
+    if (eq >= 0) {
+        v = v.mid(eq + 1);
+    }
+    while (!v.isEmpty() && !v.at(0).isDigit() && v.at(0) != QLatin1Char('-') && v.at(0) != QLatin1Char('.')) {
+        v.remove(0, 1);
+    }
+    return v.trimmed();
+}
+
+QString filterProperty(const std::shared_ptr<EffectItemModel> &effect, const QString &name)
+{
+    if (!effect) {
+        return QString();
+    }
+    const char *v = effect->filter().get(name.toUtf8().constData());
+    return v ? QString::fromUtf8(v) : QString();
+}
+
+QString effectParam(const std::shared_ptr<EffectItemModel> &effect, const QString &name)
+{
+    return filterProperty(effect, name);
+}
+
+static std::shared_ptr<EffectItemModel> effectAt(const std::shared_ptr<EffectStackModel> &stack, int row)
+{
+    return std::static_pointer_cast<EffectItemModel>(stack->getEffectStackRow(row));
+}
+
+std::shared_ptr<EffectItemModel> findEffect(const std::shared_ptr<EffectStackModel> &stack, const QString &assetId, const QString &tag)
+{
+    if (!stack) {
+        return nullptr;
+    }
+    const int rows = stack->rowCount();
+    if (!tag.isEmpty()) {
+        for (int i = 0; i < rows; ++i) {
+            auto e = effectAt(stack, i);
+            if (e && e->getAssetId() == assetId && filterProperty(e, QStringLiteral("kdenlive:agentic")) == tag) {
+                return e;
+            }
+        }
+    }
+    for (int i = 0; i < rows; ++i) {
+        auto e = effectAt(stack, i);
+        if (e && e->getAssetId() == assetId) {
+            return e;
+        }
+    }
+    return nullptr;
+}
+
+void setFilterProperty(const std::shared_ptr<EffectItemModel> &effect, const QString &name, const QString &value, Fun &undo, Fun &redo)
+{
+    const QString old = filterProperty(effect, name);
+    std::weak_ptr<EffectItemModel> w = effect;
+    const QByteArray key = name.toUtf8();
+    Fun r = [w, key, value]() {
+        if (auto e = w.lock()) {
+            e->filter().set(key.constData(), value.toUtf8().constData());
+        }
+        return true;
+    };
+    Fun u = [w, key, old]() {
+        if (auto e = w.lock()) {
+            if (old.isEmpty()) {
+                e->filter().clear(key.constData());
+            } else {
+                e->filter().set(key.constData(), old.toUtf8().constData());
+            }
+        }
+        return true;
+    };
+    r();
+    UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+}
+
+bool upsertEffect(const std::shared_ptr<EffectStackModel> &stack, const QString &assetId, const QString &tag, const QMap<QString, QString> &params, Fun &undo,
+                  Fun &redo, QString *error, bool *created)
+{
+    if (!stack) {
+        *error = QStringLiteral("no effect stack");
+        return false;
+    }
+    auto effect = findEffect(stack, assetId, tag);
+    if (created) {
+        *created = !effect;
+    }
+    if (!effect) {
+        Fun u = []() { return true; };
+        Fun r = []() { return true; };
+        const auto res = stack->appendEffectWithUndo(assetId, u, r);
+        if (!res.first) {
+            u();
+            *error = QStringLiteral("the effect %1 could not be added to this clip (is it audio-only / video-only?)").arg(assetId);
+            return false;
+        }
+        for (int i = stack->rowCount() - 1; i >= 0; --i) {
+            auto e = effectAt(stack, i);
+            if (e && e->getAssetId() == assetId && filterProperty(e, QStringLiteral("kdenlive:agentic")).isEmpty()) {
+                effect = e;
+                break;
+            }
+        }
+        if (!effect) {
+            u();
+            *error = QStringLiteral("the effect %1 was added but not found").arg(assetId);
+            return false;
+        }
+        // a new effect: undo removes it and redo re-adds the same object, so its parameters need no undo of their own
+        effect->filter().set("kdenlive:agentic", tag.toUtf8().constData());
+        for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+            effect->setParameter(it.key(), it.value(), true);
+        }
+        UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+        return true;
+    }
+    if (!effect->isAssetEnabled()) {
+        effect->markEnabled(true, undo, redo);
+    }
+    if (filterProperty(effect, QStringLiteral("kdenlive:agentic")).isEmpty() && !tag.isEmpty()) {
+        setFilterProperty(effect, QStringLiteral("kdenlive:agentic"), tag, undo, redo);
+    }
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        const QString name = it.key();
+        const QString value = it.value();
+        const QString old = filterProperty(effect, name);
+        if (old == value) {
+            continue;
+        }
+        std::weak_ptr<EffectItemModel> w = effect;
+        Fun r = [w, name, value]() {
+            if (auto e = w.lock()) {
+                e->setParameter(name, value, true);
+                return true;
+            }
+            return false;
+        };
+        Fun u = [w, name, old]() {
+            if (auto e = w.lock()) {
+                e->setParameter(name, old, true);
+                return true;
+            }
+            return false;
+        };
+        r();
+        UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+    }
+    return true;
+}
+
+bool removeManagedEffect(const std::shared_ptr<EffectStackModel> &stack, const QString &assetId, const QString &tag, Fun &undo, Fun &redo)
+{
+    auto effect = findEffect(stack, assetId, tag);
+    if (!effect) {
+        return false;
+    }
+    if (effect->isBuiltIn()) {
+        // built-in effects stay; disable instead
+        effect->markEnabled(false, undo, redo);
+        return true;
+    }
+    QString name;
+    stack->removeEffectWithUndo(effect, name, undo, redo);
+    return true;
+}
+
+QString effectsSummary(const std::shared_ptr<EffectStackModel> &stack)
+{
+    if (!stack) {
+        return QString();
+    }
+    QStringList parts;
+    const int rows = stack->rowCount();
+    for (int i = 0; i < rows; ++i) {
+        auto e = effectAt(stack, i);
+        if (!e) {
+            continue;
+        }
+        const QString id = e->getAssetId();
+        const QString tag = filterProperty(e, QStringLiteral("kdenlive:agentic"));
+        QString part;
+        if (e->isBuiltIn() && !e->isAssetEnabled()) {
+            continue;
+        }
+        if (id == QLatin1String("avfilter.lut3d")) {
+            part = filterProperty(e, QStringLiteral("kdenlive:agentic.grade")).isEmpty() ? QStringLiteral("lut") : QStringLiteral("grade");
+        } else if (id == QLatin1String("volume")) {
+            const QString level = animatedValue(filterProperty(e, QStringLiteral("level")));
+            part = tag == QLatin1String("mute") || level.toDouble() <= -99. ? QStringLiteral("muted") : QStringLiteral("gain %1 dB").arg(level.toDouble(), 0, 'f', 1);
+        } else if (id == QLatin1String("qtblend")) {
+            part = tag.isEmpty() ? QStringLiteral("transform") : tag;
+        } else {
+            part = id;
+        }
+        if (!e->isAssetEnabled()) {
+            part += QStringLiteral(" (off)");
+        }
+        parts << part;
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+QJsonObject clipFacts(const std::shared_ptr<TimelineItemModel> &timeline, int clipId, bool effects)
+{
+    const int trackId = timeline->getClipTrackId(clipId);
+    const int position = timeline->getClipPosition(clipId);
+    const int in = timeline->getClipIn(clipId);
+    const int duration = timeline->getClipPlaytime(clipId);
+    const QString bin = timeline->getClipBinId(clipId);
+    QJsonObject o{{QStringLiteral("id"), clipId},
+                  {QStringLiteral("bin"), bin},
+                  {QStringLiteral("track"), timeline->getTrackTagById(trackId)},
+                  {QStringLiteral("position"), position},
+                  {QStringLiteral("in"), in},
+                  {QStringLiteral("out"), in + duration - 1},
+                  {QStringLiteral("duration"), duration}};
+    if (auto clip = binClip(bin)) {
+        o.insert(QStringLiteral("name"), clip->clipName());
+    }
+    const double speed = timeline->getClipSpeed(clipId);
+    if (!qFuzzyCompare(speed, 1.)) {
+        o.insert(QStringLiteral("speed"), speed);
+    }
+    const int partner = timeline->getClipSplitPartner(clipId);
+    if (partner > -1) {
+        o.insert(QStringLiteral("partner"), partner);
+    }
+    if (timeline->hasClipEndMix(clipId)) {
+        o.insert(QStringLiteral("mixOut"), true);
+    }
+    if (effects) {
+        const QString fx = effectsSummary(timeline->getClipEffectStackModel(clipId));
+        if (!fx.isEmpty()) {
+            o.insert(QStringLiteral("effects"), fx);
+        }
+    }
+    return o;
+}
+
+QJsonArray listClips(const std::shared_ptr<TimelineItemModel> &timeline, bool effects)
+{
+    QJsonArray out;
+    const int count = timeline->getTracksCount();
+    // video tracks top to bottom, then audio tracks
+    QList<int> order;
+    for (int i = count - 1; i >= 0; --i) {
+        const int id = timeline->getTrackIndexFromPosition(i);
+        if (!timeline->isAudioTrack(id)) {
+            order << id;
+        }
+    }
+    for (int i = count - 1; i >= 0; --i) {
+        const int id = timeline->getTrackIndexFromPosition(i);
+        if (timeline->isAudioTrack(id)) {
+            order << id;
+        }
+    }
+    for (int trackId : std::as_const(order)) {
+        const std::unordered_set<int> items = timeline->getItemsInRange(trackId, 0, -1, false);
+        QList<int> sorted(items.begin(), items.end());
+        std::sort(sorted.begin(), sorted.end(), [&](int a, int b) { return timeline->getClipPosition(a) < timeline->getClipPosition(b); });
+        for (int clipId : std::as_const(sorted)) {
+            if (timeline->isClip(clipId)) {
+                out.append(clipFacts(timeline, clipId, effects));
+            }
+        }
+    }
+    return out;
+}
+
+QJsonObject sequenceSummary(const QUuid &uuid)
+{
+    QJsonObject o{{QStringLiteral("uuid"), uuid.toString()}, {QStringLiteral("name"), sequenceName(uuid)}};
+    if (pCore->projectItemModel()) {
+        o.insert(QStringLiteral("bin"), pCore->projectItemModel()->getSequenceId(uuid));
+    }
+    o.insert(QStringLiteral("active"), uuid == pCore->currentTimelineId());
+    if (auto t = pCore->currentDoc()->getTimeline(uuid, true)) {
+        o.insert(QStringLiteral("duration"), t->duration());
+        int clips = 0;
+        QStringList tracks;
+        for (int i = 0; i < t->getTracksCount(); ++i) {
+            const int id = t->getTrackIndexFromPosition(i);
+            tracks << t->getTrackTagById(id);
+            clips += t->getTrackClipsCount(id);
+        }
+        o.insert(QStringLiteral("tracks"), tracks.join(QLatin1Char(' ')));
+        o.insert(QStringLiteral("clips"), clips);
+    } else if (auto clip = sequenceBinClip(uuid)) {
+        o.insert(QStringLiteral("duration"), int(clip->frameDuration()));
+        o.insert(QStringLiteral("loaded"), false);
+    }
+    for (const Proposal &p : proposals()) {
+        if (p.copy == uuid) {
+            o.insert(QStringLiteral("proposal"), p.id);
+            o.insert(QStringLiteral("proposalState"), p.state);
+        }
+    }
+    return o;
+}
+
+void push(const Fun &undo, const Fun &redo, const QString &text)
+{
+    pCore->pushUndo(undo, redo, text);
+}
+
+int undoIndex()
+{
+    return pCore && pCore->undoStack() ? pCore->undoStack()->index() : -1;
+}
+
+// ---- proposals ----------------------------------------------------------------------------------------------------
+
+QJsonObject Proposal::toJson() const
+{
+    return QJsonObject{{QStringLiteral("id"), id},
+                       {QStringLiteral("request"), request},
+                       {QStringLiteral("state"), state},
+                       {QStringLiteral("original"), original.toString()},
+                       {QStringLiteral("copy"), copy.toString()},
+                       {QStringLiteral("originalBin"), originalBin},
+                       {QStringLiteral("copyBin"), copyBin},
+                       {QStringLiteral("taskId"), taskId},
+                       {QStringLiteral("created"), created}};
+}
+
+Proposal Proposal::fromJson(const QJsonObject &o)
+{
+    Proposal p;
+    p.id = o.value(QLatin1String("id")).toString();
+    p.request = o.value(QLatin1String("request")).toString();
+    p.state = o.value(QLatin1String("state")).toString();
+    p.original = QUuid(o.value(QLatin1String("original")).toString());
+    p.copy = QUuid(o.value(QLatin1String("copy")).toString());
+    p.originalBin = o.value(QLatin1String("originalBin")).toString();
+    p.copyBin = o.value(QLatin1String("copyBin")).toString();
+    p.taskId = o.value(QLatin1String("taskId")).toString();
+    p.created = o.value(QLatin1String("created")).toString();
+    return p;
+}
+
+static const QString s_proposalKey = QStringLiteral("agentic:proposals");
+
+QList<Proposal> proposals()
+{
+    QList<Proposal> list;
+    if (!pCore || !pCore->currentDoc()) {
+        return list;
+    }
+    const QJsonArray arr = QJsonDocument::fromJson(pCore->currentDoc()->getDocumentProperty(s_proposalKey).toUtf8()).array();
+    for (const QJsonValue &v : arr) {
+        Proposal p = Proposal::fromJson(v.toObject());
+        // the bin ids are the stable references; the sequence uuids are read from the bin clips
+        if (auto c = binClip(p.copyBin)) {
+            p.copy = c->getSequenceUuid();
+        }
+        if (auto c = binClip(p.originalBin)) {
+            p.original = c->getSequenceUuid();
+        }
+        list << p;
+    }
+    return list;
+}
+
+bool findProposal(const QString &id, Proposal *out)
+{
+    for (const Proposal &p : proposals()) {
+        if (p.id == id) {
+            *out = p;
+            return true;
+        }
+    }
+    return false;
+}
+
+void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo)
+{
+    QJsonArray arr;
+    for (const Proposal &p : list) {
+        arr.append(p.toJson());
+    }
+    const QString value = QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    const QString old = pCore->currentDoc()->getDocumentProperty(s_proposalKey);
+    Fun r = [value]() {
+        if (pCore->currentDoc()) {
+            pCore->currentDoc()->setDocumentProperty(s_proposalKey, value);
+        }
+        return true;
+    };
+    Fun u = [old]() {
+        if (pCore->currentDoc()) {
+            pCore->currentDoc()->setDocumentProperty(s_proposalKey, old);
+        }
+        return true;
+    };
+    r();
+    UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+}
+
+} // namespace AgentTools

@@ -95,6 +95,11 @@ void BinPlaylist::manageBinItemDeletion(AbstractProjectItem *binElem)
     case AbstractProjectItem::ClipItem: {
         Q_ASSERT(m_allClips.count(id) > 0);
         m_allClips.erase(id);
+        // agentic fork: forget the sequence too, otherwise getSequenceId() keeps returning the deleted clip's id
+        // (undo of a sequence creation, then redo, crashed in Bin::updateSequenceClip)
+        for (auto it = m_sequenceClips.begin(); it != m_sequenceClips.end();) {
+            it = it.value() == id ? m_sequenceClips.erase(it) : std::next(it);
+        }
         removeBinClip(id);
         break;
     }

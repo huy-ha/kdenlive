@@ -1,0 +1,77 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": true,
+ "busyText": "Grading the market",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "proposal",
+   "state": "live",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "proposalId": "p2",
+    "sequence": "Beach (proposal: tighten)",
+    "original": "Beach",
+    "summary": "I kept the three swings and the laugh and dropped the repeated wides. The beach now runs 1:32; the cut lands on the second swing.",
+    "diff": {
+     "duration": {
+      "before": "4:10",
+      "after": "1:32"
+     },
+     "strips": {
+      "before": {
+       "source": "../dev/fixtures/agent-cards/strip_before.jpg",
+       "frames": 12
+      },
+      "after": {
+       "source": "../dev/fixtures/agent-cards/strip_after.jpg",
+       "frames": 12
+      }
+     },
+     "clips": [
+      {
+       "op": "trimmed",
+       "name": "C003",
+       "detail": "−2.1 s at the head",
+       "before": "../dev/fixtures/agent-cards/clip_0.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_0.jpg"
+      },
+      {
+       "op": "removed",
+       "name": "C004",
+       "detail": "repeated wide",
+       "before": "../dev/fixtures/agent-cards/clip_1.jpg"
+      },
+      {
+       "op": "moved",
+       "name": "C009",
+       "detail": "before C006",
+       "before": "../dev/fixtures/agent-cards/clip_2.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_2.jpg"
+      },
+      {
+       "op": "trimmed",
+       "name": "C011",
+       "detail": "−4.0 s at the tail",
+       "before": "../dev/fixtures/agent-cards/clip_3.jpg",
+       "after": "../dev/fixtures/agent-cards/clip_3.jpg"
+      },
+      {
+       "op": "added",
+       "name": "C017",
+       "detail": "the laugh, 3.2 s",
+       "after": "../dev/fixtures/agent-cards/clip_4.jpg"
+      }
+     ]
+    }
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

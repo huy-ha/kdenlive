@@ -1,0 +1,166 @@
+{
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "messages": [
+  {
+   "kind": "card",
+   "card": "trim",
+   "state": "done",
+   "taskId": "t3",
+   "payload": {
+    "sequence": {
+     "id": "seq-shoot2",
+     "name": "Shoot 2 string-out"
+    },
+    "fps": 23.976,
+    "aspect": 1.7777777777777777,
+    "cut": {
+     "id": "cut-7",
+     "index": 7,
+     "count": 23,
+     "track": "V1",
+     "position": 4321,
+     "out": {
+      "clipId": 41,
+      "binId": "12",
+      "name": "C015",
+      "in": 100,
+      "end": 412,
+      "mediaStart": 0,
+      "mediaEnd": 460,
+      "frameTemplate": "../dev/fixtures/trim/out_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 75,
+      "frameMax": 114,
+      "strip": {
+       "source": "../dev/fixtures/trim/out_strip.jpg",
+       "from": 300,
+       "to": 460
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/out_wave.png",
+       "from": 300,
+       "to": 460
+      }
+     },
+     "in": {
+      "clipId": 42,
+      "binId": "13",
+      "name": "C016",
+      "start": 60,
+      "end": 400,
+      "mediaStart": 0,
+      "mediaEnd": 400,
+      "frameTemplate": "../dev/fixtures/trim/in_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 0,
+      "frameMax": 39,
+      "strip": {
+       "source": "../dev/fixtures/trim/in_strip.jpg",
+       "from": 0,
+       "to": 160
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/in_wave.png",
+       "from": 0,
+       "to": 160
+      }
+     }
+    }
+   },
+   "ui": {
+    "cutId": "cut-7",
+    "dOut": -3,
+    "dIn": -3
+   }
+  }
+ ],
+ "toolResponses": {
+  "sequence.trim_cut": {
+   "ok": true,
+   "result": {
+    "undoIndex": 12
+   },
+   "delayMs": 150
+  },
+  "monitor.play_range": {
+   "ok": true,
+   "result": {
+    "playing": true
+   }
+  },
+  "monitor.seek": {
+   "ok": true
+  },
+  "sequence.cut_info": {
+   "ok": true,
+   "result": {
+    "cut": {
+     "id": "cut-8",
+     "index": 8,
+     "count": 23,
+     "track": "V1",
+     "position": 4661,
+     "out": {
+      "clipId": 42,
+      "binId": "13",
+      "name": "C016",
+      "end": 140,
+      "mediaStart": 0,
+      "mediaEnd": 160,
+      "frameTemplate": "../dev/fixtures/trim/in_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 0,
+      "frameMax": 39,
+      "strip": {
+       "source": "../dev/fixtures/trim/in_strip.jpg",
+       "from": 0,
+       "to": 160
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/in_wave.png",
+       "from": 0,
+       "to": 160
+      },
+      "in": 60
+     },
+     "in": {
+      "clipId": 43,
+      "binId": "12",
+      "name": "C017",
+      "end": 700,
+      "mediaStart": 0,
+      "mediaEnd": 700,
+      "frameTemplate": "../dev/fixtures/trim/out_{n}.jpg",
+      "frameStep": 4,
+      "pad": 4,
+      "frameMin": 75,
+      "frameMax": 114,
+      "strip": {
+       "source": "../dev/fixtures/trim/out_strip.jpg",
+       "from": 300,
+       "to": 460
+      },
+      "audio": {
+       "source": "../dev/fixtures/trim/out_wave.png",
+       "from": 300,
+       "to": 460
+      },
+      "start": 412
+     }
+    }
+   },
+   "delayMs": 400
+  },
+  "monitor.render_frame": {
+   "ok": false,
+   "error": "no render in preview"
+  }
+ }
+}

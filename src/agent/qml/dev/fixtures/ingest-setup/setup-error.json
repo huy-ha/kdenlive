@@ -1,0 +1,931 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Library"
+ },
+ "messages": [
+  {
+   "kind": "card",
+   "card": "setup",
+   "state": "live",
+   "taskId": "ingest-1",
+   "payload": {
+    "title": "Set-up",
+    "subtitle": "2 documents · applied; override any row",
+    "summary": "Set up 2 documents, 5 string-outs, base grade and loudness",
+    "groups": [
+     {
+      "id": "documents",
+      "title": "Documents and frame format",
+      "rows": [
+       {
+        "id": "format:doc-wide",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "16:9  3840×2160",
+        "detail": "Library - 16x9.kdenlive",
+        "why": "4 shoots shot 16:9 UHD",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "project.set_profile",
+         "arg": "profile",
+         "args": {
+          "document": "doc-wide"
+         },
+         "current": "3840x2160",
+         "options": [
+          {
+           "text": "UHD 16:9  3840×2160",
+           "value": {
+            "width": 3840,
+            "height": 2160
+           }
+          },
+          {
+           "text": "HD 16:9  1920×1080",
+           "value": {
+            "width": 1920,
+            "height": 1080
+           }
+          },
+          {
+           "text": "Scope 2.39:1  3840×1606",
+           "value": {
+            "width": 3840,
+            "height": 1606
+           }
+          },
+          {
+           "text": "Scope 2.39:1  1920×804",
+           "value": {
+            "width": 1920,
+            "height": 804
+           }
+          },
+          {
+           "text": "DCI 4K  4096×2160",
+           "value": {
+            "width": 4096,
+            "height": 2160
+           }
+          }
+         ]
+        }
+       },
+       {
+        "id": "format:doc-scope",
+        "label": "Scope",
+        "document": "doc-scope",
+        "value": "2.39:1  3840×1606",
+        "detail": "Library - 2.39.kdenlive",
+        "why": "1 shoot, mostly anamorphic: scope frame",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "project.set_profile",
+         "arg": "profile",
+         "args": {
+          "document": "doc-scope"
+         },
+         "current": "3840x1606",
+         "options": [
+          {
+           "text": "UHD 16:9  3840×2160",
+           "value": {
+            "width": 3840,
+            "height": 2160
+           }
+          },
+          {
+           "text": "HD 16:9  1920×1080",
+           "value": {
+            "width": 1920,
+            "height": 1080
+           }
+          },
+          {
+           "text": "Scope 2.39:1  3840×1606",
+           "value": {
+            "width": 3840,
+            "height": 1606
+           }
+          },
+          {
+           "text": "Scope 2.39:1  1920×804",
+           "value": {
+            "width": 1920,
+            "height": 804
+           }
+          },
+          {
+           "text": "DCI 4K  4096×2160",
+           "value": {
+            "width": 4096,
+            "height": 2160
+           }
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "rate",
+      "title": "Frame rate",
+      "rows": [
+       {
+        "id": "fps:doc-wide",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "23.976p",
+        "detail": "Library - 16x9.kdenlive",
+        "why": "every clip recorded at 23.976",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "project.set_profile",
+         "arg": "frame_rate",
+         "args": {
+          "document": "doc-wide"
+         },
+         "current": "24000/1001",
+         "options": [
+          {
+           "text": "23.976p",
+           "value": "24000/1001"
+          },
+          {
+           "text": "24p",
+           "value": "24/1"
+          },
+          {
+           "text": "25p",
+           "value": "25/1"
+          },
+          {
+           "text": "29.97p",
+           "value": "30000/1001"
+          },
+          {
+           "text": "50p",
+           "value": "50/1"
+          },
+          {
+           "text": "59.94p",
+           "value": "60000/1001"
+          }
+         ]
+        }
+       },
+       {
+        "id": "fps:doc-scope",
+        "label": "Scope",
+        "document": "doc-scope",
+        "value": "23.976p",
+        "detail": "Library - 2.39.kdenlive",
+        "why": "every clip recorded at 23.976",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "project.set_profile",
+         "arg": "frame_rate",
+         "args": {
+          "document": "doc-scope"
+         },
+         "current": "24000/1001",
+         "options": [
+          {
+           "text": "23.976p",
+           "value": "24000/1001"
+          },
+          {
+           "text": "24p",
+           "value": "24/1"
+          },
+          {
+           "text": "25p",
+           "value": "25/1"
+          },
+          {
+           "text": "29.97p",
+           "value": "30000/1001"
+          },
+          {
+           "text": "50p",
+           "value": "50/1"
+          },
+          {
+           "text": "59.94p",
+           "value": "60000/1001"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "pipeline",
+      "title": "Colour pipeline",
+      "rows": [
+       {
+        "id": "pipeline:doc-wide",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "S-Log3 > Rec.709",
+        "detail": "Library - 16x9.kdenlive",
+        "why": "all 39 clips S-Log3 / S-Gamut3.Cine (camera metadata)",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "grade.set_pipeline",
+         "arg": "pipeline",
+         "args": {
+          "document": "doc-wide"
+         },
+         "current": "S-Log3 > Rec.709",
+         "options": [
+          {
+           "text": "S-Log3 > Rec.709",
+           "value": "S-Log3 > Rec.709"
+          },
+          {
+           "text": "S-Log3 > Rec.709 (ACES)",
+           "value": "S-Log3 > Rec.709 ACES"
+          },
+          {
+           "text": "None: as recorded",
+           "value": "none"
+          }
+         ]
+        }
+       },
+       {
+        "id": "pipeline:doc-scope",
+        "label": "Scope",
+        "document": "doc-scope",
+        "value": "S-Log3 > Rec.709",
+        "detail": "Library - 2.39.kdenlive",
+        "why": "all 9 clips S-Log3 / S-Gamut3.Cine (camera metadata)",
+        "by": "agent",
+        "control": {
+         "type": "menu",
+         "tool": "grade.set_pipeline",
+         "arg": "pipeline",
+         "args": {
+          "document": "doc-scope"
+         },
+         "current": "S-Log3 > Rec.709",
+         "options": [
+          {
+           "text": "S-Log3 > Rec.709",
+           "value": "S-Log3 > Rec.709"
+          },
+          {
+           "text": "S-Log3 > Rec.709 (ACES)",
+           "value": "S-Log3 > Rec.709 ACES"
+          },
+          {
+           "text": "None: as recorded",
+           "value": "none"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "anamorphic",
+      "title": "Anamorphic de-squeeze",
+      "rows": [
+       {
+        "id": "desqueeze:S003",
+        "clip": "S003",
+        "label": "S003",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S003.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S003"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S004",
+        "clip": "S004",
+        "label": "S004",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S004.jpg",
+        "why": "uncertain: check the picture",
+        "confidence": 0.35,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S004"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S034",
+        "clip": "S034",
+        "label": "S034",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S034.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S034"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S035",
+        "clip": "S035",
+        "label": "S035",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S035.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S035"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S036",
+        "clip": "S036",
+        "label": "S036",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S036.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S036"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S037",
+        "clip": "S037",
+        "label": "S037",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S037.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S037"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S038",
+        "clip": "S038",
+        "label": "S038",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S038.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S038"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S039",
+        "clip": "S039",
+        "label": "S039",
+        "value": "1.6×  fit",
+        "thumb": "thumbs/S039.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S039"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fit"
+        }
+       },
+       {
+        "id": "desqueeze:S040",
+        "clip": "S040",
+        "label": "S040",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S040.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S040"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S041",
+        "clip": "S041",
+        "label": "S041",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S041.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S041"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S042",
+        "clip": "S042",
+        "label": "S042",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S042.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S042"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S043",
+        "clip": "S043",
+        "label": "S043",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S043.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S043"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S044",
+        "clip": "S044",
+        "label": "S044",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S044.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S044"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S045",
+        "clip": "S045",
+        "label": "S045",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S045.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S045"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S046",
+        "clip": "S046",
+        "label": "S046",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S046.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S046"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S047",
+        "clip": "S047",
+        "label": "S047",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S047.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S047"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       },
+       {
+        "id": "desqueeze:S048",
+        "clip": "S048",
+        "label": "S048",
+        "value": "1.6×  fill",
+        "thumb": "thumbs/S048.jpg",
+        "why": "lens reports no aperture: manual anamorphic",
+        "confidence": 0.85,
+        "by": "agent",
+        "control": {
+         "type": "squeeze",
+         "tool": "library.set_desqueeze",
+         "args": {
+          "clip": "S048"
+         },
+         "enabled": true,
+         "factor": 1.6,
+         "mode": "fill"
+        }
+       }
+      ],
+      "detail": "17 clips",
+      "collapsedRows": 4
+     },
+     {
+      "id": "sequences",
+      "title": "Bins and string-outs",
+      "rows": [
+       {
+        "id": "seq:doc-wide:shoot-01",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "Sun 17 May – exterior, 2 anamorphic",
+        "why": "9 of 10 clips, 4:16; 1 left out (S008 too short); shake trimmed on 4",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "sequence.create_string_out",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-01"
+          }
+         },
+         "off": {
+          "tool": "sequence.remove",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-01"
+          }
+         },
+         "open": {
+          "tool": "sequence.open",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-01"
+          }
+         }
+        }
+       },
+       {
+        "id": "seq:doc-wide:shoot-02",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "Sun 29 Nov – low light",
+        "why": "10 clips, 6:05; shake trimmed on 3",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "sequence.create_string_out",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-02"
+          }
+         },
+         "off": {
+          "tool": "sequence.remove",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-02"
+          }
+         },
+         "open": {
+          "tool": "sequence.open",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-02"
+          }
+         }
+        }
+       },
+       {
+        "id": "seq:doc-wide:shoot-03",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "Sun 29 Nov – interior",
+        "why": "9 clips, 5:52; shake trimmed on 3",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "sequence.create_string_out",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-03"
+          }
+         },
+         "off": {
+          "tool": "sequence.remove",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-03"
+          }
+         },
+         "open": {
+          "tool": "sequence.open",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-03"
+          }
+         }
+        }
+       },
+       {
+        "id": "seq:doc-wide:shoot-04",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "Mon 30 Nov – low light",
+        "why": "10 clips, 4:55; shake trimmed on 3",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "sequence.create_string_out",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-04"
+          }
+         },
+         "off": {
+          "tool": "sequence.remove",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-04"
+          }
+         },
+         "open": {
+          "tool": "sequence.open",
+          "args": {
+           "document": "doc-wide",
+           "shoot": "shoot-04"
+          }
+         }
+        }
+       },
+       {
+        "id": "seq:doc-scope:shoot-05",
+        "label": "Scope",
+        "document": "doc-scope",
+        "value": "Sat 5 Dec – low light, anamorphic",
+        "why": "9 clips, 4:59; shake trimmed on 3",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "sequence.create_string_out",
+          "args": {
+           "document": "doc-scope",
+           "shoot": "shoot-05"
+          }
+         },
+         "off": {
+          "tool": "sequence.remove",
+          "args": {
+           "document": "doc-scope",
+           "shoot": "shoot-05"
+          }
+         },
+         "open": {
+          "tool": "sequence.open",
+          "args": {
+           "document": "doc-scope",
+           "shoot": "shoot-05"
+          }
+         }
+        }
+       }
+      ],
+      "detail": "5 bins, 5 sequences"
+     },
+     {
+      "id": "grade",
+      "title": "Base grade",
+      "rows": [
+       {
+        "id": "grade:doc-wide",
+        "label": "Wide",
+        "document": "doc-wide",
+        "value": "technical, per clip",
+        "detail": "Library - 16x9.kdenlive",
+        "why": "exposure and balance matched per shoot, 39 LUTs",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "grade.apply_base",
+          "args": {
+           "document": "doc-wide"
+          }
+         },
+         "off": {
+          "tool": "grade.remove_base",
+          "args": {
+           "document": "doc-wide"
+          }
+         }
+        }
+       },
+       {
+        "id": "grade:doc-scope",
+        "label": "Scope",
+        "document": "doc-scope",
+        "value": "technical, per clip",
+        "detail": "Library - 2.39.kdenlive",
+        "why": "exposure and balance matched per shoot, 9 LUTs",
+        "by": "agent",
+        "control": {
+         "type": "check",
+         "checked": true,
+         "on": {
+          "tool": "grade.apply_base",
+          "args": {
+           "document": "doc-scope"
+          }
+         },
+         "off": {
+          "tool": "grade.remove_base",
+          "args": {
+           "document": "doc-scope"
+          }
+         }
+        }
+       }
+      ]
+     },
+     {
+      "id": "audio",
+      "title": "Audio levels",
+      "rows": [
+       {
+        "id": "loudness",
+        "label": "Loudness",
+        "value": "−16 LUFS",
+        "by": "agent",
+        "why": "gain on 37 of 48 clips (-5.4 to +14.4 dB); silent ones left",
+        "control": {
+         "type": "loudness",
+         "tool": "audio.normalize",
+         "args": {
+          "scope": "library"
+         },
+         "target": -16,
+         "presets": [
+          {
+           "text": "−14",
+           "value": -14
+          },
+          {
+           "text": "−16",
+           "value": -16
+          },
+          {
+           "text": "−23",
+           "value": -23
+          },
+          {
+           "text": "−24",
+           "value": -24
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "base": "../dev/fixtures/ingest-setup/"
+   },
+   "ui": {
+    "rows": {
+     "format:doc-wide": {
+      "state": "failed",
+      "error": "Could not change the frame format: the tool is not available yet. Kept UHD 16:9."
+     }
+    }
+   }
+  }
+ ],
+ "toolResponses": {
+  "project.set_profile": {
+   "ok": false,
+   "error": "tool not available: project.set_profile"
+  }
+ }
+}

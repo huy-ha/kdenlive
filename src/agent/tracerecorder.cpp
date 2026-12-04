@@ -216,7 +216,8 @@ QJsonObject TraceRecorder::envelope(const QString &type, const QString &actor)
                   {QStringLiteral("t"), QJsonObject{{QStringLiteral("wall"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
                                                     {QStringLiteral("mono_ns"), double(m_clock.nsecsElapsed())}}},
                   {QStringLiteral("session"), m_session}};
-    const bool gui = QThread::currentThread() == qApp->thread();
+    // the application object may already be gone (the recorder is its child and records session.end when deleted)
+    const bool gui = QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
     const ToolContext *ctx = gui ? ToolRegistry::current() : nullptr;
     QJsonObject a{{QStringLiteral("kind"), !actor.isEmpty() ? actor : (ctx ? ctx->actor : (gui ? QStringLiteral("user") : QStringLiteral("system")))}};
     if (ctx) {

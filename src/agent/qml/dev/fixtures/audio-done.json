@@ -1,0 +1,232 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Synthetic library"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "audio",
+   "state": "done",
+   "taskId": "t4",
+   "payload": {
+    "sequence": "seq-uuid-4",
+    "sequenceName": "String-out shoot 4",
+    "target": "dialogue",
+    "clips": [
+     {
+      "clipId": 100,
+      "name": "Clip 1",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 0,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -27.4,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 8.8
+     },
+     {
+      "clipId": 101,
+      "name": "Clip 2",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 240,
+      "flags": [
+       {
+        "code": "clipping",
+        "reason": "Clips at +0.4 dBTP"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -11.2,
+      "truePeak": 0.4,
+      "suggestedGainDb": -4.8,
+      "gainDb": -4.8
+     },
+     {
+      "clipId": 102,
+      "name": "Clip 3",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 480,
+      "flags": [
+       {
+        "code": "quiet",
+        "reason": "Very quiet"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -38.9,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 20
+     },
+     {
+      "clipId": 103,
+      "name": "Clip 4",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 720,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -21.3,
+      "truePeak": -6.2,
+      "suggestedGainDb": 5.2,
+      "gainDb": 5.2
+     },
+     {
+      "clipId": 104,
+      "name": "Clip 5",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 960,
+      "flags": [
+       {
+        "code": "wind",
+        "reason": "Wind noise 0:04-0:09"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -18.6,
+      "truePeak": -3.9,
+      "suggestedGainDb": 2.6,
+      "gainDb": 2.6
+     },
+     {
+      "clipId": 105,
+      "name": "Clip 6",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 1200,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -29.5,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.7,
+      "gainDb": 11.7
+     },
+     {
+      "clipId": 106,
+      "name": "Clip 7",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 1440,
+      "flags": [
+       {
+        "code": "silent",
+        "reason": "Near silent"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -55.2,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 107,
+      "name": "Clip 8",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 1680,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -24.0,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.8,
+      "gainDb": 7.8
+     }
+    ],
+    "summary": "Normalised 7 clips to −16 LUFS; programme −16.4 LUFS, peak −1.0 dBTP"
+   },
+   "ui": {}
+  }
+ ],
+ "toolResponses": {
+  "audio.set_gain": {
+   "ok": true,
+   "result": {
+    "clips": []
+   }
+  },
+  "audio.mute": {
+   "ok": true,
+   "result": {
+    "changed": 1
+   }
+  },
+  "audio.normalize": {
+   "ok": true,
+   "delayMs": 400
+  },
+  "monitor.play_clip": {
+   "ok": false,
+   "error": "tool monitor.play_clip is not registered"
+  },
+  "audio.measure": {
+   "ok": true,
+   "result": {
+    "clips": [
+     {
+      "clipId": 100,
+      "gain": 8.8
+     },
+     {
+      "clipId": 101,
+      "gain": -4.8
+     },
+     {
+      "clipId": 102,
+      "gain": 20
+     },
+     {
+      "clipId": 103,
+      "gain": 5.2
+     },
+     {
+      "clipId": 104,
+      "gain": 2.6
+     },
+     {
+      "clipId": 105,
+      "gain": 11.7
+     },
+     {
+      "clipId": 106,
+      "gain": 0.0
+     },
+     {
+      "clipId": 107,
+      "gain": 7.8
+     }
+    ]
+   }
+  },
+  "monitor.seek": {
+   "ok": true,
+   "result": {
+    "position": 0
+   }
+  }
+ }
+}

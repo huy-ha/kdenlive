@@ -5,13 +5,13 @@
 import QtQuick
 import ".."
 
-// Three pulsing dots: the agent (or a call) is working.
+// Three pulsing dots: the agent is writing (in the conversation and the column header).
 Row {
     id: dots
     property bool running: true
-    property color color: Theme.agent
-    property int dotSize: 5
-    spacing: 3
+    property color color: Theme.agentMark
+    property int dotSize: Theme.space2 + 1
+    spacing: Theme.space1 + 1
     Repeater {
         model: 3
         Rectangle {
@@ -22,8 +22,8 @@ Row {
                 running: dots.running && dots.visible
                 loops: Animation.Infinite
                 PauseAnimation { duration: index * Theme.durationFast }
-                NumberAnimation { to: 1; duration: Theme.durationSlow; easing.type: Easing.InOutQuad }
-                NumberAnimation { to: 0.25; duration: Theme.durationSlow; easing.type: Easing.InOutQuad }
+                NumberAnimation { to: 1; duration: Theme.durationPulse / 2; easing.type: Theme.easing }
+                NumberAnimation { to: 0.25; duration: Theme.durationPulse / 2; easing.type: Theme.easing }
                 PauseAnimation { duration: (2 - index) * Theme.durationFast }
             }
         }

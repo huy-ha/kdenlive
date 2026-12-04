@@ -1,0 +1,855 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Synthetic library"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "audio",
+   "state": "live",
+   "taskId": "t4",
+   "payload": {
+    "sequence": "seq-uuid-4",
+    "sequenceName": "String-out shoot 2 (all 40 clips)",
+    "target": "dialogue",
+    "clips": [
+     {
+      "clipId": 100,
+      "name": "C0056",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 0,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -28.5,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 101,
+      "name": "C0057",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 240,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -13.3,
+      "truePeak": 0.4,
+      "suggestedGainDb": -2.7,
+      "gainDb": -2.7
+     },
+     {
+      "clipId": 102,
+      "name": "C0058",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 480,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -38.0,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 103,
+      "name": "C0059",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 720,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -23.9,
+      "truePeak": -6.2,
+      "suggestedGainDb": 5.2,
+      "gainDb": 5.2
+     },
+     {
+      "clipId": 104,
+      "name": "C0060",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 960,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -18.4,
+      "truePeak": -3.9,
+      "suggestedGainDb": 2.4,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 105,
+      "name": "C0061",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 1200,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -30.3,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.7,
+      "gainDb": 11.7,
+      "anamorphic": 1.6
+     },
+     {
+      "clipId": 106,
+      "name": "C0062",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 1440,
+      "flags": [
+       {
+        "code": "silent",
+        "reason": "Near silent"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -57.9,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 107,
+      "name": "C0063",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 1680,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -24.0,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.8,
+      "gainDb": 7.8
+     },
+     {
+      "clipId": 108,
+      "name": "C0064",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 1920,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -30.2,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 109,
+      "name": "C0065",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 2160,
+      "flags": [
+       {
+        "code": "clipping",
+        "reason": "Clips at +0.4 dBTP"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -11.6,
+      "truePeak": 0.4,
+      "suggestedGainDb": -4.4,
+      "gainDb": -4.4
+     },
+     {
+      "clipId": 110,
+      "name": "C0066",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 2400,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -41.5,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 111,
+      "name": "C0067",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 2640,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -23.8,
+      "truePeak": -6.2,
+      "suggestedGainDb": 5.2,
+      "gainDb": 5.2
+     },
+     {
+      "clipId": 112,
+      "name": "C0068",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 2880,
+      "flags": [
+       {
+        "code": "wind",
+        "reason": "Wind noise 0:04-0:09"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -19.1,
+      "truePeak": -3.9,
+      "suggestedGainDb": 2.9,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 113,
+      "name": "C0069",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 3120,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -27.5,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.5,
+      "gainDb": 11.5
+     },
+     {
+      "clipId": 114,
+      "name": "C0070",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 3360,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -57.5,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 115,
+      "name": "C0071",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 3600,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -25.7,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.8,
+      "gainDb": 7.8
+     },
+     {
+      "clipId": 116,
+      "name": "C0072",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 3840,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -26.6,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 117,
+      "name": "C0073",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 4080,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -8.5,
+      "truePeak": 0.4,
+      "suggestedGainDb": -7.5,
+      "gainDb": -7.5
+     },
+     {
+      "clipId": 118,
+      "name": "C0074",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 4320,
+      "flags": [
+       {
+        "code": "quiet",
+        "reason": "Very quiet"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -38.4,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 119,
+      "name": "C0075",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 4560,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -21.9,
+      "truePeak": -6.2,
+      "suggestedGainDb": 5.2,
+      "gainDb": 5.2
+     },
+     {
+      "clipId": 120,
+      "name": "C0076",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 4800,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -15.7,
+      "truePeak": -3.9,
+      "suggestedGainDb": -0.3,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 121,
+      "name": "C0077",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 5040,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -32.2,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.7,
+      "gainDb": 11.7
+     },
+     {
+      "clipId": 122,
+      "name": "C0078",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 5280,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -53.0,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 123,
+      "name": "C0079",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 5520,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -25.3,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.8,
+      "gainDb": 7.8
+     },
+     {
+      "clipId": 124,
+      "name": "C0080",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 5760,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -29.5,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 125,
+      "name": "C0081",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 6000,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -13.5,
+      "truePeak": 0.4,
+      "suggestedGainDb": -2.5,
+      "gainDb": -2.5
+     },
+     {
+      "clipId": 126,
+      "name": "C0082",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 6240,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -40.0,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 127,
+      "name": "C0083",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 6480,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -19.4,
+      "truePeak": -6.2,
+      "suggestedGainDb": 3.4,
+      "gainDb": 3.4
+     },
+     {
+      "clipId": 128,
+      "name": "C0084",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 6720,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -20.5,
+      "truePeak": -3.9,
+      "suggestedGainDb": 2.9,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 129,
+      "name": "C0085",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 6960,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -29.0,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.7,
+      "gainDb": 11.7
+     },
+     {
+      "clipId": 130,
+      "name": "C0086",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 7200,
+      "flags": [
+       {
+        "code": "silent",
+        "reason": "Near silent"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -54.4,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 131,
+      "name": "C0087",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 7440,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -24.8,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.8,
+      "gainDb": 7.8
+     },
+     {
+      "clipId": 132,
+      "name": "C0088",
+      "thumb": "../dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 7680,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_0.png",
+      "lufs": -27.1,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 133,
+      "name": "C0089",
+      "thumb": "../dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 7920,
+      "flags": [
+       {
+        "code": "clipping",
+        "reason": "Clips at +0.4 dBTP"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_1.png",
+      "lufs": -13.8,
+      "truePeak": 0.4,
+      "suggestedGainDb": -2.2,
+      "gainDb": -2.2
+     },
+     {
+      "clipId": 134,
+      "name": "C0090",
+      "thumb": "../dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 8160,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_2.png",
+      "lufs": -41.5,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 135,
+      "name": "C0091",
+      "thumb": "../dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 8400,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_3.png",
+      "lufs": -23.1,
+      "truePeak": -6.2,
+      "suggestedGainDb": 5.2,
+      "gainDb": 5.2
+     },
+     {
+      "clipId": 136,
+      "name": "C0092",
+      "thumb": "../dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 8640,
+      "flags": [
+       {
+        "code": "wind",
+        "reason": "Wind noise 0:04-0:09"
+       }
+      ],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_4.png",
+      "lufs": -17.5,
+      "truePeak": -3.9,
+      "suggestedGainDb": 1.5,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 137,
+      "name": "C0093",
+      "thumb": "../dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 8880,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_5.png",
+      "lufs": -29.9,
+      "truePeak": -12.7,
+      "suggestedGainDb": 11.7,
+      "gainDb": 11.7
+     },
+     {
+      "clipId": 138,
+      "name": "C0094",
+      "thumb": "../dev/fixtures/audio/thumb_6.jpg",
+      "duration_s": 6.1,
+      "class": "near-silent",
+      "position": 9120,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_6.png",
+      "lufs": -56.3,
+      "truePeak": -40.3,
+      "suggestedGainDb": 0.0,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 139,
+      "name": "C0095",
+      "thumb": "../dev/fixtures/audio/thumb_7.jpg",
+      "duration_s": 9.9,
+      "class": "speech",
+      "position": 9360,
+      "flags": [],
+      "muted": false,
+      "waveform": "../dev/fixtures/audio/wave_7.png",
+      "lufs": -23.5,
+      "truePeak": -8.8,
+      "suggestedGainDb": 7.5,
+      "gainDb": 7.5
+     }
+    ]
+   },
+   "ui": {}
+  }
+ ],
+ "toolResponses": {
+  "audio.set_gain": {
+   "ok": true,
+   "result": {
+    "clips": []
+   }
+  },
+  "audio.mute": {
+   "ok": true,
+   "result": {
+    "changed": 1
+   }
+  },
+  "audio.normalize": {
+   "ok": true,
+   "delayMs": 400
+  },
+  "monitor.play_clip": {
+   "ok": false,
+   "error": "tool monitor.play_clip is not registered"
+  },
+  "audio.measure": {
+   "ok": true,
+   "result": {
+    "clips": [
+     {
+      "clipId": 100,
+      "gain": 8.8
+     },
+     {
+      "clipId": 101,
+      "gain": -2.7
+     },
+     {
+      "clipId": 102,
+      "gain": 20
+     },
+     {
+      "clipId": 103,
+      "gain": 5.2
+     },
+     {
+      "clipId": 104,
+      "gain": 2.4
+     },
+     {
+      "clipId": 105,
+      "gain": 11.7
+     },
+     {
+      "clipId": 106,
+      "gain": 0.0
+     },
+     {
+      "clipId": 107,
+      "gain": 7.8
+     },
+     {
+      "clipId": 108,
+      "gain": 8.8
+     },
+     {
+      "clipId": 109,
+      "gain": -4.4
+     },
+     {
+      "clipId": 110,
+      "gain": 20
+     },
+     {
+      "clipId": 111,
+      "gain": 5.2
+     },
+     {
+      "clipId": 112,
+      "gain": 2.9
+     },
+     {
+      "clipId": 113,
+      "gain": 11.5
+     },
+     {
+      "clipId": 114,
+      "gain": 0.0
+     },
+     {
+      "clipId": 115,
+      "gain": 7.8
+     },
+     {
+      "clipId": 116,
+      "gain": 8.8
+     },
+     {
+      "clipId": 117,
+      "gain": -7.5
+     },
+     {
+      "clipId": 118,
+      "gain": 20
+     },
+     {
+      "clipId": 119,
+      "gain": 5.2
+     },
+     {
+      "clipId": 120,
+      "gain": -0.3
+     },
+     {
+      "clipId": 121,
+      "gain": 11.7
+     },
+     {
+      "clipId": 122,
+      "gain": 0.0
+     },
+     {
+      "clipId": 123,
+      "gain": 7.8
+     },
+     {
+      "clipId": 124,
+      "gain": 8.8
+     },
+     {
+      "clipId": 125,
+      "gain": -2.5
+     },
+     {
+      "clipId": 126,
+      "gain": 20
+     },
+     {
+      "clipId": 127,
+      "gain": 3.4
+     },
+     {
+      "clipId": 128,
+      "gain": 2.9
+     },
+     {
+      "clipId": 129,
+      "gain": 11.7
+     },
+     {
+      "clipId": 130,
+      "gain": 0.0
+     },
+     {
+      "clipId": 131,
+      "gain": 7.8
+     },
+     {
+      "clipId": 132,
+      "gain": 8.8
+     },
+     {
+      "clipId": 133,
+      "gain": -2.2
+     },
+     {
+      "clipId": 134,
+      "gain": 20
+     },
+     {
+      "clipId": 135,
+      "gain": 5.2
+     },
+     {
+      "clipId": 136,
+      "gain": 1.5
+     },
+     {
+      "clipId": 137,
+      "gain": 11.7
+     },
+     {
+      "clipId": 138,
+      "gain": 0.0
+     },
+     {
+      "clipId": 139,
+      "gain": 7.5
+     }
+    ]
+   }
+  },
+  "monitor.seek": {
+   "ok": true,
+   "result": {
+    "position": 0
+   }
+  }
+ }
+}

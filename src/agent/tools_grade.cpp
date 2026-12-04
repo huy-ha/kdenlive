@@ -1,0 +1,813 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+// grade.* (the grade dict of a clip, baked to a 3D LUT and attached as the application's LUT effect) and audio.* (loudness,
+// gain, mute, normalisation)
+//
+// Where the grade lives: on the LUT effect itself. The MLT filter avfilter.lut3d carries the grade dict as the property
+// kdenlive:agentic.grade (JSON) next to av.file (the baked .cube). The filter is part of the sequence's MLT XML, so the
+// grade is saved and loaded with the document, copied by sequence.duplicate / proposal.begin (which clone that XML), and
+// follows undo/redo with the effect object. No sidecar to keep in step. The .cube is named by a hash of the grade, so a
+// grade is baked once and undo never needs to delete files; it is written next to the document (<dir>/luts/) or, for a
+// document never saved, in the cache. grade.get reports lutMissing when the file is gone, and grade.set rebakes it.
+//
+// Baking seam: GradeService (gradeservice.h, the persistent preview service) is not built into the application yet, so
+// bakeCube() runs one short Python process (colorsci.validate_grade + bake_lut + write_cube, about 0.3 s). Replace the
+// body of bakeCube() with GradeService::writeCube when the service is integrated; nothing else changes.
+
+#include "tools_common.h"
+
+#include "bin/projectclip.h"
+#include "core.h"
+#include "doc/kdenlivedoc.h"
+#include "effects/effectstack/model/effectitemmodel.hpp"
+#include "effects/effectstack/model/effectstackmodel.hpp"
+#include "kdenlivesettings.h"
+#include "macros.hpp"
+#include "monitor/monitor.h"
+#include "project/projectmanager.h"
+#include "timeline2/model/timelineitemmodel.hpp"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QPointer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTimer>
+
+namespace AgentTools {
+
+namespace {
+
+const QString s_lut = QStringLiteral("avfilter.lut3d");
+const QString s_gradeKey = QStringLiteral("kdenlive:agentic.grade");
+
+QString autoeditDir()
+{
+    QString dir = qEnvironmentVariable("KDL_AUTOEDIT_DIR");
+    if (dir.isEmpty() && !qEnvironmentVariable("KDL_GRADE_SERVICE").isEmpty()) {
+        dir = QFileInfo(qEnvironmentVariable("KDL_GRADE_SERVICE")).absolutePath();
+    }
+    return dir;
+}
+
+QString python()
+{
+    const QString p = qEnvironmentVariable("KDL_GRADE_PYTHON");
+    return p.isEmpty() ? QStringLiteral("python3") : p;
+}
+
+QString lutDir()
+{
+    KdenliveDoc *doc = pCore->currentDoc();
+    QString dir;
+    if (doc && doc->url().isValid() && !doc->url().toLocalFile().isEmpty()) {
+        dir = QFileInfo(doc->url().toLocalFile()).absolutePath() + QStringLiteral("/luts");
+    } else {
+        dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/luts");
+    }
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString canonical(const QJsonObject &grade)
+{
+    return QString::fromUtf8(QJsonDocument(grade).toJson(QJsonDocument::Compact));
+}
+
+/** @brief Bake a grade dict to a .cube at @p path (asynchronous; @p done on the GUI thread with an error or empty). */
+void bakeCube(const QJsonObject &grade, const QString &path, int size, const std::function<void(const QString &error)> &done)
+{
+    if (QFileInfo::exists(path)) {
+        QTimer::singleShot(0, qApp, [done]() { done(QString()); });
+        return;
+    }
+    const QString dir = autoeditDir();
+    if (dir.isEmpty() || !QFileInfo::exists(dir + QStringLiteral("/colorsci.py"))) {
+        QTimer::singleShot(0, qApp, [done]() {
+            done(QStringLiteral("the colour engine was not found: set KDL_AUTOEDIT_DIR to agentic/autoedit (run-dev.sh does) and KDL_GRADE_PYTHON to a "
+                                "Python with numpy"));
+        });
+        return;
+    }
+    static const QString code = QStringLiteral(
+        "import sys, json, os\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import colorsci as cs\n"
+        "g = json.loads(sys.stdin.read())\n"
+        "try:\n"
+        "    full, warnings = cs.validate_grade(g)\n"
+        "except Exception as e:\n"
+        "    print('invalid grade: %s' % e, file=sys.stderr); sys.exit(3)\n"
+        "size = int(sys.argv[3])\n"
+        "table = cs.bake_lut(full, size)\n"
+        "tmp = sys.argv[2] + '.tmp'\n"
+        "cs.write_cube(tmp, table, size, 'agentic grade')\n"
+        "os.replace(tmp, sys.argv[2])\n"
+        "print(json.dumps({'warnings': warnings}))\n");
+    auto *proc = new QProcess(qApp);
+    proc->setProcessChannelMode(QProcess::SeparateChannels);
+    QObject::connect(proc, &QProcess::finished, qApp, [proc, done, path](int code, QProcess::ExitStatus status) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        if (status != QProcess::NormalExit || code != 0 || !QFileInfo::exists(path)) {
+            done(err.isEmpty() ? QStringLiteral("baking the LUT failed (exit %1)").arg(code) : err.section(QLatin1Char('\n'), -3));
+            return;
+        }
+        done(QString());
+    });
+    QObject::connect(proc, &QProcess::errorOccurred, qApp, [proc, done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            proc->deleteLater();
+            done(QStringLiteral("could not start %1 to bake the LUT (set KDL_GRADE_PYTHON)").arg(proc->program()));
+        }
+    });
+    proc->start(python(), {QStringLiteral("-I"), QStringLiteral("-c"), code, dir, path, QString::number(size)});
+    proc->write(canonical(grade).toUtf8());
+    proc->closeWriteChannel();
+}
+
+struct Target
+{
+    std::shared_ptr<EffectStackModel> stack;
+    QString label;
+    int clipId{-1};
+    QString binId;
+};
+
+/** @brief The effect stacks a grade or gain call applies to: timeline clips (their video or audio part) or bin clips. */
+bool targets(const QJsonObject &args, const ToolContext &ctx, bool audio, QList<Target> *out, std::shared_ptr<TimelineItemModel> *timeline, QString *error)
+{
+    QList<QJsonValue> ids;
+    if (args.contains(QLatin1String("clipId"))) {
+        ids << args.value(QLatin1String("clipId"));
+    }
+    for (const QJsonValue &v : args.value(QLatin1String("clipIds")).toArray()) {
+        ids << v;
+    }
+    const QString binId = str(args, "binId");
+    if (!binId.isEmpty()) {
+        auto clip = binClip(binId);
+        if (!clip) {
+            *error = QStringLiteral("unknown bin id '%1'").arg(binId);
+            return false;
+        }
+        out->append({clip->getEffectStack(), QStringLiteral("bin clip %1").arg(clip->clipName()), -1, binId});
+    }
+    if (!ids.isEmpty() || args.value(QLatin1String("all")).toBool()) {
+        auto t = resolveTimeline(args, ctx, error);
+        if (!t) {
+            return false;
+        }
+        *timeline = t;
+        if (args.value(QLatin1String("all")).toBool()) {
+            for (const QJsonValue &v : listClips(t, false)) {
+                const int id = v.toObject().value(QLatin1String("id")).toInt();
+                if (t->isAudioTrack(t->getClipTrackId(id)) == audio) {
+                    ids << QJsonValue(id);
+                }
+            }
+        }
+        QSet<int> seen;
+        for (const QJsonValue &v : std::as_const(ids)) {
+            int id = resolveClip(t, v, ctx, error);
+            if (id < 0) {
+                return false;
+            }
+            const bool isAudio = t->isAudioTrack(t->getClipTrackId(id));
+            if (isAudio != audio) {
+                const int partner = t->getClipSplitPartner(id);
+                if (partner < 0) {
+                    *error = QStringLiteral("clip %1 has no %2 part").arg(id).arg(audio ? QStringLiteral("audio") : QStringLiteral("video"));
+                    return false;
+                }
+                id = partner;
+            }
+            if (seen.contains(id)) {
+                continue;
+            }
+            seen.insert(id);
+            out->append({t->getClipEffectStackModel(id), QStringLiteral("clip %1").arg(id), id, t->getClipBinId(id)});
+        }
+    }
+    if (out->isEmpty()) {
+        *error = QStringLiteral("give clipId, clipIds, all:true or binId");
+        return false;
+    }
+    return true;
+}
+
+QJsonObject gradeState(const Target &t)
+{
+    QJsonObject o{{QStringLiteral("target"), t.label}};
+    if (t.clipId > -1) {
+        o.insert(QStringLiteral("clipId"), t.clipId);
+    }
+    if (!t.binId.isEmpty()) {
+        o.insert(QStringLiteral("bin"), t.binId);
+    }
+    auto e = findEffect(t.stack, s_lut, QStringLiteral("grade"));
+    if (!e) {
+        o.insert(QStringLiteral("graded"), false);
+        return o;
+    }
+    const QString json = filterProperty(e, s_gradeKey);
+    const QString file = filterProperty(e, QStringLiteral("av.file"));
+    o.insert(QStringLiteral("graded"), true);
+    o.insert(QStringLiteral("enabled"), e->isAssetEnabled());
+    if (!json.isEmpty()) {
+        o.insert(QStringLiteral("grade"), QJsonDocument::fromJson(json.toUtf8()).object());
+    } else {
+        o.insert(QStringLiteral("note"), QStringLiteral("a LUT effect without a grade dict (set by hand)"));
+    }
+    o.insert(QStringLiteral("lut"), file);
+    if (!file.isEmpty() && !QFileInfo::exists(file)) {
+        o.insert(QStringLiteral("lutMissing"), true);
+    }
+    return o;
+}
+
+// ---- loudness ---------------------------------------------------------------------------------------------------
+
+struct Loudness
+{
+    double lufs{-70};
+    double truePeak{-70};
+    double lra{0};
+    bool ok{false};
+    QString error;
+};
+
+QString ffmpegPath()
+{
+    QString p = KdenliveSettings::ffmpegpath();
+    if (p.isEmpty() || !QFileInfo::exists(p)) {
+        p = QCoreApplication::applicationDirPath() + QStringLiteral("/ffmpeg");
+    }
+    return p;
+}
+
+QHash<QString, Loudness> &loudnessCache()
+{
+    static QHash<QString, Loudness> cache;
+    return cache;
+}
+
+/** @brief EBU R128 of a file range with ffmpeg (asynchronous, cached). */
+void measureFile(const QString &file, double start, double duration, int stream, const std::function<void(const Loudness &)> &done)
+{
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(file).arg(start, 0, 'f', 3).arg(duration, 0, 'f', 3).arg(stream);
+    if (loudnessCache().contains(key)) {
+        const Loudness l = loudnessCache().value(key);
+        QTimer::singleShot(0, qApp, [done, l]() { done(l); });
+        return;
+    }
+    auto *proc = new QProcess(qApp);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    QStringList args{QStringLiteral("-hide_banner"), QStringLiteral("-nostats"), QStringLiteral("-ss"), QString::number(start, 'f', 3)};
+    if (duration > 0) {
+        args << QStringLiteral("-t") << QString::number(duration, 'f', 3);
+    }
+    args << QStringLiteral("-i") << file << QStringLiteral("-map") << QStringLiteral("0:a:%1").arg(stream) << QStringLiteral("-vn") << QStringLiteral("-af")
+         << QStringLiteral("ebur128=peak=true") << QStringLiteral("-f") << QStringLiteral("null") << QStringLiteral("-");
+    QObject::connect(proc, &QProcess::finished, qApp, [proc, done, key](int, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAll());
+        proc->deleteLater();
+        Loudness l;
+        const int summary = out.lastIndexOf(QStringLiteral("Summary:"));
+        const QString s = summary >= 0 ? out.mid(summary) : out;
+        static const QRegularExpression reI(QStringLiteral("I:\\s+(-?[0-9.]+|-inf) LUFS"));
+        static const QRegularExpression reP(QStringLiteral("Peak:\\s+(-?[0-9.]+|-inf) dBFS"));
+        static const QRegularExpression reL(QStringLiteral("LRA:\\s+(-?[0-9.]+) LU"));
+        const auto mi = reI.match(s);
+        if (!mi.hasMatch()) {
+            l.error = QStringLiteral("no loudness in ffmpeg output: %1").arg(out.right(300).simplified());
+            done(l);
+            return;
+        }
+        l.ok = true;
+        l.lufs = mi.captured(1) == QLatin1String("-inf") ? -70. : mi.captured(1).toDouble();
+        const auto mp = reP.match(s);
+        l.truePeak = mp.hasMatch() && mp.captured(1) != QLatin1String("-inf") ? mp.captured(1).toDouble() : -70.;
+        const auto ml = reL.match(s);
+        l.lra = ml.hasMatch() ? ml.captured(1).toDouble() : 0.;
+        loudnessCache().insert(key, l);
+        done(l);
+    });
+    QObject::connect(proc, &QProcess::errorOccurred, qApp, [proc, done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            proc->deleteLater();
+            Loudness l;
+            l.error = QStringLiteral("could not start ffmpeg (%1)").arg(proc->program());
+            done(l);
+        }
+    });
+    proc->start(ffmpegPath(), args);
+}
+
+/** @brief Measure the source range of an audio timeline clip. */
+void measureClip(const std::shared_ptr<TimelineItemModel> &t, int clipId, const std::function<void(const Loudness &)> &done)
+{
+    auto clip = binClip(t->getClipBinId(clipId));
+    if (!clip || clip->url().isEmpty()) {
+        Loudness l;
+        l.error = QStringLiteral("clip %1 has no media file").arg(clipId);
+        QTimer::singleShot(0, qApp, [done, l]() { done(l); });
+        return;
+    }
+    const double speed = t->getClipSpeed(clipId);
+    const double start = t->getClipIn(clipId) / fps();
+    const double duration = t->getClipPlaytime(clipId) * qAbs(speed) / fps();
+    measureFile(clip->url(), start, duration, 0, done);
+}
+
+QJsonObject loudnessJson(const Loudness &l)
+{
+    return QJsonObject{{QStringLiteral("lufs"), qRound(l.lufs * 10.) / 10.}, {QStringLiteral("truePeak"), qRound(l.truePeak * 10.) / 10.}, {QStringLiteral("lra"), qRound(l.lra * 10.) / 10.}};
+}
+
+double currentGain(const std::shared_ptr<EffectStackModel> &stack)
+{
+    auto e = findEffect(stack, QStringLiteral("volume"), QStringLiteral("gain"));
+    if (!e || !e->isAssetEnabled() || filterProperty(e, QStringLiteral("kdenlive:agentic")) == QLatin1String("mute")) {
+        return 0.;
+    }
+    return animatedValue(filterProperty(e, QStringLiteral("level"))).toDouble();
+}
+
+double targetFor(const QJsonValue &v)
+{
+    if (v.isDouble()) {
+        return v.toDouble();
+    }
+    const QString s = v.toString().toLower();
+    if (s == QLatin1String("broadcast") || s == QLatin1String("ebu")) {
+        return -23.;
+    }
+    if (s == QLatin1String("streaming") || s == QLatin1String("youtube")) {
+        return -14.;
+    }
+    if (s == QLatin1String("web") || s == QLatin1String("podcast")) {
+        return -16.;
+    }
+    if (s == QLatin1String("cinema") || s == QLatin1String("film")) {
+        return -27.;
+    }
+    return -16.;
+}
+
+} // namespace
+
+void registerGradeTools()
+{
+    const QJsonObject seq = sequenceArg();
+    const QJsonObject targetProps{{QStringLiteral("sequence"), seq},
+                                  {QStringLiteral("clipId"), TR::integer(QStringLiteral("timeline clip (its video part is used)"))},
+                                  {QStringLiteral("clipIds"), TR::array(TR::integer())},
+                                  {QStringLiteral("all"), TR::boolean(QStringLiteral("every clip of the sequence"))},
+                                  {QStringLiteral("binId"), TR::str(QStringLiteral("grade the bin clip itself (every use of it)"))}};
+
+    add(QStringLiteral("grade.get"), ToolSpec::Read,
+        QStringLiteral("The grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId): the grade dict (colorsci format: exposure, "
+                       "temp, tint, contrast, saturation, shadows, highlights, balance, look ...), the baked LUT file, whether it is enabled, and "
+                       "lutMissing if the file is gone (grade.set rebakes it)."),
+        TR::obj(targetProps), [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            QList<Target> list;
+            std::shared_ptr<TimelineItemModel> t;
+            QString error;
+            if (!targets(args, ctx, false, &list, &t, &error)) {
+                return fail(error);
+            }
+            QJsonArray out;
+            for (const Target &x : std::as_const(list)) {
+                out.append(gradeState(x));
+            }
+            return QJsonObject{{QStringLiteral("grades"), out}};
+        });
+
+    addAsync(QStringLiteral("grade.set"), ToolSpec::Edit,
+             QStringLiteral("Set the grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId). grade is a colorsci grade dict for S-Log3 "
+                            "footage ({\"exposure\": -0.7, \"temp\": 8, \"tint\": -2, \"contrast\": 1.1, \"saturation\": 1.05, ...}; omitted keys take "
+                            "the technical defaults); merge:true patches the clip's current grade instead of replacing it. The dict is validated, "
+                            "baked to a 33-point 3D LUT and attached as the clip's LUT effect (tetrahedral); the viewer updates. Clips that share a "
+                            "grade share the LUT file. One undo step for all targets. Returns per target the LUT path and the stored grade."),
+             TR::obj([&]() {
+                 QJsonObject p = targetProps;
+                 p.insert(QStringLiteral("grade"), TR::obj({}, {}, QStringLiteral("colorsci grade dict")));
+                 p.insert(QStringLiteral("merge"), TR::boolean(QStringLiteral("patch the current grade")));
+                 p.insert(QStringLiteral("size"), TR::integer(QStringLiteral("LUT size, 33 (default) or 65 for final renders")));
+                 return p;
+             }(),
+                     {QStringLiteral("grade")}),
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 QList<Target> list;
+                 std::shared_ptr<TimelineItemModel> timeline;
+                 QString error;
+                 const QString gate = editGate();
+                 if (!gate.isEmpty() || !targets(args, ctx, false, &list, &timeline, &error)) {
+                     reply.fail(gate.isEmpty() ? error : gate);
+                     return;
+                 }
+                 const QJsonObject patch = args.value(QLatin1String("grade")).toObject();
+                 const bool merge = args.value(QLatin1String("merge")).toBool();
+                 const int size = qBound(9, integer(args, "size", 33), 65);
+                 // the grade per target (merge may differ per target); group targets by identical grade to bake once
+                 struct Job
+                 {
+                     QJsonObject grade;
+                     QString path;
+                     QList<int> targetIx;
+                 };
+                 auto jobs = std::make_shared<QList<Job>>();
+                 const QString dir = lutDir();
+                 for (int i = 0; i < list.size(); ++i) {
+                     QJsonObject g = patch;
+                     if (merge) {
+                         auto e = findEffect(list.at(i).stack, s_lut, QStringLiteral("grade"));
+                         QJsonObject current = e ? QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object() : QJsonObject();
+                         for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
+                             current.insert(it.key(), it.value());
+                         }
+                         g = current;
+                     }
+                     const QString c = canonical(g);
+                     const QString hash = QString::fromLatin1(QCryptographicHash::hash(QByteArray(c.toUtf8() + QByteArray::number(size)), QCryptographicHash::Sha1).toHex().left(16));
+                     bool found = false;
+                     for (Job &j : *jobs) {
+                         if (canonical(j.grade) == c) {
+                             j.targetIx << i;
+                             found = true;
+                         }
+                     }
+                     if (!found) {
+                         jobs->append({g, QStringLiteral("%1/grade-%2.cube").arg(dir, hash), {i}});
+                     }
+                 }
+                 auto remaining = std::make_shared<int>(jobs->size());
+                 auto failed = std::make_shared<QString>();
+                 auto apply = [reply, jobs, list, failed]() {
+                     if (!failed->isEmpty()) {
+                         reply.fail(*failed);
+                         return;
+                     }
+                     // the clips may have changed while baking: re-check the stacks still exist
+                     Fun undo = []() { return true; };
+                     Fun redo = []() { return true; };
+                     QJsonArray out;
+                     for (const Job &j : std::as_const(*jobs)) {
+                         for (int ix : j.targetIx) {
+                             const Target &x = list.at(ix);
+                             QString error;
+                             bool created = false;
+                             if (!upsertEffect(x.stack, s_lut, QStringLiteral("grade"),
+                                               {{QStringLiteral("av.file"), j.path}, {QStringLiteral("av.interp"), QStringLiteral("tetrahedral")}}, undo, redo, &error,
+                                               &created)) {
+                                 undo();
+                                 reply.fail(QStringLiteral("%1: %2").arg(x.label, error));
+                                 return;
+                             }
+                             setFilterProperty(findEffect(x.stack, s_lut, QStringLiteral("grade")), s_gradeKey, canonical(j.grade), undo, redo);
+                             QJsonObject r{{QStringLiteral("target"), x.label}, {QStringLiteral("lut"), j.path}, {QStringLiteral("created"), created}};
+                             if (x.clipId > -1) {
+                                 r.insert(QStringLiteral("clipId"), x.clipId);
+                             }
+                             out.append(r);
+                         }
+                     }
+                     push(undo, redo, out.size() == 1 ? QStringLiteral("Grade %1").arg(list.first().label) : QStringLiteral("Grade %1 clips").arg(out.size()));
+                     if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
+                         m->refreshMonitor(true);
+                     }
+                     reply.ok(QJsonObject{{QStringLiteral("graded"), out}, {QStringLiteral("grade"), jobs->first().grade}});
+                 };
+                 for (const Job &j : std::as_const(*jobs)) {
+                     bakeCube(j.grade, j.path, size, [remaining, failed, apply](const QString &err) {
+                         if (!err.isEmpty() && failed->isEmpty()) {
+                             *failed = err;
+                         }
+                         if (--*remaining == 0) {
+                             // apply through the registry queue so that it never runs inside another call
+                             ToolRegistry::self()->defer(apply);
+                         }
+                     });
+                 }
+             });
+
+    add(QStringLiteral("grade.remove"), ToolSpec::Edit,
+        QStringLiteral("Remove the grade (LUT effect) of timeline clips or a bin clip; enabled:false only switches it off (keeps it for later). One undo step."),
+        TR::obj([&]() {
+            QJsonObject p = targetProps;
+            p.insert(QStringLiteral("enabled"), TR::boolean(QStringLiteral("false: bypass instead of removing; true: switch back on")));
+            return p;
+        }()),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            QList<Target> list;
+            std::shared_ptr<TimelineItemModel> t;
+            QString error;
+            if (!targets(args, ctx, false, &list, &t, &error)) {
+                return fail(error);
+            }
+            Fun undo = []() { return true; };
+            Fun redo = []() { return true; };
+            int n = 0;
+            for (const Target &x : std::as_const(list)) {
+                auto e = findEffect(x.stack, s_lut, QStringLiteral("grade"));
+                if (!e) {
+                    continue;
+                }
+                if (args.contains(QLatin1String("enabled"))) {
+                    const bool on = args.value(QLatin1String("enabled")).toBool();
+                    if (e->isAssetEnabled() != on) {
+                        e->markEnabled(on, undo, redo);
+                        ++n;
+                    }
+                } else if (removeManagedEffect(x.stack, s_lut, QStringLiteral("grade"), undo, redo)) {
+                    ++n;
+                }
+            }
+            if (n == 0) {
+                return QJsonObject{{QStringLiteral("changed"), 0}};
+            }
+            push(undo, redo, args.contains(QLatin1String("enabled")) ? QStringLiteral("Toggle grade") : QStringLiteral("Remove grade"));
+            return QJsonObject{{QStringLiteral("changed"), n}};
+        });
+
+    // ---- audio --------------------------------------------------------------------------------------------------------
+
+    const QJsonObject audioTargets{{QStringLiteral("sequence"), seq},
+                                   {QStringLiteral("clipId"), TR::integer(QStringLiteral("timeline clip (its audio part is used)"))},
+                                   {QStringLiteral("clipIds"), TR::array(TR::integer())},
+                                   {QStringLiteral("all"), TR::boolean(QStringLiteral("every audio clip of the sequence"))}};
+
+    addAsync(QStringLiteral("audio.measure"), ToolSpec::Read,
+             QStringLiteral("Measure loudness (EBU R128: integrated LUFS, true peak dBTP, loudness range LU) of timeline clips' source ranges "
+                            "(clipId / clipIds / all), of a file range (path with start and duration in seconds), or, with programme:true, of the "
+                            "mixed sequence (rendered with melt; slower). Asynchronous, cached. Also returns each clip's current gain in dB."),
+             TR::obj([&]() {
+                 QJsonObject p = audioTargets;
+                 p.insert(QStringLiteral("path"), TR::str());
+                 p.insert(QStringLiteral("start"), TR::num());
+                 p.insert(QStringLiteral("duration"), TR::num());
+                 p.insert(QStringLiteral("programme"), TR::boolean(QStringLiteral("measure the mixed sequence")));
+                 return p;
+             }()),
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 if (!str(args, "path").isEmpty()) {
+                     measureFile(str(args, "path"), args.value(QLatin1String("start")).toDouble(0), args.value(QLatin1String("duration")).toDouble(0), 0,
+                                 [reply](const Loudness &l) {
+                                     if (!l.ok) {
+                                         reply.fail(l.error);
+                                     } else {
+                                         reply.ok(loudnessJson(l));
+                                     }
+                                 });
+                     return;
+                 }
+                 if (args.value(QLatin1String("programme")).toBool()) {
+                     QString error;
+                     auto t = resolveTimeline(args, ctx, &error);
+                     auto seqClip = t ? sequenceBinClip(t->uuid()) : nullptr;
+                     if (!seqClip) {
+                         reply.fail(error.isEmpty() ? QStringLiteral("no sequence") : error);
+                         return;
+                     }
+                     pCore->projectManager()->syncTimeline(t->uuid(), true);
+                     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/audio");
+                     QDir().mkpath(dir);
+                     const QString mlt = dir + QStringLiteral("/programme.mlt");
+                     const QString wav = dir + QStringLiteral("/programme.wav");
+                     seqClip->cloneProducerToFile(mlt);
+                     QFile::remove(wav);
+                     auto *proc = new QProcess(qApp);
+                     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+                     const QString contents = QCoreApplication::applicationDirPath() + QStringLiteral("/..");
+                     env.insert(QStringLiteral("MLT_DATA"), contents + QStringLiteral("/Resources/mlt"));
+                     env.insert(QStringLiteral("MLT_REPOSITORY"), contents + QStringLiteral("/PlugIns/mlt"));
+                     env.insert(QStringLiteral("MLT_PROFILES_PATH"), contents + QStringLiteral("/Resources/mlt/profiles/"));
+                     proc->setProcessEnvironment(env);
+                     proc->setProcessChannelMode(QProcess::MergedChannels);
+                     QObject::connect(proc, &QProcess::finished, qApp, [proc, reply, wav](int code, QProcess::ExitStatus) {
+                         const QString out = QString::fromUtf8(proc->readAll());
+                         proc->deleteLater();
+                         if (!QFileInfo::exists(wav)) {
+                             reply.fail(QStringLiteral("rendering the programme audio failed (melt exit %1): %2").arg(code).arg(out.right(300).simplified()));
+                             return;
+                         }
+                         loudnessCache().remove(QStringLiteral("%1|%2|%3|%4").arg(wav).arg(0., 0, 'f', 3).arg(0., 0, 'f', 3).arg(0));
+                         measureFile(wav, 0, 0, 0, [reply](const Loudness &l) {
+                             if (!l.ok) {
+                                 reply.fail(l.error);
+                             } else {
+                                 QJsonObject o = loudnessJson(l);
+                                 o.insert(QStringLiteral("programme"), true);
+                                 reply.ok(o);
+                             }
+                         });
+                     });
+                     proc->start(QCoreApplication::applicationDirPath() + QStringLiteral("/melt"),
+                                 {mlt, QStringLiteral("-consumer"), QStringLiteral("avformat:%1").arg(wav), QStringLiteral("vn=1"), QStringLiteral("acodec=pcm_s16le"),
+                                  QStringLiteral("ar=48000"), QStringLiteral("channels=2")});
+                     return;
+                 }
+                 QList<Target> list;
+                 std::shared_ptr<TimelineItemModel> t;
+                 QString error;
+                 if (!targets(args, ctx, true, &list, &t, &error)) {
+                     reply.fail(error);
+                     return;
+                 }
+                 if (!t) {
+                     reply.fail(QStringLiteral("give timeline clips, a path, or programme:true"));
+                     return;
+                 }
+                 auto results = std::make_shared<QJsonArray>();
+                 auto remaining = std::make_shared<int>(list.size());
+                 for (const Target &x : std::as_const(list)) {
+                     const double gain = currentGain(x.stack);
+                     const int id = x.clipId;
+                     measureClip(t, id, [results, remaining, reply, id, gain](const Loudness &l) {
+                         QJsonObject o = l.ok ? loudnessJson(l) : QJsonObject{{QStringLiteral("error"), l.error}};
+                         o.insert(QStringLiteral("clipId"), id);
+                         o.insert(QStringLiteral("gain"), gain);
+                         results->append(o);
+                         if (--*remaining == 0) {
+                             reply.ok(QJsonObject{{QStringLiteral("clips"), *results}});
+                         }
+                     });
+                 }
+             });
+
+    add(QStringLiteral("audio.set_gain"), ToolSpec::Edit,
+        QStringLiteral("Set the gain (dB, -60..+24; 0 = unchanged) of timeline clips' audio (clipId / clipIds / all; a video clip id means its audio "
+                       "partner), using the application's volume effect (created or updated). relative:true adds to the current gain. One undo "
+                       "step. Returns previous and new gain per clip."),
+        TR::obj([&]() {
+            QJsonObject p = audioTargets;
+            p.insert(QStringLiteral("db"), TR::num());
+            p.insert(QStringLiteral("relative"), TR::boolean());
+            return p;
+        }(),
+                {QStringLiteral("db")}),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            QList<Target> list;
+            std::shared_ptr<TimelineItemModel> t;
+            QString error;
+            if (!targets(args, ctx, true, &list, &t, &error)) {
+                return fail(error);
+            }
+            const double db = args.value(QLatin1String("db")).toDouble();
+            const bool relative = args.value(QLatin1String("relative")).toBool();
+            Fun undo = []() { return true; };
+            Fun redo = []() { return true; };
+            QJsonArray out;
+            for (const Target &x : std::as_const(list)) {
+                const double previous = currentGain(x.stack);
+                const double value = qBound(-60., relative ? previous + db : db, 24.);
+                if (!upsertEffect(x.stack, QStringLiteral("volume"), QStringLiteral("gain"), {{QStringLiteral("level"), QStringLiteral("0=%1").arg(value, 0, 'f', 2)}}, undo,
+                                  redo, &error)) {
+                    undo();
+                    return fail(QStringLiteral("%1: %2").arg(x.label, error));
+                }
+                out.append(QJsonObject{{QStringLiteral("clipId"), x.clipId}, {QStringLiteral("previous"), previous}, {QStringLiteral("gain"), value}});
+            }
+            push(undo, redo, out.size() == 1 ? QStringLiteral("Audio gain %1 dB").arg(out.first().toObject().value(QLatin1String("gain")).toDouble(), 0, 'f', 1)
+                                             : QStringLiteral("Audio gain of %1 clips").arg(out.size()));
+            return QJsonObject{{QStringLiteral("clips"), out}};
+        });
+
+    add(QStringLiteral("audio.mute"), ToolSpec::Edit,
+        QStringLiteral("Mute (mute:true, default) or unmute timeline clips' audio, keeping their gain. One undo step."),
+        TR::obj([&]() {
+            QJsonObject p = audioTargets;
+            p.insert(QStringLiteral("mute"), TR::boolean());
+            return p;
+        }()),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            QList<Target> list;
+            std::shared_ptr<TimelineItemModel> t;
+            QString error;
+            if (!targets(args, ctx, true, &list, &t, &error)) {
+                return fail(error);
+            }
+            const bool mute = args.value(QLatin1String("mute")).toBool(true);
+            Fun undo = []() { return true; };
+            Fun redo = []() { return true; };
+            int n = 0;
+            for (const Target &x : std::as_const(list)) {
+                auto e = findEffect(x.stack, QStringLiteral("volume"), QStringLiteral("mute"));
+                const bool isMute = e && filterProperty(e, QStringLiteral("kdenlive:agentic")) == QLatin1String("mute");
+                if (mute && !isMute) {
+                    // a second volume effect at -100 dB: unmuting removes it and the gain comes back unchanged
+                    Fun u = []() { return true; }, r = []() { return true; };
+                    auto res = x.stack->appendEffectWithUndo(QStringLiteral("volume"), u, r);
+                    if (!res.first) {
+                        undo();
+                        return fail(QStringLiteral("%1: could not add the volume effect").arg(x.label));
+                    }
+                    for (int i = x.stack->rowCount() - 1; i >= 0; --i) {
+                        auto added = std::static_pointer_cast<EffectItemModel>(x.stack->getEffectStackRow(i));
+                        if (added->getAssetId() == QLatin1String("volume") && filterProperty(added, QStringLiteral("kdenlive:agentic")).isEmpty()) {
+                            added->filter().set("kdenlive:agentic", "mute");
+                            added->setParameter(QStringLiteral("level"), QStringLiteral("0=-100"), true);
+                            break;
+                        }
+                    }
+                    UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+                    ++n;
+                } else if (!mute && isMute) {
+                    QString name;
+                    x.stack->removeEffectWithUndo(e, name, undo, redo);
+                    ++n;
+                }
+            }
+            if (n == 0) {
+                return QJsonObject{{QStringLiteral("changed"), 0}};
+            }
+            push(undo, redo, mute ? QStringLiteral("Mute %1 clips").arg(n) : QStringLiteral("Unmute %1 clips").arg(n));
+            return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("muted"), mute}};
+        });
+
+    addAsync(QStringLiteral("audio.normalize"), ToolSpec::Edit,
+             QStringLiteral("Normalise the audio clips of a sequence (or clipIds) to a loudness target: measures each clip (EBU R128) and sets its gain "
+                            "so that it reaches target (LUFS number, or broadcast -23, web -16, streaming -14, cinema -27; default -16), never "
+                            "letting the true peak exceed peak (default -1 dBTP). Silent clips (below -60 LUFS) are left alone. One undo step. "
+                            "Returns per clip the measured loudness and the gain set."),
+             TR::obj([&]() {
+                 QJsonObject p = audioTargets;
+                 p.insert(QStringLiteral("target"), TR::any(QStringLiteral("LUFS or preset name")));
+                 p.insert(QStringLiteral("peak"), TR::num(QStringLiteral("true-peak ceiling in dBTP, default -1")));
+                 return p;
+             }()),
+             [](const QJsonObject &args0, const ToolContext &ctx, ToolReply reply) {
+                 QJsonObject args = args0;
+                 if (!args.contains(QLatin1String("clipId")) && !args.contains(QLatin1String("clipIds"))) {
+                     args.insert(QStringLiteral("all"), true);
+                 }
+                 QList<Target> list;
+                 std::shared_ptr<TimelineItemModel> t;
+                 QString error;
+                 if (!targets(args, ctx, true, &list, &t, &error)) {
+                     reply.fail(error);
+                     return;
+                 }
+                 const double target = targetFor(args.value(QLatin1String("target")));
+                 const double ceiling = args.value(QLatin1String("peak")).toDouble(-1.);
+                 auto measured = std::make_shared<QMap<int, Loudness>>();
+                 auto remaining = std::make_shared<int>(list.size());
+                 std::weak_ptr<TimelineItemModel> wt = t;
+                 for (const Target &x : std::as_const(list)) {
+                     const int id = x.clipId;
+                     measureClip(t, id, [=](const Loudness &l) {
+                         measured->insert(id, l);
+                         if (--*remaining > 0) {
+                             return;
+                         }
+                         ToolRegistry::self()->defer([=]() {
+                             auto tl = wt.lock();
+                             if (!tl) {
+                                 reply.fail(QStringLiteral("the sequence was closed"));
+                                 return;
+                             }
+                             Fun undo = []() { return true; };
+                             Fun redo = []() { return true; };
+                             QJsonArray out;
+                             for (const Target &y : std::as_const(list)) {
+                                 const Loudness m = measured->value(y.clipId);
+                                 QJsonObject o{{QStringLiteral("clipId"), y.clipId}};
+                                 if (!m.ok || m.lufs < -60.) {
+                                     o.insert(QStringLiteral("skipped"), m.ok ? QStringLiteral("silent") : m.error);
+                                     out.append(o);
+                                     continue;
+                                 }
+                                 // the measurement is of the source: gain = target - source loudness, capped by the peak
+                                 double gain = qMin(target - m.lufs, ceiling - m.truePeak);
+                                 gain = qBound(-60., qRound(gain * 10.) / 10., 24.);
+                                 QString err;
+                                 if (!tl->isClip(y.clipId) ||
+                                     !upsertEffect(y.stack, QStringLiteral("volume"), QStringLiteral("gain"), {{QStringLiteral("level"), QStringLiteral("0=%1").arg(gain, 0, 'f', 2)}},
+                                                   undo, redo, &err)) {
+                                     undo();
+                                     reply.fail(QStringLiteral("clip %1: %2").arg(y.clipId).arg(err.isEmpty() ? QStringLiteral("gone") : err));
+                                     return;
+                                 }
+                                 o.insert(QStringLiteral("lufs"), qRound(m.lufs * 10.) / 10.);
+                                 o.insert(QStringLiteral("truePeak"), qRound(m.truePeak * 10.) / 10.);
+                                 o.insert(QStringLiteral("gain"), gain);
+                                 o.insert(QStringLiteral("peakLimited"), (ceiling - m.truePeak) < (target - m.lufs));
+                                 out.append(o);
+                             }
+                             push(undo, redo, QStringLiteral("Normalise audio to %1 LUFS").arg(target, 0, 'f', 0));
+                             reply.ok(QJsonObject{{QStringLiteral("target"), target}, {QStringLiteral("peak"), ceiling}, {QStringLiteral("clips"), out}});
+                         });
+                     });
+                 }
+             });
+}
+
+} // namespace AgentTools

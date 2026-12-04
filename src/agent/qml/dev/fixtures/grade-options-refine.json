@@ -1,0 +1,497 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Synthetic library"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "state": "live",
+   "taskId": "t1",
+   "text": "",
+   "payload": {
+    "clips": [
+     {
+      "id": "S01",
+      "name": "Wide, shoreline",
+      "frame": "../dev/fixtures/grade-options/frames/f0.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:03:00"
+     },
+     {
+      "id": "S02",
+      "name": "Close, hands",
+      "frame": "../dev/fixtures/grade-options/frames/f1.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:05:00"
+     },
+     {
+      "id": "S03",
+      "name": "Medium, walk",
+      "frame": "../dev/fixtures/grade-options/frames/f2.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:07:00"
+     },
+     {
+      "id": "S04",
+      "name": "Dusk, porch",
+      "frame": "../dev/fixtures/grade-options/frames/f3.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:09:00"
+     }
+    ],
+    "options": [
+     {
+      "id": "tech",
+      "letter": "A",
+      "name": "Neutral technical",
+      "description": "Log decoded to Rec.709, exposure and white balance matched across shots",
+      "kind": "technical",
+      "look": {},
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       }
+      }
+     },
+     {
+      "id": "o1",
+      "letter": "B",
+      "name": "Warm morning",
+      "description": "Golden mid-tones, cream highlights, gentle contrast",
+      "kind": "look",
+      "look": {
+       "balance": {
+        "shadows": [
+         0,
+         0
+        ],
+        "midtones": [
+         6,
+         1
+        ],
+        "highlights": [
+         4,
+         0
+        ]
+       },
+       "saturation": 1.05
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       }
+      }
+     },
+     {
+      "id": "o2",
+      "letter": "C",
+      "name": "Filmic soft",
+      "description": "Lifted blacks, rolled highlights, muted greens",
+      "kind": "look",
+      "look": {
+       "look": {
+        "name": "filmic-soft",
+        "strength": 1.0
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       }
+      }
+     },
+     {
+      "id": "o3",
+      "letter": "D",
+      "name": "Cool contrast",
+      "description": "Cleaner whites, deeper shadows, cooler sky",
+      "kind": "look",
+      "look": {
+       "contrast": 1.2,
+       "saturation": 0.92,
+       "balance": {
+        "shadows": [
+         -4,
+         0
+        ],
+        "midtones": [
+         -3,
+         0
+        ],
+        "highlights": [
+         0,
+         0
+        ]
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "target": {
+     "kind": "sequence",
+     "id": "seq-2",
+     "label": "shoot 2 string-out"
+    },
+    "scene": "Beach",
+    "title": "Grade options \u00b7 beach",
+    "subtitle": "string-out shoot 2"
+   },
+   "ui": {
+    "loupe": false,
+    "refineRow": 1,
+    "focusRow": 1
+   }
+  }
+ ],
+ "toolResponses": {
+  "grade.apply_option": {
+   "ok": true,
+   "result": {
+    "applied": true,
+    "option": "o1",
+    "clips": 4,
+    "undoIndex": 12
+   },
+   "delayMs": 500
+  },
+  "grade.refine": {
+   "ok": true,
+   "result": {
+    "requestId": "rq1",
+    "taskId": "t2"
+   },
+   "delayMs": 300
+  },
+  "grade.more_options": {
+   "ok": true,
+   "result": {
+    "requestId": "rq2",
+    "taskId": "t3"
+   },
+   "delayMs": 300
+  },
+  "ui.card": {
+   "ok": true
+  }
+ }
+}

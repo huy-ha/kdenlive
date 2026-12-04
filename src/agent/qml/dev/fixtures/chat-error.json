@@ -1,0 +1,384 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Summer at the lake",
+  "summary": {
+   "clips": 48,
+   "shoots": 5,
+   "duration": "20 min",
+   "attention": 3
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "context": [
+  {
+   "kind": "sequence",
+   "label": "Shoot 2 string-out",
+   "id": "seq2"
+  }
+ ],
+ "messages": [
+  {
+   "kind": "user",
+   "text": "",
+   "time": 1796380200000,
+   "attachments": [
+    {
+     "name": "Lake weekend",
+     "kind": "folder"
+    },
+    {
+     "name": "Card B dump",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "kind": "card",
+   "card": "ingest",
+   "time": 1796380282000,
+   "state": "done",
+   "payload": {
+    "title": "Ingest",
+    "phase": "done",
+    "files": 48,
+    "summary": "48 clips in 5 shoots · Sony a6500, S-Log3 · 15 anamorphic 1.6× · 3 need attention"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-ingest"
+  },
+  {
+   "kind": "agent",
+   "text": "I found **5 shoots** (Friday evening, the jetty, the swim, dinner, the morning after). 15 clips were shot with the 1.6× anamorphic lens; I de-squeezed them into their own 2.39:1 project. Three clips need your attention: two are badly underexposed and one has no audio.",
+   "time": 1796380282000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.ingest",
+      "args": "2 folders",
+      "ms": 41200,
+      "status": "ok",
+      "cardId": "c-ingest",
+      "cardTitle": "Ingest",
+      "cardKind": "ingest"
+     },
+     {
+      "tool": "project.new",
+      "args": "3840x2160 23.976",
+      "ms": 820,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "project.new",
+      "args": "2.39:1 anamorphic",
+      "ms": 790,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "sequence.create_stringout",
+      "args": "5 shoots",
+      "ms": 2300,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "grade.apply_base",
+      "args": "S-Log3 > Rec.709, 48 clips",
+      "ms": 3100,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.normalize",
+      "args": "−23 LUFS, 48 clips",
+      "ms": 1900,
+      "status": "ok",
+      "cardId": "c-setup",
+      "cardTitle": "Project set-up",
+      "cardKind": "setup"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "setup",
+   "time": 1796380323000,
+   "state": "done",
+   "payload": {
+    "title": "Project set-up",
+    "subtitle": "2 projects · 5 string-outs",
+    "summary": "UHD 23.976 and 2.39:1 anamorphic · S-Log3 > Rec.709 · audio at −23 LUFS"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-setup"
+  },
+  {
+   "kind": "user",
+   "text": "Normalise the dinner audio, the kids are too loud.",
+   "time": 1796380446000,
+   "attachments": []
+  },
+  {
+   "kind": "agent",
+   "text": "I measured the dinner string-out. Two clips have no audio stream, so I could not set their gain; the other four are ready in the card below.",
+   "time": 1796380487000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "audio.get_levels",
+      "args": "Shoot 4 string-out, 6 clips",
+      "ms": 2100,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.set_gain",
+      "args": "clip 41, −6 dB",
+      "ms": 30,
+      "status": "error",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.set_gain",
+      "args": "clip 42, −4 dB",
+      "ms": 28,
+      "status": "error",
+      "cardId": "c-audio",
+      "cardTitle": "Audio levels",
+      "cardKind": "audio"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "audio",
+   "time": 1796380487000,
+   "state": "live",
+   "payload": {
+    "sequence": "seq-uuid-4",
+    "sequenceName": "Shoot 4 string-out (dinner)",
+    "target": "dialogue",
+    "clips": [
+     {
+      "clipId": 100,
+      "name": "Clip 1",
+      "thumb": "dev/fixtures/audio/thumb_0.jpg",
+      "duration_s": 14.2,
+      "class": "speech",
+      "position": 0,
+      "flags": [],
+      "muted": false,
+      "waveform": "dev/fixtures/audio/wave_0.png",
+      "lufs": -27.4,
+      "truePeak": -9.8,
+      "suggestedGainDb": 8.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 101,
+      "name": "Clip 2",
+      "thumb": "dev/fixtures/audio/thumb_1.jpg",
+      "duration_s": 8.6,
+      "class": "loud events",
+      "position": 240,
+      "flags": [
+       {
+        "code": "clipping",
+        "reason": "Clips at +0.4 dBTP"
+       }
+      ],
+      "muted": false,
+      "waveform": "dev/fixtures/audio/wave_1.png",
+      "lufs": -11.2,
+      "truePeak": 0.4,
+      "suggestedGainDb": -4.8,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 102,
+      "name": "Clip 3",
+      "thumb": "dev/fixtures/audio/thumb_2.jpg",
+      "duration_s": 22.0,
+      "class": "ambience",
+      "position": 480,
+      "flags": [
+       {
+        "code": "quiet",
+        "reason": "Very quiet"
+       }
+      ],
+      "muted": false,
+      "waveform": "dev/fixtures/audio/wave_2.png",
+      "lufs": -38.9,
+      "truePeak": -24.1,
+      "suggestedGainDb": 20,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 103,
+      "name": "Clip 4",
+      "thumb": "dev/fixtures/audio/thumb_3.jpg",
+      "duration_s": 11.5,
+      "class": "speech",
+      "position": 720,
+      "flags": [],
+      "muted": false,
+      "suggestedGainDb": 5.2,
+      "gainDb": 0.0,
+      "error": "No audio stream"
+     },
+     {
+      "clipId": 104,
+      "name": "Clip 5",
+      "thumb": "dev/fixtures/audio/thumb_4.jpg",
+      "duration_s": 17.8,
+      "class": "speech",
+      "position": 960,
+      "flags": [
+       {
+        "code": "wind",
+        "reason": "Wind noise 0:04-0:09"
+       }
+      ],
+      "muted": false,
+      "waveform": "dev/fixtures/audio/wave_4.png",
+      "lufs": -18.6,
+      "truePeak": -3.9,
+      "suggestedGainDb": 2.6,
+      "gainDb": 0.0
+     },
+     {
+      "clipId": 105,
+      "name": "Clip 6",
+      "thumb": "dev/fixtures/audio/thumb_5.jpg",
+      "duration_s": 31.0,
+      "class": "ambience",
+      "position": 1200,
+      "flags": [],
+      "muted": false,
+      "suggestedGainDb": 11.7,
+      "gainDb": 0.0,
+      "error": "No audio stream"
+     }
+    ],
+    "error": "Could not measure 2 clips: the audio stream is missing. The other 4 can be adjusted."
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-audio"
+  },
+  {
+   "kind": "status",
+   "text": "The agent stopped: the connection to the editor's tools was lost.",
+   "time": 1796380528000,
+   "state": "error"
+  }
+ ],
+ "agentConnected": false,
+ "toolResponses": {
+  "grade.apply_option": {
+   "ok": true,
+   "result": {
+    "applied": true,
+    "option": "o1",
+    "clips": 4,
+    "undoIndex": 12
+   },
+   "delayMs": 500
+  },
+  "grade.refine": {
+   "ok": true,
+   "result": {
+    "requestId": "rq1",
+    "taskId": "t2"
+   },
+   "delayMs": 300
+  },
+  "grade.more_options": {
+   "ok": true,
+   "result": {
+    "requestId": "rq2",
+    "taskId": "t3"
+   },
+   "delayMs": 300
+  },
+  "ui.card": {
+   "ok": true
+  },
+  "audio.set_gain": {
+   "ok": false,
+   "error": "tool audio.set_gain is not registered"
+  },
+  "audio.normalize": {
+   "ok": false,
+   "error": "tool audio.normalize is not registered"
+  },
+  "audio.measure": {
+   "ok": true,
+   "result": {
+    "clips": [
+     {
+      "clipId": 100,
+      "gain": 8.8
+     },
+     {
+      "clipId": 101,
+      "gain": -4.8
+     },
+     {
+      "clipId": 102,
+      "gain": 20
+     },
+     {
+      "clipId": 103,
+      "gain": 0.0
+     },
+     {
+      "clipId": 104,
+      "gain": 2.6
+     },
+     {
+      "clipId": 105,
+      "gain": 0.0
+     }
+    ]
+   }
+  },
+  "monitor.seek": {
+   "ok": true,
+   "result": {
+    "position": 0
+   }
+  },
+  "monitor.play_clip": {
+   "ok": false,
+   "error": "tool monitor.play_clip is not registered"
+  }
+ }
+}

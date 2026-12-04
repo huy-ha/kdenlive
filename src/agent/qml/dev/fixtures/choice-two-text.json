@@ -1,0 +1,35 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "choice",
+   "state": "pending",
+   "taskId": "t7",
+   "payload": {
+    "title": "Music under the dialogue",
+    "question": "The music fights the dialogue in the kitchen scene. How should I handle it?",
+    "options": [
+     {
+      "id": "duck",
+      "label": "Duck the music",
+      "description": "−12 dB under every line, 300 ms ramps"
+     },
+     {
+      "id": "cut",
+      "label": "Drop the music here",
+      "description": "Fade out before the scene, back in after"
+     }
+    ],
+    "allowOther": true
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

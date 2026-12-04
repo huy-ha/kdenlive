@@ -1,0 +1,105 @@
+{
+ "library": {
+  "id": "new",
+  "name": "Lake weekend",
+  "summary": {
+   "clips": 48
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976"
+ },
+ "busy": true,
+ "busyText": "Making thumbnails 31/48",
+ "messages": [
+  {
+   "kind": "user",
+   "text": "",
+   "time": 1796380200000,
+   "attachments": [
+    {
+     "name": "Lake weekend",
+     "kind": "folder"
+    },
+    {
+     "name": "Card B dump",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "kind": "card",
+   "card": "ingest",
+   "time": 1796380241000,
+   "state": "running",
+   "payload": {
+    "title": "Ingest",
+    "phase": "running",
+    "files": 48,
+    "t": 38,
+    "seconds": 38,
+    "library": {
+     "name": "Lake weekend"
+    },
+    "stages": [
+     {
+      "id": "probe",
+      "label": "Metadata",
+      "done": 48,
+      "total": 48
+     },
+     {
+      "id": "thumbs",
+      "label": "Thumbnails",
+      "done": 31,
+      "total": 48
+     },
+     {
+      "id": "frames",
+      "label": "Frames",
+      "done": 12,
+      "total": 48
+     },
+     {
+      "id": "group",
+      "label": "Grouping",
+      "done": 0,
+      "total": 1
+     },
+     {
+      "id": "colour",
+      "label": "Colour",
+      "done": 0,
+      "total": 48
+     },
+     {
+      "id": "audio",
+      "label": "Audio",
+      "done": 0,
+      "total": 48
+     }
+    ]
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-ingest"
+  },
+  {
+   "kind": "status",
+   "text": "Reading metadata: Sony a6500, S-Log3, 23.976p",
+   "time": 1796380241000,
+   "state": "done"
+  },
+  {
+   "kind": "status",
+   "text": "Making thumbnails and skim strips",
+   "time": 1796380241000,
+   "state": "running"
+  }
+ ],
+ "preview": {
+  "composerText": "It's a short film about our weekend at the lake, around three minutes, calm"
+ },
+ "toolResponses": {}
+}

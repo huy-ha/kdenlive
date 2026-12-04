@@ -9,6 +9,7 @@ This directory holds the in-application foundation of the chat-first front end o
 | `chatcontroller.h/.cpp` | `ChatController`, exposed to QML as the context object **`chat`**; the message model; conversation store |
 | `chatdock.h/.cpp` | the `chat` dock (a `QQuickWidget` hosting `qml/ChatView.qml`), the Chat workspace action, a few UI tools |
 | `automationserver.h/.cpp` | the local socket (tests, scripts, the agent's MCP bridge); every command is a tool |
+| `tools_*.cpp`, `tools_common.h` | the editor's tool families: project, library, sequence, transform, grade, audio, proposal, monitor, ui (4.5) |
 | `qml/` | `ChatView.qml`, `MessageDelegate.qml`, `Composer.qml`, `Theme.qml` (singleton), `controls/`, `cards/` |
 
 Other places: `agentic/dev/qml-preview.sh` (standalone preview), `agentic/dev/preview/` (MockChat, preview host),
@@ -301,17 +302,125 @@ With `kdlctl.py`: `kdlctl.py tools brief=true`, `kdlctl.py call tool=chat.post '
 | `ui.windows`, `ui.tree`, `ui.find`, `ui.items`, `ui.screenshot`, `ui.actions`, `ui.menu` | `windows`, `tree`, `find`, `items`, `screenshot`, `actions`, `menu` | read | no |
 | `ui.trigger`, `ui.click`, `ui.drag`, `ui.key`, `ui.type`, `ui.activate`, `ui.wheel` | `trigger`, `click`, `drag`, `key`, `type`, `activate`, `wheel` | edit/view | no |
 | `debug.props`, `debug.setprop`, `debug.invoke`, `debug.qml`, `debug.qmltree`, `debug.log` | `props`, `setprop`, `invoke`, `qml`, `qmltree`, `log` | read/edit | no |
-| `project.info`, `project.undo_stack` | `project`, `undostack` | read, edit (`do: undo/redo`) | yes |
-| `project.open`, `project.new`, `project.save` | `open`, `newproject`, `save` | edit | no |
-| `library.import`, `library.set_clip_property` | `import`, `clip_property` | edit | yes |
-| `sequence.insert_clip`, `sequence.add_effect` | `timeline_insert`, `effect_add` | edit | yes |
-| `monitor.seek` | `seek` | view | yes |
+| `project.undo_stack` | `undostack` | edit (`do: undo/redo`) | yes |
+| `sequence.add_effect` | `effect_add` | edit | yes |
+| the editor's tool families (`project.*`, `library.*`, `sequence.*`, `transform.*`, `grade.*`, `audio.*`, `proposal.*`, `monitor.*`, `ui.select`, `ui.open_panel`) | see 4.5 | | yes |
 | `ui.card`, `chat.post`, `chat.stream`, `chat.messages`, `chat.set_busy`, `chat.set_library`, `chat.set_status` | | view/read | yes |
 | `chat.send`, `chat.drop`, `chat.clear`, `chat.load_fixture`, `chat.export`, `chat.reload`, `chat.agent_status` | `chat_send`, `chat_drop`, `chat_fixture`, `chat_export`, `chat_reload` | view/edit | no |
 | `ui.chat_workspace`, `ui.arrange_chat_workspace`, `trace.tail` | `trace` | view/read | yes, no, no |
 
 `chat.drop` calls `library.ingest` (actor `user`, args `{paths}`) when that tool is registered; until then it posts an
 `ingest` card with the dropped items and `phase: "waiting"`.
+
+### 4.5 The editor's tool families (`tools_*.cpp`)
+
+Registered by `AgentTools::registerAll()` (`tools_common.cpp`) right after the automation server, so they replace its
+older tools of the same name; old names stay as aliases. The full description and JSON Schema of every tool is the
+source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}}`). Conventions shared by all of them:
+
+* **Units.** Times are frames of the document's frame rate. Wherever the schema says *time*, a string `"2.5s"` (seconds)
+  or `"00:00:01:12"` (timecode) is accepted too. `in` / `out` are inclusive source frames. Gains are dB, loudness LUFS.
+* **Ids.** Timeline clip ids (`clipId`) come from `sequence.get`; they are unique in a document but change when it is
+  reopened. Bin ids (`binId`) are stable. A video clip's audio lives in a partner clip (`partner` in `sequence.get`);
+  audio tools accept either id, grade and transform tools use the video part.
+* **Which sequence.** `sequence` (uuid, bin id or exact name) is optional everywhere; the default is the active
+  sequence, or, when the call context carries a `proposalId`, that proposal's copy (see proposals below).
+* **One call, one undo step** with a readable name ("Roll edit", "Grade clip 12", "Merge proposal: ..."). Exceptions,
+  documented in the tool: `project.create/open/set_profile` (replace or reload the document), and `library.set_clip`
+  with new tag names adds one "Edit Tags" step before its own.
+* **Results** are small: ids, facts, numbers, paths. Pictures are PNG paths (`path` + `caption` at the top level, which
+  the MCP bridge turns into an image for the model). Errors are one sentence that says what to do.
+* **Asynchronous tools** (`async` in the tool list): `project.create`, `project.open`, `project.set_profile`,
+  `library.import` (returns when the clips have loaded), `sequence.duplicate`, `grade.set` (bakes a LUT first),
+  `audio.measure`, `audio.normalize`, `proposal.begin`, `monitor.frame`, `monitor.contact_sheet`. The GUI thread never
+  waits: LUTs bake in a Python child process, loudness is measured by ffmpeg, frames render on a pool thread from an
+  XML snapshot of the sequence.
+
+| tool | what it does |
+|---|---|
+| `project.info` | the open document: path, modified, frame format, sequences, library folder and its documents, open proposals (`clips:true`: the legacy full dump, alias `project`) |
+| `project.create` | new document with a profile by name or width/height (or aspect)/fps; registers a custom profile (e.g. 3840x1608 at 24000/1001) in-process; `path` saves it (alias `project.new`, `newproject`) |
+| `project.open` | open another .kdenlive (refuses unsaved changes unless `discard`) |
+| `project.save` | save, or save as `path` (`copy` keeps working on the current file) |
+| `project.set_profile` | change the frame format of the open document (not undoable) |
+| `library.import` | files or folders (recursive) into a bin folder (created if missing); waits until loaded; skips files already in the bin |
+| `library.folders` | `op` list / create (paths like `Shoot 1/Selects`) / move clips / rename |
+| `library.list` | bin clips, paged, filtered by folder, text, type, tag |
+| `library.clip` | facts of one bin clip: file, duration, size, fps, pixel aspect, colour overrides, audio, tags, rating, usage |
+| `library.set_clip` | name, description, rating, tags (the application's colour tags), `pixelAspect` (de-squeeze), `colorspace`, `colorRange`, raw `props`; one clip or many (alias `clip_property`) |
+| `library.remove` | remove bin clips (refuses clips in use without `force`, refuses sequences) |
+| `sequence.list` | all sequences with duration, tracks, clip count, proposal state |
+| `sequence.get` | edit decision list: every clip (id, bin, name, track, position, in, out, duration, speed, partner, effects summary), gaps, guides |
+| `sequence.create` | empty sequence with N video / M audio tracks in a bin folder |
+| `sequence.duplicate` | faithful copy (the application's own duplication: tracks, clips, effects, grades, mixes, guides) |
+| `sequence.activate` | show a sequence in the timeline and viewer |
+| `sequence.insert` | a bin clip range on a track at a position: `place` (free space only), `insert` (ripple), `overwrite`; no position = append (alias `timeline_insert`) |
+| `sequence.append` | many ranges one after another at the end of a track: string-outs and assemblies in one call |
+| `sequence.remove` | remove clips (with partners); `ripple` closes the gaps |
+| `sequence.move` | move a clip (and partner) to a position / by a delta / to a track |
+| `sequence.trim` | the cut: `edge` in/out, `to` (source frame) or `by` (frames); `mode` trim, ripple, or roll (the neighbour gives or takes) |
+| `sequence.cut` | split a clip, or everything under a position |
+| `sequence.set_ranges` | new in / out / position for many clips in one step |
+| `sequence.guides` | list / add / remove guides |
+| `transform.fill` | scale clips to fill the frame, cropping the overflow (centred, `panX/panY`, extra `scale`): "anamorphic fills 2.39:1", "crop 16:9 to 2.39:1" |
+| `transform.fit` | whole picture inside the frame (removes the fill) |
+| `transform.desqueeze` | set the bin clips' pixel aspect to `squeeze` and fill the frame, one step |
+| `grade.get` | grade dict, LUT path, enabled, `lutMissing` of timeline clips or a bin clip |
+| `grade.set` | set (or `merge`) a colorsci grade dict: validated, baked to a .cube, attached as the clip's LUT effect; the viewer updates |
+| `grade.remove` | remove the grade, or `enabled:false/true` to bypass |
+| `audio.measure` | EBU R128 (LUFS, true peak, LRA) of clips' source ranges, a file range, or the mixed `programme` |
+| `audio.set_gain` | gain in dB (absolute or `relative`) on clips' audio (the volume effect) |
+| `audio.mute` | mute / unmute, keeping the gain |
+| `audio.normalize` | measure and set gains so clips reach a target (`broadcast` -23, `web` -16, `streaming` -14, `cinema` -27, or LUFS) under a true-peak ceiling |
+| `proposal.begin` | duplicate a sequence as `<name> (proposal: <request>)`; returns `proposalId` |
+| `proposal.list` | proposals and their state (open, merged, discarded) |
+| `proposal.diff` | what a proposal changes: added, removed, moved, trimmed, regraded, gain, other effects, length; as `text` (one line per change) and data |
+| `proposal.preview` | show the proposal (or `side: original`) |
+| `proposal.merge` | the proposal becomes the current version; the previous one is archived as `<name> vN` in `Versions`; nested uses re-pointed |
+| `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded` |
+| `monitor.seek` | move the timeline viewer (or the clip viewer, `binId`) to a time (alias `seek`) |
+| `monitor.frame` | render one frame of a sequence or bin clip, as the viewer shows it, to a PNG at a width (default 960) |
+| `monitor.contact_sheet` | many frames on one PNG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions` |
+| `ui.select` | select timeline clips or a bin clip |
+| `ui.open_panel` | post a `trim`, `color` or `audio` card for a target (payload below) |
+
+**Proposals (reversible changes).** `proposal.begin` returns `proposalId`. Every later call whose context carries it
+(the agent runtime sets `ctx.proposalId` for the task, `AgentProcess::setProposalId`; on the socket pass
+`"ctx": {"proposalId": "p1"}`) resolves its sequence to the copy; a clip id of the original is translated to the copy
+while that clip is unchanged (same track, position and bin clip), otherwise the call fails and asks for ids from
+`sequence.get` on the proposal. The original is never touched. Merge swaps names and bin folders instead of copying
+content back (the reviewed clips, ids and mixes stay exactly as previewed); sequences open in a tab that embed the
+original are re-pointed to the merged copy in the same step (sequences not open are listed in `notChecked`). Discard
+archives instead of deleting, because deleting a sequence clears this application's undo history. The proposal records
+live in the document property `agentic:proposals` (saved with the document; changed inside the undo steps).
+
+**Where grades live.** On the LUT effect itself: the MLT filter `avfilter.lut3d` (marked `kdenlive:agentic=grade`)
+carries the grade dict as `kdenlive:agentic.grade` next to `av.file`. It is saved and loaded with the document, copied
+by `sequence.duplicate` / `proposal.begin`, and follows undo with the effect. LUT files are named by a hash of the grade
+(`grade-<hash>.cube`) in `<document folder>/luts/` (or the cache for a document never saved), so clips with the same
+grade share a file and undo never deletes files. Changing `av.file` on the existing effect is enough for the viewer to
+update (verified with frame renders and screenshots). Baking uses `colorsci.py` through one short Python process
+(`KDL_AUTOEDIT_DIR`, `KDL_GRADE_PYTHON`; `run-dev.sh` sets both); `bakeCube()` in `tools_grade.cpp` is the seam where
+`GradeService` replaces it once that service is built into the application.
+
+**Managed effects.** The tools mark the effects they own with the filter property `kdenlive:agentic`: `grade`
+(`avfilter.lut3d`), `gain` and `mute` (`volume`, `level` in dB), `fill` (`qtblend`, `rect`). A later call updates the
+same effect instead of stacking another; effects added by hand are left alone (an unmarked effect of the same kind is
+adopted). `sequence.get` summarises them as `grade, gain -3.0 dB, fill`.
+
+**Card payloads from `ui.open_panel`** (`kind` = the panel): all carry `sequence` (uuid), `sequenceName` and, inside a
+proposal, `proposalId`. `trim`: `clipId`, `clip` (facts), `edge`, `cut` (timeline position of the cut), `incoming` or
+`outgoing` (the neighbour's facts). `color`: `clipId`, `clip` or `binId`, `name`; `grade` (the current dict). `audio`:
+`clips` (audio clips' facts plus `gain`). Cards then call `sequence.trim`, `grade.set` (`merge:true` while dragging is
+fine: identical grades are baked once), `audio.set_gain`, `audio.normalize`.
+
+**Known limits.** Clip property changes are refused while the clip is still loading (the application deadlocks if a
+clip is reloaded while its load task waits for the GUI thread); `library.import` waits for loading by default. Effects
+added by tools make the effect stack panel current, which can hide the viewer tab in tabbed layouts. Timeline clip ids
+are per session. `audio.measure programme:true` needs `melt` next to the executable (the build bundle has it).
+
+Tests: `tests/agenttoolstest.cpp` (registration, schemas, helpers, errors; `build.sh test BUILD -R agenttoolstest`) and
+`agentic/dev/tooltests/scenario.py` (the whole chain against a running instance, synthetic media only).
 
 ---
 

@@ -6,227 +6,333 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "controls"
+import "views"
+import "controls/Tools.js" as Tools
 
-// The chat column: header (library, status chips, agent activity), library browser, conversation, composer.
-// Talks to the application only through the context object "chat" (src/agent/README.md).
+// The chat column (DESIGN.md): header (library, status chips, agent activity) / library (folded to one line) /
+// pinned cards (sticky, at most Theme.pinnedMax) / conversation (virtualised) / composer. Files dropped anywhere on
+// the column start ingest. Talks to the application only through the context object "chat" (src/agent/README.md).
+// Keyboard: Cmd+K focuses the composer, Cmd+. (or the composer's Stop button) stops the running task; Esc never stops anything, Tab moves through
+// header, library, pinned stack, conversation and composer; in the conversation PageUp/PageDown/Home/End scroll.
 Rectangle {
     id: root
     objectName: "chatRoot"
-    color: Theme.bg
+    color: Theme.canvas
     implicitWidth: 520
     implicitHeight: 900
 
+    // ---- API used by the dock (chatdock.cpp) and by cards
     function focusComposer() { composer.focusField() }
     function attach(item) { composer.attach(item) }
+
+    // ---- conversation bookkeeping
+    property string highlightId: ""
+    property var pinnedIds: []
+    property bool ready: false
+    property var _seen: ({})
+    property var _new: ({})
+    readonly property int count: typeof chat !== "undefined" ? chat.messages.count : 0
+
+    function claimFresh(id) {
+        if (!id || _seen[id]) return false
+        _seen[id] = true
+        return ready && !!_new[id]
+    }
+    function msgAt(i) {
+        var m = chat.messages.get(i)
+        return m
+    }
+    function indexOfId(id) {
+        for (var i = count - 1; i >= 0; --i)
+            if (chat.messages.get(i).id === id) return i
+        return -1
+    }
+
+    // ---- pinning: ui.pinned + ui.pinnedAt in the model are the truth; pinnedIds mirrors them, oldest first
+    function scanPinned() {
+        var found = []
+        for (var i = 0; i < count; ++i) {
+            var m = chat.messages.get(i)
+            if (m.kind !== "card") continue
+            var u = Tools.obj(m.ui)
+            if (u.pinned === true) found.push({ id: m.id, at: u.pinnedAt || i })
+        }
+        found.sort(function (a, b) { return a.at - b.at })
+        var ids = found.map(function (f) { return f.id })
+        while (ids.length > Theme.pinnedMax) chat.setCardUi(ids.shift(), { pinned: false })
+        pinnedIds = ids
+    }
+    function setPinned(id, p) {
+        var ids = pinnedIds.filter(function (x) { return x !== id })
+        if (p) {
+            ids.push(id)
+            while (ids.length > Theme.pinnedMax) chat.setCardUi(ids.shift(), { pinned: false })   // the oldest goes back
+            chat.setCardUi(id, { pinned: true, pinnedAt: Date.now() })
+            pinnedStack.expanded = true
+        } else {
+            chat.setCardUi(id, { pinned: false })
+        }
+        pinnedIds = ids
+    }
+
+    // a tool line, a "card:<id>" link or the stack asks to show a card: scroll to it, expand it, outline it briefly
+    function revealCard(id) {
+        if (pinnedIds.indexOf(id) >= 0) {
+            pinnedStack.expanded = true
+            flash(id)
+            return
+        }
+        var i = indexOfId(id)
+        if (i < 0) return
+        var m = chat.messages.get(i)
+        if (m.kind === "card" && Tools.obj(m.ui).expanded === false) chat.setCardUi(id, { expanded: true })
+        list.stick = false
+        list.positionViewAtIndex(i, ListView.Contain)
+        flash(id)
+    }
+    function flash(id) { highlightId = id; flashTimer.restart() }
+    Timer { id: flashTimer; interval: 1200; onTriggered: root.highlightId = "" }
+
+    function runningTaskId() {
+        for (var i = count - 1; i >= 0 && i >= count - 200; --i) {
+            var m = chat.messages.get(i)
+            if (m.taskId && (m.state === "running" || m.state === "streaming")) return m.taskId
+        }
+        for (i = count - 1; i >= 0 && i >= count - 200; --i)
+            if (chat.messages.get(i).taskId) return chat.messages.get(i).taskId
+        return ""
+    }
+    function cancelRunning() {
+        if (!chat.busy) return
+        chat.cancelTask(runningTaskId())
+    }
+    // Retry after an error: re-send the artist's last request (with its attachments and context). A runtime that
+    // offers chat.retry(taskId) gets that instead, so it can resume rather than start over.
+    function retryLast(taskId) {
+        if (typeof chat === "undefined") return
+        if (typeof chat.retry === "function") { chat.retry(taskId || ""); return }
+        for (var i = count - 1; i >= 0; --i) {
+            var m = chat.messages.get(i)
+            if (m.kind === "user") {
+                chat.send(m.text || "", Tools.obj(m.attachments, []))
+                list.jumpToEnd()
+                return
+            }
+        }
+    }
+    function rebuildHistory() {
+        var h = []
+        for (var i = 0; i < count; ++i) {
+            var m = chat.messages.get(i)
+            if (m.kind === "user" && m.text && m.text.length) h.push(m.text)
+        }
+        composer.history = h.slice(-50)
+    }
+
+    Connections {
+        target: typeof chat !== "undefined" ? chat.messages : null
+        function onRowsInserted(parent, first, last) {
+            var pinChange = false
+            var h = composer.history
+            var hChanged = false
+            for (var i = first; i <= last; ++i) {
+                var m = chat.messages.get(i)
+                if (root.ready) root._new[m.id] = true
+                if (!list.stick && (m.kind === "user" || m.kind === "agent" || m.kind === "card")) list.unseen++
+                if (m.kind === "card" && Tools.obj(m.ui).pinned === true) pinChange = true
+                if (m.kind === "user" && m.text && m.text.length) { h = h.concat([m.text]); hChanged = true }
+            }
+            if (hChanged) composer.history = h.slice(-50)
+            if (pinChange) root.scanPinned()
+        }
+        function onRowsRemoved() { root.pinnedIds = root.pinnedIds.filter(function (id) { return root.indexOfId(id) >= 0 }) }
+        function onModelReset() { root._seen = ({}); root.scanPinned(); root.rebuildHistory() }
+    }
+    Component.onCompleted: {
+        scanPinned()
+        rebuildHistory()
+        list.positionViewAtEnd()
+        Qt.callLater(function () { root.ready = true })
+        applyPreview()
+    }
+    // the standalone preview's MockChat exposes its fixture; "preview" sets states a still frame cannot reach
+    // (a drag hovering, text being typed). Never present in the application.
+    function applyPreview() {
+        var f = (typeof chat !== "undefined" && chat.fixture) ? chat.fixture : null
+        if (!f) return
+        if (f.agentConnected === false) chat.agentConnected = false
+        var p = f.preview || {}
+        if (p.drop) { drop.demo = true; drop.count = p.dropCount || 1; drop.demoAttach = p.dropAttach === true }
+        if (p.composerText) { composer.text = p.composerText; composer.focusField() }
+        if (p.scrollTo !== undefined) Qt.callLater(function () { list.stick = false; list.positionViewAtIndex(p.scrollTo, ListView.Beginning) })
+    }
+
+    // ---- shortcuts (Ctrl is Cmd on macOS)
+    Shortcut { sequences: ["Ctrl+K"]; context: Qt.WindowShortcut; onActivated: root.focusComposer() }
+    Shortcut { sequences: ["Ctrl+."]; context: Qt.WindowShortcut; enabled: typeof chat !== "undefined" && chat.busy; onActivated: root.cancelRunning() }
+    Shortcut { sequences: ["Ctrl+Shift+P"]; context: Qt.WindowShortcut; enabled: root.pinnedIds.length > 0
+               onActivated: pinnedStack.expanded = !pinnedStack.expanded }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // ---- header
-        Rectangle {
+        ChatHeader { Layout.fillWidth: true }
+
+        LibrarySection {
+            id: librarySection
             Layout.fillWidth: true
-            Layout.preferredHeight: headerCol.implicitHeight + 2 * Theme.spacing
-            color: Theme.surface
-            ColumnLayout {
-                id: headerCol
-                anchors.fill: parent
-                anchors.margins: Theme.spacing
-                anchors.leftMargin: Theme.margin
-                anchors.rightMargin: Theme.margin
-                spacing: Theme.spacingSmall
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing
-                    Text {
-                        Layout.fillWidth: true
-                        text: (chat.library && chat.library.name) ? chat.library.name : "New library"
-                        color: Theme.text
-                        elide: Text.ElideRight
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeTitle
-                        font.weight: Theme.fontWeightBold
-                    }
-                    BusyDots { running: chat.busy; visible: chat.busy }
-                    Text {
-                        visible: chat.busy
-                        text: chat.busyText || "Working"
-                        color: Theme.agent
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeSmall
-                    }
-                }
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacingSmall
-                    visible: chips.count > 0
-                    Repeater {
-                        id: chips
-                        model: Object.keys(chat.status || {}).filter(function (k) { return k !== "activity" && chat.status[k] !== "" })
-                        Chip { text: String(chat.status[modelData]) }
-                    }
-                }
-            }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.separator }
+            Layout.preferredHeight: implicitHeight
+            maxHeight: root.height * 0.45
+            visible: typeof chat !== "undefined" && chat.library && (chat.library.name || chat.library.summary) ? true : false
         }
 
-        // ---- library (the browser itself is panels/LibraryPanel.qml when installed)
-        Rectangle {
-            id: library
-            property bool expanded: false
+        PinnedStack {
+            id: pinnedStack
             Layout.fillWidth: true
-            Layout.preferredHeight: libraryHead.height + (expanded ? panel.height : 0)
-            Behavior on Layout.preferredHeight { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
-            clip: true
-            color: Theme.bg
-            Item {
-                id: libraryHead
-                width: parent.width
-                height: Theme.controlHeightLarge
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: Theme.margin
-                    spacing: Theme.spacing
-                    Text {
-                        text: library.expanded ? "▾" : "▸"
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontSize
-                    }
-                    Text {
-                        text: "Library"
-                        color: Theme.textSecondary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeSmall
-                        font.weight: Theme.fontWeightBold
-                        font.capitalization: Font.AllUppercase
-                    }
-                    Text {
-                        text: root.librarySummary()
-                        color: Theme.textTertiary
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeSmall
-                    }
-                }
-                MouseArea { anchors.fill: parent; onClicked: library.expanded = !library.expanded }
-            }
-            Loader {
-                id: panel
-                y: libraryHead.height
-                width: parent.width
-                height: item ? Math.min(item.implicitHeight, root.height * 0.45) : 60
-                active: library.expanded
-                source: Qt.resolvedUrl("panels/LibraryPanel.qml")
-                onStatusChanged: if (status === Loader.Error) sourceComponent = noLibrary
-            }
-            Component {
-                id: noLibrary
-                Text {
-                    text: "The library browser is not installed in this build."
-                    leftPadding: Theme.margin
-                    color: Theme.textTertiary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSmall
-                }
-            }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.separator }
+            Layout.preferredHeight: implicitHeight
+            ids: root.pinnedIds
+            maxHeight: root.height * 0.36
+            onUnpinRequested: function (id) { root.setPinned(id, false) }
         }
 
         // ---- conversation
-        ListView {
-            id: list
-            objectName: "messageList"
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            model: chat.messages
-            spacing: Theme.spacing
-            cacheBuffer: 1200
-            boundsBehavior: Flickable.StopAtBounds
-            header: Item { height: Theme.spacingLarge; width: 1 }
-            footer: Item { height: Theme.spacingLarge; width: 1 }
-            delegate: MessageDelegate {}
-            // stick to the newest message unless the artist scrolled up
-            property bool stick: true
-            onMovementEnded: stick = atYEnd
-            onContentHeightChanged: if (stick) Qt.callLater(positionViewAtEnd)
-            onCountChanged: if (stick) Qt.callLater(positionViewAtEnd)
-            Component.onCompleted: positionViewAtEnd()
 
-            Column {
-                anchors.centerIn: parent
-                width: parent.width - 4 * Theme.margin
-                visible: list.count === 0
-                spacing: Theme.spacing
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: "Drop footage here"
-                    color: Theme.textSecondary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeTitle
+            ListView {
+                id: list
+                objectName: "messageList"
+                anchors.fill: parent
+                clip: true
+                model: typeof chat !== "undefined" ? chat.messages : null
+                spacing: 0
+                cacheBuffer: 1000
+                reuseItems: false                 // rows bind everything from the model; re-creation is cheap
+                activeFocusOnTab: true
+                keyNavigationEnabled: false
+                boundsBehavior: Flickable.DragOverBounds
+                boundsMovement: Flickable.StopAtBounds
+                flickDeceleration: 3000
+                maximumFlickVelocity: 4000
+                pixelAligned: true
+                header: Item { height: Theme.space4; width: 1 }
+                // a short conversation sits next to the composer, as in chat apps (topMargin is outside contentHeight)
+                topMargin: Math.max(0, height - contentHeight)
+                footer: Item { height: Theme.space6; width: 1 }
+                delegate: MessageDelegate { chatView: root }
+
+                // ---- auto-scroll that never fights the artist: follow the end only while the view is at the end
+                property bool stick: true
+                property bool following: false
+                property int unseen: 0
+                readonly property real endY: originY + contentHeight - height
+                function nearEnd() { return contentY >= endY - Theme.space8 }
+                onMovingChanged: if (!moving && !following) { stick = nearEnd(); if (stick) unseen = 0 }
+                onDraggingChanged: if (dragging) { stick = false; follow.stop() }
+                onContentYChanged: if ((moving || dragging) && !following) stick = nearEnd()
+                onContentHeightChanged: if (stick) Qt.callLater(scrollToEnd)
+                onHeightChanged: if (stick) Qt.callLater(scrollToEnd)
+                onCountChanged: if (stick) Qt.callLater(scrollToEnd)
+                function scrollToEnd() {
+                    if (!stick || endY <= contentY + 0.5 && endY >= contentY - 0.5) return
+                    if (endY - contentY > height * 1.5 || endY < contentY || Theme.motionScale === 0) {
+                        follow.stop()
+                        following = true; positionViewAtEnd(); following = false
+                    } else {
+                        follow.to = endY
+                        follow.restart()
+                    }
                 }
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    text: "The agent analyses and organises it and sets up the project while you describe what you want to make."
-                    color: Theme.textTertiary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
+                function jumpToEnd() { stick = true; unseen = 0; positionViewAtEnd(); Qt.callLater(scrollToEnd) }
+                NumberAnimation {
+                    id: follow
+                    target: list; property: "contentY"
+                    duration: Theme.duration; easing.type: Theme.easing
+                    onStarted: list.following = true
+                    onStopped: list.following = false
                 }
+
+                Keys.onPressed: function (event) {
+                    var page = list.height * 0.85
+                    if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space) list.contentY = Math.min(list.endY, list.contentY + page)
+                    else if (event.key === Qt.Key_PageUp) list.contentY = Math.max(list.originY, list.contentY - page)
+                    else if (event.key === Qt.Key_Down) list.contentY = Math.min(list.endY, list.contentY + Theme.space8)
+                    else if (event.key === Qt.Key_Up) list.contentY = Math.max(list.originY, list.contentY - Theme.space8)
+                    else if (event.key === Qt.Key_Home) list.positionViewAtBeginning()
+                    else if (event.key === Qt.Key_End) { list.jumpToEnd(); event.accepted = true; return }
+                    else return
+                    list.stick = list.nearEnd()
+                    event.accepted = true
+                }
+                FocusRing { anchors.fill: parent; target: list; shown: list.activeFocus; targetRadius: 0 }
+            }
+
+            // a slim scroll indicator (overlay, macOS style: visible while scrolling)
+            Rectangle {
+                visible: list.contentHeight > list.height
+                x: list.width - width - Theme.space1
+                width: Theme.space2
+                radius: width / 2
+                color: Theme.text3
+                height: Math.max(Theme.space7, list.height * list.visibleArea.heightRatio)
+                y: list.visibleArea.yPosition * list.height
+                opacity: list.moving ? 0.8 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.durationSlow } }
+            }
+
+            FirstRun {
+                anchors.fill: parent
+                visible: root.count === 0
+                dropHover: drop.containsDrag
+            }
+
+            // "jump to latest": shown when the artist scrolled up and there is more below
+            Rectangle {
+                id: jump
+                objectName: "jumpToLatest"
+                readonly property bool shown: !list.stick && list.count > 0 && list.endY - list.contentY > Theme.space8
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Theme.space4 + (shown ? 0 : -Theme.appearRise)
+                Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                opacity: shown ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+                height: Theme.controlHeight
+                width: jumpRow.implicitWidth + 2 * Theme.space5
+                radius: height / 2
+                color: jm.containsMouse ? Theme.controlHover : Theme.control
+                border.width: Theme.borderWidth
+                border.color: Theme.hairlineStrong
+                Row {
+                    id: jumpRow
+                    anchors.centerIn: parent
+                    spacing: Theme.space2
+                    Icon { name: "chevron-down"; size: Theme.iconSize - 2; color: Theme.textPrimary; anchors.verticalCenter: parent.verticalCenter }
+                    UiText { color: Theme.textPrimary; anchors.verticalCenter: parent.verticalCenter
+                             text: list.unseen > 0 ? (list.unseen === 1 ? "1 new message" : list.unseen + " new messages") : "Latest" }
+                }
+                MouseArea { id: jm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: list.jumpToEnd() }
             }
         }
 
         Composer {
             id: composer
+            empty: root.count === 0
             Layout.fillWidth: true
-            onSent: list.stick = true
+            onSent: list.jumpToEnd()
+            onCancelRequested: root.cancelRunning()
+            onEscaped: list.forceActiveFocus()
         }
     }
 
-    // ---- files and folders from the Finder, anywhere on the column: ingest starts at once (Option: attach instead)
-    DropArea {
+    // ---- files and folders from the Finder, anywhere on the column (Option: attach instead)
+    DropOverlay {
         id: drop
         anchors.fill: parent
-        keys: ["text/uri-list"]
-        onEntered: function (d) { d.accepted = d.hasUrls }
-        onDropped: function (d) {
-            if (!d.hasUrls)
-                return
-            if (d.modifiers & Qt.AltModifier) {
-                for (var i = 0; i < d.urls.length; ++i) {
-                    var u = String(d.urls[i])
-                    composer.attach({ name: decodeURIComponent(u.substring(u.lastIndexOf("/") + 1)), url: u, kind: "file" })
-                }
-            } else {
-                chat.drop(d.urls)
-            }
-            d.acceptProposedAction()
-        }
-    }
-    Rectangle {
-        anchors.fill: parent
-        visible: drop.containsDrag
-        color: Theme.scrim
-        border.width: 2
-        border.color: Theme.accent
-        radius: Theme.radius
-        Text {
-            anchors.centerIn: parent
-            text: "Drop to add to the library"
-            color: Theme.text
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSizeTitle
-        }
-    }
-
-    function librarySummary() {
-        var s = chat.library ? chat.library.summary : null
-        if (!s) return ""
-        var parts = []
-        if (s.clips !== undefined) parts.push(s.clips + " clips")
-        if (s.shoots !== undefined) parts.push(s.shoots + " shoots")
-        if (s.duration) parts.push(s.duration)
-        return parts.join(" · ")
+        attachZone: composer
+        onAttachRequested: function (item) { composer.attach(item) }
     }
 }

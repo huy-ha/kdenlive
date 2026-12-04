@@ -1,0 +1,52 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "task",
+   "state": "done",
+   "taskId": "t7",
+   "payload": {
+    "title": "Tighten the beach",
+    "request": "The beach scene is too long. Tighten it to about a minute and a half, keep the swings and the laugh.",
+    "subtitle": "in ‘Beach (proposal: tighten)’",
+    "startedAt": 1765023637000,
+    "steps": [
+     {
+      "text": "Read the beach sequence: 23 clips, 4:10",
+      "tool": "sequence.list",
+      "state": "ok",
+      "ms": 120
+     },
+     {
+      "text": "Looked at a contact sheet of every shot",
+      "tool": "monitor.contact_sheet",
+      "state": "ok",
+      "ms": 1840
+     },
+     {
+      "text": "Trimmed 14 clips",
+      "tool": "sequence.trim",
+      "state": "ok",
+      "ms": 4300
+     },
+     {
+      "text": "Made the proposal",
+      "tool": "proposal.create",
+      "state": "ok",
+      "ms": 240
+     }
+    ],
+    "outcome": "Made a proposal: beach 4:10 to 1:32",
+    "finishedAt": 1765023720000
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

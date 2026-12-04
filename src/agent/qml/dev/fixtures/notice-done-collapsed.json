@@ -1,0 +1,65 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Weekend (synthetic)"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "notice",
+   "state": "done",
+   "taskId": "t7",
+   "payload": {
+    "title": "De-squeezed 13 anamorphic clips",
+    "icon": "anamorphic",
+    "subtitle": "library: Weekend",
+    "text": "1.6× anamorphic, detected from the lens metadata and the picture; shown at 2.39:1",
+    "undo": {
+     "tool": "library.set_clip_property",
+     "args": {
+      "ids": [
+       "12",
+       "13"
+      ],
+      "property": "force_aspect_ratio",
+      "value": ""
+     }
+    },
+    "redo": {
+     "tool": "library.set_clip_property",
+     "args": {
+      "ids": [
+       "12",
+       "13"
+      ],
+      "property": "force_aspect_ratio",
+      "value": "1.6"
+     }
+    },
+    "details": [
+     {
+      "key": "Clips",
+      "value": "13 of 48"
+     },
+     {
+      "key": "Factor",
+      "value": "1.6× horizontal"
+     },
+     {
+      "key": "Confidence",
+      "value": "11 sure, 2 likely",
+      "tone": "warn"
+     },
+     {
+      "key": "Frame",
+      "value": "3840×1607 (2.39:1)"
+     }
+    ]
+   },
+   "ui": {},
+   "text": ""
+  }
+ ]
+}

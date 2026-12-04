@@ -1,0 +1,68 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Family footage",
+  "summary": {
+   "clips": 48,
+   "shoots": 5
+  }
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "busy": false,
+ "busyText": "",
+ "messages": [],
+ "toolResponses": {
+  "library.get": {
+   "ok": false,
+   "result": {},
+   "error": "Could not read library.json: the library folder is not reachable",
+   "delayMs": 150
+  },
+  "library.open_clip": {
+   "ok": true,
+   "result": {
+    "opened": true
+   }
+  },
+  "library.rename_clip": {
+   "ok": true,
+   "result": {
+    "name": "renamed"
+   }
+  },
+  "library.tag_clips": {
+   "ok": true,
+   "result": {
+    "count": 1
+   }
+  },
+  "library.rate_clips": {
+   "ok": true,
+   "result": {
+    "count": 1
+   }
+  },
+  "library.reveal": {
+   "ok": true,
+   "result": {}
+  },
+  "library.select": {
+   "ok": true,
+   "result": {}
+  },
+  "sequence.insert_clip": {
+   "ok": true,
+   "result": {
+    "clipId": 12
+   }
+  },
+  "ui.end_clip_drag": {
+   "ok": false,
+   "error": "unknown tool ui.end_clip_drag"
+  }
+ }
+}

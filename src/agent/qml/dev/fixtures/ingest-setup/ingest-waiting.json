@@ -1,0 +1,29 @@
+{
+ "library": {
+  "id": "demo",
+  "name": "Library"
+ },
+ "messages": [
+  {
+   "kind": "card",
+   "card": "ingest",
+   "state": "pending",
+   "taskId": "ingest-1",
+   "payload": {
+    "title": "Ingest",
+    "phase": "waiting",
+    "base": "../dev/fixtures/ingest-setup/",
+    "library": {
+     "name": "Library"
+    },
+    "items": [
+     {
+      "name": "videos",
+      "kind": "folder"
+     }
+    ]
+   },
+   "ui": {}
+  }
+ ]
+}
