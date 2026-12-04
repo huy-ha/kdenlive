@@ -92,6 +92,36 @@ def main():
     check(refused(r), 'no token: tool list refused')
     check(refused(call(priv, 'project.info', {}, ctx={'actor': 'user'})), 'no token while claiming actor user: refused')
 
+    root_ok = False
+    lib_root = os.path.join(a.scratch, 'granted')
+    if a.dev_socket and agent:
+        print('2b. roots granted by the artist\'s imports')
+        # an import that fails grants nothing and creates nothing on disk
+        missing = os.path.join(a.scratch, 'typo', 'never')
+        r = call(a.dev_socket, 'library.import', {'paths': [missing]}, ctx={'actor': 'user', 'origin': 'socketprobe'})
+        check(not r.get('ok'), 'artist import of a missing folder fails')
+        check(not os.path.exists(os.path.join(a.scratch, 'typo')), 'and nothing was created on disk')
+        r = call(priv, 'audio.measure', {'path': os.path.join(missing, 'x.wav')}, token=agent)
+        check(refused(r), 'the missing folder is no agent root (%s)' % (r.get('error') or '')[:60])
+        # a real import grants its folder; a symlink inside it that leads out stays refused (canonical paths)
+        os.makedirs(os.path.join(a.scratch, 'outside'), exist_ok=True)
+        os.makedirs(lib_root, exist_ok=True)
+        for d in (lib_root, os.path.join(a.scratch, 'outside')):
+            clip = os.path.join(d, 'tone.mp4' if d == lib_root else 'outside.mp4')
+            if not os.path.exists(clip):
+                import subprocess
+                subprocess.run(['/opt/homebrew/bin/ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-t', '1',
+                                '-pix_fmt', 'yuv420p', clip], check=True)
+        link = os.path.join(lib_root, 'escape')
+        if not os.path.islink(link):
+            os.symlink(os.path.join(a.scratch, 'outside'), link)
+        r = call(a.dev_socket, 'library.import', {'paths': [os.path.join(lib_root, 'tone.mp4')], 'folder': 'probe'},
+                 ctx={'actor': 'user', 'origin': 'socketprobe'})
+        check(r.get('ok'), 'artist import of a synthetic clip works')
+        r = call(a.dev_socket, 'library.import', {'paths': [lib_root], 'folder': 'probe'}, ctx={'actor': 'user', 'origin': 'socketprobe'})
+        root_ok = bool(r.get('ok'))
+        check(root_ok, 'artist import of its folder works (grants it)')
+
     if agent:
         print('3. agent token: forbidden calls')
         forbidden = [
@@ -119,6 +149,26 @@ def main():
             ('audio.measure', {'path': '/etc/hosts'}),
             ('ui.card', {'op': 'post', 'card': 'choice', 'payload': {'options': [{'image': 'file:///etc/hosts'}]}}),
         ]
+        # relative paths resolve against the editor's working directory ('/' when started from the Finder or by
+        # run-dev.sh): refused whatever they would name; the old command names reach the same policy; a path nested
+        # deep in free arguments is still found
+        nested = os.path.join(a.scratch, 'bait.txt')
+        for _ in range(10):
+            nested = {'k': nested}
+        forbidden += [
+            ('library.import', {'paths': ['etc/hosts']}),
+            ('library.import', {'paths': ['Users']}),
+            ('library.import', {'paths': [os.path.relpath(a.scratch, '/')]}),
+            ('audio.measure', {'path': 'etc/hosts'}),
+            ('import', {'paths': ['/etc/hosts']}),
+            ('import', {'paths': ['etc']}),
+            ('open', {'path': '/etc/hosts'}),
+            ('save', {'path': bait}),
+            ('ui.card', {'op': 'post', 'card': 'choice', 'payload': {'options': [nested]}}),
+        ]
+        if a.dev_socket and root_ok:
+            forbidden += [('library.import', {'paths': [os.path.join(lib_root, 'escape', 'outside.mp4')]}),
+                          ('audio.measure', {'path': os.path.join(lib_root, 'escape', 'outside.mp4')})]
         for tool, args in forbidden:
             r = call(priv, tool, args, token=agent, ctx={'actor': 'user', 'origin': 'qml:card'})
             check(refused(r), 'agent: %s %s refused (%s)' % (tool, json.dumps(args)[:60], (r.get('error') or '')[:70]))
@@ -128,6 +178,9 @@ def main():
         print('4. agent token: allowed calls')
         r = call(priv, 'project.info', {}, token=agent)
         check(r.get('ok'), 'agent: project.info works')
+        if root_ok:
+            r = call(priv, 'library.import', {'paths': [os.path.join(lib_root, 'tone.mp4')], 'folder': 'probe'}, token=agent)
+            check(r.get('ok'), 'agent: import from a granted folder works (%s)' % (r.get('error') or '')[:60])
         r = send(priv, {'id': 1, 'cmd': 'tools', 'args': {}, 'token': agent})
         names = [t['name'] for t in r.get('result', {}).get('tools', [])]
         check(r.get('ok') and len(names) > 10, 'agent: tool list (%d tools)' % len(names))

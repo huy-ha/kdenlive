@@ -93,6 +93,9 @@ TraceRecorder::TraceRecorder(QObject *parent)
     m_seekTimer.setSingleShot(true);
     connect(&m_seekTimer, &QTimer::timeout, this, &TraceRecorder::flushSeek);
     m_timelineTrace = new TimelineTrace(this);
+    // the edits of a held tool (sequence.append, library.import) are read once it ends; calls that waited for it must not
+    // be folded into that read (they would be traced with the held tool's actor)
+    connect(ToolRegistry::self(), &ToolRegistry::aboutToRunQueued, m_timelineTrace, &TimelineTrace::processQueued);
     m_watchTimer.setInterval(250);
     connect(&m_watchTimer, &QTimer::timeout, this, &TraceRecorder::watch);
 

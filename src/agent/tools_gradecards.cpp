@@ -680,7 +680,7 @@ void registerGradeCardTools()
     measure.name = QStringLiteral("grade.measure");
     measure.description = QStringLiteral("Pick a neutral: measure a rectangle (fractions x, y, w, h) of a log frame under a grade; returns the 'neutral' that makes it render grey, "
                                          "its level in stops and whether it is clipped.");
-    measure.schema = TR::obj({{QStringLiteral("frame"), TR::str(QStringLiteral("absolute path of the log frame"))}, {QStringLiteral("rect"), TR::array(TR::num())},
+    measure.schema = TR::obj({{QStringLiteral("frame"), TR::path(QStringLiteral("absolute path of the log frame"))}, {QStringLiteral("rect"), TR::array(TR::num())},
                               {QStringLiteral("grade"), TR::obj()}, {QStringLiteral("clipId"), TR::any()}},
                              {QStringLiteral("frame")});
     measure.effect = ToolSpec::Read;
@@ -706,7 +706,7 @@ void registerGradeCardTools()
     ToolSpec scopes;
     scopes.name = QStringLiteral("grade.scopes");
     scopes.description = QStringLiteral("Waveform, vectorscope (with the skin line) and a skin readout of a log frame under a grade, as small images.");
-    scopes.schema = TR::obj({{QStringLiteral("frame"), TR::str()}, {QStringLiteral("grade"), TR::obj()}, {QStringLiteral("width"), TR::integer()}, {QStringLiteral("clipId"), TR::any()}},
+    scopes.schema = TR::obj({{QStringLiteral("frame"), TR::path()}, {QStringLiteral("grade"), TR::obj()}, {QStringLiteral("width"), TR::integer()}, {QStringLiteral("clipId"), TR::any()}},
                             {QStringLiteral("frame")});
     scopes.effect = ToolSpec::Read;
     scopes.runAsync = [](const QJsonObject &args, const ToolContext &, ToolReply reply) {

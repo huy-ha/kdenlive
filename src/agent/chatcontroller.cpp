@@ -1206,7 +1206,7 @@ void ChatController::registerTools()
     drop.name = QStringLiteral("chat.drop");
     drop.aliases = {QStringLiteral("chat_drop")};
     drop.description = QStringLiteral("Files or folders dropped on the chat (what a drop from the Finder does): shows them and starts ingest.");
-    drop.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::str(), QStringLiteral("absolute paths of files or folders"))}}, {QStringLiteral("paths")});
+    drop.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("absolute paths of files or folders"))}}, {QStringLiteral("paths")});
     drop.effect = ToolSpec::Edit;
     drop.agent = false;
     drop.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
@@ -1240,7 +1240,7 @@ void ChatController::registerTools()
     lib.description = QStringLiteral(
         "Set the current library shown in the chat header (id, name, folder path, summary object such as {clips, shoots, camera, log}). Switching "
         "to another id saves the current conversation and loads that library's conversation.");
-    lib.schema = TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("name"), TR::str()}, {QStringLiteral("path"), TR::str()}, {QStringLiteral("summary"), TR::obj()}});
+    lib.schema = TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("name"), TR::str()}, {QStringLiteral("path"), TR::path()}, {QStringLiteral("summary"), TR::obj()}});
     lib.effect = ToolSpec::View;
     lib.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
         self->setLibrary(a.toVariantMap());
@@ -1288,7 +1288,7 @@ void ChatController::registerTools()
     fixture.name = QStringLiteral("chat.load_fixture");
     fixture.aliases = {QStringLiteral("chat_fixture")};
     fixture.description = QStringLiteral("Load a JSON fixture of messages and cards into the chat (development). replace (default true) clears the chat first.");
-    fixture.schema = TR::obj({{QStringLiteral("path"), TR::str()}, {QStringLiteral("replace"), TR::boolean()}, {QStringLiteral("fixture"), TR::obj()}});
+    fixture.schema = TR::obj({{QStringLiteral("path"), TR::path()}, {QStringLiteral("replace"), TR::boolean()}, {QStringLiteral("fixture"), TR::obj()}});
     fixture.effect = ToolSpec::View;
     fixture.agent = false;
     fixture.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
@@ -1316,7 +1316,7 @@ void ChatController::registerTools()
     exp.name = QStringLiteral("chat.export");
     exp.aliases = {QStringLiteral("chat_export")};
     exp.description = QStringLiteral("Export the current conversation as a fixture (to path, or returned when no path is given).");
-    exp.schema = TR::obj({{QStringLiteral("path"), TR::str()}});
+    exp.schema = TR::obj({{QStringLiteral("path"), TR::path()}});
     exp.agent = false;
     exp.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
         const QJsonObject conv = self->exportConversation();

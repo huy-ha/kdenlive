@@ -727,7 +727,7 @@ void registerGradeTools()
                             "mixed sequence (rendered with melt; slower). Asynchronous, cached. Also returns each clip's current gain in dB."),
              TR::obj([&]() {
                  QJsonObject p = audioTargets;
-                 p.insert(QStringLiteral("path"), TR::str());
+                 p.insert(QStringLiteral("path"), TR::path());
                  p.insert(QStringLiteral("start"), TR::num());
                  p.insert(QStringLiteral("duration"), TR::num());
                  p.insert(QStringLiteral("programme"), TR::boolean(QStringLiteral("measure the mixed sequence")));

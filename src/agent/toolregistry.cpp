@@ -6,6 +6,8 @@
 #include "toolregistry.h"
 #include "agentroles.h"
 #include "tracerecorder.h"
+#include "core.h"
+#include "doc/docundostack.hpp"
 
 #include <QUrl>
 #include <functional>
@@ -22,6 +24,7 @@
 #include <QProgressDialog>
 #include <QThread>
 #include <QTimer>
+#include <QUndoStack>
 
 namespace {
 struct Frame
@@ -79,6 +82,12 @@ ToolContext ToolContext::fromJson(const QJsonObject &json, const QString &defaul
     c.taskId = json.value(QLatin1String("taskId")).toString();
     c.proposalId = json.value(QLatin1String("proposalId")).toString();
     c.origin = json.value(QLatin1String("origin")).toString();
+    // the developer socket may act as the chat agent or the editor agent in tests; on the private socket the role is
+    // set from the token after this, whatever the client says about itself
+    const QString role = json.value(QLatin1String("role")).toString();
+    if (role == QLatin1String("chat") || role == QLatin1String("editor")) {
+        c.role = role;
+    }
     return c;
 }
 
@@ -179,21 +188,40 @@ const QStringList &agentDenied()
                                QStringLiteral("chat.set_busy"),      QStringLiteral("chat.set_status"), QStringLiteral("app.ping")};
     return d;
 }
+/** the canonical form of an absolute path (symlinks resolved); for a path that does not exist yet, the canonical form of
+    its nearest existing ancestor plus the rest. Empty for a relative path or one with a ".." component. */
 QString canonical(const QString &path)
 {
-    QFileInfo fi(path);
-    QString c = fi.canonicalFilePath();
-    if (c.isEmpty()) {
-        // not existing yet: resolve the parent
-        const QString parent = QFileInfo(fi.absolutePath()).canonicalFilePath();
-        c = parent.isEmpty() ? QString() : parent + QLatin1Char('/') + fi.fileName();
+    if (!QDir::isAbsolutePath(path) || path.startsWith(QLatin1Char('~'))) {
+        return QString();
     }
-    return c;
+    const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.contains(QLatin1String(".."))) {
+        return QString();
+    }
+    QString c = QFileInfo(path).canonicalFilePath();
+    if (!c.isEmpty()) {
+        return c;
+    }
+    QStringList rest;
+    QString cur = QDir::cleanPath(path);
+    while (!cur.isEmpty() && cur != QLatin1String("/")) {
+        if (QFileInfo(cur).isSymLink()) {
+            return QString(); // a dangling link: where a write would land is not knowable, so refuse
+        }
+        rest.prepend(QFileInfo(cur).fileName());
+        cur = QFileInfo(cur).absolutePath();
+        const QString base = QFileInfo(cur).canonicalFilePath();
+        if (!base.isEmpty()) {
+            return (base == QLatin1String("/") ? QString() : base) + QLatin1Char('/') + rest.join(QLatin1Char('/'));
+        }
+    }
+    return QString();
 }
 bool underRoots(const QString &path)
 {
     const QString c = canonical(path);
-    if (c.isEmpty() || path.contains(QLatin1String(".."))) {
+    if (c.isEmpty()) {
         return false;
     }
     for (const QString &r : std::as_const(agentRoots())) {
@@ -244,6 +272,27 @@ ToolRegistry::TaskEdits &lastEdits()
 {
     static ToolRegistry::TaskEdits e;
     return e;
+}
+/** any undo (the index going down) may delete commands a task record points to: mark every record stale */
+void watchUndoStack()
+{
+    static QPointer<QUndoStack> watched;
+    static int lastIndex = 0;
+    QUndoStack *st = pCore && pCore->undoStack() ? pCore->undoStack().get() : nullptr;
+    if (!st || watched == st) {
+        return;
+    }
+    watched = st;
+    lastIndex = st->index();
+    QObject::connect(st, &QUndoStack::indexChanged, st, [](int index) {
+        if (index < lastIndex) {
+            lastEdits().tainted = true;
+            for (auto it = taskEdits().begin(); it != taskEdits().end(); ++it) {
+                it->tainted = true;
+            }
+        }
+        lastIndex = index;
+    });
 }
 }
 
@@ -312,14 +361,28 @@ void ToolRegistry::forgetTask(const QString &taskId)
     taskProposals().remove(taskId);
 }
 
-void ToolRegistry::allowAgentRoot(const QString &path)
+void ToolRegistry::allowAgentRoot(const QString &path, bool create)
 {
+    if (!QDir::isAbsolutePath(path)) {
+        return;
+    }
     QString c = QFileInfo(path).canonicalFilePath();
-    if (c.isEmpty()) {
+    if (c.isEmpty() && create) {
         QDir().mkpath(path);
         c = QFileInfo(path).canonicalFilePath();
     }
-    if (!c.isEmpty() && !agentRoots().contains(c)) {
+    if (c.isEmpty()) {
+        return;
+    }
+    // never a whole disk, the home folder or the folders that hold all of them: a drop of those by mistake must not
+    // open everything to the assistant
+    static const QStringList tooWide{QStringLiteral("/"), QStringLiteral("/Users"), QStringLiteral("/Volumes"), QStringLiteral("/private"),
+                                     QStringLiteral("/System"), QStringLiteral("/Library"), QStringLiteral("/etc"), QStringLiteral("/tmp"),
+                                     QStringLiteral("/private/tmp"), QStringLiteral("/private/etc")};
+    if (tooWide.contains(c) || c == QFileInfo(QDir::homePath()).canonicalFilePath()) {
+        return;
+    }
+    if (!agentRoots().contains(c)) {
         agentRoots().append(c);
     }
 }
@@ -339,38 +402,71 @@ QString ToolRegistry::agentPolicy(const QString &tool, QJsonObject &args)
     if (tool == QLatin1String("project.save") && args.contains(QLatin1String("path"))) {
         return QStringLiteral("project.save takes no path from the assistant; it saves the open document in place");
     }
-    // every string that names a file, under any key and at any depth (not only "path"/"paths"): absolute paths,
-    // home-relative paths and file URLs
-    QStringList paths;
-    std::function<void(const QJsonValue &, int)> collect = [&](const QJsonValue &v, int depth) {
-        if (depth > 8) {
+    // 1. arguments the tool's schema declares as paths ("format": "path", TR::path()): strictly (absolute, no "..",
+    //    canonical form under a root). Fails closed: a declared path that is not a string is refused by the schema.
+    // 2. second net: every other string, under any key and at any depth, that looks like a file (absolute, home-relative,
+    //    file URL, a ".." component, or a relative path that exists from the working directory); strings under keys that
+    //    usually name files are held to rule 1 even if the schema forgot to declare them.
+    // Arguments nested deeper than the walk goes are refused, not skipped.
+    struct Found
+    {
+        QString text;
+        bool declared;
+    };
+    QList<Found> found;
+    bool tooDeep = false;
+    static const QSet<QString> pathKeys{QStringLiteral("path"), QStringLiteral("paths"), QStringLiteral("file"), QStringLiteral("files"),
+                                        QStringLiteral("dir"),  QStringLiteral("directory"), QStringLiteral("library"), QStringLiteral("url"),
+                                        QStringLiteral("urls"), QStringLiteral("src"), QStringLiteral("image"), QStringLiteral("frame")};
+    std::function<void(const QJsonValue &, const QJsonObject &, const QString &, int)> collect = [&](const QJsonValue &v, const QJsonObject &schema,
+                                                                                                    const QString &key, int depth) {
+        if (depth > 12) {
+            tooDeep = true;
             return;
         }
+        const bool declared = schema.value(QLatin1String("format")).toString() == QLatin1String("path");
         if (v.isString()) {
             const QString t = v.toString().trimmed();
-            if (t.startsWith(QLatin1Char('/')) || t.startsWith(QLatin1Char('~')) || t.startsWith(QLatin1String("file:"))) {
-                paths << (t.startsWith(QLatin1String("file:")) ? QUrl(t).toLocalFile() : t);
-            } else if (t.contains(QLatin1String("../")) || t == QLatin1String("..")) {
-                paths << t; // a relative escape: refused below
+            if (declared || (pathKeys.contains(key) && !t.isEmpty() && !t.startsWith(QLatin1String("http")) && !t.startsWith(QLatin1String("data:"))
+                             && !t.startsWith(QLatin1String("qrc:")) && !t.startsWith(QLatin1String("image:")))) {
+                if (!t.isEmpty()) {
+                    found.append({t, true});
+                }
+            } else if (t.startsWith(QLatin1Char('/')) || t.startsWith(QLatin1Char('~')) || t.startsWith(QLatin1String("file:"))
+                       || t.split(QLatin1Char('/')).contains(QLatin1String("..")) || t == QLatin1String("..")
+                       || (t.contains(QLatin1Char('/')) && !t.contains(QLatin1String("://")) && QFileInfo::exists(t))) {
+                found.append({t, false});
             }
         } else if (v.isArray()) {
+            const QJsonObject items = schema.value(QLatin1String("items")).toObject();
             for (const QJsonValue &x : v.toArray()) {
-                collect(x, depth + 1);
+                collect(x, items, key, depth + 1);
             }
         } else if (v.isObject()) {
             const QJsonObject o = v.toObject();
+            const QJsonObject props = schema.value(QLatin1String("properties")).toObject();
             for (auto it = o.constBegin(); it != o.constEnd(); ++it) {
-                collect(it.value(), depth + 1);
+                collect(it.value(), props.value(it.key()).toObject(), it.key(), depth + 1);
             }
         }
     };
-    collect(args, 0);
-    for (const QString &p : std::as_const(paths)) {
-        if (p.isEmpty()) {
-            return QStringLiteral("path refused: empty file URL");
+    const ToolSpec *spec = self()->find(tool);
+    collect(args, spec ? spec->schema : QJsonObject(), QString(), 0);
+    if (tooDeep) {
+        return QStringLiteral("arguments refused: nested too deeply");
+    }
+    const QString refused = QStringLiteral("path refused: the assistant may only use files the artist dropped or files inside the library "
+                                           "(absolute paths only)");
+    for (const Found &f : std::as_const(found)) {
+        QString p = f.text;
+        if (p.startsWith(QLatin1String("file:"))) {
+            p = QUrl(p).toLocalFile();
+            if (p.isEmpty()) {
+                return QStringLiteral("path refused: empty file URL");
+            }
         }
-        if (p.startsWith(QLatin1Char('~')) || !p.startsWith(QLatin1Char('/')) || !underRoots(p)) {
-            return QStringLiteral("path refused: the assistant may only use files the artist dropped or files inside the library");
+        if (!underRoots(p)) {
+            return refused;
         }
         if (tool == QLatin1String("project.open") && !p.endsWith(QLatin1String(".kdenlive"))) {
             return QStringLiteral("project.open needs a .kdenlive document of the library");
@@ -501,7 +597,25 @@ void ToolRegistry::dispatch(const Queued &q, int waitedMs)
             return;
         }
     }
-    if (busy() && !QApplication::activeModalWidget() && !canRunNow(q.name, q.ctx)) {
+    // edits of one actor (and task) never overtake each other: a top-level edit queues behind an earlier call of the
+    // same actor that still waits (nested calls made by a running tool are part of that tool and are not held back).
+    // Only calls that CHANGE the project have an order to keep. A read, a measurement, a monitor call or a card post
+    // may pass the same actor's waiting edit: it sees the project as it is, the edit not having happened yet, which
+    // is what a card must be able to show while it says that its edit waits. Without this, one waiting card edit
+    // froze every later read of the artist's cards until the held operation ended.
+    const ToolSpec *incoming = find(q.name);
+    const bool keepsOrder = !incoming || incoming->effect == ToolSpec::Edit;
+    if (keepsOrder && s_stack.isEmpty() && !m_queue.isEmpty()) {
+        const QString who = q.ctx.actor + QLatin1Char('/') + q.ctx.taskId;
+        for (const Queued &w : std::as_const(m_queue)) {
+            if (w.ctx.actor + QLatin1Char('/') + w.ctx.taskId == who) {
+                m_queue.append(q);
+                QTimer::singleShot(0, this, busy() ? &ToolRegistry::drainLanes : &ToolRegistry::drain);
+                return;
+            }
+        }
+    }
+    if (busy() && !QApplication::activeModalWidget() && !mayRunNow(q.name, q.args, q.ctx)) {
         m_queue.append(q);
         return;
     }
@@ -523,7 +637,12 @@ bool independentTool(const QString &name)
                                      // [two-tier] the runtime's task table and the proposal card: never wait on the project
                                      QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"),
                                      QStringLiteral("task.status"), QStringLiteral("task.list"), QStringLiteral("agent.metrics"),
-                                     QStringLiteral("agent.reset"), QStringLiteral("agent.debug")};
+                                     QStringLiteral("agent.reset"), QStringLiteral("agent.debug"),
+                                     // developer-mode input: posts the events a real mouse or keyboard would, which reach
+                                     // the interface at any time too (tests of what the classic interface does mid-hold)
+                                     QStringLiteral("ui.key"), QStringLiteral("ui.click"), QStringLiteral("ui.drag"),
+                                     QStringLiteral("ui.type"), QStringLiteral("ui.wheel"), QStringLiteral("debug.open_document"),
+                                     QStringLiteral("debug.pace_chunks")};
     return names.contains(name);
 }
 
@@ -571,18 +690,22 @@ void ToolRegistry::drainLanes()
         return;
     }
     Q_EMIT lanesOpen();
-    QSet<QString> blocked; // an actor whose earlier call still waits keeps its order
+    QSet<QString> blocked; // an actor whose earlier edit still waits keeps the order of its edits (see dispatch())
     for (int i = 0; i < m_queue.size() && m_deferDepth == 0 && m_busy > 0;) {
         const Queued &q = m_queue.at(i);
         const QString who = q.ctx.actor + QLatin1Char('/') + q.ctx.taskId;
-        if (!blocked.contains(who) && canRunNow(q.name, q.ctx)) {
+        const ToolSpec *spec = find(q.name);
+        const bool keepsOrder = !spec || spec->effect == ToolSpec::Edit;
+        if ((!keepsOrder || !blocked.contains(who)) && mayRunNow(q.name, q.args, q.ctx)) {
             const Queued run = m_queue.takeAt(i);
             execute(run);
             i = 0; // the call may have changed the queue
             blocked.clear();
             continue;
         }
-        blocked.insert(who);
+        if (keepsOrder) {
+            blocked.insert(who);
+        }
         ++i;
     }
 }
@@ -600,19 +723,118 @@ bool ToolRegistry::canRunNow(const QString &tool) const
     return m_deferDepth == 0 && readLaneTool(name);
 }
 
-void ToolRegistry::beginHold()
+int ToolRegistry::beginHold()
 {
     ++m_busy;
     ++m_holds;
+    const int hold = m_nextHold++;
+    m_heldIds.insert(hold, {});
+    // calls that queued before the hold began (a drain stops at the held tool) may pass between its chunks
+    betweenChunks();
+    return hold;
 }
 
-void ToolRegistry::endHold()
+void ToolRegistry::endHold(int hold)
 {
+    m_heldIds.remove(hold);
     --m_holds;
     --m_busy;
     if (m_busy == 0) {
         QTimer::singleShot(0, this, &ToolRegistry::drain);
+    } else {
+        betweenChunks();
     }
+}
+
+void ToolRegistry::holdIds(int hold, const QStringList &ids)
+{
+    auto it = m_heldIds.find(hold);
+    if (it != m_heldIds.end()) {
+        for (const QString &id : ids) {
+            it->insert(id);
+        }
+    }
+}
+
+QSet<QString> ToolRegistry::heldIds() const
+{
+    QSet<QString> all;
+    for (auto it = m_heldIds.constBegin(); it != m_heldIds.constEnd(); ++it) {
+        all.unite(it.value());
+    }
+    return all;
+}
+
+namespace {
+int s_chunkPause = -1;
+int s_chunkMaxItems = 0;
+}
+
+int ToolRegistry::chunkPause(int normal)
+{
+    return s_chunkPause >= 0 ? s_chunkPause : normal;
+}
+
+int ToolRegistry::chunkMaxItems()
+{
+    return s_chunkMaxItems;
+}
+
+void ToolRegistry::setChunkPacing(int pauseMs, int maxItems)
+{
+    s_chunkPause = pauseMs;
+    s_chunkMaxItems = qMax(0, maxItems);
+}
+
+void ToolRegistry::betweenChunks()
+{
+    QTimer::singleShot(0, this, &ToolRegistry::drainLanes);
+}
+
+bool ToolRegistry::mayRunNow(const QString &tool, const QJsonObject &args, const ToolContext &ctx) const
+{
+    if (canRunNow(tool)) {
+        return true;
+    }
+    if (!canRunNow(tool, ctx)) {
+        return false;
+    }
+    const ToolSpec *spec = find(tool);
+    if (!spec || spec->effect != ToolSpec::Edit) {
+        return true; // monitor, measurements, cards: they create no undo step
+    }
+    if (m_holds > 0) {
+        // a held tool keeps one undo macro open across its chunks: an edit pushed now would land inside it, be
+        // undone with it and be traced as the held tool's actor. The artist's card edits therefore wait.
+        return false;
+    }
+    const QSet<QString> held = heldIds();
+    if (held.isEmpty()) {
+        return true;
+    }
+    if (args.value(QLatin1String("all")).toBool()) {
+        return false; // targets every clip, the held tool's new ones included
+    }
+    auto hit = [&held](const QJsonValue &v) { return held.contains(v.isDouble() ? QString::number(v.toInteger()) : v.toString()); };
+    for (const char *key : {"clipId", "binId", "inClipId", "outClipId"}) {
+        if (args.contains(QLatin1String(key)) && hit(args.value(QLatin1String(key)))) {
+            return false;
+        }
+    }
+    for (const char *key : {"clipIds", "binIds"}) {
+        for (const QJsonValue &v : args.value(QLatin1String(key)).toArray()) {
+            if (hit(v)) {
+                return false;
+            }
+        }
+    }
+    const QJsonObject exact = args.value(QLatin1String("exact")).toObject();
+    for (auto it = exact.constBegin(); it != exact.constEnd(); ++it) {
+        if (held.contains(it.key())) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void ToolRegistry::execute(const Queued &q)
@@ -709,12 +931,11 @@ void ToolRegistry::execute(const Queued &q)
     }
     if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && !(chatRole && spec.name == QLatin1String("project.undo_stack"))) {
         invalid = agentPolicy(spec.name, args);
-    } else if (invalid.isEmpty() && (spec.name == QLatin1String("chat.drop") || spec.name == QLatin1String("library.ingest") || spec.name == QLatin1String("library.import"))) {
-        // folders the artist (or the system on their behalf) brought in become readable for the agent
-        for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
-            allowAgentRoot(v.toString());
-        }
     }
+    // folders the artist (or the system on their behalf) brought in become readable for the agent: only once the call has
+    // succeeded, only existing absolute paths, never created on disk (allowAgentRoot refuses whole disks and the home)
+    const bool grantsRoots = q.ctx.actor != QLatin1String("agent")
+        && (spec.name == QLatin1String("chat.drop") || spec.name == QLatin1String("library.ingest") || spec.name == QLatin1String("library.import"));
     TraceRecorder *trace = TraceRecorder::self();
     if (!invalid.isEmpty()) {
         trace->recordTool(spec.name, ToolSpec::effectName(spec.effect), q.ctx, args, false, QJsonObject(), invalid, 0, -1, -1, false);
@@ -730,7 +951,12 @@ void ToolRegistry::execute(const Queued &q)
     const bool isAsync = bool(spec.runAsync);
     const ToolContext ctx = q.ctx;
     QPointer<ToolRegistry> guard(this);
-    auto finish = [guard, spec, ctx, args, undoBefore, timer, isAsync, done = q.done](bool ok, const QJsonObject &result, const QString &error) {
+    auto finish = [guard, spec, ctx, args, undoBefore, timer, isAsync, grantsRoots, done = q.done](bool ok, const QJsonObject &result, const QString &error) {
+        if (ok && grantsRoots) {
+            for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
+                allowAgentRoot(v.toString(), false);
+            }
+        }
         if (ok && spec.name == QLatin1String("proposal.begin") && !ctx.taskId.isEmpty()) {
             taskProposals().insert(ctx.taskId, result.value(QLatin1String("proposalId")).toString());
         }
@@ -748,6 +974,12 @@ void ToolRegistry::execute(const Queued &q)
                     e.before = undoBefore;
                 }
                 e.after = after;
+                watchUndoStack();
+                if (QUndoStack *st = pCore && pCore->undoStack() ? pCore->undoStack().get() : nullptr) {
+                    for (int i = qMax(0, undoBefore); i < after && i < st->count(); ++i) {
+                        e.commands.append(st->command(i));
+                    }
+                }
             }
         }
         // automation polls (tests, kdlctl) that only read are not part of the artist's story
@@ -829,6 +1061,7 @@ void ToolRegistry::drain()
     if (m_busy > 0) {
         return;
     }
+    Q_EMIT aboutToRunQueued();
     while (!m_queue.isEmpty() && m_busy == 0) {
         const Queued q = m_queue.takeFirst();
         execute(q);
@@ -985,6 +1218,13 @@ static QJsonObject typed(const char *type, const QString &description)
 QJsonObject ToolRegistry::str(const QString &description)
 {
     return typed("string", description);
+}
+
+QJsonObject ToolRegistry::path(const QString &description)
+{
+    QJsonObject o = typed("string", description);
+    o.insert(QStringLiteral("format"), QStringLiteral("path"));
+    return o;
 }
 
 QJsonObject ToolRegistry::num(const QString &description)

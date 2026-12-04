@@ -20,6 +20,8 @@ class TimelineItemModel;
 class ProjectClip;
 class EffectStackModel;
 class EffectItemModel;
+class QUndoCommand;
+class QUndoStack;
 
 /** @brief The editor's tool families (project, library, sequence, transform, grade, audio, proposal, monitor, ui) on the
     tool registry. See src/agent/README.md section 4.5 for the list and the conventions shared by every tool. */
@@ -64,6 +66,26 @@ int integer(const QJsonObject &args, const char *key, int def);
 /** @brief Frames from a time value (see timeArg). */
 bool toFrames(const QJsonValue &v, int *frames, QString *error);
 double fps();
+
+/** @brief The layout of a contact sheet (monitor.contact_sheet): @p cells frames of display @p aspect in @p columns, asked
+    at @p cellWidth. Bounded so that a sheet stays an image an agent can read and a worker can make quickly: at most 12
+    columns, cells 64 to 1920 px wide, the sheet at most s_sheetMaxWidth wide and s_sheetMaxPixels in all (the cell
+    width shrinks to fit, never below 64). */
+struct SheetLayout
+{
+    int columns{1};
+    int rows{1};
+    int cellWidth{320};
+    int cellHeight{180};
+    int width{0};
+    int height{0};
+};
+constexpr int s_sheetMaxCells = 64;
+constexpr int s_sheetMaxWidth = 4096;
+constexpr qint64 s_sheetMaxPixels = 32 * 1000 * 1000;
+constexpr int s_sheetGap = 4;
+constexpr int s_sheetLabel = 18;
+SheetLayout sheetLayout(int cells, int columns, int cellWidth, double aspect);
 
 // ---- gates and lookups --------------------------------------------------------------------------------------------
 /** @brief Empty if the editor can take an edit now; otherwise the reason (no document, modal dialog, ...). */
@@ -135,21 +157,41 @@ struct Proposal
     QString copyBin;
     QString taskId;
     QString created;
+    /** the original's state when the proposal began, saved with the record so the merge's lost-work check survives a
+        reload: {layout, clips: [{k: "track:position:bin:audio", v: hash of the grade or gain}]}. Empty in records made
+        before it existed. */
+    QJsonObject base;
     QJsonObject toJson() const;
     static Proposal fromJson(const QJsonObject &o);
 };
 QList<Proposal> proposals();
-/** @brief What the editor remembers of a proposal while the document is open (not saved): the clip ids of the original
-    mapped to their copies when the proposal began (ids survive trims, moves and ripples; positions do not), and the
-    original's state then (layout, per-clip gain and grade), so a merge can tell what changed in the original since. */
+/** @brief What the editor remembers of a proposal for the loaded timelines: the clip ids of the original mapped to their
+    copies (ids survive trims, moves and ripples; positions do not), and the original's state when the proposal began
+    (layout, per-clip hash of gain and grade), so a merge can tell what changed in the original since. Valid only for
+    the timeline models it was made for; rebuilt from Proposal::base when those were reloaded (proposalMemo()). */
 struct ProposalMemo
 {
     QHash<int, int> idMap;    // original clip id -> copy clip id
     QString layout;           // the original's clip layout (track, position, in, out, bin) at begin
-    QHash<int, QString> gain; // original clip id -> gain (audio clips)
+    QHash<int, QString> gain; // original clip id -> hash of its gain (audio clips)
     QHash<int, QString> grade;
+    std::weak_ptr<TimelineItemModel> originalModel, copyModel;
+    bool unverified{false}; // made from the original's state now, not at begin (a record without base): the merge says so
 };
 QHash<QString, ProposalMemo> &proposalMemos();
+/** @brief The memo of @p p for the timelines loaded now (made, or rebuilt from the saved base, when missing or stale);
+    nullptr when a timeline cannot be loaded. */
+const ProposalMemo *proposalMemo(const Proposal &p);
+/** @brief Pure: the proposal list after merging @p mergedId: its state becomes merged, and every other open proposal of
+    the same original now starts from the merged copy (the current version), so its own merge archives that version,
+    lands in the right folder and checks against it for lost work. */
+QList<Proposal> listAfterMerge(QList<Proposal> list, const QString &mergedId, QStringList *rebased = nullptr);
+/** @brief Pure: true when the commands at the top of @p stack (just below its index) are exactly @p commands, oldest first:
+    the proof that undoing that many steps undoes those commands and nothing else. */
+bool commandsOnTop(const QUndoStack *stack, const QList<const QUndoCommand *> &commands);
+/** @brief Pure: a shoot's sequence name with the shoot title replaced: only a trailing "<dash><old>" (or the whole name),
+    never a substring elsewhere; empty when the name does not carry the old title. */
+QString retitledName(const QString &name, const QString &oldTitle, const QString &title, const QString &dash);
 bool findProposal(const QString &id, Proposal *out);
 /** @brief Store the proposal list as part of an undoable step (the property is set now and restored by undo). */
 void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo);

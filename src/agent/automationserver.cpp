@@ -6,6 +6,8 @@
 #include "automationserver.h"
 #include "agentroles.h"
 #include "toolregistry.h"
+#include "timelinetrace.h"
+#include "tracerecorder.h"
 
 #include "bin/bin.h"
 #include "bin/projectclip.h"
@@ -381,7 +383,16 @@ bool AutomationServer::listen(const QString &socketPath)
             return false;
         }
     }
-    QLocalServer::removeServer(socketPath);
+    // remove only a stale socket of ours: a mistyped path that names a regular file (a project, a picture) or anything
+    // owned by someone else is never deleted; then we do not listen
+    struct stat st;
+    if (::lstat(QFile::encodeName(socketPath).constData(), &st) == 0) {
+        if (!S_ISSOCK(st.st_mode) || st.st_uid != ::getuid()) {
+            qWarning() << "automation socket path" << socketPath << "exists and is not a stale socket of this user; not listening";
+            return false;
+        }
+        QLocalServer::removeServer(socketPath);
+    }
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     return m_server.listen(socketPath);
 }
@@ -648,6 +659,121 @@ void AutomationServer::registerTools()
         };
         registry->add(t);
     }
+    if (developerMode()) {
+        // for tests of what a running chunked tool does when the artist opens another document (File > Open): opens it
+        // from the event loop, without waiting for the tool queue, as the menu would
+        ToolSpec t;
+        t.name = QStringLiteral("debug.pace_chunks");
+        t.effect = ToolSpec::View;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: pause (ms) between the chunks of sequence.append / library.import and the most items per "
+                                       "chunk (0 = normal), so tests can act between chunks. pauseMs -1 restores the normal pacing.");
+        t.schema = TR::obj({{QStringLiteral("pauseMs"), TR::integer()}, {QStringLiteral("maxItems"), TR::integer()}});
+        t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            ToolRegistry::setChunkPacing(a.value(QLatin1String("pauseMs")).toInt(-1), a.value(QLatin1String("maxItems")).toInt(0));
+            return QJsonObject{{QStringLiteral("pauseMs"), a.value(QLatin1String("pauseMs")).toInt(-1)}, {QStringLiteral("maxItems"), a.value(QLatin1String("maxItems")).toInt(0)}};
+        };
+        registry->add(t);
+        t = ToolSpec();
+        t.name = QStringLiteral("debug.trace_stats");
+        t.effect = ToolSpec::Read;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: what the structured edit trace cost on the GUI thread since the last reset (snapshots full "
+                                       "and partial, merge steps deferred, total / max ms). reset:true starts again; measureFull:true also times one "
+                                       "full snapshot of the open document.");
+        t.schema = TR::obj({{QStringLiteral("reset"), TR::boolean()}, {QStringLiteral("measureFull"), TR::boolean()}});
+        t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            TimelineTrace *tt = TraceRecorder::self()->timelineTrace();
+            if (!tt) {
+                return TR::error(QStringLiteral("no edit trace"));
+            }
+            const TimelineTrace::Stats st = tt->stats();
+            QJsonObject r{{QStringLiteral("process"), st.process},          {QStringLiteral("full"), st.full},
+                          {QStringLiteral("partial"), st.partial},          {QStringLiteral("deferredMerges"), st.deferredMerges},
+                          {QStringLiteral("events"), st.events},            {QStringLiteral("totalMs"), st.totalMs},
+                          {QStringLiteral("maxMs"), st.maxMs},              {QStringLiteral("lastMs"), st.lastMs},
+                          {QStringLiteral("lastKind"), st.lastKind},       {QStringLiteral("verified"), st.verified},
+                          {QStringLiteral("mismatches"), st.mismatches},    {QStringLiteral("lastMismatch"), st.lastMismatch}};
+            if (a.value(QLatin1String("measureFull")).toBool()) {
+                r.insert(QStringLiteral("fullSnapshotMs"), tt->measureFullSnapshot());
+            }
+            if (a.value(QLatin1String("reset")).toBool()) {
+                tt->resetStats();
+            }
+            return r;
+        };
+        registry->add(t);
+        t = ToolSpec();
+        t.name = QStringLiteral("debug.param_step");
+        t.effect = ToolSpec::Edit;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: one step of an effect-panel slider drag: sets param of the clip's effect (asset id) in the "
+                                       "active sequence through the same undo command the effect panel pushes (consecutive steps merge). For tests.");
+        t.schema = TR::obj({{QStringLiteral("clipId"), TR::integer()}, {QStringLiteral("effect"), TR::str()}, {QStringLiteral("param"), TR::str()},
+                            {QStringLiteral("value"), TR::any()}},
+                           {QStringLiteral("clipId"), QStringLiteral("effect"), QStringLiteral("param"), QStringLiteral("value")});
+        t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            if (!pCore || !pCore->currentDoc()) {
+                return TR::error(QStringLiteral("no document"));
+            }
+            auto timeline = pCore->currentDoc()->getTimeline(pCore->currentTimelineId(), true);
+            auto stack = timeline ? timeline->getClipEffectStackModel(a.value(QLatin1String("clipId")).toInt(-1)) : nullptr;
+            auto model = stack ? stack->getAssetModelById(a.value(QLatin1String("effect")).toString()) : nullptr;
+            if (!model) {
+                return TR::error(QStringLiteral("no such clip or effect in the active sequence"));
+            }
+            const QModelIndex ix = model->getParamIndexFromName(a.value(QLatin1String("param")).toString());
+            if (!ix.isValid()) {
+                return TR::error(QStringLiteral("no such parameter"));
+            }
+            const QString value = a.value(QLatin1String("value")).toVariant().toString();
+            pCore->pushUndo(new AssetCommand(model, ix, value));
+            return QJsonObject{{QStringLiteral("value"), value}, {QStringLiteral("undoIndex"), pCore->undoStack()->index()}};
+        };
+        registry->add(t);
+        t = ToolSpec();
+        t.name = QStringLiteral("debug.end_task");
+        t.effect = ToolSpec::View;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: end an agent task id the way the agent runtime does when its process finishes (its edits "
+                                       "become 'what the assistant just did' for history.undo_task). For tests that play a task over the socket.");
+        t.schema = TR::obj({{QStringLiteral("taskId"), TR::str()}}, {QStringLiteral("taskId")});
+        t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            ToolRegistry::forgetTask(a.value(QLatin1String("taskId")).toString());
+            ToolRegistry::TaskEdits e;
+            const bool has = ToolRegistry::lastTaskEdits(&e);
+            return QJsonObject{{QStringLiteral("lastTask"), has ? e.task : QString()}, {QStringLiteral("steps"), has ? int(e.commands.size()) : 0}};
+        };
+        registry->add(t);
+        t = ToolSpec();
+        t.name = QStringLiteral("debug.open_document");
+        t.effect = ToolSpec::Edit;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: open a .kdenlive document the way File > Open does (from the event loop, not through the tool "
+                                       "queue; unsaved changes are discarded). For tests.");
+        t.schema = TR::obj({{QStringLiteral("path"), TR::path()}}, {QStringLiteral("path")});
+        t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            const QString path = a.value(QLatin1String("path")).toString();
+            // from the top-level event loop only, never inside a deferred step (where Kdenlive is pumping events
+            // while holding the task manager: opening a document from there deadlocks, see ToolRegistry::defer)
+            auto open = std::make_shared<std::function<void()>>();
+            *open = [path, open]() {
+                if (ToolRegistry::self()->inDeferredStep()) {
+                    auto again = *open;
+                    QTimer::singleShot(5, qApp, again);
+                    return;
+                }
+                if (pCore->currentDoc()) {
+                    pCore->currentDoc()->setModified(false);
+                }
+                pCore->projectManager()->openFile(QUrl::fromLocalFile(path));
+                *open = nullptr;
+            };
+            QTimer::singleShot(0, qApp, *open);
+            return QJsonObject{{QStringLiteral("scheduled"), true}};
+        };
+        registry->add(t);
+    }
     const QJsonObject target = TR::any(QStringLiteral("widget: numeric id from ui.windows/ui.tree/ui.find, or main, active, focus, timeline, clipmonitor, "
                                                       "projectmonitor, name:<objectName>, class:<ClassName>"));
     const QJsonObject mods = TR::any(QStringLiteral("modifiers: \"ctrl+shift\" or [\"ctrl\", \"shift\"] (ctrl is Cmd on macOS)"));
@@ -674,7 +800,7 @@ void AutomationServer::registerTools()
         TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("max"), TR::integer()}}), &AutomationServer::cmdItems);
     add(QStringLiteral("ui.screenshot"), QStringLiteral("screenshot"), R, false,
         QStringLiteral("Grab a window or widget (QML included) into a PNG file in-process."),
-        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("path"), TR::str()}, {QStringLiteral("maxWidth"), TR::integer()}, {QStringLiteral("quick"), TR::boolean()}},
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("path"), TR::path()}, {QStringLiteral("maxWidth"), TR::integer()}, {QStringLiteral("quick"), TR::boolean()}},
                 {QStringLiteral("path")}),
         &AutomationServer::cmdScreenshot);
     add(QStringLiteral("ui.actions"), QStringLiteral("actions"), R, false, QStringLiteral("List named actions (name | text | shortcut | state)."),
@@ -735,14 +861,14 @@ void AutomationServer::registerTools()
                  {QStringLiteral("last"), TR::integer()}}),
         &AutomationServer::cmdUndoStack);
     add(QStringLiteral("project.open"), QStringLiteral("open"), E, false, QStringLiteral("Open a project file (.kdenlive)."),
-        TR::obj({{QStringLiteral("path"), TR::str()}}, {QStringLiteral("path")}), &AutomationServer::cmdOpen);
+        TR::obj({{QStringLiteral("path"), TR::path()}}, {QStringLiteral("path")}), &AutomationServer::cmdOpen);
     add(QStringLiteral("project.new"), QStringLiteral("newproject"), E, false,
         QStringLiteral("Create a new project with an MLT profile name such as uhd_2160p_2398 (a modified project asks to save first)."),
         TR::obj({{QStringLiteral("profile"), TR::str()}}, {QStringLiteral("profile")}), &AutomationServer::cmdNewProject);
     add(QStringLiteral("project.save"), QStringLiteral("save"), E, false, QStringLiteral("Save the project to a path."),
-        TR::obj({{QStringLiteral("path"), TR::str()}}, {QStringLiteral("path")}), &AutomationServer::cmdSave);
+        TR::obj({{QStringLiteral("path"), TR::path()}}, {QStringLiteral("path")}), &AutomationServer::cmdSave);
     add(QStringLiteral("library.import"), QStringLiteral("import"), E, true, QStringLiteral("Add media files to the project bin (asynchronous: clips load in the background)."),
-        TR::obj({{QStringLiteral("paths"), TR::array(TR::str())}}, {QStringLiteral("paths")}), &AutomationServer::cmdImport);
+        TR::obj({{QStringLiteral("paths"), TR::array(TR::path())}}, {QStringLiteral("paths")}), &AutomationServer::cmdImport);
     add(QStringLiteral("library.set_clip_property"), QStringLiteral("clip_property"), E, true,
         QStringLiteral("Set properties of a bin clip, undoable (e.g. {\"force_aspect_ratio\": \"1.6\"} for an anamorphic de-squeeze)."),
         TR::obj({{QStringLiteral("binId"), TR::str()}, {QStringLiteral("props"), TR::obj()}}, {QStringLiteral("binId"), QStringLiteral("props")}),

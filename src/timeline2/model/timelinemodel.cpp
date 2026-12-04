@@ -432,6 +432,37 @@ const QString TimelineModel::getClipBinId(int clipId) const
     return clip->binId();
 }
 
+bool TimelineModel::requestClipSwitchBin(int clipId, const QString &binId, Fun &undo, Fun &redo)
+{
+    if (!isClip(clipId) || binId.isEmpty() || !pCore->projectItemModel()->getClipByBinID(binId)) {
+        return false;
+    }
+    const QString oldBinId = getClipBinId(clipId);
+    if (oldBinId == binId) {
+        return true;
+    }
+    auto swap = [this, clipId](const QString &to) {
+        return [this, clipId, to]() {
+            if (!isClip(clipId) || !pCore->projectItemModel()->getClipByBinID(to)) {
+                return false;
+            }
+            std::shared_ptr<ClipModel> clip = m_allClips.at(clipId);
+            clip->switchBinReference(to, m_uuid);
+            clip->forceThumbReload = !clip->forceThumbReload;
+            QModelIndex ix = makeClipIndexFromID(clipId);
+            notifyChange(ix, ix, {BinIdRole, NameRole, ClipThumbRole, ReloadAudioThumbRole});
+            return true;
+        };
+    };
+    Fun local_redo = swap(binId);
+    Fun local_undo = swap(oldBinId);
+    if (!local_redo()) {
+        return false;
+    }
+    UPDATE_UNDO_REDO_NOLOCK(local_redo, local_undo, undo, redo);
+    return true;
+}
+
 int TimelineModel::getClipPlaytime(int clipId) const
 {
     READ_LOCK();
@@ -5707,6 +5738,24 @@ std::pair<int, int> TimelineModel::durations() const
 std::unordered_set<int> TimelineModel::getGroupElements(int clipId)
 {
     int groupId = m_groups->getRootId(clipId);
+    return m_groups->getLeaves(groupId);
+}
+
+int TimelineModel::getSavedGroupRoot(int itemId) const
+{
+    int found = -1;
+    int up = m_groups->getDirectAncestor(itemId);
+    while (up != -1) {
+        if (m_groups->getType(up) != GroupType::Selection) {
+            found = up;
+        }
+        up = m_groups->getDirectAncestor(up);
+    }
+    return found;
+}
+
+std::unordered_set<int> TimelineModel::getGroupLeaves(int groupId) const
+{
     return m_groups->getLeaves(groupId);
 }
 

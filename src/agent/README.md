@@ -172,22 +172,44 @@ view may be destroyed and re-created, so keep state in `ui` (2.6), not in the it
 ### 2.5 While the agent is busy
 
 * Stay interactive: the artist may keep adjusting while the agent works. Calls are queued and run in order by the
-  registry; nothing is ever executed re-entrantly inside a long operation. Two lanes may pass the queue
-  (`ToolRegistry::canRunNow`): tools that never touch the project's models (`chat.*` messages and posts, `library.get`,
-  `library.documents`, `library.shoot_sheets`, `app.*`, `trace.tail`, `ui.screenshot` and the widget introspection) run at
-  any time; read-only project queries (`project.info`, `sequence.list`, `sequence.get`, `sequence.cut_info`,
-  `library.list`, `library.clip`, `proposal.list`, `grade.get`) run between the chunks of a held tool, never inside a
-  deferred action. Long edits work in chunks: `sequence.append` inserts for at most ~50 ms (at least one clip), then
-  returns to the event loop with the registry held (`beginHold` / `endHold`) and pushes one undo step at the end; the
-  longest wait for another call is then one clip insertion (up to ~0.8 s for the first use of a 4K clip).
-  `library.import` works the same way per file, each file created inside its own deferred step (Kdenlive pumps events
-  while creating a clip). A third lane, the card lane (`canRunNow(tool, ctx)`), lets the artist's own card edits (actor
-  `user`) that only change effect parameters of existing clips or drive the monitor (`grade.set`, `grade.apply_option`,
-  `grade.measure`, `audio.set_gain`, `audio.mute`, `audio.measure`, `monitor.*`, `ui.card`, `proposal.diff`) run
-  between chunks, each as its own undo step; trims, structural edits and undo still wait, because they could interleave
-  with the held tool's uncommitted steps. `project.create` / `project.open` replace the document and stay one deferred
-  action (an edit of the old document during that would be meaningless). The developer socket may send
-  `ctx: {actor: "user"}` to test the card lane; the private socket never may.
+  registry; nothing is ever executed re-entrantly inside a long operation. ONE rule decides what may run while the
+  registry is busy (`ToolRegistry::mayRunNow(tool, args, ctx)`, used by the registry's queue and its lane drains; the
+  sockets only pre-filter with `canRunNow`):
+  - tools that never touch the project's models (`chat.*` messages and posts, `library.get`, `library.documents`,
+    `library.shoot_sheets`, `app.*`, `trace.tail`, `ui.screenshot`, the widget introspection, and in developer mode the
+    input tools `ui.key/click/drag/type/wheel`, which post the events a real keyboard or mouse would) run at any time;
+  - read-only project queries (`project.info`, `sequence.list`, `sequence.get`, `sequence.cut_info`, `library.list`,
+    `library.clip`, `proposal.list`, `grade.get`) run between the chunks of a held tool, never inside a deferred action;
+  - the card lane: the artist's own card calls (actor `user`) that measure or drive the monitor (`grade.measure`,
+    `audio.measure`, `monitor.*`, `ui.card`, `proposal.diff`) run between chunks. The card lane's EDITS (`grade.set`,
+    `grade.apply_option`, `audio.set_gain`, `audio.mute`) run between the chunks of a deferred step only when no tool
+    holds the registry; while `sequence.append` or `library.import` holds it they wait until the hold ends, whichever
+    clip they touch: the held tool keeps one undo macro open, and an edit pushed into it would be undone with it
+    (also by `history.undo_task` of the agent's task) and traced as the held tool's actor. They then get their own
+    undo step, attributed to the artist;
+  - calls of one actor (and task) never overtake each other: a call queues behind an earlier call of the same actor
+    that still waits, even if it could pass on its own (nested calls made by a running tool are exempt);
+  - everything else (trims, structural edits, proposal buttons, undo) waits.
+  Long edits work in chunks: `sequence.append` inserts for at most ~50 ms (at least one clip), `library.import` creates
+  files for at most ~50 ms inside one deferred step (Kdenlive pumps events while creating a clip); between chunks they
+  return to the event loop with the registry held (`beginHold` / `holdIds` / `betweenChunks` / `endHold`), and the
+  queued calls that may pass run then. Each chunk is pushed at once inside ONE undo macro ("Append N clips", "Import N
+  clips") that stays open until the last chunk, so the undo stack always matches the project: whatever else lands on
+  the stack meanwhile (only an edit the artist makes in the classic timeline or bin, since card edits wait) becomes
+  part of that one step, in order, and undo / redo are refused while the macro is open (Qt's `QUndoStack` disables
+  them; Cmd+Z does nothing). The classic interface is therefore made safe, not blocked; known limit: such a classic
+  edit has no tool.call of its own and its timeline.edit trace event carries the held tool's actor. Before inserting
+  anything `sequence.append` checks every item (bin clip exists, in/out are times): a bad item fails the call with
+  nothing changed; if an insertion still fails midway, the clips appended before it are removed again (one undo of
+  the macro) when the macro holds only the append's own chunks; if a classic edit landed inside it, they stay (one
+  undo step removes them) and the error says so. Each chunk first checks that the document (and for append the sequence) it started on is still the
+  open one: if the artist opened or closed a document meanwhile, the tool stops with "stopped: the document ... was
+  closed or switched" and never continues into another document. `library.import` answers only after every chunk has
+  run and every clip has loaded. `project.create` / `project.open` replace the document and stay one deferred action.
+  The developer socket may send `ctx: {actor: "user"}` to test the card lane; the private socket never may.
+  `debug.pace_chunks` (developer mode) slows the chunks and `debug.open_document` opens a document as File > Open
+  would, for `agentic/dev/tooltests/holdprobe.py`; `debug.end_task` (developer mode) ends a task id as the agent
+  runtime does when its process finishes, so `agentic/dev/tooltests/proposalsafety.py` can play a task over the socket.
 * Disable your own commit buttons while your own call is in flight (`enabled: !card.pending`, or `busy: card.pending`
   on `ChatButton`).
 * When `interactive` is false (`done`, `superseded`, `error`, `interrupted`), show the result read-only: no edit buttons.
@@ -323,9 +345,22 @@ With `kdlctl.py`: `kdlctl.py tools brief=true`, `kdlctl.py call tool=chat.post '
 Outside developer mode the `debug.*`, input-synthesis, introspection, screenshot and quit tools are not registered at
 all. `debug.private_socket` (developer mode only) returns the private path and tokens for the socket probe.
 
-Agent path policy (`ToolRegistry::agentPolicy`): every string argument at any depth that is an absolute path, a
-`~` path, a `file:` URL or contains `../` must resolve (canonically, symlinks followed) inside an allowed root: the
-library root, folders the artist dropped, and the editor's own frame cache. Proof:
+Agent path policy (`ToolRegistry::agentPolicy`), fail closed:
+1. every argument a tool's schema declares as a path (`TR::path()`, JSON Schema `"format": "path"`; every tool that
+   takes a file or folder must declare it, the unit test checks every `path` / `paths` argument) must be absolute (no
+   `~`, no relative path: those would resolve against the editor's working directory, `/` when started from the
+   Finder), have no `..` component, and its canonical form (symlinks resolved; for a path that does not exist yet, the
+   canonical form of its nearest existing ancestor) must lie inside an allowed root: the library root, folders the
+   artist dropped or imported, and the editor's own frame cache. A `file:` URL is checked as its local path.
+2. second net: every other string at any depth is held to the same rule if it looks like a file (absolute, `~`,
+   `file:`, a `..` component, or a relative path that exists from the working directory), and so is any string under
+   a key that usually names a file (`path`, `file`, `url`, `src`, `image`, `frame`, `library`, ...).
+3. arguments nested deeper than 12 levels are refused, not skipped. Old command names (`import`, `open`, `save`)
+   reach the same tools and the same check.
+Roots granted by the artist: a `chat.drop`, `library.ingest` or `library.import` by any actor other than the agent
+grants its paths only after the call succeeded, only paths that exist (nothing is created on disk for them), and never
+`/`, `/Users`, `/Volumes`, the home folder or similar system folders.
+Proof: `tests/agenttoolstest.cpp` (section "Agent path policy") and
 `agentic/dev/tooltests/socketprobe.py --dev-socket <sock> --scratch <dir>` (checks permissions, no / wrong token,
 forbidden tools and paths with the agent token while claiming actor `user`, a bait file, the system token);
 `--private-socket <path>` checks what can be checked without the tokens (a normal start).
@@ -338,6 +373,7 @@ forbidden tools and paths with the agent token while claiming actor `user`, a ba
 | `ui.windows`, `ui.tree`, `ui.find`, `ui.items`, `ui.screenshot`, `ui.actions`, `ui.menu` | `windows`, `tree`, `find`, `items`, `screenshot`, `actions`, `menu` | read | no |
 | `ui.trigger`, `ui.click`, `ui.drag`, `ui.key`, `ui.type`, `ui.activate`, `ui.wheel` | `trigger`, `click`, `drag`, `key`, `type`, `activate`, `wheel` | edit/view | no |
 | `debug.props`, `debug.setprop`, `debug.invoke`, `debug.qml`, `debug.qmltree`, `debug.log` | `props`, `setprop`, `invoke`, `qml`, `qmltree`, `log` | read/edit | no |
+| `debug.trace_stats` (`reset`, `measureFull`), `debug.param_step` (`clipId`, `effect`, `param`, `value`) | | read, edit | no (developer mode): what the edit trace cost on the GUI thread (snapshots full / partial, merge steps deferred, ms); one step of an effect-panel slider drag (the panel's own merging undo command) |
 | `project.undo_stack` | `undostack` | edit (`do: undo/redo`) | yes |
 | `sequence.add_effect` | `effect_add` | edit | yes |
 | the editor's tool families (`project.*`, `library.*`, `sequence.*`, `transform.*`, `grade.*`, `audio.*`, `proposal.*`, `monitor.*`, `ui.select`, `ui.open_panel`) | see 4.5 | | yes |
@@ -416,11 +452,11 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded`; if the copy is in front (tab or current id), the original is shown again |
 | `monitor.seek` | move the timeline viewer (or the clip viewer, `binId`) to a time (alias `seek`) |
 | `monitor.frame` | one frame of a sequence or bin clip at a width (default 960). `quality: fast` (default up to 960 px): the ingest's cached frame (`frames_log`, one per second) cropped to fill after de-squeeze and passed through the clip's own grade cube on a worker thread, ~0.1 s; `full`: a real render of the whole graph (titles, transitions, layered tracks), seconds. Cells without cached frames are rendered |
-| `monitor.contact_sheet` | many frames on one JPEG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions`; same `quality` (a 26-cell sheet: 0.05 to 0.2 s fast, ~21 s full) |
+| `monitor.contact_sheet` | many frames on one JPEG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions`; same `quality` (a 26-cell sheet: 0.05 to 0.2 s fast, ~21 s full). At most 64 frames (more `positions` are refused with a plain message; `cuts` and `even` stop at 64); the cell width shrinks so the sheet stays at most 4096 px wide and 32 MP (`cellWidth` in the result); drawn and encoded on a worker thread. Rendered cells (no cached frame) need the sequence's XML, written on the GUI thread (about 0.3 s for 2,000 clips) |
 | `library.shoot_sheets` | one labelled sheet per shoot (every clip's thumbnail with clip id and length, title row), cached in `<library>/sheets/`, made at the end of every ingest; how the agent finds footage by content |
-| `library.title_shoot` | a short descriptive title for a shoot (`shoot`, `title`): `library.json` summary (the ingest's name is kept as `dateTitle`), `documents.json`, and the open document's bin folder and string-out (one undo step) |
+| `library.title_shoot` | a short descriptive title for a shoot (`shoot`, `title`): `library.json` summary (the ingest's name is kept as `dateTitle`), `documents.json`, and the open document's bin folder and string-out (one undo step). Only folders of the old title that hold the shoot's clips are renamed; in sequence names only a trailing "– <old title>"; a bins-list entry only when it is the only one of that name (else `ambiguous`). The library files are written first; if that fails nothing is renamed |
 | `proposal.revise` | the running task continues an open proposal (later edits go there); from a card with `request`, asks the assistant for that change in it |
-| `history.undo_task` | undo what the assistant just did: discard its last task's open proposal, or undo that task's own direct steps if nothing else changed since |
+| `history.undo_task` | undo what the assistant just did: discard its last task's open proposal, or undo that task's own direct steps when they are, command for command, the top of the undo stack and nothing was undone since |
 | `ui.select` | select timeline clips or a bin clip |
 | `ui.open_panel` | post a `trim`, `color` or `audio` card for a target (payload below) |
 
@@ -429,17 +465,32 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 `"ctx": {"proposalId": "p1"}`) resolves its sequence to the copy; a clip id of the original is translated to the copy
 while that clip is unchanged (same track, position and bin clip), otherwise the call fails and asks for ids from
 `sequence.get` on the proposal (since this stage: by an id map made when the proposal began, so ids still translate
-after ripples and moves in the copy; positionally only for proposals from before a reload). Naming the original in a
+after ripples and moves in the copy; after a reload, by the clips still where they were at begin). Naming the original in a
 proposal resolves to the copy. An agent edit that names the copy of another open proposal continues that proposal
 instead of forking it (`proposal.begin` adopts it for the task). `proposal.merge` compares the original with its state
 at begin: gain changes made only in the original are carried into the copy inside the merge's undo step
 (`carriedFromOriginal`); anything else that would be lost (layout edits, regrades, gains changed on both sides) stops the
 merge with a plain sentence beginning "The original changed" unless `force: true` (the proposal card then offers
-"Merge anyway"). The original is never touched. Merge swaps names and bin folders instead of copying
-content back (the reviewed clips, ids and mixes stay exactly as previewed); sequences open in a tab that embed the
-original are re-pointed to the merged copy in the same step (sequences not open are listed in `notChecked`). Discard
+"Merge anyway"). The state at begin is saved with the proposal record (`base`: the original's layout and a hash of each
+clip's grade or gain), so the check survives a reload, an undone merge and a reopened tab; a record without it (made
+before it existed) never merges silently: the merge stops saying the original could not be checked. The original is
+never touched. Merge swaps names and bin folders instead of copying content back (the reviewed clips, ids and mixes stay
+exactly as previewed). Other open proposals of the same original then start from the merged version, in the same undo
+step (`rebasedProposals`): merging one of them checks against the merged version (so the first merge's work stops it
+unless forced), archives the merged version as the next `<name> vN` and lands in the original's folder. A record from
+before that rule whose original is already archived is refused. Sequences open in a tab that embed the original are
+re-pointed to the merged copy in place, by the bin's own "replace clip" mechanism (`TimelineModel::requestClipSwitchBin`
+over `ClipModel::switchBinReference`): each instance, video and audio part, keeps its id, place, range, effects, speed and
+group (`repointed`). An instance that cannot be switched safely (locked track, or the merged version is shorter than the
+source frames it plays, or a time-remapped instance with a shorter merged version) is left alone and listed in
+`notRepointed`; the merge's `note` and the proposal card say so (sequences not open are listed in `notChecked`). Discard
 archives instead of deleting, because deleting a sequence clears this application's undo history. The proposal records
 live in the document property `agentic:proposals` (saved with the document; changed inside the undo steps).
+
+**"Undo that".** `history.undo_task` undoes the last finished task's own steps only when they are provably the top of
+the undo stack: the registry records the identity of each undo command the task's calls pushed, and the tool refuses
+when the commands below the index are not exactly those, or when anything was undone since the task's first step (an
+undone command can be deleted and its memory reused by the artist's next edit). It then says to use Edit > Undo.
 
 **Where grades live.** On the LUT effect itself: the MLT filter `avfilter.lut3d` (marked `kdenlive:agentic=grade`)
 carries the grade dict as `kdenlive:agentic.grade` next to `av.file`. It is saved and loaded with the document, copied
@@ -526,11 +577,23 @@ sequences are uuids; clips in edit events carry `{id (session-local), bin, uuid 
 parameters), `effect_param` (`changes: [{param, before, after}]`; the grade dict is the parameter
 `kdenlive:agentic.grade`), `effect_enable`, `group` / `ungroup` (`members`), `track_add/remove/rename/hide/mute/lock/move`,
 `guide_add/remove/move/edit`, `sequence_rename`, `sequence_close`. How it works: after each undo stack change the
-recorder snapshots every loaded sequence (tracks, items, effects with all filter properties, groups, guides) and the bin
-clips, on the GUI thread from a queued call (never inside the push, and not while a tool operation runs), and diffs it
-against the previous snapshot. Consecutive merges into one command (a dragged slider) are coalesced into one event that
-holds the value before the gesture and after it; an event is written about 0.7 s after its gesture (or at the next
-change). The previous value of an edit made by a tool is in the `timeline.edit` / `library.edit` event with the same
+recorder updates its snapshot of every loaded sequence (tracks, items, effects with all filter properties, groups,
+guides) and of the bin clips, on the GUI thread from a queued call (never inside the push, and not while a tool
+operation runs), and diffs it against the previous snapshot. The cost follows the change, not the project: the recorder
+watches the models (each timeline model's rows and dataChanged, every clip's effect stack and effects, the guide models,
+the bin model and the clip markers) and re-reads only what they reported since the last read: the clips whose data
+changed (their effects only when an effect reported), the membership of the tracks whose rows changed, the groups when
+grouping changed, the guides, the bin clips that changed; unchanged sequences are not compared. A full snapshot is the
+fallback (a new document, a sequence opened or closed, an undo step during which no watched model reported anything); a
+step that reported nothing on any timeline re-reads the whole bin. On a 2,000-clip sequence with three effects per clip
+an ordinary edit costs under 1 ms of GUI-thread time (a full snapshot about 30 to 45 ms; agentic/dev/tooltests/tracecost.py).
+`group` / `ungroup` are groups the artist made: the transient selection group (selecting several clips) is not a group.
+Raw MLT property writes in tools (`setFilterProperty`) emit the effect's `modelChanged` so they are seen. Consecutive
+merges into one command (a dragged slider) are coalesced into one event that holds the value before the gesture and
+after it; the models are not read while the gesture lasts, only once when it ends, about 0.7 s after its last step (or
+at the next change: if that change comes before the gesture was read, both are one event listing both causes). With
+`KDL_TRACE_VERIFY=1` in the environment (developer check, costly) every partial read is compared with a full snapshot
+and differences are logged and counted (`debug.trace_stats`: `verified`, `mismatches`, `lastMismatch`). The previous value of an edit made by a tool is in the `timeline.edit` / `library.edit` event with the same
 `actor.call` as its `tool.call`. Clips whose load task runs are not read (their producer lock is held).
 
 Reader: `agentic/tracetools/summarize.py` prints a readable timeline of a session (edits placed under the call that made

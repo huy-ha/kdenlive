@@ -11,7 +11,9 @@
 // sequence; the original is renamed "<name> v<N>" and moved to the "Versions" bin folder. Swapping keeps every clip id,
 // effect and mix of the proposal exactly as reviewed and costs nothing, while copying content back would re-create clips
 // (new ids, mixes and groups rebuilt). Sequences that embed the original as a clip (nested sequences) are re-pointed to
-// the merged copy in the same step, so the parent edit shows the merged version. All of it is one undo step, so merging
+// the merged copy in the same step, in place (TimelineModel::requestClipSwitchBin, the bin's "replace clip" mechanism:
+// each instance keeps its id, effects, speed, group and audio partner); an instance that cannot be swapped safely is left
+// alone and reported. Other open proposals of the same original then start from the merged version. All of it is one undo step, so merging
 // is reversible twice over: undo, or reopen the archived version.
 //
 // Discard archives the copy in "Versions/Discarded" instead of deleting it: deleting a sequence clears the
@@ -38,6 +40,8 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "timeline2/view/timelinewidget.h"
 
+#include <QCryptographicHash>
+#include <cmath>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QUndoCommand>
@@ -277,6 +281,44 @@ bool openProposal(const QString &id, Proposal *p, QString *error)
     return true;
 }
 
+/** the "Versions" folder at the root of the bin, or empty (never created here) */
+bool inVersions(const QString &binId)
+{
+    auto model = pCore->projectItemModel();
+    const QString root = model->getRootFolder()->clipId();
+    QString cur = parentOf(binId);
+    while (!cur.isEmpty() && cur != root) {
+        auto f = model->getFolderByBinId(cur);
+        if (!f) {
+            return false;
+        }
+        const QString up = parentOf(cur);
+        if (f->name() == QLatin1String("Versions") && up == root) {
+            return true;
+        }
+        if (up == cur) {
+            return false;
+        }
+        cur = up;
+    }
+    return false;
+}
+
+/** a proposal whose original was already replaced by the merge of another proposal (records made before merges moved
+    their open siblings onto the merged version): merging it would file it among the archived versions */
+QString replacedBy(const Proposal &p)
+{
+    if (!inVersions(p.originalBin)) {
+        return QString();
+    }
+    for (const Proposal &q : proposals()) {
+        if (q.id != p.id && q.state == QLatin1String("merged") && q.originalBin == p.originalBin) {
+            return q.id;
+        }
+    }
+    return QString();
+}
+
 QJsonObject proposalJson(const Proposal &p)
 {
     QJsonObject o = p.toJson();
@@ -310,18 +352,40 @@ void syncProposalCards(const QString &id, const QString &state)
         } else {
             patch.insert(QStringLiteral("mergedAt"), QVariant());
             patch.insert(QStringLiteral("discardedAt"), QVariant());
+            patch.insert(QStringLiteral("mergeNote"), QVariant());
         }
         chat->updateCard(card, patch, state == QLatin1String("open") ? QStringLiteral("live") : QStringLiteral("done"));
     }
 }
 
-void setState(const QString &id, const QString &state, Fun &undo, Fun &redo)
+void patchProposalCards(const QString &id, const QVariantMap &patch)
 {
-    QList<Proposal> list = proposals();
+    ChatController *chat = ChatController::self();
+    if (!chat) {
+        return;
+    }
+    QStringList cards;
+    for (const ChatMessage &m : chat->model()->messages()) {
+        if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == id) {
+            cards << m.id;
+        }
+    }
+    for (const QString &card : std::as_const(cards)) {
+        chat->updateCard(card, patch, QString());
+    }
+}
+
+void setState(const QString &id, const QString &state, Fun &undo, Fun &redo, const QList<Proposal> *newList = nullptr)
+{
+    QList<Proposal> list = newList ? *newList : proposals();
     QString before;
-    for (Proposal &p : list) {
+    for (const Proposal &p : proposals()) {
         if (p.id == id) {
             before = p.state;
+        }
+    }
+    for (Proposal &p : list) {
+        if (p.id == id) {
             p.state = state;
         }
     }
@@ -410,69 +474,123 @@ QString layoutOf(const QList<Item> &list)
     return parts.join(QLatin1Char(';'));
 }
 
-/** at begin: map the original's clip ids to the copy's (same track, position and bin: the copy is a duplicate) and keep
-    the original's state, for clip-id translation and for the merge */
-void rememberProposal(const Proposal &p)
+QString hashOf(const QString &value)
 {
-    auto a = pCore->currentDoc()->getTimeline(p.original, true);
-    auto b = pCore->currentDoc()->getTimeline(p.copy, true);
-    if (!a || !b) {
-        return;
+    return QString::fromLatin1(QCryptographicHash::hash(value.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+}
+QString keyOf(const Item &it)
+{
+    return QStringLiteral("%1:%2:%3:%4").arg(it.track).arg(it.pos).arg(it.bin).arg(it.audio ? 1 : 0);
+}
+/** the state of a clip the lost-work check compares: hash of the gain (audio) or of the grade (video) */
+QString stateOf(const std::shared_ptr<TimelineItemModel> &t, const Item &it)
+{
+    return hashOf(it.audio ? gainOf(t, it.id) : gradeOf(t, it.id));
+}
+
+/** the original's state, saved with the proposal record at begin (Proposal::base) */
+QJsonObject baseOf(const std::shared_ptr<TimelineItemModel> &original)
+{
+    const QList<Item> list = items(original);
+    QJsonArray clips;
+    for (const Item &x : list) {
+        clips.append(QJsonObject{{QStringLiteral("k"), keyOf(x)}, {QStringLiteral("v"), stateOf(original, x)}});
     }
+    return QJsonObject{{QStringLiteral("layout"), layoutOf(list)}, {QStringLiteral("clips"), clips}};
+}
+
+/** map the original's clip ids to the copy's (same track, position, bin) and take the original's begin state: from the
+    saved base (clips the original still has in place), or, for a record without one, from the original now */
+ProposalMemo makeMemo(const Proposal &p, const std::shared_ptr<TimelineItemModel> &a, const std::shared_ptr<TimelineItemModel> &b)
+{
     ProposalMemo memo;
     const QList<Item> ia = items(a), ib = items(b);
-    QHash<QString, int> byKey;
+    QHash<QString, int> copyByKey;
     for (const Item &y : ib) {
-        byKey.insert(QStringLiteral("%1:%2:%3:%4").arg(y.track).arg(y.pos).arg(y.bin).arg(y.audio), y.id);
+        copyByKey.insert(keyOf(y), y.id);
+    }
+    QHash<QString, QString> base;
+    const bool haveBase = p.base.contains(QLatin1String("layout"));
+    for (const QJsonValue &v : p.base.value(QLatin1String("clips")).toArray()) {
+        base.insert(v.toObject().value(QLatin1String("k")).toString(), v.toObject().value(QLatin1String("v")).toString());
     }
     for (const Item &x : ia) {
-        const int y = byKey.value(QStringLiteral("%1:%2:%3:%4").arg(x.track).arg(x.pos).arg(x.bin).arg(x.audio), -1);
+        const QString k = keyOf(x);
+        if (haveBase && !base.contains(k)) {
+            continue; // not where it was at begin: the layout check reports it
+        }
+        const int y = copyByKey.value(k, -1);
         if (y > -1) {
             memo.idMap.insert(x.id, y);
         }
-        if (x.audio) {
-            memo.gain.insert(x.id, gainOf(a, x.id));
-        } else {
-            memo.grade.insert(x.id, gradeOf(a, x.id));
-        }
+        (x.audio ? memo.gain : memo.grade).insert(x.id, haveBase ? base.value(k) : stateOf(a, x));
     }
-    memo.layout = layoutOf(ia);
-    proposalMemos().insert(p.id, memo);
+    memo.layout = haveBase ? p.base.value(QLatin1String("layout")).toString() : layoutOf(ia);
+    memo.unverified = !haveBase;
+    memo.originalModel = a;
+    memo.copyModel = b;
+    return memo;
 }
+} // namespace
+
+const ProposalMemo *proposalMemo(const Proposal &p)
+{
+    if (!pCore || !pCore->currentDoc()) {
+        return nullptr;
+    }
+    auto a = pCore->currentDoc()->getTimeline(p.original, true);
+    auto b = pCore->currentDoc()->getTimeline(p.copy, true);
+    if (!a || !b) {
+        return nullptr;
+    }
+    auto it = proposalMemos().find(p.id);
+    if (it == proposalMemos().end() || it->originalModel.lock() != a || it->copyModel.lock() != b) {
+        // first use, a reloaded document or tab (new clip ids), a memo of another document's proposal of the same id,
+        // or an original that changed (merge of a sibling): from the saved base
+        it = proposalMemos().insert(p.id, makeMemo(p, a, b));
+    }
+    return &it.value();
+}
+
+namespace {
 
 /** what changed in the original since the proposal began; technical changes the proposal did not touch itself are
     carried into the copy (rebased) inside the merge's undo step. Returns false (and a plain question in @p error) when
     something cannot be carried over and @p force is not set. */
 bool rebaseIntoCopy(const Proposal &p, bool force, Fun &undo, Fun &redo, QJsonArray *carried, QStringList *dropped, QString *error)
 {
-    const auto memoIt = proposalMemos().constFind(p.id);
     auto a = pCore->currentDoc()->getTimeline(p.original, true);
     auto b = pCore->currentDoc()->getTimeline(p.copy, true);
-    if (memoIt == proposalMemos().constEnd() || !a || !b) {
-        return true; // nothing remembered (the document was reopened): merge as before
+    const ProposalMemo *memoPtr = proposalMemo(p);
+    if (!memoPtr || !a || !b) {
+        // never merge silently unchecked
+        dropped->append(QStringLiteral("the original could not be checked against this version (a sequence could not be opened)"));
+    } else if (memoPtr->unverified) {
+        dropped->append(QStringLiteral("the original could not be checked against its state when this version was made (this version was made "
+                                       "before the editor kept that state with it)"));
     }
-    const ProposalMemo &memo = *memoIt;
-    const QList<Item> now = items(a);
-    if (layoutOf(now) != memo.layout) {
+    const ProposalMemo memo = memoPtr ? *memoPtr : ProposalMemo();
+    const QList<Item> now = memoPtr ? items(a) : QList<Item>();
+    if (memoPtr && layoutOf(now) != memo.layout) {
         dropped->append(QStringLiteral("clips were moved, trimmed, added or removed in the original after this version was made"));
     }
     for (const Item &x : now) {
-        if (!memo.idMap.contains(x.id)) {
-            continue;
+        if (!(x.audio ? memo.gain : memo.grade).contains(x.id)) {
+            continue; // not in the original at begin: the layout check said so
         }
-        const int y = memo.idMap.value(x.id);
-        if (!b->isClip(y)) {
-            if ((x.audio && gainOf(a, x.id) != memo.gain.value(x.id)) || (!x.audio && gradeOf(a, x.id) != memo.grade.value(x.id))) {
+        const int y = memo.idMap.value(x.id, -1);
+        if (y < 0 || !b->isClip(y)) {
+            if (stateOf(a, x) != (x.audio ? memo.gain : memo.grade).value(x.id)) {
                 dropped->append(QStringLiteral("%1 was changed in the original but is not in this version").arg(x.name));
             }
             continue;
         }
         if (x.audio) {
             const QString was = memo.gain.value(x.id), orig = gainOf(a, x.id), mine = gainOf(b, y);
-            if (orig == was) {
+            if (hashOf(orig) == was) {
                 continue;
             }
-            if (mine == was) {
+            if (hashOf(mine) == was) {
                 // a technical change made to the original only: carry it over
                 if (!upsertEffect(b->getClipEffectStackModel(y), QStringLiteral("volume"), QStringLiteral("gain"),
                                   {{QStringLiteral("level"), QStringLiteral("0=%1").arg(orig.toDouble(), 0, 'f', 2)}}, undo, redo, error)) {
@@ -486,7 +604,7 @@ bool rebaseIntoCopy(const Proposal &p, bool force, Fun &undo, Fun &redo, QJsonAr
                                     .arg(mine.toDouble(), 0, 'f', 1));
             }
         } else {
-            const QString was = memo.grade.value(x.id), orig = gradeOf(a, x.id), mine = gradeOf(b, y);
+            const QString was = memo.grade.value(x.id), orig = hashOf(gradeOf(a, x.id)), mine = hashOf(gradeOf(b, y));
             if (orig != was) {
                 dropped->append(mine == was ? QStringLiteral("%1 was regraded in the original after this version was made").arg(x.name)
                                             : QStringLiteral("%1 was regraded both in the original and in this version").arg(x.name));
@@ -564,6 +682,10 @@ void registerProposalTools()
                  const QString id = QStringLiteral("p%1").arg(n);
                  const QString originalBin = pCore->projectItemModel()->getSequenceId(original);
                  const QString taskId = ctx.taskId;
+                 QJsonObject base;
+                 if (auto a = pCore->currentDoc()->getTimeline(original, true)) {
+                     base = baseOf(a);
+                 }
                  duplicateSequence(
                      original, name, QStringLiteral("Begin proposal: %1").arg(shortRequest),
                      [=](const QString &newBin, Fun &undo, Fun &redo) {
@@ -577,6 +699,7 @@ void registerProposalTools()
                          p.copyBin = newBin;
                          p.taskId = taskId;
                          p.created = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                         p.base = base;
                          list.append(p);
                          storeProposals(list, undo, redo);
                      },
@@ -593,7 +716,7 @@ void registerProposalTools()
                              actor.insert(QStringLiteral("task"), ctx.taskId);
                          }
                          traceProposal(QStringLiteral("begin"), p, QJsonObject(), actor);
-                         rememberProposal(p);
+                         proposalMemo(p);
                          o.insert(QStringLiteral("proposalId"), id);
                          o.insert(QStringLiteral("sequence"), sequenceSummary(p.copy));
                          reply.ok(o);
@@ -622,9 +745,7 @@ void registerProposalTools()
                 return QJsonObject{{QStringLiteral("proposalId"), p.id}, {QStringLiteral("asked"), true}};
             }
             ToolRegistry::adoptProposal(ctx.taskId, p.id);
-            if (!proposalMemos().contains(p.id)) {
-                rememberProposal(p); // ids of the original map to the copy from here on
-            }
+            proposalMemo(p); // ids of the original map to the copy from here on
             traceProposal(QStringLiteral("revise"), p, QJsonObject{{QStringLiteral("byTask"), ctx.taskId}});
             QJsonObject o = proposalJson(p);
             o.insert(QStringLiteral("sequence"), sequenceSummary(p.copy));
@@ -662,12 +783,16 @@ void registerProposalTools()
                 }
             } else if (e.after > -1) {
                 // the task continued an existing version or changed things directly: undo only its own steps
+                // only steps proven to be the task's own: the very commands it pushed, on top of the stack, and nothing undone
+                // since (an undone command can be deleted and its address reused by the artist's next edit)
                 QUndoStack *st = pCore ? pCore->undoStack().get() : nullptr;
-                if (!st || st->index() != e.after) {
-                    return fail(QStringLiteral("other changes were made after my last task; undo them first or use Edit > Undo step by step"));
+                if (!st || e.tainted || !commandsOnTop(st, e.commands)) {
+                    ToolRegistry::clearLastTaskEdits();
+                    return fail(QStringLiteral("other changes were made or undone since my last task, so I cannot tell its steps from yours; "
+                                               "use Edit > Undo step by step"));
                 }
                 int n = 0;
-                while (st->index() > e.before && st->canUndo()) {
+                for (int i = 0; i < e.commands.size() && st->canUndo(); ++i) {
                     st->undo();
                     ++n;
                 }
@@ -750,6 +875,12 @@ void registerProposalTools()
             if (!openProposal(proposalArg(args), &p, &error)) {
                 return fail(error);
             }
+            const QString replacer = replacedBy(p);
+            if (!replacer.isEmpty()) {
+                return fail(QStringLiteral("The sequence this version was made from ('%1') was already replaced by proposal %2 and archived in Versions; "
+                                           "merging would file this version among the archived ones. Discard it and ask again on the current version.")
+                                .arg(sequenceName(p.original), replacer));
+            }
             const QString name = sequenceName(p.original);
             const QJsonObject changes = diffForTrace(p);
             Fun undo = []() { return true; };
@@ -775,10 +906,15 @@ void registerProposalTools()
                 }
             }
             const QString archived = QStringLiteral("%1 v%2").arg(name).arg(version);
-            // nested uses of the original in other loaded sequences: replace them by the merged copy, same range and place
-            QJsonArray repointed;
+            // nested uses of the original in other loaded sequences: point each instance at the merged copy in place (same id,
+            // range, effects, speed, group and audio partner); an instance that cannot be swapped safely is left alone and reported
+            QJsonArray repointed, notRepointed;
             QStringList unchecked;
             KdenliveDoc *doc = pCore->currentDoc();
+            auto originalModel = doc->getTimeline(p.original, true);
+            auto copyModel = doc->getTimeline(p.copy, true);
+            const int copyLength = copyModel ? copyModel->duration() : 0;
+            const bool copyCoversOriginal = copyModel && originalModel && copyLength >= originalModel->duration();
             for (const QUuid &uuid : doc->getTimelinesUuids()) {
                 if (uuid == p.original || uuid == p.copy) {
                     continue;
@@ -794,22 +930,32 @@ void registerProposalTools()
                     }
                     const int id = c.value(QLatin1String("id")).toInt();
                     if (!t->isClip(id)) {
-                        continue; // removed with its partner
+                        continue;
                     }
+                    QString why;
                     const int trackId = t->getClipTrackId(id);
-                    const int pos = c.value(QLatin1String("position")).toInt();
-                    const int in = c.value(QLatin1String("in")).toInt();
-                    const int out = c.value(QLatin1String("out")).toInt();
-                    Fun u = []() { return true; }, r = []() { return true; };
-                    int newId = -1;
-                    if (!t->requestItemDeletion(id, u, r, true) ||
-                        !t->requestClipInsertion(QStringLiteral("%1/%2/%3").arg(p.copyBin).arg(in).arg(out), trackId, pos, newId, true, true, false, u, r)) {
+                    // the source frames the instance plays (its range is in timeline frames: at speed s it reads (out + 1) * s);
+                    // a time-remapped instance can read anywhere, so it needs a merged version at least as long as the original
+                    const bool remap = t->data(t->makeClipIndexFromID(id), TimelineModel::TimeRemapRole).toBool();
+                    const double speed = std::abs(t->getClipSpeed(id));
+                    const int needed = int(std::ceil((c.value(QLatin1String("out")).toInt() + 1) * (speed > 0 ? speed : 1.) - 1e-6));
+                    if (t->trackIsLocked(trackId)) {
+                        why = QStringLiteral("its track is locked");
+                    } else if (remap ? !copyCoversOriginal : needed > copyLength) {
+                        why = QStringLiteral("the merged version is shorter than the part it uses");
+                    } else {
+                        Fun u = []() { return true; }, r = []() { return true; };
+                        if (t->requestClipSwitchBin(id, p.copyBin, u, r)) {
+                            UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+                            repointed.append(QJsonObject{{QStringLiteral("sequence"), sequenceName(uuid)}, {QStringLiteral("clipId"), id},
+                                                        {QStringLiteral("track"), c.value(QLatin1String("track"))}});
+                            continue;
+                        }
                         u();
-                        undo();
-                        return fail(QStringLiteral("could not re-point the nested use of %1 in %2").arg(name, sequenceName(uuid)));
+                        why = QStringLiteral("the clip could not be switched");
                     }
-                    UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
-                    repointed.append(QJsonObject{{QStringLiteral("sequence"), sequenceName(uuid)}, {QStringLiteral("clipId"), newId}});
+                    notRepointed.append(QJsonObject{{QStringLiteral("sequence"), sequenceName(uuid)}, {QStringLiteral("clipId"), id},
+                                                    {QStringLiteral("track"), c.value(QLatin1String("track"))}, {QStringLiteral("reason"), why}});
                 }
             }
             const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
@@ -818,7 +964,11 @@ void registerProposalTools()
                     unchecked << sequenceName(it.key());
                 }
             }
-            setState(p.id, QStringLiteral("merged"), undo, redo);
+            // the merged proposal's state, and its open siblings (same original) now start from the merged version: their
+            // merge archives this one and checks against it (undo restores both)
+            QStringList rebased;
+            const QList<Proposal> after = listAfterMerge(proposals(), p.id, &rebased);
+            setState(p.id, QStringLiteral("merged"), undo, redo, &after);
             auto *parent = new QUndoCommand();
             parent->setText(QStringLiteral("Merge proposal: %1").arg(p.request.left(40)));
             new FunctionalUndoCommand(undo, redo, QString(), parent);
@@ -836,6 +986,7 @@ void registerProposalTools()
             pCore->projectManager()->setActiveTimeline(p.copy);
             traceProposal(QStringLiteral("merge"), p, QJsonObject{{QStringLiteral("diff"), changes}, {QStringLiteral("archivedAs"), archived}});
             QJsonObject o{{QStringLiteral("merged"), p.id},
+                          {QStringLiteral("archivedAs"), archived},
                           {QStringLiteral("current"), sequenceSummary(p.copy)},
                           {QStringLiteral("archived"), QJsonObject{{QStringLiteral("name"), archived}, {QStringLiteral("uuid"), p.original.toString()}, {QStringLiteral("bin"), p.originalBin}}}};
             if (!repointed.isEmpty()) {
@@ -847,10 +998,31 @@ void registerProposalTools()
             if (!dropped.isEmpty()) {
                 o.insert(QStringLiteral("lostFromOriginal"), QJsonArray::fromStringList(dropped));
             }
-            proposalMemos().remove(p.id);
+            // the memo stays: undoing the merge and merging again must check the original again
+            QStringList notes;
+            if (!rebased.isEmpty()) {
+                o.insert(QStringLiteral("rebasedProposals"), QJsonArray::fromStringList(rebased));
+            }
+            if (!notRepointed.isEmpty()) {
+                o.insert(QStringLiteral("notRepointed"), notRepointed);
+                QStringList where;
+                for (const QJsonValue &v : std::as_const(notRepointed)) {
+                    const QString w = QStringLiteral("%1 (%2)").arg(v.toObject().value(QLatin1String("sequence")).toString(), v.toObject().value(QLatin1String("reason")).toString());
+                    if (!where.contains(w)) {
+                        where << w; // a clip and its audio part: once
+                    }
+                }
+                notes << QStringLiteral("%1 still show%2 the previous version: %3.")
+                             .arg(notRepointed.size() == 1 ? QStringLiteral("One use inside another sequence") : QStringLiteral("%1 uses inside other sequences").arg(notRepointed.size()),
+                                  notRepointed.size() == 1 ? QStringLiteral("s") : QString(), where.join(QStringLiteral("; ")));
+            }
             if (!unchecked.isEmpty()) {
                 o.insert(QStringLiteral("notChecked"), QJsonArray::fromStringList(unchecked));
-                o.insert(QStringLiteral("note"), QStringLiteral("sequences not open in a tab were not checked for nested uses of the original"));
+                notes << QStringLiteral("Sequences not open in a tab were not checked for uses of the previous version: %1.").arg(unchecked.join(QStringLiteral(", ")));
+            }
+            if (!notes.isEmpty()) {
+                o.insert(QStringLiteral("note"), notes.join(QLatin1Char(' ')));
+                patchProposalCards(p.id, QVariantMap{{QStringLiteral("mergeNote"), notes.join(QLatin1Char(' '))}});
             }
             return o;
         });
