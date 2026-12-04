@@ -5,6 +5,7 @@
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "agent/automationserver.h"
 #include "core.h"
 #ifdef CRASH_AUTO_TEST
 #include "logger.hpp"
@@ -232,6 +233,9 @@ int main(int argc, char *argv[])
 #ifdef CRASH_AUTO_TEST
     Logger::init();
 #endif
+    if (qEnvironmentVariableIsSet("KDENLIVE_AUTOMATION_SOCKET")) {
+        AutomationServer::installLogCapture();
+    }
 
 #if defined(Q_OS_WIN)
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
@@ -601,6 +605,8 @@ int main(int argc, char *argv[])
         result = EXIT_CLEAN_RESTART;
     } else {
         pCore->initGUI(parser.value(mltPathOption), app.url, clipsToLoad);
+        // Development / agent control endpoint; only active when KDENLIVE_AUTOMATION_SOCKET is set
+        AutomationServer::startFromEnvironment(qApp);
         result = app.exec();
     }
     Core::clean();

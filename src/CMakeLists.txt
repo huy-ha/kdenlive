@@ -67,6 +67,7 @@ add_subdirectory(utils)
 add_subdirectory(widgets)
 add_subdirectory(xml)
 add_subdirectory(layouts)
+add_subdirectory(agent)
 
 ## toplevel source code files
 list(APPEND kdenlive_SRCS
@@ -307,7 +308,8 @@ target_link_libraries(kdenliveLib PUBLIC
     Qt${QT_MAJOR_VERSION}::MultimediaWidgets
     Qt${QT_MAJOR_VERSION}::NetworkAuth
     Qt${QT_MAJOR_VERSION}::SvgWidgets
-    # Qt${QT_MAJOR_VERSION}::Test
+    # The in-process automation server (src/agent) drives the UI through the QTest input simulation helpers
+    Qt${QT_MAJOR_VERSION}::Test
 )
 
 target_link_libraries(kdenliveLib PUBLIC KDAB::kddockwidgets)

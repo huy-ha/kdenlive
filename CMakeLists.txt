@@ -116,6 +116,7 @@ ecm_set_disabled_deprecation_versions(
 find_package(Qt${QT_MAJOR_VERSION}
     REQUIRED COMPONENTS
     Core Widgets
+    Test
     Svg
     Quick
     QuickControls2
