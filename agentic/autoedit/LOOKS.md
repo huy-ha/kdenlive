@@ -20,10 +20,17 @@ warm family from red to yellow, cool hues drained, a cream white ceiling, deep b
 | `sunlit-olive` | sunnier: grass turns to a warm olive and keeps more colour | ceiling 88-91 %; grass at 0.8 of its colour strength, hue 7-8 deg towards yellow |
 | `soft-coral` | softest: pastel greens, almost colourless sky | ceiling 86-89 %; grass at 0.63, hue 5 deg towards yellow |
 
-Skin under all four (masked skin instrument): sunlit faces stay on the skin-tone line (123-125 deg), shaded faces sit
-4-8 deg towards yellow (1-3 deg more than in the technical grade), and the spread across shots drops from 14 to 8-10 deg.
+Skin under all four (masked skin instrument): sunlit faces stay within 3 deg of the skin-tone line (120-125 deg),
+shaded faces sit 3-10 deg towards yellow (1-4 deg more than in the technical grade; sunlit-olive moves them the most),
+and the spread across shots drops from 14 to 11-12 deg. The skin protection of these looks is wide on purpose (OkLCh
+hue 38 +- 64, limit 0.004-0.006): it has to cover lips as well as skin. With the usual 52 +- 28 the red boost that makes
+strong reds coral raised a baby's lips by 30 % in colour and 9 deg towards coral (seen at 1:1 in the 4K render, flagged
+by no instrument); now 10 % and 5 deg, and reds above a chroma of about 0.19 are as coral as before.
 The numbers are from 2026-12-04, after an independent review asked for quieter greens (warm-pastel), deep blacks
 (soft-coral) and less lime in the grass (sunlit-olive).
+
+When you author a look with a red or orange boost, check lips at 1:1 on a close-up before anything else (see
+`skin` below: the qualifier is a raised cosine, so only its centre is fully protected).
 
 ## Interface
 
@@ -140,6 +147,9 @@ strong curve would make skin highlights stand out from their surroundings); the 
 tone-mapped colour. `ease` then pulls skin hue towards `target_hue` (a
 creative choice, default 0). Measure skin first (OkLCh of real skin patches on graded frames) before moving the
 qualifier: hues of 45-60 and chroma 0.04-0.10 are typical for well-balanced skin in this footage's light.
+Lips sit at hue 19-28 with a chroma of about 0.06: a qualifier of 52 +- 28 gives them a weight under 0.1, so a look
+with a red or orange boost needs a wider one (38 +- 64 in the warm family). Inside a wide qualifier `ease` acts on lips
+too (it pulls them towards `target_hue`, away from their own red), so keep it at 0.1 or below there.
 
 ### spatial (not LUT-able)
 `{"glow": {"amount" 0..1, "threshold" 0.3..1 (code), "radius" px at 1080 lines, "tint": [r, g, b] 0..2},
