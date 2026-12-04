@@ -21,6 +21,7 @@
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 
+#include <QCache>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -132,14 +133,15 @@ struct Lut
 
 std::shared_ptr<const Lut> loadLut(const QString &path)
 {
+    // bounded by size (cost in KiB): one parsed 65^3 cube is 3.3 MB, a 33^3 one 430 KB; least recently used go first
+    using Entry = QPair<QDateTime, std::shared_ptr<const Lut>>;
     static QMutex mutex;
-    static QHash<QString, QPair<QDateTime, std::shared_ptr<const Lut>>> cache;
+    static QCache<QString, Entry> cache(64 * 1024);
     const QDateTime mtime = QFileInfo(path).lastModified();
     {
         QMutexLocker lock(&mutex);
-        auto it = cache.constFind(path);
-        if (it != cache.constEnd() && it->first == mtime) {
-            return it->second;
+        if (Entry *e = cache.object(path); e && e->first == mtime) {
+            return e->second;
         }
     }
     QFile f(path);
@@ -173,10 +175,7 @@ std::shared_ptr<const Lut> loadLut(const QString &path)
         return nullptr;
     }
     QMutexLocker lock(&mutex);
-    if (cache.size() > 256) {
-        cache.clear();
-    }
-    cache.insert(path, {mtime, lut});
+    cache.insert(path, new Entry(mtime, lut), qMax<qsizetype>(1, qsizetype(lut->d.size() * sizeof(float) / 1024)));
     return lut;
 }
 
@@ -420,7 +419,7 @@ void registerMonitorTools()
                       {QStringLiteral("position"), timeArg(QStringLiteral("time; default the playhead"))},
                       {QStringLiteral("width"), TR::integer(QStringLiteral("pixels, 64..3840, default 960"))},
                       {QStringLiteral("quality"), enumOf({QStringLiteral("fast"), QStringLiteral("full")})},
-                      {QStringLiteral("path"), TR::str(QStringLiteral("where to write the PNG; default a cache file"))}}),
+                      {QStringLiteral("path"), TR::path(QStringLiteral("where to write the PNG; default a cache file"))}}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  QString error;
                  QUuid uuid;
@@ -621,7 +620,8 @@ void registerMonitorTools()
     addAsync(QStringLiteral("monitor.contact_sheet"), ToolSpec::Read,
              QStringLiteral("Many frames of a sequence on one image: at:'cuts' (default) puts the first frame after every cut of the top video "
                             "track (labelled with the clip id), at:'even' takes count frames (default 12) spread over the sequence, positions takes "
-                            "your own times. columns (default 4), cell width (default 320). Returns the image path, the cells (position, clip id) "
+                            "your own times; at most 64 frames per sheet. columns (default 4), cell width (default 320; reduced so the sheet stays "
+                            "at most 4096 px wide and 32 MP). Returns the image path, the cells (position, clip id) "
                             "and the sheet size; the picture is returned as an image."),
              TR::obj({{QStringLiteral("sequence"), sequenceArg()},
                       {QStringLiteral("at"), enumOf({QStringLiteral("cuts"), QStringLiteral("even"), QStringLiteral("middles")})},
@@ -630,7 +630,7 @@ void registerMonitorTools()
                       {QStringLiteral("columns"), TR::integer()},
                       {QStringLiteral("cellWidth"), TR::integer()},
                       {QStringLiteral("quality"), enumOf({QStringLiteral("fast"), QStringLiteral("full")})},
-                      {QStringLiteral("path"), TR::str()}}),
+                      {QStringLiteral("path"), TR::path()}}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  QString error;
                  auto t = resolveTimeline(args, ctx, &error);
@@ -647,7 +647,14 @@ void registerMonitorTools()
                      return clipId > -1 ? QStringLiteral("%1  #%2").arg(time).arg(clipId) : time;
                  };
                  if (args.contains(QLatin1String("positions"))) {
-                     for (const QJsonValue &v : args.value(QLatin1String("positions")).toArray()) {
+                     const QJsonArray positions = args.value(QLatin1String("positions")).toArray();
+                     if (positions.size() > s_sheetMaxCells) {
+                         reply.fail(QStringLiteral("a contact sheet holds at most %1 frames (%2 positions asked): ask for several sheets")
+                                        .arg(s_sheetMaxCells)
+                                        .arg(positions.size()));
+                         return;
+                     }
+                     for (const QJsonValue &v : positions) {
                          int pos = 0;
                          if (!toFrames(v, &pos, &error)) {
                              reply.fail(error);
@@ -656,7 +663,7 @@ void registerMonitorTools()
                          cells.append({pos, label(pos, -1)});
                      }
                  } else if (at == QLatin1String("even")) {
-                     const int count = qBound(1, integer(args, "count", 12), 64);
+                     const int count = qBound(1, integer(args, "count", 12), s_sheetMaxCells);
                      const int len = qMax(1, t->duration() - 1);
                      for (int i = 0; i < count; ++i) {
                          const int pos = int((i + 0.5) * len / count);
@@ -675,7 +682,7 @@ void registerMonitorTools()
                          }
                          const int pos = c.value(QLatin1String("position")).toInt() + (at == QLatin1String("middles") ? c.value(QLatin1String("duration")).toInt() / 2 : 0);
                          cells.append({pos, label(pos, id) + QLatin1Char('|') + c.value(QLatin1String("track")).toString()});
-                         if (cells.size() >= 64) {
+                         if (cells.size() >= s_sheetMaxCells) {
                              break;
                          }
                      }
@@ -687,9 +694,10 @@ void registerMonitorTools()
                      reply.fail(QStringLiteral("the sequence has no video clips"));
                      return;
                  }
-                 const int columns = qBound(1, integer(args, "columns", 4), 12);
-                 const int cw = qBound(64, integer(args, "cellWidth", 320), 1920);
-                 const int ch = outHeight(cw);
+                 const auto &profile = pCore->getCurrentProfile();
+                 const SheetLayout layout = sheetLayout(int(cells.size()), integer(args, "columns", 4), integer(args, "cellWidth", 320),
+                                                        double(profile->width()) * profile->sar() / profile->height());
+                 const int columns = layout.columns, cw = layout.cellWidth, ch = layout.cellHeight;
                  QString path = str(args, "path");
                  if (path.isEmpty()) {
                      path = QStringLiteral("%1/sheet-%2.jpg").arg(frameDir()).arg(QDateTime::currentMSecsSinceEpoch());
@@ -704,40 +712,58 @@ void registerMonitorTools()
                  }
                  const QUuid uuid = t->uuid();
                  auto makeXml = [uuid](QString *err) { return snapshotXml(uuid, QString(), err); };
-                 renderMixed(cells, fast, cw, ch, makeXml, [reply, cells, columns, cw, ch, path, name](const QList<QImage> &images, const QString &err, int nFast) {
+                 renderMixed(cells, fast, cw, ch, makeXml, [reply, cells, layout, path, name](const QList<QImage> &images, const QString &err, int nFast) {
                      Q_UNUSED(nFast)
                      if (images.isEmpty()) {
                          reply.fail(err.isEmpty() ? QStringLiteral("no frames") : err);
                          return;
                      }
-                     const int gap = 4, labelH = 18;
-                     const int rows = (images.size() + columns - 1) / columns;
-                     QImage sheet(columns * (cw + gap) + gap, rows * (ch + labelH + gap) + gap, QImage::Format_RGB32);
-                     sheet.fill(QColor(24, 24, 24));
-                     QPainter p(&sheet);
-                     QFont f = p.font();
-                     f.setPixelSize(12);
-                     p.setFont(f);
-                     QJsonArray out;
-                     for (int i = 0; i < images.size(); ++i) {
-                         const int x = gap + (i % columns) * (cw + gap);
-                         const int y = gap + (i / columns) * (ch + labelH + gap);
-                         p.drawImage(QRect(x, y, cw, ch), images.at(i));
-                         p.setPen(QColor(200, 200, 200));
-                         p.drawText(QRect(x + 2, y + ch, cw - 4, labelH), Qt::AlignLeft | Qt::AlignVCenter, cells.at(i).label);
-                         out.append(QJsonObject{{QStringLiteral("position"), cells.at(i).position}, {QStringLiteral("label"), cells.at(i).label}});
-                     }
-                     p.end();
-                     QDir().mkpath(QFileInfo(path).absolutePath());
-                     if (!sheet.save(path)) {
-                         reply.fail(QStringLiteral("could not write %1").arg(path));
-                         return;
-                     }
-                     reply.ok(QJsonObject{{QStringLiteral("path"), path},
-                                          {QStringLiteral("caption"), QStringLiteral("%1: %2 frames").arg(name).arg(images.size())},
-                                          {QStringLiteral("cells"), out},
-                                          {QStringLiteral("width"), sheet.width()},
-                                          {QStringLiteral("height"), sheet.height()}});
+                     // composed and encoded on a worker: a sheet is up to s_sheetMaxPixels, never drawn on the GUI thread
+                     QThreadPool::globalInstance()->start([reply, cells, layout, path, name, images]() {
+                         const int cw = layout.cellWidth, ch = layout.cellHeight, columns = layout.columns;
+                         const int rows = int((images.size() + columns - 1) / columns);
+                         QImage sheet(columns * (cw + s_sheetGap) + s_sheetGap, rows * (ch + s_sheetLabel + s_sheetGap) + s_sheetGap, QImage::Format_RGB32);
+                         QString error;
+                         QJsonArray out;
+                         if (sheet.isNull()) {
+                             error = QStringLiteral("not enough memory for a %1x%2 sheet").arg(sheet.width()).arg(sheet.height());
+                         } else {
+                             sheet.fill(QColor(24, 24, 24));
+                             QPainter p(&sheet);
+                             QFont f = p.font();
+                             f.setPixelSize(12);
+                             p.setFont(f);
+                             for (int i = 0; i < images.size(); ++i) {
+                                 const int x = s_sheetGap + (i % columns) * (cw + s_sheetGap);
+                                 const int y = s_sheetGap + (i / columns) * (ch + s_sheetLabel + s_sheetGap);
+                                 p.drawImage(QRect(x, y, cw, ch), images.at(i));
+                                 p.setPen(QColor(200, 200, 200));
+                                 p.drawText(QRect(x + 2, y + ch, cw - 4, s_sheetLabel), Qt::AlignLeft | Qt::AlignVCenter, cells.at(i).label);
+                                 out.append(QJsonObject{{QStringLiteral("position"), cells.at(i).position}, {QStringLiteral("label"), cells.at(i).label}});
+                             }
+                             p.end();
+                             QDir().mkpath(QFileInfo(path).absolutePath());
+                             if (!sheet.save(path)) {
+                                 error = QStringLiteral("could not write %1").arg(path);
+                             }
+                         }
+                         const QJsonObject result{{QStringLiteral("path"), path},
+                                                  {QStringLiteral("caption"), QStringLiteral("%1: %2 frames").arg(name).arg(images.size())},
+                                                  {QStringLiteral("cells"), out},
+                                                  {QStringLiteral("cellWidth"), cw},
+                                                  {QStringLiteral("width"), sheet.width()},
+                                                  {QStringLiteral("height"), sheet.height()}};
+                         QMetaObject::invokeMethod(
+                             qApp,
+                             [reply, result, error]() {
+                                 if (error.isEmpty()) {
+                                     reply.ok(result);
+                                 } else {
+                                     reply.fail(error);
+                                 }
+                             },
+                             Qt::QueuedConnection);
+                     });
                  });
              });
 

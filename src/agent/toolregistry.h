@@ -9,11 +9,15 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <functional>
 #include <memory>
+
+class QUndoCommand;
 
 /** @brief Who asked for a tool call, and on whose behalf. Travels with every call and is written to the trace. */
 struct ToolContext
@@ -109,11 +113,30 @@ public:
         are held back. The action runs with the context of the call that deferred it (for tracing). */
     void defer(std::function<void()> action);
     bool busy() const;
+    /** @brief True while a deferred action runs (Kdenlive may be pumping events inside it). */
+    bool inDeferredStep() const
+    {
+        return m_deferDepth > 0;
+    }
     /** @brief A long tool that works in chunks (returning to the event loop between them) holds the registry: calls that
         change or depend on the project wait until endHold(), as during a deferred action. Every beginHold() needs one
         endHold(). */
-    void beginHold();
-    void endHold();
+    int beginHold();
+    void endHold(int hold = 0);
+    /** @brief The ids (timeline clip ids, or bin ids) a held tool is creating: until endHold() the artist's card edits
+        that target one of them wait (ToolRegistry::mayRunNow), like structural edits. */
+    void holdIds(int hold, const QStringList &ids);
+    QSet<QString> heldIds() const;
+    /** @brief Pacing of chunked tools: the pause between two chunks (ms) and the most items per chunk (0: as many as
+        fit in ~50 ms). Changed only by tests in developer mode (debug.pace_chunks), so they can act between chunks. */
+    static int chunkPause(int normal);
+    static int chunkMaxItems();
+    static void setChunkPacing(int pauseMs, int maxItems);
+    /** @brief A held tool returns to the event loop between two chunks: calls that may pass run now. */
+    void betweenChunks();
+    /** @brief The one rule for what runs while the registry is busy: canRunNow(tool, ctx), and a card-lane edit only
+        if it targets no id a held tool is creating (an edit whose targets cannot be told, such as all:true, waits). */
+    bool mayRunNow(const QString &tool, const QJsonObject &args, const ToolContext &ctx) const;
     /** @brief True if @p tool may run now although the registry is busy: tools that never touch the project's models
         (chat, the library files, introspection) always; read-only project queries only between the chunks of a held
         tool (never inside a deferred action, where Kdenlive may be pumping events with half-done state). */
@@ -136,8 +159,10 @@ public:
     };
     static void markActivity();
     /** @brief Folders the built-in agent may read or write through path arguments (the library root, folders the
-        artist dropped). Paths outside are refused for actor "agent". */
-    static void allowAgentRoot(const QString &path);
+        artist dropped). Paths outside are refused for actor "agent". Relative paths and paths that do not resolve are
+        ignored; @p create makes a missing folder first (only for folders the application owns); a whole disk, the home
+        folder and similar are never granted. */
+    static void allowAgentRoot(const QString &path, bool create = true);
     /** @brief Lazy proposals: the first sequence edit of an agent task opens a proposal (traced as the agent) and every
         later call of the task is routed into it. The runtime registers the request text and reads the proposal back. */
     static void setTaskRequest(const QString &taskId, const QString &request);
@@ -155,6 +180,11 @@ public:
         QString proposal;
         bool createdProposal{false}; // the task began the proposal (else it continued one: proposal.revise)
         QString request;
+        /** the undo commands the task's own calls pushed, oldest first (identity, not index: history.undo_task undoes
+            them only while they are exactly the top of the stack) */
+        QList<const QUndoCommand *> commands;
+        /** something was undone since the task's first step (its commands may be gone and their addresses reused) */
+        bool tainted{false};
     };
     static bool lastTaskEdits(TaskEdits *out);
     /** @brief A revision asked from a proposal card: the next agent task continues that proposal. */
@@ -175,6 +205,9 @@ public:
     /** @brief Convenience to write schemas: obj({{"path", str("...")}}, {"path"}). */
     static QJsonObject obj(const QJsonObject &properties = QJsonObject(), const QStringList &required = QStringList(), const QString &description = QString());
     static QJsonObject str(const QString &description = QString());
+    /** @brief A string argument that names a file or folder ("format": "path"): the agent's path policy checks it
+        strictly (absolute, canonical form under an allowed root). Every path argument must be declared with this. */
+    static QJsonObject path(const QString &description = QString());
     static QJsonObject num(const QString &description = QString());
     static QJsonObject integer(const QString &description = QString());
     static QJsonObject boolean(const QString &description = QString());
@@ -183,6 +216,9 @@ public:
 
 Q_SIGNALS:
     void idle();
+    /** @brief A hold ended and queued calls are about to run: changes made under the hold should be accounted for
+        (the timeline trace closes its pending edit, so the queued calls' edits are traced with their own actor). */
+    void aboutToRunQueued();
     /** @brief Between the chunks of a held tool: calls that may pass (canRunNow) can run now. */
     void lanesOpen();
     /** @brief Emitted after every finished call (also failures); used by the trace recorder and the UI. */
@@ -207,6 +243,8 @@ private:
     QList<Queued> m_queue;
     int m_busy{0};
     int m_holds{0};
+    int m_nextHold{1};
+    QHash<int, QSet<QString>> m_heldIds;
     int m_deferDepth{0};
     quint64 m_nextCall{1};
 };

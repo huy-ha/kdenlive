@@ -253,7 +253,7 @@ void AgentFrontend::init()
     arrange.description = QStringLiteral("Developer tool: arrange the docks as the Chat workspace and optionally save the layout file (path).");
     arrange.schema = TR::obj({{QStringLiteral("chat"), TR::num(QStringLiteral("fraction of the width for the chat, default 0.4"))},
                               {QStringLiteral("timeline"), TR::num(QStringLiteral("fraction of the height for the timeline, default 0.42"))},
-                              {QStringLiteral("path"), TR::str(QStringLiteral("where to save the layout JSON"))}});
+                              {QStringLiteral("path"), TR::path(QStringLiteral("where to save the layout JSON"))}});
     arrange.effect = ToolSpec::View;
     arrange.agent = false;
     arrange.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {

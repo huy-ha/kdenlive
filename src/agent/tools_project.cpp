@@ -428,7 +428,7 @@ void registerProjectTools()
                       {QStringLiteral("height"), TR::integer()},
                       {QStringLiteral("aspect"), TR::str(QStringLiteral("display aspect, \"2.39:1\" or 2.39, used when height is omitted"))},
                       {QStringLiteral("fps"), TR::any(QStringLiteral("\"24000/1001\", 23.976, 25"))},
-                      {QStringLiteral("path"), TR::str(QStringLiteral("absolute .kdenlive path to save the new document to"))},
+                      {QStringLiteral("path"), TR::path(QStringLiteral("absolute .kdenlive path to save the new document to"))},
                       {QStringLiteral("discard"), TR::boolean(QStringLiteral("drop unsaved changes of the open document"))}}),
              [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
                  if (!pCore || !pCore->projectManager()) {
@@ -473,7 +473,7 @@ void registerProjectTools()
     addAsync(QStringLiteral("project.open"), ToolSpec::Edit,
              QStringLiteral("Open a .kdenlive document (for example another document of the same library, with a different frame format). Fails if "
                             "the open document has unsaved changes unless discard:true; the chat is kept. Returns the document facts once loaded."),
-             TR::obj({{QStringLiteral("path"), TR::str()}, {QStringLiteral("discard"), TR::boolean()}}, {QStringLiteral("path")}),
+             TR::obj({{QStringLiteral("path"), TR::path()}, {QStringLiteral("discard"), TR::boolean()}}, {QStringLiteral("path")}),
              [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
                  const QString path = str(args, "path");
                  if (!QFileInfo::exists(path)) {
@@ -509,7 +509,7 @@ void registerProjectTools()
 
     add(QStringLiteral("project.save"), ToolSpec::Edit,
         QStringLiteral("Save the open document (to its own path, or to path: save as). Returns the path."),
-        TR::obj({{QStringLiteral("path"), TR::str(QStringLiteral("absolute .kdenlive path; default: the document's own path"))},
+        TR::obj({{QStringLiteral("path"), TR::path(QStringLiteral("absolute .kdenlive path; default: the document's own path"))},
                  {QStringLiteral("copy"), TR::boolean(QStringLiteral("save a copy, keep working on the current file"))}}),
         [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             const QString gate = editGate();
@@ -593,7 +593,7 @@ void registerLibraryTools()
                        "Files already in the bin are not imported twice (their ids are reported as existing). One undo step. The call returns when "
                        "every clip has loaded (or after timeoutMs, default 120000, with the rest listed as pending): result clips [{bin, name, "
                        "frames}], existing, pending, failed."),
-        TR::obj({{QStringLiteral("paths"), TR::array(TR::str(), QStringLiteral("absolute file or folder paths"))},
+        TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("absolute file or folder paths"))},
                  {QStringLiteral("folder"), TR::str(QStringLiteral("bin folder id, name or path; default the root"))},
                  {QStringLiteral("timeoutMs"), TR::integer()}},
                 {QStringLiteral("paths")}),
@@ -638,6 +638,11 @@ void registerLibraryTools()
             {
                 QStringList files;
                 int next{0};
+                QPointer<KdenliveDoc> doc;
+                std::weak_ptr<ProjectItemModel> model;
+                std::shared_ptr<DocUndoStack> stack;
+                bool macro{false};
+                int hold{0};
                 QString folder;
                 QMap<QString, QString> byUrl;
                 Fun undo = []() { return true; };
@@ -645,11 +650,15 @@ void registerLibraryTools()
                 QStringList ids;
                 QSet<QString> ready;
                 QJsonArray existing;
+                bool created{false}; // every chunk has run: only then can "all clips ready" finish the call
                 bool finished{false};
             };
             auto state = std::make_shared<State>();
             state->files = files;
-            ToolRegistry::self()->beginHold();
+            state->doc = pCore->currentDoc();
+            state->model = pCore->projectItemModel();
+            state->stack = pCore->undoStack();
+            state->hold = ToolRegistry::self()->beginHold();
             auto finish = [reply, state](bool timedOut) {
                 if (state->finished) {
                     return;
@@ -677,6 +686,9 @@ void registerLibraryTools()
                 reply.ok(r);
             };
             auto check = [state, finish]() {
+                if (!state->created) {
+                    return; // a clip of an early chunk is ready while later chunks are still to come
+                }
                 for (const QString &id : std::as_const(state->ids)) {
                     auto c = binClip(id);
                     if (c && !c->statusReady() && !state->ready.contains(id)) {
@@ -706,7 +718,28 @@ void registerLibraryTools()
             auto step = std::make_shared<std::function<void()>>();
             *step = [state, reply, folderRef, check, waitForClips, step, ctx]() {
                 const ToolRegistry::ScopedContext scope(ctx, QStringLiteral("library.import"));
-                auto model = pCore->projectItemModel();
+                // Each chunk is pushed at once inside one undo macro ("Import N clips"), so the undo stack always matches
+                // the bin (see sequence.append). Between chunks the document may have been closed or switched: then
+                // the import stops (it never continues into another document).
+                auto closeMacro = [state]() {
+                    if (state->macro) {
+                        state->macro = false;
+                        state->stack->endMacro();
+                    }
+                };
+                auto stop = [&](const QString &e) {
+                    closeMacro();
+                    ToolRegistry::self()->endHold(state->hold);
+                    reply.fail(e);
+                    *step = nullptr;
+                };
+                auto model = state->model.lock();
+                if (!state->doc || pCore->currentDoc() != state->doc.data() || !model || pCore->projectItemModel() != model) {
+                    stop(state->ids.isEmpty() ? QStringLiteral("stopped: the document was closed or switched during the import")
+                                              : QStringLiteral("stopped: the document was closed or switched during the import, after %1 clips")
+                                                    .arg(state->ids.size()));
+                    return;
+                }
                 if (state->next == 0 && state->folder.isEmpty()) {
                     for (const QString &id : model->getAllClipIds()) {
                         if (auto c = model->getClipByBinID(id)) {
@@ -717,15 +750,16 @@ void registerLibraryTools()
                     state->folder = resolveFolder(folderRef, true, state->undo, state->redo, &error);
                     if (state->folder.isEmpty()) {
                         state->undo();
-                        ToolRegistry::self()->endHold();
-                        reply.fail(error);
-                        *step = nullptr;
+                        state->undo = []() { return true; };
+                        stop(error);
                         return;
                     }
                 }
                 QElapsedTimer chunk;
                 chunk.start();
-                for (int k = 0; (k == 0 || chunk.elapsed() < 50) && state->next < state->files.size(); ++k, ++state->next) {
+                QStringList newIds;
+                const int maxItems = ToolRegistry::chunkMaxItems();
+                for (int k = 0; (k == 0 || (chunk.elapsed() < 50 && (maxItems == 0 || k < maxItems))) && state->next < state->files.size(); ++k, ++state->next) {
                     const QString &f = state->files.at(state->next);
                     if (state->byUrl.contains(f)) {
                         state->existing.append(QJsonObject{{QStringLiteral("bin"), state->byUrl.value(f)}, {QStringLiteral("name"), QFileInfo(f).fileName()}});
@@ -739,23 +773,35 @@ void registerLibraryTools()
                     });
                     if (!id.isEmpty() && id != QLatin1String("-1")) {
                         state->ids << id;
+                        newIds << id;
                         state->byUrl.insert(f, id);
                         Fun &su = state->undo;
                         Fun &sr = state->redo;
                         UPDATE_UNDO_REDO_NOLOCK(r, u, su, sr);
                     }
                 }
+                if (!newIds.isEmpty()) {
+                    // the chunk's clips (and, with the first, the folder it made) become part of the one undo step
+                    if (!state->macro && state->stack) {
+                        state->stack->beginMacro(QStringLiteral("Import %1 clips").arg(state->files.size()));
+                        state->macro = true;
+                    }
+                    push(state->undo, state->redo, QStringLiteral("Import"));
+                    state->undo = []() { return true; };
+                    state->redo = []() { return true; };
+                    ToolRegistry::self()->holdIds(state->hold, newIds);
+                }
                 if (state->next < state->files.size()) {
                     auto again = *step;
-                    QTimer::singleShot(10, qApp, [again]() { ToolRegistry::self()->defer(again); });
+                    QTimer::singleShot(ToolRegistry::chunkPause(10), qApp, [again]() { ToolRegistry::self()->defer(again); });
                     return;
                 }
-                if (!state->ids.isEmpty()) {
-                    push(state->undo, state->redo, QStringLiteral("Import %1 clips").arg(state->ids.size()));
-                } else {
-                    state->undo();
+                if (!state->macro) {
+                    state->undo(); // nothing imported: drop a folder made for it
                 }
-                ToolRegistry::self()->endHold();
+                closeMacro();
+                ToolRegistry::self()->endHold(state->hold);
+                state->created = true;
                 waitForClips();
                 *step = nullptr;
             };

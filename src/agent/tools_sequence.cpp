@@ -16,6 +16,7 @@
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "doc/docundostack.hpp"
 #include "doc/kdenlivedoc.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
@@ -36,6 +37,7 @@
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QPointer>
 #include <QTimer>
 #include <QUndoCommand>
 
@@ -642,20 +644,43 @@ void registerSequenceTools()
                 reply.fail(error);
                 return;
             }
+            // every item is checked before anything changes: a bad item fails the call with the timeline untouched
+            const QJsonArray items = args.value(QLatin1String("items")).toArray();
+            for (int i = 0; i < items.size(); ++i) {
+                const QJsonObject item = items.at(i).toObject();
+                int in = -1, out = -1;
+                if (!binClip(item.value(QLatin1String("binId")).toString())) {
+                    reply.fail(QStringLiteral("item %1: no bin clip '%2'").arg(i).arg(item.value(QLatin1String("binId")).toString()));
+                    return;
+                }
+                if ((item.contains(QLatin1String("in")) && !toFrames(item.value(QLatin1String("in")), &in, &error))
+                    || (item.contains(QLatin1String("out")) && !toFrames(item.value(QLatin1String("out")), &out, &error))) {
+                    reply.fail(QStringLiteral("item %1: %2").arg(i).arg(error));
+                    return;
+                }
+            }
             struct State
             {
-                std::shared_ptr<TimelineItemModel> t;
+                // weak: a sequence (or document) closed between chunks must die with its document, not later with us
+                std::weak_ptr<TimelineItemModel> t;
+                QUuid uuid;
+                QPointer<KdenliveDoc> doc;
+                std::shared_ptr<DocUndoStack> stack;
+                bool macro{false};
+                int pushes{0}; // our own commands inside the macro
+                int hold{0};
                 int trackId{-1};
                 int position{0};
                 int gap{0};
                 int next{0};
                 QJsonArray items;
                 QJsonArray ids;
-                Fun undo = []() { return true; };
-                Fun redo = []() { return true; };
             };
             auto st = std::make_shared<State>();
             st->t = t;
+            st->uuid = t->uuid();
+            st->doc = pCore->currentDoc();
+            st->stack = pCore->undoStack();
             st->trackId = trackId;
             st->position = trackEnd(t, trackId);
             const int mirror = t->getMirrorTrackId(trackId);
@@ -663,51 +688,115 @@ void registerSequenceTools()
                 st->position = qMax(st->position, trackEnd(t, mirror));
             }
             st->gap = qMax(0, integer(args, "gap", 0));
-            st->items = args.value(QLatin1String("items")).toArray();
+            st->items = items;
             t->requestClearSelection();
-            ToolRegistry::self()->beginHold();
+            st->hold = ToolRegistry::self()->beginHold();
             auto step = std::make_shared<std::function<void()>>();
             *step = [st, ctx, reply, step]() {
                 ToolRegistry::ScopedContext scope(ctx, QStringLiteral("sequence.append"));
-                QString error;
-                auto failNow = [&](const QString &e) {
-                    st->undo();
-                    ToolRegistry::self()->endHold();
-                    reply.fail(e);
+                // Each chunk is pushed at once, inside one undo macro ("Append N clips") that stays open until the last
+                // chunk: the undo stack always matches the timeline. Whatever else lands on the stack between chunks
+                // (only the artist's edits in the classic timeline: card edits wait, ToolRegistry::mayRunNow) goes into the
+                // same step, in order, and undo / redo are disabled while the macro is open (QUndoStack refuses them),
+                // so nothing can undo half an append.
+                auto closeMacro = [st]() {
+                    if (st->macro) {
+                        st->macro = false;
+                        st->stack->endMacro();
+                    }
+                };
+                auto failNow = [&](const QString &e, bool rollback) {
+                    const bool hadMacro = st->macro;
+                    closeMacro();
+                    // roll back what was appended, but only when the macro holds nothing but our own chunks (an edit the
+                    // artist made in the classic interface meanwhile must not be undone with it) and is on top of the stack
+                    if (rollback && hadMacro && st->stack && st->stack->index() == st->stack->count() && st->stack->count() > 0) {
+                        const QUndoCommand *top = st->stack->command(st->stack->count() - 1);
+                        if (top && top->childCount() == st->pushes) {
+                            st->stack->undo();
+                            ToolRegistry::self()->endHold(st->hold);
+                            reply.fail(QStringLiteral("%1; nothing was appended (the %2 clips inserted before it were removed again)").arg(e).arg(st->ids.size()));
+                            *step = nullptr;
+                            return;
+                        }
+                    }
+                    ToolRegistry::self()->endHold(st->hold);
+                    reply.fail(st->ids.isEmpty() ? e
+                                                 : QStringLiteral("%1; the %2 clips appended before it stay (one undo step removes them): %3")
+                                                       .arg(e)
+                                                       .arg(st->ids.size())
+                                                       .arg(QString::fromUtf8(QJsonDocument(st->ids).toJson(QJsonDocument::Compact))));
                     *step = nullptr; // break the cycle
                 };
+                // the document may have been closed or switched, or the sequence deleted, between two chunks (checked
+                // before the model is locked: a model of a closed document must not be kept alive here)
+                std::shared_ptr<TimelineItemModel> t;
+                if (st->doc && pCore->currentDoc() == st->doc.data()) {
+                    t = st->t.lock();
+                }
+                if (!t || st->doc->getTimeline(st->uuid, true) != t) {
+                    failNow(QStringLiteral("stopped: the document or the sequence was closed or switched during the append"), false);
+                    return;
+                }
+                QString error;
+                Fun undo = []() { return true; };
+                Fun redo = []() { return true; };
+                QStringList newIds;
                 // time-boxed chunks: at least one item, then more while under 50 ms (the first use of a 4K clip in a timeline
                 // costs most of a second inside Kdenlive; later uses a few milliseconds)
                 QElapsedTimer chunkTimer;
                 chunkTimer.start();
-                for (int k = 0; (k == 0 || chunkTimer.elapsed() < 50) && st->next < st->items.size(); ++k, ++st->next) {
+                QString itemError;
+                const int maxItems = ToolRegistry::chunkMaxItems();
+                for (int k = 0; (k == 0 || (chunkTimer.elapsed() < 50 && (maxItems == 0 || k < maxItems))) && st->next < st->items.size(); ++k, ++st->next) {
                     const QJsonObject item = st->items.at(st->next).toObject();
                     int in = -1, out = -1;
-                    if (item.contains(QLatin1String("in")) && !toFrames(item.value(QLatin1String("in")), &in, &error)) {
-                        failNow(error);
-                        return;
+                    if (item.contains(QLatin1String("in"))) {
+                        toFrames(item.value(QLatin1String("in")), &in, &error);
                     }
-                    if (item.contains(QLatin1String("out")) && !toFrames(item.value(QLatin1String("out")), &out, &error)) {
-                        failNow(error);
-                        return;
+                    if (item.contains(QLatin1String("out"))) {
+                        toFrames(item.value(QLatin1String("out")), &out, &error);
                     }
-                    const int id = insertClip(st->t, item.value(QLatin1String("binId")).toString(), st->trackId, st->position, in, out, QStringLiteral("place"),
-                                              st->undo, st->redo, &error);
+                    Fun u = []() { return true; };
+                    Fun r = []() { return true; };
+                    const int id = insertClip(t, item.value(QLatin1String("binId")).toString(), st->trackId, st->position, in, out, QStringLiteral("place"), u,
+                                              r, &error);
                     if (id < 0) {
-                        failNow(QStringLiteral("item %1: %2").arg(st->ids.size()).arg(error));
-                        return;
+                        u();
+                        itemError = QStringLiteral("item %1: %2").arg(st->next).arg(error);
+                        break;
                     }
+                    UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
                     st->ids.append(id);
-                    st->position = st->t->getClipPosition(id) + st->t->getClipPlaytime(id) + st->gap;
+                    newIds << QString::number(id);
+                    const int partner = t->getClipSplitPartner(id);
+                    if (partner > -1) {
+                        newIds << QString::number(partner);
+                    }
+                    st->position = t->getClipPosition(id) + t->getClipPlaytime(id) + st->gap;
                 }
-                if (st->next < st->items.size()) {
-                    auto again = *step;
-                    QTimer::singleShot(15, qApp, [again]() { again(); });
+                if (!newIds.isEmpty()) {
+                    if (!st->macro && st->stack) {
+                        st->stack->beginMacro(QStringLiteral("Append %1 clips").arg(st->items.size()));
+                        st->macro = true;
+                    }
+                    push(undo, redo, QStringLiteral("Append"));
+                    ++st->pushes;
+                    ToolRegistry::self()->holdIds(st->hold, newIds);
+                }
+                if (!itemError.isEmpty()) {
+                    failNow(itemError, true);
                     return;
                 }
-                push(st->undo, st->redo, QStringLiteral("Append %1 clips").arg(st->ids.size()));
-                ToolRegistry::self()->endHold();
-                reply.ok(QJsonObject{{QStringLiteral("clipIds"), st->ids}, {QStringLiteral("duration"), st->t->duration()}});
+                if (st->next < st->items.size()) {
+                    ToolRegistry::self()->betweenChunks();
+                    auto again = *step;
+                    QTimer::singleShot(ToolRegistry::chunkPause(15), qApp, [again]() { again(); });
+                    return;
+                }
+                closeMacro();
+                ToolRegistry::self()->endHold(st->hold);
+                reply.ok(QJsonObject{{QStringLiteral("clipIds"), st->ids}, {QStringLiteral("duration"), t->duration()}});
                 *step = nullptr;
             };
             auto first = *step; // run a copy: the stored function is cleared when the work ends

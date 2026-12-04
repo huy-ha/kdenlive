@@ -131,6 +131,51 @@ QString dash()
     return QStringLiteral(" – ");
 }
 
+/** the file names of a shoot's clips (library.json) */
+QSet<QString> shootFiles(const QJsonObject &lib, const QString &shootId)
+{
+    QHash<QString, QString> names;
+    for (const QJsonValue &v : lib.value(QLatin1String("clips")).toArray()) {
+        const QJsonObject c = v.toObject();
+        QString n = c.value(QLatin1String("name")).toString();
+        if (n.isEmpty()) {
+            n = QFileInfo(c.value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString()).fileName();
+        }
+        names.insert(c.value(QLatin1String("id")).toString(), n);
+    }
+    QSet<QString> out;
+    for (const ShootInfo &s : shoots(lib)) {
+        if (s.id == shootId) {
+            for (const QString &c : s.clips) {
+                if (!names.value(c).isEmpty()) {
+                    out.insert(names.value(c));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+/** the bin folders of the open document named @p title that hold clips of the shoot (by file name): a folder that only
+    shares the name (another shoot of the same title, a folder of the artist's) is never touched */
+QList<std::shared_ptr<ProjectFolder>> shootFolders(const QString &title, const QSet<QString> &files)
+{
+    QList<std::shared_ptr<ProjectFolder>> out;
+    for (const auto &folder : pCore->projectItemModel()->getFolders()) {
+        if (!folder || folder->name() != title) {
+            continue;
+        }
+        for (int i = 0; i < folder->childCount(); ++i) {
+            auto clip = std::dynamic_pointer_cast<ProjectClip>(folder->child(i));
+            if (clip && (files.contains(QFileInfo(clip->url()).fileName()) || files.contains(clip->clipName()))) {
+                out << folder;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 void registerShootTools()
@@ -266,6 +311,7 @@ void registerShootTools()
             QJsonArray list = docs.value(QLatin1String("documents")).toArray();
             const QString currentPath = pCore->currentDoc() ? QFileInfo(pCore->currentDoc()->url().toLocalFile()).canonicalFilePath() : QString();
             QList<QPair<QUuid, QString>> seqRenames;
+            QStringList ambiguous;
             for (int d = 0; d < list.size(); ++d) {
                 QJsonObject doc = list.at(d).toObject();
                 const bool current = !currentPath.isEmpty() && QFileInfo(doc.value(QLatin1String("path")).toString()).canonicalFilePath() == currentPath;
@@ -276,9 +322,8 @@ void registerShootTools()
                         continue;
                     }
                     const QString name = s.value(QLatin1String("name")).toString();
-                    QString newName = name;
-                    newName.replace(oldTitle, title);
-                    if (newName == name) {
+                    QString newName = retitledName(name, oldTitle, title, dash());
+                    if (newName.isEmpty()) {
                         newName = QStringLiteral("String-out") + dash() + title;
                     }
                     s.insert(QStringLiteral("name"), newName);
@@ -288,11 +333,19 @@ void registerShootTools()
                     }
                 }
                 doc.insert(QStringLiteral("sequences"), seqs);
+                // the bins list names folders only: rename the entry when it is the only one of that name
                 QJsonArray bins = doc.value(QLatin1String("bins")).toArray();
+                int at = -1, same = 0;
                 for (int i = 0; i < bins.size(); ++i) {
                     if (bins.at(i).toString() == oldTitle) {
-                        bins[i] = title;
+                        at = i;
+                        ++same;
                     }
+                }
+                if (same == 1) {
+                    bins[at] = title;
+                } else if (same > 1) {
+                    ambiguous << doc.value(QLatin1String("file")).toString(doc.value(QLatin1String("path")).toString().section(QLatin1Char('/'), -1));
                 }
                 doc.insert(QStringLiteral("bins"), bins);
                 list[d] = doc;
@@ -313,26 +366,42 @@ void registerShootTools()
                 }
             }
             Fun undo = []() { return true; }, redo = []() { return true; };
-            for (const auto &folder : model->getFolders()) {
-                if (folder && folder->name() == oldTitle && model->requestRenameFolder(folder, title, undo, redo)) {
+            const QList<std::shared_ptr<ProjectFolder>> folders = shootFolders(oldTitle, shootFiles(lib, id));
+            for (const auto &folder : folders) {
+                if (model->requestRenameFolder(folder, title, undo, redo)) {
                     ++renamed;
                 }
             }
             new FunctionalUndoCommand(undo, redo, QString(), parent);
+            // the library files first (each written whole or not at all); the document changes only when both are written
+            const QJsonObject oldLib = readJson(libPath);
+            if (!writeJson(libPath, lib)) {
+                undo();
+                delete parent;
+                return fail(QStringLiteral("could not write the library files; nothing was renamed"));
+            }
+            if (!writeJson(docsPath, docs)) {
+                writeJson(libPath, oldLib);
+                undo();
+                delete parent;
+                return fail(QStringLiteral("could not write the library files; nothing was renamed"));
+            }
             if (renamed > 0) {
                 pCore->pushUndo(parent);
             } else {
                 delete parent;
             }
-            if (!writeJson(libPath, lib) || !writeJson(docsPath, docs)) {
-                return fail(QStringLiteral("could not write the library files"));
-            }
             // the library panel refetches when the chat's library changes
             QVariantMap l = ChatController::self()->library();
             l.insert(QStringLiteral("revision"), QDateTime::currentMSecsSinceEpoch());
             ChatController::self()->setLibrary(l);
-            return QJsonObject{{QStringLiteral("shoot"), id}, {QStringLiteral("title"), title}, {QStringLiteral("was"), oldTitle},
-                               {QStringLiteral("dateTitle"), dateTitle}, {QStringLiteral("renamedInDocument"), renamed}};
+            QJsonObject out{{QStringLiteral("shoot"), id}, {QStringLiteral("title"), title}, {QStringLiteral("was"), oldTitle},
+                            {QStringLiteral("dateTitle"), dateTitle}, {QStringLiteral("renamedInDocument"), renamed}};
+            if (!ambiguous.isEmpty()) {
+                out.insert(QStringLiteral("ambiguous"), QStringLiteral("more than one bin of the old title in %1: the library's bin list was left as it was there")
+                                                            .arg(ambiguous.join(QStringLiteral(", "))));
+            }
+            return out;
         });
 }
 
@@ -375,8 +444,8 @@ void applyShootTitlesToOpenDocument()
         if (was.isEmpty() || title.isEmpty() || was == title) {
             continue;
         }
-        for (const auto &folder : model->getFolders()) {
-            if (folder && folder->name() == was && model->requestRenameFolder(folder, title, undo, redo)) {
+        for (const auto &folder : shootFolders(was, shootFiles(lib, s.value(QLatin1String("id")).toString()))) {
+            if (model->requestRenameFolder(folder, title, undo, redo)) {
                 ++renamed;
             }
         }

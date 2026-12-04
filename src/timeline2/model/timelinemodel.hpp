@@ -356,6 +356,13 @@ public:
     */
     const QString getClipBinId(int clipId) const;
 
+    /** @brief Point a timeline clip at another bin clip in place, as the bin's "replace clip in timeline" does
+       (ClipModel::switchBinReference): the clip keeps its id, position, range, effects, speed and group. Adds the undo
+       pair to @p undo / @p redo. (Agentic fork: re-pointing nested sequences when a proposal is merged.)
+       @return false (and nothing changed) if @p clipId is not a clip or @p binId is not a bin clip
+    */
+    bool requestClipSwitchBin(int clipId, const QString &binId, Fun &undo, Fun &redo);
+
     /** @brief Returns the duration of a clip
        @param clipId Id of the clip to test
     */
@@ -763,6 +770,12 @@ public:
        @param clipId id of the clip to test
     */
     std::unordered_set<int> getGroupElements(int clipId);
+    /** @brief The outermost group of @p itemId that is not the transient selection group, or -1 if it has none.
+       (Agentic fork: the structured edit trace records groups the artist made, not what is selected.)
+    */
+    int getSavedGroupRoot(int itemId) const;
+    /** @brief The leaves (clips, compositions, subtitles) under group @p groupId. (Agentic fork, see getSavedGroupRoot.) */
+    std::unordered_set<int> getGroupLeaves(int groupId) const;
 
     /** @brief Removes all the elements on the timeline (tracks and clips)
      */

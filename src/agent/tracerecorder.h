@@ -66,6 +66,8 @@ public:
     void flush();
     /** @brief Record pending structured edit events now (they are coalesced while a value is dragged). GUI thread. */
     void flushEdits();
+    /** @brief The structured edit trace (developer tools and tests). */
+    TimelineTrace *timelineTrace() const { return m_timelineTrace; }
 
     static int undoIndex();
     /** @brief Make a value safe for the trace: shorten long strings, hide absolute paths, drop binary-ish payloads. */

@@ -24,6 +24,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QUndoStack>
 #include <QWidget>
 
 namespace AgentTools {
@@ -123,6 +124,36 @@ int integer(const QJsonObject &args, const char *key, int def)
 double fps()
 {
     return pCore ? pCore->getCurrentFps() : 25.;
+}
+
+SheetLayout sheetLayout(int cells, int columns, int cellWidth, double aspect)
+{
+    SheetLayout l;
+    cells = qMax(1, cells);
+    aspect = aspect > 0.1 ? aspect : 16. / 9.;
+    l.columns = qBound(1, columns, qMin(12, cells));
+    l.rows = (cells + l.columns - 1) / l.columns;
+    int cw = qBound(64, cellWidth, 1920);
+    auto height = [aspect](int w) { return qMax(2, int(qRound(w / aspect / 2.)) * 2); };
+    auto size = [&l, &height](int w, int *sw, int *sh) {
+        *sw = l.columns * (w + s_sheetGap) + s_sheetGap;
+        *sh = l.rows * (height(w) + s_sheetLabel + s_sheetGap) + s_sheetGap;
+    };
+    int sw = 0, sh = 0;
+    size(cw, &sw, &sh);
+    if (sw > s_sheetMaxWidth) {
+        cw = qMax(64, (s_sheetMaxWidth - s_sheetGap) / l.columns - s_sheetGap);
+        size(cw, &sw, &sh);
+    }
+    while (qint64(sw) * sh > s_sheetMaxPixels && cw > 64) {
+        cw = qMax(64, int(cw * 0.9));
+        size(cw, &sw, &sh);
+    }
+    l.cellWidth = cw;
+    l.cellHeight = height(cw);
+    l.width = sw;
+    l.height = sh;
+    return l;
 }
 
 bool toFrames(const QJsonValue &v, int *frames, QString *error)
@@ -379,12 +410,14 @@ int resolveClip(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonV
     // in a proposal, translate ids of the original sequence to the copy: by the map made when the proposal began (it
     // survives ripples and moves in the copy), else by an unchanged position
     if (!ctx.proposalId.isEmpty()) {
-        const auto memo = proposalMemos().constFind(ctx.proposalId);
-        if (memo != proposalMemos().constEnd() && memo->idMap.contains(id) && timeline->isClip(memo->idMap.value(id))) {
+        Proposal p;
+        const bool known = findProposal(ctx.proposalId, &p);
+        // the memo only for the timelines it was made for (a reload or a merge of a sibling gives new clip ids)
+        const ProposalMemo *memo = known && p.copy == timeline->uuid() ? proposalMemo(p) : nullptr;
+        if (memo && memo->copyModel.lock() == timeline && memo->idMap.contains(id) && timeline->isClip(memo->idMap.value(id))) {
             return memo->idMap.value(id);
         }
-        Proposal p;
-        if (findProposal(ctx.proposalId, &p)) {
+        if (known) {
             QString err;
             if (auto original = pCore->currentDoc()->getTimeline(p.original, true)) {
                 if (original->isClip(id)) {
@@ -471,9 +504,12 @@ void setFilterProperty(const std::shared_ptr<EffectItemModel> &effect, const QSt
     const QString old = filterProperty(effect, name);
     std::weak_ptr<EffectItemModel> w = effect;
     const QByteArray key = name.toUtf8();
+    // a raw MLT property change does not notify anyone: modelChanged tells the effect's stack (and so the structured
+    // edit trace, which re-reads only the clips whose models reported a change)
     Fun r = [w, key, value]() {
         if (auto e = w.lock()) {
             e->filter().set(key.constData(), value.toUtf8().constData());
+            Q_EMIT e->modelChanged();
         }
         return true;
     };
@@ -484,6 +520,7 @@ void setFilterProperty(const std::shared_ptr<EffectItemModel> &effect, const QSt
             } else {
                 e->filter().set(key.constData(), old.toUtf8().constData());
             }
+            Q_EMIT e->modelChanged();
         }
         return true;
     };
@@ -730,7 +767,7 @@ int undoIndex()
 
 QJsonObject Proposal::toJson() const
 {
-    return QJsonObject{{QStringLiteral("id"), id},
+    QJsonObject o{{QStringLiteral("id"), id},
                        {QStringLiteral("request"), request},
                        {QStringLiteral("state"), state},
                        {QStringLiteral("original"), original.toString()},
@@ -739,6 +776,10 @@ QJsonObject Proposal::toJson() const
                        {QStringLiteral("copyBin"), copyBin},
                        {QStringLiteral("taskId"), taskId},
                        {QStringLiteral("created"), created}};
+    if (!base.isEmpty()) {
+        o.insert(QStringLiteral("base"), base);
+    }
+    return o;
 }
 
 Proposal Proposal::fromJson(const QJsonObject &o)
@@ -753,6 +794,7 @@ Proposal Proposal::fromJson(const QJsonObject &o)
     p.copyBin = o.value(QLatin1String("copyBin")).toString();
     p.taskId = o.value(QLatin1String("taskId")).toString();
     p.created = o.value(QLatin1String("created")).toString();
+    p.base = o.value(QLatin1String("base")).toObject();
     return p;
 }
 
@@ -812,6 +854,59 @@ void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo)
     };
     r();
     UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
+}
+
+QList<Proposal> listAfterMerge(QList<Proposal> list, const QString &mergedId, QStringList *rebased)
+{
+    QString originalBin, copyBin;
+    for (Proposal &p : list) {
+        if (p.id == mergedId) {
+            p.state = QStringLiteral("merged");
+            originalBin = p.originalBin;
+            copyBin = p.copyBin;
+        }
+    }
+    if (originalBin.isEmpty()) {
+        return list;
+    }
+    for (Proposal &p : list) {
+        if (p.id != mergedId && p.state == QLatin1String("open") && p.originalBin == originalBin) {
+            p.originalBin = copyBin;
+            p.original = QUuid(); // read back from the bin clip (proposals())
+            if (rebased) {
+                rebased->append(p.id);
+            }
+        }
+    }
+    return list;
+}
+
+bool commandsOnTop(const QUndoStack *stack, const QList<const QUndoCommand *> &commands)
+{
+    if (!stack || commands.isEmpty() || stack->index() < commands.size() || stack->index() > stack->count()) {
+        return false;
+    }
+    const int first = stack->index() - int(commands.size());
+    for (int i = 0; i < commands.size(); ++i) {
+        if (stack->command(first + i) != commands.at(i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString retitledName(const QString &name, const QString &oldTitle, const QString &title, const QString &dash)
+{
+    if (oldTitle.isEmpty()) {
+        return QString();
+    }
+    if (name == oldTitle) {
+        return title;
+    }
+    if (name.endsWith(dash + oldTitle)) {
+        return name.left(name.length() - oldTitle.length()) + title;
+    }
+    return QString();
 }
 
 } // namespace AgentTools

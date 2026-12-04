@@ -136,7 +136,7 @@ CardFrame {
         call("proposal.undo_merge", { proposalId: p.proposalId }).then(function (r) {
             busyAction = ""
             if (typeof chat !== "undefined" && chat && cardId.length)
-                chat.updateCard(cardId, { status: "open", mergedAt: null, archivedAs: null }, "live")
+                chat.updateCard(cardId, { status: "open", mergedAt: null, archivedAs: null, mergeNote: null }, "live")
             emitEvent("merge_undone", { proposalId: p.proposalId })
         }, function (e) { fail("Could not undo the merge; Edit ▸ Undo still works", e) })
     }
@@ -366,6 +366,7 @@ CardFrame {
                     text: card.cardState === "error" ? (card.p.error || "The agent could not finish this proposal.") + " The original is unchanged."
                         : card.status === "merged" ? "Merged at " + card.clock(card.p.mergedAt) + ". "
                                                      + (card.p.archivedAs ? "The previous version is kept in Versions as ‘" + card.p.archivedAs + "’." : "")
+                                                     + (card.p.mergeNote ? " " + card.p.mergeNote : "")
                         : "Discarded at " + card.clock(card.p.discardedAt) + ". ‘" + (card.p.original || "The original") + "’ is unchanged."
                 }
                 Button {

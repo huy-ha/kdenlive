@@ -106,8 +106,8 @@ void IngestManager::registerTools()
         "Ingest footage: analyse files or folders (metadata, thumbnails, skim strips, shoots and scenes, exposure, audio, base grade, "
         "tags) into a library and set up the projects for it (documents per frame format, bins, string-outs, de-squeeze, base grades, "
         "audio gains). Runs in the background; progress appears in an ingest card. More footage is added to the open library.");
-    ingest.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::str(), QStringLiteral("files or folders"))},
-                             {QStringLiteral("library"), TR::str(QStringLiteral("library folder; default: the open library or a new one"))},
+    ingest.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("files or folders"))},
+                             {QStringLiteral("library"), TR::path(QStringLiteral("library folder; default: the open library or a new one"))},
                              {QStringLiteral("resume"), TR::boolean(QStringLiteral("re-run the last ingest of the library"))},
                              {QStringLiteral("setupOnly"), TR::boolean(QStringLiteral("skip the analysis and only (re)apply the set-up plan"))}});
     ingest.effect = ToolSpec::Edit;
@@ -157,7 +157,7 @@ void IngestManager::registerTools()
     ToolSpec cancel;
     cancel.name = QStringLiteral("library.ingest_cancel");
     cancel.description = QStringLiteral("Stop the running ingest; finished work is kept and a later ingest resumes it.");
-    cancel.schema = TR::obj({{QStringLiteral("library"), TR::str()}});
+    cancel.schema = TR::obj({{QStringLiteral("library"), TR::path()}});
     cancel.effect = ToolSpec::Edit;
     cancel.run = [this](const QJsonObject &, const ToolContext &) -> QJsonObject {
         m_queue.clear();
