@@ -651,6 +651,10 @@ void MainWindow::setupActions()
     m_playZone->setActiveIcon(QIcon::fromTheme(QStringLiteral("media-playback-pause")));
     connect(m_playZone, &KDualAction::activeChangedByUser, pCore->monitorManager(), &MonitorManager::slotPlayZone);
     addAction(QStringLiteral("monitor_play_zone"), m_playZone, Qt::CTRL | Qt::Key_Space, QStringLiteral("navandplayback"));
+#ifdef Q_OS_MACOS
+    // shortcut-laptop: Cmd+Space is Spotlight; add Option+Space as an alternate
+    actionCollection()->setDefaultShortcuts(m_playZone, {QKeySequence(Qt::CTRL | Qt::Key_Space), QKeySequence(Qt::ALT | Qt::Key_Space)});
+#endif
 
     m_loopZone = new KDualAction(i18n("Loop Zone"), i18n("Pause"), this);
     m_loopZone->setInactiveIcon(QIcon::fromTheme(QStringLiteral("media-playback-start")));
@@ -968,8 +972,14 @@ void MainWindow::setupActions()
 
     addAction(QStringLiteral("cut_timeline_all_clips"), i18n("Cut All Clips"), QIcon::fromTheme(QStringLiteral("edit-cut")), Qt::CTRL | Qt::SHIFT | Qt::Key_R);
 
-    addAction(QStringLiteral("delete_selected_item"), i18n("Delete Selected Item"), this, SLOT(slotDeleteItem()),
-              QIcon::fromTheme(QStringLiteral("edit-delete")), Qt::Key_Delete);
+    QAction *deleteItem = addAction(QStringLiteral("delete_selected_item"), i18n("Delete Selected Item"), this, SLOT(slotDeleteItem()),
+                                    QIcon::fromTheme(QStringLiteral("edit-delete")), Qt::Key_Delete);
+#ifdef Q_OS_MACOS
+    // backspace-delete: the MacBook "delete" key sends Backspace; text fields still get it through ShortcutOverride
+    actionCollection()->setDefaultShortcuts(deleteItem, {QKeySequence(Qt::Key_Backspace), QKeySequence(Qt::Key_Delete)});
+#else
+    Q_UNUSED(deleteItem)
+#endif
 
     QAction *resizeStart = new QAction(QIcon(), i18n("Resize Item Start"), this);
     addAction(QStringLiteral("resize_timeline_clip_start"), resizeStart, QKeySequence(Qt::Key_ParenLeft));

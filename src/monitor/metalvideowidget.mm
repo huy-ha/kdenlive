@@ -18,7 +18,10 @@ public:
     {
         for (int i = 0; i < 3; ++i) {
             m_ubuf[i] = nil;
-            m_texture[i] = nil;
+            for (int j = 0; j < 3; ++j) {
+                m_texture[i][j] = nil;
+            }
+            m_slotImage[i] = nullptr;
         }
         m_vbuf = nil;
         m_vs.first = nil;
@@ -32,7 +35,9 @@ public:
         qDebug("cleanup");
 
         for (int i = 0; i < 3; i++) {
-            [m_texture[i] release];
+            for (int j = 0; j < 3; ++j) {
+                [m_texture[i][j] release];
+            }
             [m_ubuf[i] release];
         }
         [m_vbuf release];
@@ -40,6 +45,11 @@ public:
         [m_vs.second release];
         [m_fs.first release];
         [m_fs.second release];
+        // macopt metal-texture-cache: drop the frames kept alive for the upload-skip check
+        for (int i = 0; i < 3; ++i) {
+            m_slotFrame[i] = SharedFrame();
+            m_slotImage[i] = nullptr;
+        }
     }
 
     void initialize(QQuickWindow *window)
@@ -161,22 +171,26 @@ public:
         vp.zfar = 1;
         [encoder setViewport: vp];
 
-        // (Re)create the textures
-        int iwidth = sharedFrame.get_image_width();
-        int iheight = sharedFrame.get_image_height();
+        // macopt metal-texture-cache: one set of plane textures per in-flight frame slot (so the CPU
+        // never writes a texture the GPU may still read), allocated only when the size changes and
+        // uploaded only when the slot last showed another frame. The slot keeps a reference to its
+        // frame, so an equal image pointer means the same frame.
+        const int slot = qBound(0, stateInfo.currentFrameSlot, 2);
         const uint8_t *image = sharedFrame.get_image(mlt_image_yuv420p);
-        for (int i = 0; i < 3; i++) {
-            [m_texture[i] release];
+        if (image != m_slotImage[slot]) {
+            const int iwidth = sharedFrame.get_image_width();
+            const int iheight = sharedFrame.get_image_height();
+            uploadPlane(slot, 0, image, iwidth, iheight);
+            uploadPlane(slot, 1, image + iwidth * iheight, iwidth / 2, iheight / 2);
+            uploadPlane(slot, 2, image + iwidth * iheight + iwidth / 2 * iheight / 2, iwidth / 2, iheight / 2);
+            m_slotFrame[slot] = sharedFrame;
+            m_slotImage[slot] = image;
         }
-        m_texture[0] = initTexture(image, iwidth, iheight);
-        m_texture[1] = initTexture(image + iwidth * iheight, iwidth / 2, iheight / 2);
-        m_texture[2] = initTexture(image + iwidth * iheight + iwidth / 2 * iheight / 2, iwidth / 2,
-                                   iheight / 2);
         // Set the texture object.  The AAPLTextureIndexBaseColor enum value corresponds
         ///  to the 'colorMap' argument in the 'samplingShader' function because its
         //   texture attribute qualifier also uses AAPLTextureIndexBaseColor for its index.
         for (NSUInteger i = 0; i < 3; i++) {
-            [encoder setFragmentTexture:m_texture[i] atIndex:i];
+            [encoder setFragmentTexture:m_texture[slot][i] atIndex:i];
         }
 
 
@@ -188,16 +202,19 @@ public:
         m_window->endExternalCommands();
     }
 
-    id<MTLTexture> initTexture(const void *p, NSUInteger width, NSUInteger height)
+    void uploadPlane(int slot, int plane, const void *p, NSUInteger width, NSUInteger height)
     {
-        MTLTextureDescriptor *textureDescriptor = [[MTLTextureDescriptor alloc] init];
-
-        // 8-bit unsigned normalized value (i.e. 0 maps to 0.0 and 255 maps to 1.0)
-        textureDescriptor.pixelFormat = MTLPixelFormatR8Unorm;
-        textureDescriptor.width = width;
-        textureDescriptor.height = height;
-        id<MTLTexture> texture = [m_device newTextureWithDescriptor:textureDescriptor];
-        [textureDescriptor release];
+        id<MTLTexture> &texture = m_texture[slot][plane];
+        if (texture == nil || texture.width != width || texture.height != height) {
+            [texture release];
+            MTLTextureDescriptor *textureDescriptor = [[MTLTextureDescriptor alloc] init];
+            // 8-bit unsigned normalized value (i.e. 0 maps to 0.0 and 255 maps to 1.0)
+            textureDescriptor.pixelFormat = MTLPixelFormatR8Unorm;
+            textureDescriptor.width = width;
+            textureDescriptor.height = height;
+            texture = [m_device newTextureWithDescriptor:textureDescriptor];
+            [textureDescriptor release];
+        }
 
         MTLRegion region = {
             { 0, 0, 0 },  // MTLOrigin
@@ -206,7 +223,6 @@ public:
 
         // Copy the bytes from the data object into the texture
         [texture replaceRegion:region mipmapLevel:0 withBytes:p bytesPerRow:width];
-        return texture;
     }
 
 private:
@@ -226,7 +242,9 @@ private:
     FuncAndLib m_vs;
     FuncAndLib m_fs;
     id<MTLRenderPipelineState> m_pipeline;
-    id<MTLTexture> m_texture[3];
+    id<MTLTexture> m_texture[3][3]; // [frame slot][plane]
+    SharedFrame m_slotFrame[3];
+    const uint8_t *m_slotImage[3];
 
     void prepareShader(Stage stage)
     {

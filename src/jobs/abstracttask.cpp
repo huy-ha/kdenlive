@@ -21,6 +21,8 @@
 #endif
 
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QProcess>
 #include <QFile>
 #include <QImage>
 #include <QList>
@@ -96,6 +98,21 @@ bool AbstractTask::operator==(const AbstractTask &b)
 void AbstractTask::run()
 {
     qDebug() << "============0\n\nABSTRACT TASKSTARTRING\n\n==================";
+}
+
+// qos-background: on macOS, start proxy/transcode children under a "utility" QoS
+// clamp (taskpolicy execs the program, so the pid is unchanged and inherited by
+// its children). Elsewhere, or when the user opted out, start the program directly.
+void AbstractTask::startBackgroundProcess(QProcess *process, const QString &program, const QStringList &arguments, QIODevice::OpenMode mode)
+{
+#ifdef Q_OS_MACOS
+    static const QString taskPolicy = QStringLiteral("/usr/sbin/taskpolicy");
+    if (KdenliveSettings::nice_tasks() && QFileInfo::exists(taskPolicy)) {
+        process->start(taskPolicy, QStringList{QStringLiteral("-c"), QStringLiteral("utility"), program} + arguments, mode);
+        return;
+    }
+#endif
+    process->start(program, arguments, mode);
 }
 
 // Background tasks should not slow down the main UI too much. Unless the user

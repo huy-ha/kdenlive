@@ -10,7 +10,8 @@ x264=-vf scale=%width:-2 -fps_mode cfr -c:v libx264 -g 1 -bf 0 -vb 0 -crf 20 -pr
 x264-vaapi=-init_hw_device vaapi=vaapi0: -filter_hw_device vaapi0 -i -vf scale=%width:-2,format=nv12,hwupload -fps_mode cfr -c:v h264_vaapi -g 1 -bf 0 -qp 26 -c:a aac -ab 128k;mov
 x264-amf=-f mp4 -fps_mode cfr -c:v h264_amf -g 1 -bf 0 -qp 26 -c:a aac -ab 128k;mp4
 x264-qsv=-f mp4 -fps_mode cfr -c:v h264_qsv -g 1 -bf 0 -qp 26 -c:a aac -ab 128k;mp4
-x264-videotoolbox=-f mp4 -fps_mode cfr -c:v h264_videotoolbox -g 1 -bf 0 -qp 26 -c:a aac -ab 128k;mp4
+# vt-proxy-scaled: scale to proxy width; h264_videotoolbox ignores -qp, use -q:v
+x264-videotoolbox=-vf scale=%width:-2 -fps_mode cfr -c:v h264_videotoolbox -g 1 -bf 0 -q:v 60 -c:a aac -ab 128k;mov
 x264-vaapi-scale=-hwaccel vaapi -hwaccel_output_format vaapi -i -vf scale_vaapi=w=%width:h=-2:format=nv12 -fps_mode cfr -c:v h264_vaapi -g 1 -bf 0 -qp 26 -c:a aac -ab 128k;mov
 x264-nvenc=-c:v %nvcodec -resize %frameSize -i -c:v h264_nvenc -fps_mode cfr -g 2 -bf 0 -c:a aac -ab 128k;mov
 MPEG2=-vf scale=%width:-2 -g 1 -bf 0 -vb 0 -qscale 6 -ab 128k -c:v mpeg2video -c:a ac3;mpg
@@ -49,7 +50,8 @@ x264-nvenc=c:v=h264_nvenc g=0 preset=fast qmin=10 qmax=30;mkv
 x264-vaapi=c:v=h264_vaapi g=1 bf=0 vprofile=main preset=fast;mp4
 x264-amf=c:v=h264_amf g=1 bf=0 vprofile=main preset=fast;mp4
 x264-qsv=c:v=h264_qsv g=1 bf=0 vprofile=main preset=fast;mp4
-h264-videotoolbox=c:v=h264_videotoolbox g=1 bf=0 vprofile=main preset=fast;mp4
+# preview-profile-key: key must be x264-<hw suffix> to be found by KdenliveDoc::selectPreviewProfile
+x264-videotoolbox=c:v=h264_videotoolbox g=1 bf=0 vprofile=main preset=fast;mp4
 NVENC H264=c:v=h264_nvenc vb=0 rc=cbr;mp4
 NVENC H265=c:v=hevc_nvenc vb=0;mp4
 VAAPI Intel=vaapi_device=/dev/dri/renderD128 vf=’format=nv12,hwupload’ vcodec=h264_vaapi vb=30000k;mp4

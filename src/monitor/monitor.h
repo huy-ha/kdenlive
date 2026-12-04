@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "bin/model/markerlistmodel.hpp"
 #include "definitions.h"
 #include "utils/gentime.h"
+#include "utils/wheelnormalizer.h"
 #include "scopes/sharedframe.h"
 #include "widgets/timecodedisplay.h"
 
@@ -273,6 +274,9 @@ private:
     double m_displayedFps;
     int m_speedIndex;
     int m_startPlaybackPos{0};
+    /** @brief macopt wheel-normalizer: turns trackpad/wheel deltas into seek/zoom steps */
+    WheelNormalizer m_wheelNormalizer;
+    uint m_wheelMode{0};
     QMetaObject::Connection m_switchConnection;
     QMetaObject::Connection m_captureConnection;
 
@@ -399,6 +403,8 @@ public Q_SLOTS:
     /** @brief split screen to compare clip with and without effect */
     void slotSwitchCompare(bool enable);
     void slotMouseSeek(int eventDelta, uint modifiers) override;
+    /** @brief macopt wheel-normalizer: seek / zoom from a full wheel event (null events ignored, trackpad deltas accumulated) */
+    void slotWheelSeek(const QPoint &angleDelta, const QPointF &pixelDelta, int phase, uint modifiers);
     void slotSwitchFullScreen(bool minimizeOnly = false) override;
     /** @brief Display or hide the trimming toolbar and monitor scene*/
     void slotSwitchTrimming(bool enable);

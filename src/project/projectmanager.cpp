@@ -66,6 +66,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QTimeZone>
 #include <QUndoGroup>
 
+#ifdef Q_OS_MACOS
+#include "utils/macintegration.h"
+#endif
+
 static int m_pendingStorage = -1;
 
 static QString getProjectNameFilters(bool ark = true)
@@ -602,11 +606,18 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
 
         updateProjectLock();
         pCore->window()->setWindowTitle(m_project->description());
+#ifdef Q_OS_MACOS
+        // window-file-path: Save As moves the document
+        pCore->window()->setWindowFilePath(m_project->url().toLocalFile());
+#endif
         m_project->setModified(false);
     }
     KNotification::event(QStringLiteral("SaveSuccess"), i18n("Saving successful"), QPixmap());
 
     m_recentFilesAction->addUrl(url);
+#ifdef Q_OS_MACOS
+    MacIntegration::noteRecentDocument(url); // recent-docs
+#endif
     // remember folder for next project opening
     KRecentDirs::add(QStringLiteral(":KdenliveProjectsFolder"), saveFolder);
     saveRecentFiles();
@@ -746,6 +757,9 @@ void ProjectManager::slotOpenFile()
     }
     KRecentDirs::add(QStringLiteral(":KdenliveProjectsFolder"), url.adjusted(QUrl::RemoveFilename).toLocalFile());
     m_recentFilesAction->addUrl(url);
+#ifdef Q_OS_MACOS
+    MacIntegration::noteRecentDocument(url); // recent-docs
+#endif
     saveRecentFiles();
     openFile(url);
 }

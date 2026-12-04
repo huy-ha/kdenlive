@@ -6,6 +6,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 // KLocalizedQmlContext include has to be before mlt includes,
 // because it breaks due to some macros in MLT
 #include <KLocalizedQmlContext>
+#ifdef Q_OS_MACOS
+#include "utils/macintegration.h"
+#endif
 
 #include "assets/keyframes/model/keyframemodel.hpp"
 #include "audiomixer/mixermanager.hpp"
@@ -2295,6 +2298,11 @@ void Core::highlightFileInExplorer(QList<QUrl> urls)
     if (urls.isEmpty()) {
         return;
     }
+#ifdef Q_OS_MACOS
+    // reveal-in-finder: KIO has no Finder strategy and only opens the parent folder
+    MacIntegration::revealInFinder(urls);
+    return;
+#endif
     if (m_packageType == LinuxPackageType::Flatpak) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(urls.first().toLocalFile()).absolutePath()));
     } else {
@@ -2424,6 +2432,13 @@ int Core::currentTimelineOffset()
 
 void Core::updateHwDecoding()
 {
+#ifdef Q_OS_MACOS
+    // vt-decode-default: unset rather than set an empty value when hardware decoding is disabled
+    if (KdenliveSettings::hwDecoding().isEmpty()) {
+        qunsetenv("MLT_AVFORMAT_HWACCEL");
+        return;
+    }
+#endif
     qputenv("MLT_AVFORMAT_HWACCEL", KdenliveSettings::hwDecoding().toUtf8());
 }
 
@@ -2464,6 +2479,14 @@ std::list<int> Core::getAudioTrackIds()
 
 void Core::openUrl(const QString &file)
 {
+#ifdef Q_OS_MACOS
+    // dock-open-media: media sent from Finder / Dock ("Open With") is imported into the bin
+    // instead of being opened as a project file
+    if (!ProjectManager::isKdenliveProjectFile(QUrl::fromLocalFile(file))) {
+        importMediaUrl(file, 0);
+        return;
+    }
+#endif
     if (m_splash && m_splash->welcomeDisplayed()) {
         m_splash->hideSplash();
         QMetaObject::invokeMethod(&m_loop, "quit");
@@ -2483,6 +2506,43 @@ void Core::openUrl(const QString &file)
         QTimer::singleShot(500, this, [this, file]() -> void { openUrl(file); });
     }
 }
+
+#ifdef Q_OS_MACOS
+void Core::importMediaUrl(const QString &file, int attempt)
+{
+    // dock-open-media: Finder sends one FileOpen event per file; collect them briefly so that
+    // a multi-file drop is imported with one droppedUrls call (one undo entry)
+    if (!file.isEmpty()) {
+        const bool flushScheduled = !m_pendingMediaImports.isEmpty();
+        m_pendingMediaImports.append(QUrl::fromLocalFile(file));
+        if (!flushScheduled) {
+            QTimer::singleShot(150, this, [this]() { importMediaUrl(QString(), 1); });
+        }
+        return;
+    }
+    if (m_pendingMediaImports.isEmpty()) {
+        return;
+    }
+    if (m_splash && m_splash->welcomeDisplayed()) {
+        // Leave the welcome screen; the default new project is created and the clips imported into it
+        m_splash->hideSplash();
+        QMetaObject::invokeMethod(&m_loop, "quit");
+    }
+    if (m_guiConstructed && m_mainWindow && m_mainWindow->activeBin() && m_projectManager && currentDoc() && !closing) {
+        const QList<QUrl> urls = m_pendingMediaImports;
+        m_pendingMediaImports.clear();
+        m_mainWindow->activeBin()->droppedUrls(urls);
+        return;
+    }
+    if (attempt < 120 && !closing) {
+        // GUI or project still being built: try again shortly (files arriving meanwhile join this batch)
+        QTimer::singleShot(500, this, [this, attempt]() { importMediaUrl(QString(), attempt + 1); });
+    } else {
+        qWarning() << "Could not import" << m_pendingMediaImports << ": no project open";
+        m_pendingMediaImports.clear();
+    }
+}
+#endif
 
 bool Core::isParentBinClip(const ObjectId clipId, const ObjectId binId) const
 {

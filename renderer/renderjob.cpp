@@ -16,6 +16,30 @@
 #include <QStandardPaths>
 #include <QStringList>
 
+#ifdef Q_OS_MACOS
+bool RenderJob::sceneUsesMovit(const QString &path)
+{
+    // melt-offscreen: scan in 1 MiB blocks (with overlap) instead of loading a large scene at once
+    QString scenePath = path;
+    if (scenePath.startsWith(QLatin1String("xml:"))) {
+        scenePath.remove(0, 4);
+    }
+    QFile scene(scenePath);
+    if (!scene.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QByteArray tail;
+    while (!scene.atEnd()) {
+        const QByteArray block = tail + scene.read(1 << 20);
+        if (block.contains("movit.")) {
+            return true;
+        }
+        tail = block.right(5);
+    }
+    return false;
+}
+#endif
+
 RenderJob::RenderJob(const QString &render, const QString &scenelist, const QString &target, int pid, int in, int out, const QString &subtitleFile,
                      bool debugMode, QObject *parent)
     : QObject(parent)
@@ -40,6 +64,16 @@ RenderJob::RenderJob(const QString &render, const QString &scenelist, const QStr
         m_logfile.setFileName(m_dest + QStringLiteral(".log"));
     }
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+#ifdef Q_OS_MACOS
+    // melt-offscreen: without a platform plugin choice melt's Qt modules (titles, qtext, qimage) start a Cocoa
+    // app that takes focus and a Dock icon for every render. Movit (GPU) projects keep the default platform.
+    if (!env.contains(QStringLiteral("QT_QPA_PLATFORM"))) {
+        const bool usesMovit = sceneUsesMovit(scenelist);
+        if (!usesMovit) {
+            env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        }
+    }
+#endif
     m_renderProcess.setProgram(render);
     m_renderProcess.setProcessEnvironment(env);
     m_renderProcess.setReadChannel(QProcess::StandardError);

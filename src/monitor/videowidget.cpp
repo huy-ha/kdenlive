@@ -867,7 +867,14 @@ int VideoWidget::reconfigure()
             }
         } else {
             // A & B
+#ifdef Q_OS_MACOS
+            // macopt yuv420-off-gui: the Metal monitor uploads yuv420p planes; ask the consumer for that
+            // format so the conversion happens on the MLT threads, not in SharedFrame::get_image on the GUI/render thread.
+            // A decklink output keeps the 4:2:2 it expects.
+            m_consumer->set("mlt_image_format", serviceName.startsWith(QLatin1String("decklink")) ? "yuv422" : "yuv420p");
+#else
             m_consumer->set("mlt_image_format", "yuv422");
+#endif
         }
         m_displayEvent.reset(m_consumer->listen("consumer-frame-show", this, mlt_listener(on_frame_show)));
 

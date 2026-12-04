@@ -122,6 +122,9 @@ target_precompile_headers(kdenliveLib PRIVATE
 if(APPLE)
     # CMake classifies .mm as CXX unless OBJCXX is enabled.
     set_source_files_properties(monitor/metalvideowidget.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties(utils/macintegration.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # power-assertions (IOKit), macintegration.mm (AppKit)
+    target_link_libraries(kdenliveLib PRIVATE "-framework IOKit" "-framework AppKit" "-framework UniformTypeIdentifiers")
 endif()
 
 kconfig_target_kcfg_file(kdenliveLib
@@ -377,6 +380,12 @@ endif()
 if(HAVE_LINUX_INPUT_H)
     target_compile_definitions(kdenliveLib PRIVATE -DUSE_JOGSHUTTLE)
     target_link_libraries(kdenliveLib PUBLIC media_ctrl)
+endif()
+
+if(KDENLIVE_PERF_SIGNPOSTS AND APPLE)
+    # PUBLIC: the executable, tests and benchmarks that include perfsignpost.h see the same setting
+    target_compile_definitions(kdenliveLib PUBLIC KDENLIVE_PERF_SIGNPOSTS)
+    message(STATUS "os_signpost performance intervals enabled (KDENLIVE_PERF_SIGNPOSTS)")
 endif()
 
 if(NOT USE_DBUS)

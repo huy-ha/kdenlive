@@ -45,6 +45,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QWindow>
 
 #include <unordered_map>
+
+#ifdef Q_OS_MACOS
+#include "utils/macintegration.h"
+#endif
 #include <utility>
 
 
@@ -452,6 +456,21 @@ void ClipCreationDialog::createClipsCommand(KdenliveDoc *doc, const QString &par
 
     qDebug() << "/////////// starting to add bin clips";
     QList<QUrl> list;
+    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
+#ifdef Q_OS_MACOS
+    // native-open-panel: use the native NSOpenPanel. Image-sequence and subfolder options keep their
+    // current settings (Settings > Misc).
+    QString clipFolder = KRecentDirs::dir(QStringLiteral(":KdenliveClipFolder"));
+    if (!QFileInfo::exists(clipFolder)) {
+        clipFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    }
+    QWindow *handle = nullptr;
+    // NSOpenPanel so that folders can be chosen as well ("Add Clip or Folder"); folders go through
+    // the same ClipCreator::createClipsFromList path as on other platforms
+    list = MacIntegration::openFilesAndFolders(i18nc("@title:window", "Add Clip or Folder"), QUrl::fromLocalFile(clipFolder),
+                                               FileFilter::Builder().defaultCategories().toExtensionsList());
+    if (!list.isEmpty()) {
+#else
     QCheckBox *b = new QCheckBox(i18n("Import image sequence"));
     b->setToolTip(i18n("Try to import an image sequence"));
     b->setWhatsThis(
@@ -490,7 +509,6 @@ void ClipCreationDialog::createClipsCommand(KdenliveDoc *doc, const QString &par
     auto dialogFilter = FileFilter::Builder().defaultCategories().toKFilter();
     fileWidget->setFilters(dialogFilter, dialogFilter.first());
     fileWidget->setMode(KFile::Files | KFile::ExistingOnly | KFile::LocalOnly | KFile::Directory);
-    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
     dlg->winId(); // Make sure window gets created before getting the handle
     QWindow *handle = dlg->windowHandle();
     if ((handle != nullptr) && conf->hasGroup("FileDialogSize")) {
@@ -502,6 +520,7 @@ void ClipCreationDialog::createClipsCommand(KdenliveDoc *doc, const QString &par
         KdenliveSettings::setAutoimagesequence(b->isChecked());
         KdenliveSettings::setIgnoresubdirstructure(bf->isChecked());
         list = fileWidget->selectedUrls();
+#endif
         if (!list.isEmpty()) {
             KRecentDirs::add(QStringLiteral(":KdenliveClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
         }

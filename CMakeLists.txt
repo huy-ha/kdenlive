@@ -36,6 +36,10 @@ option(USE_DBUS "Build components using DBus" ${USE_DBUS_DEFAULT})
 
 option(BUILD_DESIGNERPLUGIN "Build plugin for Qt Designer" OFF)
 
+# os_signpost intervals for Instruments (src/utils/perfsignpost.h, benchmark/mac/app/SIGNPOSTS.md).
+# Only has an effect on Apple platforms; when OFF every KDENLIVE_SIGNPOST_* macro compiles to nothing.
+option(KDENLIVE_PERF_SIGNPOSTS "Emit os_signpost performance intervals (macOS only)" OFF)
+
 # Minimum versions of main dependencies.
 set(MLT_MIN_MAJOR_VERSION 7)
 set(MLT_MIN_MINOR_VERSION 42)

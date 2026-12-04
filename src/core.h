@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "undohelper.hpp"
 #include "utils/timecode.h"
 
+#include <QPointer>
 #include <KMessageWidget>
 #include <KSharedDataCache>
 
@@ -397,6 +398,12 @@ public:
     bool projectCloseRequested();
 
 private:
+#ifdef Q_OS_MACOS
+    /** @brief dock-open-media: import a media file opened from Finder / Dock into the bin, waiting for the project if needed. */
+    void importMediaUrl(const QString &file, int attempt);
+    /** @brief dock-open-media: files waiting to be imported as one batch */
+    QList<QUrl> m_pendingMediaImports;
+#endif
     explicit Core(LinuxPackageType packageType, bool debugMode = false);
     static std::unique_ptr<Core> m_self;
 
@@ -431,7 +438,9 @@ private:
     Mlt::Profile m_projectProfile;
     bool m_guiConstructed{false};
     bool m_abortInitAndRestart{false};
-    Splash *m_splash{nullptr};
+    // QPointer: the splash deletes itself (deleteLater / fadeOutAndDelete) while code such as importMediaUrl() still
+    // looks at it later; a raw pointer was left dangling and crashed when media was opened from Finder into a running instance
+    QPointer<Splash> m_splash;
     QEventLoop m_loop;
     /** @brief Check that the profile is valid (width is a multiple of 8 and height a multiple of 2 */
     void checkProfileValidity();

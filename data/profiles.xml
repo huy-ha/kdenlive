@@ -36,7 +36,7 @@
   <profile name="MP4-H265 (HEVC)" extension="mp4"
    qualities="15,45" defaultquality="28"
    audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
-   args="properties=x265-medium f=mp4 vcodec=libx265 crf=%quality:open-gop=0 acodec=aac ab=%audiobitrate+'k'"
+   args="properties=x265-medium f=mp4 vcodec=libx265 vtag=hvc1 crf=%quality:open-gop=0 acodec=aac ab=%audiobitrate+'k'"
    defaultspeedindex="6" speeds="preset=veryslow;preset=slower;preset=slow;preset=medium;preset=fast;preset=faster;preset=veryfast;preset=superfast;preset=ultrafast"/>
  </group>
  <group renderer="avformat" type="av" id="alpha">
@@ -88,19 +88,36 @@
   <profile name="NVENC H265 ABR" extension="mp4"
    bitrates="30000,1000" defaultbitrate="6000"
    audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
-   args="f=mp4 vcodec=hevc_nvenc vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
+   args="f=mp4 vcodec=hevc_nvenc vtag=hvc1 vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
   <profile name="NVENC H265 ABR 10 bit" extension="mp4"
            bitrates="30000,1000" defaultbitrate="6000"
            audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
-           args="f=mp4 vcodec=hevc_nvenc vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k' pix_fmt=p010le"/>
+           args="f=mp4 vcodec=hevc_nvenc vtag=hvc1 vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k' pix_fmt=p010le"/>
+  <!-- vt-quality-presets: VideoToolbox ABR default raised from 6000 kb/s (too low for UHD) -->
   <profile name="VideoToolBox H264 ABR" extension="mp4"
-   bitrates="30000,1000" defaultbitrate="6000"
+   bitrates="80000,40000,20000,10000,6000,1000" defaultbitrate="40000"
    audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
    args="f=mp4 vcodec=h264_videotoolbox pix_fmt=yuv420p vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
-   <profile name="VideoToolBox H265 ABR" extension="mp4"
-   bitrates="30000,1000" defaultbitrate="6000"
+  <!-- hevc-hvc1-tag: vtag=hvc1 so QuickTime/Apple players open HEVC mp4 -->
+  <profile name="VideoToolBox H265 ABR" extension="mp4"
+   bitrates="80000,40000,20000,10000,6000,1000" defaultbitrate="40000"
    audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
-   args="f=mp4 vcodec=hevc_videotoolbox pix_fmt=yuv420p vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
+   args="f=mp4 vcodec=hevc_videotoolbox vtag=hvc1 pix_fmt=yuv420p vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
+  <!-- vt-quality-presets: constant-quality VideoToolbox presets for web delivery.
+       No bf for H.264: h264_videotoolbox with B-frames fails in the MLT avformat consumer (EINVAL) -->
+  <profile name="VideoToolBox H264 (web)" extension="mp4"
+   qualities="80,30" defaultquality="58"
+   audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
+   args="f=mp4 movflags=+faststart vcodec=h264_videotoolbox pix_fmt=yuv420p vq=%quality g=48 acodec=aac_at ab=%audiobitrate+'k'"/>
+  <profile name="VideoToolBox H265 (web)" extension="mp4"
+   qualities="80,30" defaultquality="58"
+   audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
+   args="f=mp4 movflags=+faststart vcodec=hevc_videotoolbox vtag=hvc1 pix_fmt=yuv420p vq=%quality bf=2 g=48 acodec=aac_at ab=%audiobitrate+'k'"/>
+  <!-- hevc-10bit-preset: Main10 container; the effect chain may still be 8-bit -->
+  <profile name="VideoToolBox H265 10-bit" extension="mp4"
+   qualities="80,30" defaultquality="58"
+   audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
+   args="f=mp4 movflags=+faststart vcodec=hevc_videotoolbox vprofile=main10 pix_fmt=p010le mlt_image_format=yuv420p10 vtag=hvc1 vq=%quality acodec=aac_at ab=%audiobitrate+'k'"/>
   <profile name="Quick Sync Intel H264" extension="mp4" bitrates="30000,1000" defaultbitrate="20000"
             audiobitrates="64,128,192,256,384" defaultaudiobitrate="192"
             args="f=mp4 vcodec=h264_qsv vbr=off vb=%bitrate+'k' acodec=aac ab=%audiobitrate+'k'"/>
@@ -111,6 +128,28 @@
    args="f=mp4 vcodec=h264_vaapi vq=%quality video_global_quality=%quality acodec=aac ab=192k"/>
   <profile name="AMF H264" extension="mp4" qualities="15,45" defaultquality="23"
            args="f=mp4 vcodec=h264_amf vq=%quality video_global_quality=%quality acodec=aac ab=192k"/>
+ </group>
+  <!-- prores-vt-master: ProRes 422 masters through the Apple VideoToolbox encoder (macOS only) -->
+ <group renderer="avformat" type="av" id="prores-macos">
+  <name>ProRes (macOS)</name>
+  <profile name="ProRes 422 HQ (VideoToolbox)" extension="mov"
+   args="f=mov vcodec=prores_videotoolbox vprofile=hq pix_fmt=p210le acodec=pcm_s24le"/>
+  <profile name="ProRes 422 (VideoToolbox)" extension="mov"
+   args="f=mov vcodec=prores_videotoolbox vprofile=standard pix_fmt=p210le acodec=pcm_s24le"/>
+  <profile name="ProRes 422 LT (VideoToolbox)" extension="mov"
+   args="f=mov vcodec=prores_videotoolbox vprofile=lt pix_fmt=p210le acodec=pcm_s24le"/>
+  <profile name="ProRes 422 Proxy (VideoToolbox)" extension="mov"
+   args="f=mov vcodec=prores_videotoolbox vprofile=proxy pix_fmt=p210le acodec=pcm_s24le"/>
+ </group>
+ <!-- mac-display-preset: tags sRGB transfer so QuickTime/Safari show greys as the monitor does.
+      Non-standard for broadcast/web delivery (pixels are Rec.709); the default presets are unchanged -->
+ <group renderer="avformat" type="av" id="macos-display">
+  <name>macOS viewing (non-standard tag)</name>
+  <profile name="MP4-H264 (QuickTime display, sRGB tag)" extension="mp4"
+   qualities="15,45" defaultquality="20"
+   audiobitrates="64,128,160,256,384" defaultaudiobitrate="160"
+   args="f=mp4 movflags=+faststart vcodec=libx264 crf=%quality g=15 color_trc=iec61966-2-1 acodec=aac ab=%audiobitrate+'k'"
+   defaultspeedindex="6" speeds="preset=veryslow;preset=slower;preset=slow;preset=medium;preset=fast;preset=faster;preset=veryfast;preset=superfast;preset=ultrafast"/>
  </group>
  <group renderer="avformat" type="audio" id="audio">
   <name>Audio only</name>

@@ -80,6 +80,11 @@ void TimelineTabs::updateWindowTitle()
         pCore->window()->setWindowTitle(pCore->currentDoc()->description());
         m_activeTimeline->model()->updateVisibleSequenceName(QString());
     }
+#ifdef Q_OS_MACOS
+    // window-file-path: title-bar proxy icon and Cmd-click path menu; empty for an untitled project
+    const QUrl docUrl = pCore->currentDoc()->url();
+    pCore->window()->setWindowFilePath(docUrl.isLocalFile() ? docUrl.toLocalFile() : QString());
+#endif
 }
 
 bool TimelineTabs::raiseTimeline(const QUuid &uuid)

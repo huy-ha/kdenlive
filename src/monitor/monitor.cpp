@@ -20,6 +20,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mltcontroller/clipcontroller.h"
 #include "project/dialogs/guideslist.h"
 #include "videowidget.h"
+#ifdef Q_OS_MACOS
+#include <QColorSpace>
+#endif
 #if defined(Q_OS_WIN)
 #include "d3dvideowidget.h"
 #include "openglvideowidget.h"
@@ -208,6 +211,7 @@ Monitor::Monitor(Kdenlive::MonitorId id, MonitorManager *manager, QWidget *paren
     connect(m_verticalScroll, &QAbstractSlider::valueChanged, this, &Monitor::setOffsetY);
     connect(m_glMonitor, &VideoWidget::frameDisplayed, this, &Monitor::onFrameDisplayed, Qt::DirectConnection);
     connect(m_glMonitor, &VideoWidget::mouseSeek, this, &Monitor::slotMouseSeek);
+    connect(m_glMonitor, &VideoWidget::wheelSeek, this, &Monitor::slotWheelSeek);
     connect(m_glMonitor, &VideoWidget::switchFullScreen, this, &Monitor::slotSwitchFullScreen);
     connect(m_glMonitor, &VideoWidget::zoomChanged, this, &Monitor::setZoom);
     connect(m_glMonitor, SIGNAL(lockMonitor(bool)), this, SLOT(slotLockMonitor(bool)), Qt::DirectConnection);
@@ -1411,7 +1415,12 @@ void Monitor::slotStartDrag()
 // virtual
 void Monitor::wheelEvent(QWheelEvent *event)
 {
+#ifdef Q_OS_MACOS
+    // macopt wheel-normalizer
+    slotWheelSeek(event->angleDelta(), event->pixelDelta(), event->phase(), event->modifiers());
+#else
     slotMouseSeek(event->angleDelta().y(), event->modifiers());
+#endif
     event->accept();
 }
 
@@ -1467,6 +1476,43 @@ void Monitor::slotMouseSeek(int eventDelta, uint modifiers)
         } else {
             slotForwardOneFrame();
         }
+    }
+}
+
+void Monitor::slotWheelSeek(const QPoint &angleDelta, const QPointF &pixelDelta, int phase, uint modifiers)
+{
+    // macopt wheel-normalizer: a trackpad sends many small events and null phase events.
+    // Accumulate them into whole steps: 8 px per frame, 60 px per second / snap / zoom step;
+    // a wheel mouse (no pixel delta) keeps one step per notch.
+    const uint mode = modifiers & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier);
+    if (mode != m_wheelMode) {
+        m_wheelNormalizer.reset();
+        m_wheelMode = mode;
+    }
+    const qreal pixelsPerStep = mode == 0 ? 8. : 60.;
+    const int steps = m_wheelNormalizer.steps(angleDelta, pixelDelta, phase, pixelsPerStep);
+    if (steps == 0) {
+        return;
+    }
+    if ((modifiers & Qt::ControlModifier) != 0u) {
+        for (int i = 0; i < qMin(qAbs(steps), 5); ++i) {
+            m_glMonitor->slotZoom(steps > 0);
+        }
+    } else if ((modifiers & Qt::ShiftModifier) != 0u) {
+        const int delta = -steps * qRound(pCore->getCurrentFps());
+        m_glMonitor->getControllerProxy()->setPosition(qBound(0, m_glMonitor->getCurrentPos() + delta, m_glMonitor->duration() - 1));
+    } else if ((modifiers & Qt::AltModifier) != 0u) {
+        for (int i = 0; i < qMin(qAbs(steps), 5); ++i) {
+            if (steps > 0) {
+                Q_EMIT seekToPreviousSnap();
+            } else {
+                Q_EMIT seekToNextSnap();
+            }
+        }
+    } else if (steps > 0) {
+        slotRewindOneFrame(steps);
+    } else {
+        slotForwardOneFrame(-steps);
     }
 }
 
@@ -1527,12 +1573,12 @@ void Monitor::slotExtractCurrentFrame(QString frameName, bool addToProject, bool
             connect(m_glMonitor, &VideoWidget::analyseFrame, this, [this, proxiedClips, existingProxies, analysisStatus, previewScale](const QImage &img) {
                 m_glMonitor->sendFrameForAnalysis = analysisStatus;
                 m_glMonitor->releaseAnalyse();
-                if (pCore->getCurrentSar() != 1.) {
-                    QImage scaled = img.scaled(pCore->getCurrentFrameDisplaySize());
-                    QApplication::clipboard()->setImage(scaled);
-                } else {
-                    QApplication::clipboard()->setImage(img);
-                }
+                QImage clipImage = pCore->getCurrentSar() != 1. ? img.scaled(pCore->getCurrentFrameDisplaySize()) : img;
+#ifdef Q_OS_MACOS
+                // macopt frame-png-srgb: tag the copied frame sRGB
+                clipImage.setColorSpace(QColorSpace::SRgb);
+#endif
+                QApplication::clipboard()->setImage(clipImage);
                 if (previewScale > 0) {
                     KdenliveSettings::setPreviewScaling(previewScale);
                     m_glMonitor->updateScaling();

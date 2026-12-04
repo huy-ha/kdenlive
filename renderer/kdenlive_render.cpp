@@ -51,7 +51,24 @@ int main(int argc, char **argv)
     // like kdenlive_title require a full App to launch a QGraphicsView.
     // If you need to render on a headless server, you must start rendering using a
     // virtual server, like xvfb-run...
+#ifdef Q_OS_MACOS
+    // melt-offscreen: the render manager has no UI; keep it out of the Dock and from taking focus.
+    // Set only when the caller did not choose a platform; melt gets its own setting in RenderJob.
+    bool offscreenSet = false;
+    // preview-chunks renders in this process: keep the default platform for Movit (GPU) playlists
+    const bool inProcessMovit = argc > 2 && qstrcmp(argv[1], "preview-chunks") == 0 && RenderJob::sceneUsesMovit(QString::fromLocal8Bit(argv[2]));
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !inProcessMovit) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        offscreenSet = true;
+    }
+#endif
     QApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+    if (offscreenSet) {
+        // do not pass our choice on to melt: RenderJob decides for melt (Movit needs a real platform)
+        qunsetenv("QT_QPA_PLATFORM");
+    }
+#endif
     QCoreApplication::setApplicationName("kdenlive_render");
     QCoreApplication::setApplicationVersion(KDENLIVE_VERSION);
     QImageReader::setAllocationLimit(1024);

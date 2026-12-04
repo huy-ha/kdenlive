@@ -49,12 +49,21 @@ Rectangle {
                     audioSeekZone.zoomInRuler(wheel.x)
                 }
             } else {
-                let newPos = zoomRef.x
-                if (wheel.angleDelta.y < 0) {
-                    newPos = newPos + 10
-                } else {
-                    newPos = newPos - 10
+                // macopt wheel-normalizer (macOS only): ignore null events, dominant axis, trackpad pixels 1:1
+                const px = wheel.pixelDelta
+                const ad = wheel.angleDelta
+                let move = 0
+                if (Qt.platform.os !== "osx") {
+                    move = ad.y < 0 ? 10 : -10 // upstream behaviour off macOS
+                } else if (px.x !== 0 || px.y !== 0) {
+                    move = -(Math.abs(px.x) > Math.abs(px.y) ? px.x : px.y)
+                } else if (ad.x !== 0 || ad.y !== 0) {
+                    move = (Math.abs(ad.x) > Math.abs(ad.y) ? ad.x : ad.y) < 0 ? 10 : -10
                 }
+                if (move === 0) {
+                    return
+                }
+                let newPos = zoomRef.x + move
                 let zs = Math.max(0, newPos / audioSeekZone.width)
                 zs = Math.min((audioSeekZone.width - zoomRef.width) / audioSeekZone.width, zs)
                 audioSeekZone.monitorController.timeZoomOffset = zs

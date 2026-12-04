@@ -1,0 +1,20 @@
+[
+ {
+  "cmd": "seek",
+  "position": 0
+ },
+ {
+  "sleep": 1
+ },
+ {
+  "cmd": "trigger",
+  "name": "monitor_play"
+ },
+ {
+  "sleep": 10
+ },
+ {
+  "cmd": "trigger",
+  "name": "monitor_play"
+ }
+]

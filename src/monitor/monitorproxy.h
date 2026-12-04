@@ -104,6 +104,8 @@ public:
     Q_INVOKABLE void skim(int pos);
     Q_INVOKABLE void skimEnd();
     Q_INVOKABLE void seek(int delta, uint modifiers);
+    /** @brief macopt wheel-normalizer: seek from a wheel event, keeping pixel delta and phase */
+    Q_INVOKABLE void seekWheel(const QPoint &angleDelta, const QPointF &pixelDelta, int phase, uint modifiers);
     Q_INVOKABLE QByteArray getUuid() const;
     Q_INVOKABLE void selectClip(int ix);
     Q_INVOKABLE const QPoint clipBoundary(int ix);

@@ -1,0 +1,374 @@
+[
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"pixelDx": -40
+},
+{
+"sleep": 0.03
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": 120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+},
+{
+"cmd": "wheel",
+"target": "timeline",
+"dy": -120,
+"modifiers": [
+"ctrl"
+]
+},
+{
+"sleep": 0.15
+}
+]

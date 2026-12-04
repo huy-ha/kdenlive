@@ -42,5 +42,8 @@ Lossy x264 I frame only (NVidia GPU)=-f mp4 -fps_mode passthrough -codec:v h264_
 Lossy x264 I frame only (Video only)=-f mp4 -codec:v libx264 -g 1 -bf 0 -crf 15 -preset medium -an %1.mp4;video
 Lossy x264 I frame only (VAAPI GPU Video only)=-init_hw_device vaapi=vaapi0: -filter_hw_device vaapi0 -i -vf format=nv12,hwupload -f mp4 -c:v h264_vaapi -g 1 -bf 0 -crf 15 -preset medium -an %1.mp4;video
 Lossy x264 I frame only (NVidia GPU Video only)=-f mp4 -fps_mode passthrough -codec:v h264_nvenc -vb 0 -rc cbr -g 2 -bf 0 -an %1.mp4;video
+# transcode-prores-vt: ProRes intermediates; the VideoToolbox one is the macOS default when a *_videotoolbox encoder is detected
+Intermediate ProRes 422 (VideoToolbox)=-f mov -codec:v prores_videotoolbox -profile:v standard -pix_fmt p210le -codec:a pcm_s16le -ar 48000 -ac 2 %1.mov;av
+Intermediate ProRes 422 (Large files)=-f mov -codec:v prores_ks -profile:v 2 -codec:a pcm_s16le -ar 48000 -ac 2 %1.mov;av
 Intermediate DNxHR HQ (Large files)=-f mov -codec:a pcm_f32le -codec:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p %1.mov;av
 Lossless (Huge files)=-f matroska -codec:a pcm_f32le -codec:v utvideo -pix_fmt yuv422p %1.mkv;av

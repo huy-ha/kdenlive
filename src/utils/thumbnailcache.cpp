@@ -11,6 +11,9 @@
 #include <QDir>
 #include <QMutexLocker>
 #include <list>
+#ifdef Q_OS_MACOS
+#include <sys/sysctl.h>
+#endif
 
 std::unique_ptr<ThumbnailCache> ThumbnailCache::instance;
 std::once_flag ThumbnailCache::m_onceFlag;
@@ -99,8 +102,30 @@ protected:
     std::unordered_map<QString, decltype(m_data.begin())> m_cache;
 };
 
+namespace {
+// thumb-cache-size: size the volatile thumbnail cache from physical memory on macOS
+// (about 147 KB per 144 px thumbnail, so 10 MB held fewer than 70 of them)
+int volatileCacheSize()
+{
+    int size = 10000000;
+#ifdef Q_OS_MACOS
+    uint64_t memSize = 0;
+    size_t len = sizeof(memSize);
+    if (sysctlbyname("hw.memsize", &memSize, &len, nullptr, 0) == 0) {
+        const uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+        if (memSize >= 16 * gib) {
+            size = 256 * 1024 * 1024;
+        } else if (memSize >= 8 * gib) {
+            size = 64 * 1024 * 1024;
+        }
+    }
+#endif
+    return size;
+}
+} // namespace
+
 ThumbnailCache::ThumbnailCache()
-    : m_volatileCache(new Cache_t(10000000))
+    : m_volatileCache(new Cache_t(volatileCacheSize()))
 {
 }
 

@@ -23,6 +23,12 @@
 // clang-format on
 #endif
 
+#if defined Q_OS_MACOS
+// power-assertions: IOKit power assertions keep the Mac awake during render / playback
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#endif
+
+#include <QDebug>
 #include <QString>
 
 #include <QGuiApplication>
@@ -38,7 +44,40 @@ public:
 
     uint mInhibitSleepCookie = 0;
     uint mInhibitDimCookie = 0;
+#if defined Q_OS_MACOS
+    // power-assertions
+    IOPMAssertionID mMacSleepAssertion = kIOPMNullAssertionID;
+    IOPMAssertionID mMacDimAssertion = kIOPMNullAssertionID;
+#endif
 };
+
+#if defined Q_OS_MACOS
+// power-assertions: create / release one IOKit assertion of the given type
+static void macCreateAssertion(CFStringRef type, const QString &reason, IOPMAssertionID &id, bool &inhibited)
+{
+    if (id != kIOPMNullAssertionID) {
+        return;
+    }
+    CFStringRef cfReason = reason.toCFString();
+    IOReturn res = IOPMAssertionCreateWithName(type, kIOPMAssertionLevelOn, cfReason, &id);
+    CFRelease(cfReason);
+    if (res == kIOReturnSuccess) {
+        inhibited = true;
+    } else {
+        id = kIOPMNullAssertionID;
+        qWarning() << "IOPMAssertionCreateWithName failed" << res;
+    }
+}
+
+static void macReleaseAssertion(IOPMAssertionID &id, bool &inhibited)
+{
+    if (id != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(id);
+        id = kIOPMNullAssertionID;
+    }
+    inhibited = false;
+}
+#endif
 
 PowerManagementInterface::PowerManagementInterface(QObject *parent)
     : QObject(parent)
@@ -55,7 +94,14 @@ PowerManagementInterface::PowerManagementInterface(QObject *parent)
     */
 }
 
-PowerManagementInterface::~PowerManagementInterface() = default;
+PowerManagementInterface::~PowerManagementInterface()
+{
+#if defined Q_OS_MACOS
+    // power-assertions: never leak an assertion past the app's life
+    macReleaseAssertion(d->mMacSleepAssertion, d->mInhibitedSleep);
+    macReleaseAssertion(d->mMacDimAssertion, d->mInhibitedDim);
+#endif
+}
 
 bool PowerManagementInterface::preventSleep() const
 {
@@ -79,15 +125,24 @@ bool PowerManagementInterface::dimInhibited() const
 
 void PowerManagementInterface::setPreventSleep(bool value)
 {
+#if defined Q_OS_MACOS
+    // power-assertions: the setting only stops new assertions; a held one is always released
+    if (d->mPreventSleep == value || (value && !KdenliveSettings::usePowerManagement())) {
+        return;
+    }
+#else
     if (d->mPreventSleep == value || !KdenliveSettings::usePowerManagement()) {
         return;
     }
+#endif
 
     if (value) {
 #if defined Q_OS_WIN
         inhibitSleepWindowsWorkspace();
 #elif defined Q_OS_MAC
-        // TODO?
+        // power-assertions: rendering keeps the system awake, the display may sleep
+        macCreateAssertion(kIOPMAssertPreventUserIdleSystemSleep, i18n("Kdenlive is rendering"), d->mMacSleepAssertion, d->mInhibitedSleep);
+        Q_EMIT sleepInhibitedChanged();
 #else
         inhibitSleepPlasmaWorkspace();
         inhibitSleepGnomeWorkspace();
@@ -100,7 +155,9 @@ void PowerManagementInterface::setPreventSleep(bool value)
             inhibitDimWindowsWorkspace();
         }
 #elif defined Q_OS_MAC
-        // TODO?
+        // power-assertions
+        macReleaseAssertion(d->mMacSleepAssertion, d->mInhibitedSleep);
+        Q_EMIT sleepInhibitedChanged();
 #else
         uninhibitSleepPlasmaWorkspace();
         uninhibitSleepGnomeWorkspace();
@@ -113,15 +170,24 @@ void PowerManagementInterface::setPreventSleep(bool value)
 
 void PowerManagementInterface::setPreventDim(bool value)
 {
+#if defined Q_OS_MACOS
+    // power-assertions: the setting only stops new assertions; a held one is always released
+    if (d->mPreventDim == value || (value && !KdenliveSettings::usePowerManagement())) {
+        return;
+    }
+#else
     if (d->mPreventDim == value || !KdenliveSettings::usePowerManagement()) {
         return;
     }
+#endif
 
     if (value) {
 #if defined Q_OS_WIN
         inhibitDimWindowsWorkspace();
 #elif defined Q_OS_MAC
-        // TODO?
+        // power-assertions: playback keeps the display on
+        macCreateAssertion(kIOPMAssertPreventUserIdleDisplaySleep, i18n("Kdenlive is playing"), d->mMacDimAssertion, d->mInhibitedDim);
+        Q_EMIT dimInhibitedChanged();
 #else
         inhibitDim();
 #endif
@@ -133,7 +199,9 @@ void PowerManagementInterface::setPreventDim(bool value)
             inhibitSleepWindowsWorkspace();
         }
 #elif defined Q_OS_MAC
-        // TODO?
+        // power-assertions
+        macReleaseAssertion(d->mMacDimAssertion, d->mInhibitedDim);
+        Q_EMIT dimInhibitedChanged();
 #else
         uninhibitDim();
 #endif
