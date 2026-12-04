@@ -12,7 +12,10 @@ import ".."
 // (x, y in -1..1, inside the unit disc) and a level strip on the right (-1..1).
 //   drag the puck (relative; Option = fine), drag the strip for the level, double-click either to reset,
 //   arrow keys move the puck (Shift x10); the readout shows the hue angle and strength, or "neutral".
-// edited() on every change, committed() on release.
+// edited() on every change, committed() at the end of a gesture that changed something (E): a click without movement,
+// focus or a double-click on a neutral wheel write nothing. balanceMoved / levelMoved say which part the gesture changed
+// (read them in the handlers; they reset after committed). levelTrue: the true level when it lies outside -1..1 (the
+// strip shows it pinned to its end; a drag starts from the true value and stays between it and the range).
 FocusScope {
     id: w
     Accessible.role: Accessible.Dial
@@ -23,25 +26,39 @@ FocusScope {
     property real bx: 0
     property real by: 0
     property real level: 0
+    property real levelTrue: level
+    property bool balanceMoved: false
+    property bool levelMoved: false
     property real step: 0.01
     readonly property real strength: Math.min(1, Math.hypot(bx, by))
     readonly property int hueDegrees: Math.round((Math.atan2(by, bx) * 180 / Math.PI + 360) % 360)
     signal edited()
     signal committed()
     activeFocusOnTab: true
+    // the keys a focused control handles are not taken by the editor's shortcuts (ChatController::eventFilter, E)
+    readonly property bool takesKeys: true
     implicitWidth: Theme.wheelSize + Theme.space6
     implicitHeight: Theme.wheelSize + Theme.space1 + 2 * Theme.rowHeight
     opacity: enabled ? 1 : Theme.disabledOpacity
     readonly property real r: Theme.wheelSize / 2
     function setBalance(x, y, commit) {
         var h = Math.hypot(x, y); if (h > 1) { x /= h; y /= h }
-        if (x !== bx || y !== by) { bx = x; by = y; edited() }
-        if (commit) committed()
+        if (x !== bx || y !== by) { bx = x; by = y; balanceMoved = true; edited() }
+        if (commit) finish()
     }
-    function setLevel(v, commit) {
-        v = Math.max(-1, Math.min(1, v)); if (v !== level) { level = v; edited() }
-        if (commit) committed()
+    function setLevel(v, commit, lo, hi) {
+        v = Math.max(lo !== undefined ? lo : -1, Math.min(hi !== undefined ? hi : 1, v))
+        if (v !== level) { level = v; levelTrue = v; levelMoved = true; edited() }
+        if (commit) finish()
     }
+    function finish() {
+        burst.stop()
+        if (balanceMoved || levelMoved) committed()
+        balanceMoved = false; levelMoved = false
+    }
+    // a burst of arrow keys is one gesture: one commit after the idle
+    Timer { id: burst; interval: Theme.burstIdleMs; onTriggered: w.finish() }
+    onActiveFocusChanged: if (!activeFocus && burst.running) finish()
     Item {
         id: disc
         width: Theme.wheelSize; height: width
@@ -89,7 +106,7 @@ FocusScope {
                 var reach = w.r - Theme.wheelRing
                 w.setBalance(ox + (m.x - px) / reach * f, oy - (m.y - py) / reach * f, false)
             }
-            onReleased: w.committed()
+            onReleased: w.finish()
             onDoubleClicked: w.setBalance(0, 0, true)
         }
         FocusRing { target: disc; shown: w.activeFocus; targetRadius: w.r }
@@ -111,11 +128,14 @@ FocusScope {
             id: lm
             anchors.fill: parent; anchors.margins: -Theme.space2
             preventStealing: true
-            property real py; property real ol
-            onPressed: (m) => { w.forceActiveFocus(); py = m.y; ol = w.level }
-            onPositionChanged: (m) => { var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-                                        w.setLevel(ol - (m.y - py) / strip.height * 2 * f, false) }
-            onReleased: w.committed()
+            property real py; property real ol; property bool moved: false
+            onPressed: (m) => { w.forceActiveFocus(); py = m.y; ol = w.levelTrue; moved = false }
+            onPositionChanged: (m) => {
+                if (!moved && Math.abs(m.y - py) < 1) return
+                moved = true
+                var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
+                w.setLevel(ol - (m.y - py) / strip.height * 2 * f, false, Math.min(-1, ol), Math.max(1, ol)) }
+            onReleased: w.finish()
             onDoubleClicked: w.setLevel(0, true)
         }
     }
@@ -128,7 +148,9 @@ FocusScope {
                    + (Math.abs(w.level) >= 0.005 ? " " + (w.level > 0 ? "+" : "") + w.level.toFixed(2) : "") }
     function stepBy(e, dx, dy) {
         var k = (e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-        setBalance(bx + dx * step * k, by + dy * step * k, true)
+        setBalance(bx + dx * step * k, by + dy * step * k, false)
+        burst.restart()
+        e.accepted = true
     }
     Keys.onLeftPressed: (e) => stepBy(e, -1, 0)
     Keys.onRightPressed: (e) => stepBy(e, 1, 0)

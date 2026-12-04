@@ -38,7 +38,7 @@ ColumnLayout {
     readonly property real miredPerStep: 3.9
     function kelvin(t) { var m = 1e6 / baseKelvin - t * miredPerStep; return m > 0 ? 1e6 / m : 1e5 }
     function tempOf(k) { return (1e6 / baseKelvin - 1e6 / Math.max(1000, k)) / miredPerStep }
-    readonly property int changedTone: ["contrast", "pivot", "shadows", "highlights"].filter(function (k) { return Math.abs(v(k, 0) - b(k, k === "contrast" ? 1 : k === "pivot" ? 0.18 : 0)) > 1e-6 }).length
+    readonly property int changedTone: ["contrast", "pivot", "shadows", "highlights"].filter(function (k) { var d = k === "contrast" ? 1 : k === "pivot" ? 0.18 : 0; return Math.abs(v(k, d) - b(k, d)) > 1e-6 }).length   // color-12
 
     // ---------------------------------------------------------------- exposure
     SectionHeader { text: "Exposure"; Layout.fillWidth: true }
@@ -60,13 +60,13 @@ ColumnLayout {
             small: true; variant: "quiet"
             icon: "eyedropper"
             text: "Pick neutral"            // always labelled, also in a narrow column: an icon alone is hard to find
-            checkable: true
+            // not checkable: its own toggle would break the binding to cc.picking (color-6); it shows the card's state
             checked: cc.picking
             busy: cc.pickBusy
             enabled: cc.pickAvailable
             tooltip: cc.pickAvailable ? "Pick neutral: click or drag over something that should be grey or white (Esc cancels)"
                                       : "Pick neutral needs the grade.measure tool, which this version of the editor does not have yet"
-            onClicked: cc.pickRequested(checked)
+            onClicked: cc.pickRequested(!cc.picking)
         }
     }
     GridLayout {   // wide: sliders | pad; narrow: the pad under the sliders, never hidden

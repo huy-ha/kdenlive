@@ -110,7 +110,9 @@ Item {
     function call(tool, args, options) {
         var requestId = _id("r")
         callLog.push({ tool: tool, args: args, options: options })
-        var canned = (fixture.toolResponses || {})[tool]
+        // "<tool>:step" answers calls with a step (the trim card's previous / next cut); the plain key answers the rest
+        var responses = fixture.toolResponses || {}
+        var canned = args && args.step !== undefined && responses[tool + ":step"] !== undefined ? responses[tool + ":step"] : responses[tool]
         if (Array.isArray(canned)) canned = canned.length > 1 ? canned.shift() : canned[0]
         canned = canned || {}
         // a few chat tools act on the mock itself, so cards that post or update cards work in the preview

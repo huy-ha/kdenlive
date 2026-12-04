@@ -70,6 +70,12 @@ public:
     TimelineTrace *timelineTrace() const { return m_timelineTrace; }
 
     static int undoIndex();
+Q_SIGNALS:
+    /** @brief The undo stack moved by undo / redo / clear (kind), or another document was attached ("document"). Emitted
+        from the thread that moved it; ChatController forwards it to the cards (projectChanged). */
+    void stackMoved(const QString &kind, int index);
+
+public:
     /** @brief Make a value safe for the trace: shorten long strings, hide absolute paths, drop binary-ish payloads. */
     static QJsonValue sanitize(const QJsonValue &value, int depth = 0);
     static QJsonObject summarize(const QJsonObject &result);

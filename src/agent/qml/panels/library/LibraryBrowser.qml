@@ -19,6 +19,7 @@ import "LibraryData.js" as LD
 // Tools.call in the panel, CardFrame.call in a card). Every change to the project is a tool call through caller.
 FocusScope {
     id: root
+    readonly property bool takesKeys: true   // arrow keys navigate here, not the monitor (ChatController::eventFilter)
     // ---- set by the owner
     property var lib: LD.normalise(null)
     property var caller: null

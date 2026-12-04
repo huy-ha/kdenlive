@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 import "../views/grade"
+import "../controls/Tools.js" as Tools
 
 // Grade options: rows are options (A = the neutral technical grade, then looks), columns are frames from several shots
 // of the scene; every cell is a live GradedFrame (a log frame through the option's LUT for that clip).
@@ -62,7 +63,57 @@ CardFrame {
     readonly property string _payloadApplied: payload.applied && payload.applied.option ? String(payload.applied.option) : ""
     readonly property string _appliedKey: JSON.stringify(payload.applied || null)
     property var _mine: ui.applied !== undefined ? { id: ui.applied, base: ui.appliedBase || "null" } : null
-    readonly property string appliedId: _mine && _mine.base === _appliedKey ? _mine.id : _payloadApplied
+    readonly property string appliedId: appliedStale ? "" : _mine && _mine.base === _appliedKey ? _mine.id : _payloadApplied
+    // A: the 'Applied' mark follows the project: after an undo (or any change) the shown shots are read back and the
+    // mark is dropped when they no longer carry the option's look (GO-2)
+    property bool appliedStale: false
+    targetSequence: target.kind === "proposal" ? String(payload.sequence || "") : String(target.id || payload.sequence || "")
+    onTargetUpdated: function (change) { checkApplied() }
+    function _lookOf(g) { return g && g.look && Object.keys(g.look).length ? (g.look.name || JSON.stringify(g.look)) : "" }
+    // does the clip's grade still carry what the option applied? The shown shots got the option's exact grade, so every
+    // key of it must match (numbers within 0.002); the look must match both ways (an undo removes it)
+    function _same(a, b) {
+        if (typeof a === "number" || typeof b === "number") return typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 0.002
+        if (Array.isArray(a) || Array.isArray(b)) {
+            if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+            for (var i = 0; i < a.length; ++i) if (!_same(a[i], b[i])) return false
+            return true
+        }
+        if (a && b && typeof a === "object" && typeof b === "object") {
+            for (var k in a) if (!_same(a[k], b[k])) return false
+            return true
+        }
+        return a === b
+    }
+    function _carries(have, o, clipKey) {
+        var want = (o.grades && o.grades[clipKey]) || o.grade || null
+        var wantLook = _lookOf(want && want.look ? want : o)
+        if (_lookOf(have) !== wantLook) return false
+        if (!want) return true
+        for (var k in want) {
+            if (k === "look" || k === "notes" || k === "session" || k === "version" || k === "own_exposure") continue
+            if (!_same(want[k], have[k])) return false
+        }
+        return true
+    }
+    function checkApplied() {
+        var id = appliedStale ? (_mine ? _mine.id : _payloadApplied) : appliedId
+        var o = _byId(id)
+        if (!o) return
+        var c = null
+        for (var i = 0; i < clips.length && !c; ++i) if (clips[i].clipIds && clips[i].clipIds.length) c = clips[i]
+        if (!c) return
+        var a = { clipId: Number(c.clipIds[0]) }
+        if (targetSequence.length) a.sequence = targetSequence
+        Tools.call(chat, "grade.get", a, { taskId: taskId, origin: "qml:" + kind + ":verify" }).then(function (r) {
+            var g = r && r.grades && r.grades.length ? (r.grades[0].grade || {}) : {}
+            var stale = !card._carries(g, o, String(c.id))
+            if (stale !== card.appliedStale) {
+                card.appliedStale = stale
+                if (stale) { card.message = ""; card.messageTone = "" }
+            }
+        }, function () {})
+    }
     property string applyingId: ""
     readonly property string selectedId: applyingId.length ? applyingId : appliedId     // the yellow outline
     readonly property string suggestedId: payload.selected && payload.selected !== appliedId ? String(payload.selected) : ""
@@ -205,6 +256,7 @@ CardFrame {
         if (target.kind === "proposal" && target.id) args.proposalId = String(target.id)
         else if (target.id) args.sequence = String(target.id)
         var done = function (res) {
+            appliedStale = false
             _mine = { id: o.id, base: _appliedKey }
             applyingId = ""
             saveUi({ applied: o.id, appliedBase: _mine.base })

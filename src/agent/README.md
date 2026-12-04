@@ -82,6 +82,7 @@ chat.refreshContext()
 | `filesDropped(paths)` | files were dropped |
 | `taskCancelRequested(taskId)` | a Cancel button was pressed |
 | `cardEventEmitted(id, name, data)` | a card reported an artist action |
+| `projectChanged(change)` | the project changed, whoever changed it (2.9): `{cause: "edit", sequences: {uuid: [clip ids]}, closed, bin, binChanged}` about 0.7 s after an undo step settles, or `{cause: "undo" | "redo" | "clear" | "document", index}` at once, or `{cause: "sequences"}` when the document, its sequences or a proposal state changed without an undo step |
 | `busyChanged`, `libraryChanged`, `statusChanged`, `contextChanged`, `agentConnectedChanged` | property notifications |
 
 ### Promise-like calls
@@ -215,6 +216,74 @@ view may be destroyed and re-created, so keep state in `ui` (2.6), not in the it
 * When `interactive` is false (`done`, `superseded`, `error`, `interrupted`), show the result read-only: no edit buttons.
 * Show progress with `BusyDots` when `cardState === "running"`; `CardFrame` already does it in its header.
 * Never block: no synchronous file reading, no busy loops; images load asynchronously (section 6).
+
+### 2.9 A card always shows the truth (how a card subscribes)
+
+The shared mechanisms live in `CardFrame`, `Tools.js` and the controls; every hands-on card uses them. A card:
+
+1. **Names its target.** `targetSequence` defaults to `payload.sequence` (a uuid string, or an object with `uuid`); set
+   `targetClipIds` to the timeline clip ids it shows (`[]` = the whole sequence).
+2. **Re-reads on `onTargetUpdated: function (change) {...}`.** (Not `targetChanged`: three cards have a `target`
+   property, whose change signal has that name. Likewise a card must not define a member with a name `CardFrame` uses: the
+   most derived one wins even inside `CardFrame`, and the grade-options card's own `_merge` broke the frame's change
+   path, GO-2; the frame's internals are therefore all named `_cf…`.) `CardFrame` listens to
+   `chat.projectChanged` (raised from the undo stack: undo, redo, clear, document switch at once; from the trace's change
+   watcher `TimelineTrace::changed` with the sequences and clip ids an undo step touched, ~0.7 s after it settles; and
+   `cause: "sequences"` when the open document, its sequences or a proposal's state change without an undo step: a
+   discard, a merge, a document that finished loading; checked after every tool call and every second), keeps only changes that concern the
+   target, debounces them (150 ms), checks that the target still exists, then emits `targetUpdated`. In it, re-read with a
+   read-only tool (`grade.get`, `audio.measure all`, `sequence.cut_info`) and replace what you show, but keep an edit of
+   your own that is in flight (a drag, a queued commit): retry after it settles. Compute "before" values from what you
+   last read, never from what you last wrote.
+3. **Knows when its target is gone (B).** Before `targetUpdated`, `verifyTarget` checks the sequence is in the open
+   document, is not a discarded (or, for a proposal card, merged) version, and that at least one of `targetClipIds` still
+   exists; if not, `targetGone` becomes true, `interactive` false, and the frame shows `goneText` (one sentence) and an
+   optional `goneActionText` button (`signal goneAction`). A later change that brings the target back clears it: a gone
+   card re-checks on every change, and a target that is not found is looked for again after 0.5, 1, 2, 4 and 8 s (the
+   document may still be loading after a start).
+   Use `card.artistError(e, "Could not apply the gain")` for every rejection you show: agent-facing texts ("no clip 143",
+   "args.delta is required", paths) become plain sentences, and errors that mean "gone" mark the card gone.
+4. **Survives a restart (C).** The chat sets `restored` for cards posted before this session (`Theme.sessionStart`);
+   every live card with a target is verified once when it is created, and a restored one also gets
+   `targetUpdated({cause: "restored"})`, so it re-reads the project instead of showing yesterday's values. Timeline clip
+   ids AND bin ids are per session: while a card is live, `CardFrame` keeps each target clip's stable key (name, track,
+   position, source in) in `ui.targetKeys`; after a restart or a document reopen it finds the clips again by that key
+   (exactly where they were) and rewrites the ids in the payload (`Tools.remapClipIds`: keys `clipId`, `clipIds`,
+   `outClipId`, `inClipId`, `partner`, numeric `id` in `clip` / `clips`, and `bin` / `binId`) through `chat.updateCard`.
+   A card whose ids cannot be rewritten that way may define `function relocateTarget(done)` (the trim card finds its
+   cut by the bin clips and the position, `sequence.cut_info` `outBin` / `inBin` / `position`) and call `done(found)`.
+   Within a session a missing id means a deleted clip: nothing is relocated, the card is gone until an undo brings it back.
+5. **Declares its payload (D).** `Tools.requiredFields(kind)` lists what each kind needs (trim: `cut`; color: `frames`;
+   audio: `sequence` or `clips`; grade-options: `options`; ingest: `phase`; proposal: `proposalId`; choice: `options`);
+   a card may set `requiredFields`. A payload without them (and without an `error` text) shows "This <kind> card cannot be
+   shown: its data has no “field”." instead of the body, and nothing is editable. `ui.open_panel` refuses targets a card
+   cannot show (a colour card on a bin clip alone). A trim edge no clip touches opens a one-sided trim card (see the
+   trim card payload below).
+6. **Is not changed by a touch (E).** `Slider`, `NumberField`, `TempTintPad` and `ColorWheel` write only after
+   movement (a wheel writes only the part the gesture moved: the balance for the puck, the level for the strip); a click,
+   focus or opening writes nothing. A true value outside a control's range is shown as it is (the knob pinned to the end)
+   and a drag starting there is bounded by the range and its start, so it never snaps. Arrow-key bursts change the value
+   at once and commit once after `Theme.burstIdleMs` of quiet (one undo step, no lost presses). Return in a typed field
+   commits and leaves edit mode. Keys reach a focused control, not the editor's shortcuts (Left / Right stepped the
+   monitor instead of the slider): an item that handles keys declares `readonly property bool takesKeys: true` (the
+   shared controls, `CardFrame` and the library browser do) and `ChatController::eventFilter` accepts the shortcut
+   override for plain arrows, Return, Escape, Space, Home / End, Page Up / Down; text fields take every key. During a
+   gesture of the artist's an outside change rebases it (the row shows the project's value plus the gesture so far, and
+   the commit writes what is shown: `AudioCard.refreshFromProject`).
+7. **Honours its state (F).** Gate every edit control on `card.interactive` (false in done, interrupted, cancelled,
+   superseded, error, gone, payload problem); unknown states show "Closed".
+8. **Reserves space (I).** A line that appears while the chat is busy or measuring keeps its height reserved while the
+   card is live (see `AudioCard`'s status slot), so nothing moves under the pointer.
+
+The chat itself: pinning by the card's own button reaches the pinned stack (`ChatView` also rescans pins on
+`dataChanged`, G); the store is written at most 0.8 s after a change, on quit and before a forced quit (H); when the
+artist is not following the end (scrolled up, or holding because the pointer rests on the list) new messages count in
+the "N new messages" pill, and "jump to latest" overrides the hold (J).
+
+What each card does now: audio re-reads every gain (`audio.measure all`) and drops replayed edits; colour re-reads the
+grade of a one-clip card (`grade.get`; option cards with one grade per shot are not followed yet); trim re-reads its cut
+(`sequence.cut_info`); grade-options drops the Applied mark when the shown shots no longer carry the option's look;
+proposal buttons are inert outside live (and error) states. Set-up and ingest cards do not subscribe yet.
 
 ### 2.6 Persisting UI state
 
@@ -430,7 +499,9 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `sequence.append` | many ranges one after another at the end of a track: string-outs and assemblies in one call |
 | `sequence.remove` | remove clips (with partners); `ripple` closes the gaps |
 | `sequence.move` | move a clip (and partner) to a position / by a delta / to a track |
-| `sequence.trim` | the cut: `edge` in/out, `to` (source frame) or `by` (frames); `mode` trim, ripple, or roll (the neighbour gives or takes) |
+| `sequence.trim` | the cut: `edge` in/out, `to` (source frame) or `by` (frames); `mode` trim, ripple, or roll (the neighbour gives or takes). A roll moves the cut on the clip's own track, and on its partners' track only where the partners make the same cut (same frame, touching); otherwise (an ungrouped audio clip, a split edit) each side is resized alone, so a roll never opens a hole on another track. Refuses a locked track ("V1 is locked: unlock it to trim") and a discarded proposal copy |
+| `sequence.cut_info` | the trim card's facts about one cut (see below); `cut` = `<out>-<in>` id, index, or `out:<clipId>` / `in:<clipId>` for an edge with no touching neighbour; `step` ±1; `outBin` / `inBin` / `edgeBin` + `position` find it again after a restart |
+| `sequence.trim_cut` | move one cut, one undo step: `mode` roll, ripple_out, ripple_in; for an edge cut trim_out / ripple_out or trim_in / ripple_in (trim: nothing else moves); `delta` frames; `expectOutEnd` / `expectInStart`: refused ("the cut was changed elsewhere ...") when the cut is not where the caller believes |
 | `sequence.cut` | split a clip, or everything under a position |
 | `sequence.set_ranges` | new in / out / position for many clips in one step |
 | `sequence.guides` | list / add / remove guides |
@@ -452,6 +523,8 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded`; if the copy is in front (tab or current id), the original is shown again |
 | `monitor.seek` | move the timeline viewer (or the clip viewer, `binId`) to a time (alias `seek`) |
 | `monitor.frame` | one frame of a sequence or bin clip at a width (default 960). `quality: fast` (default up to 960 px): the ingest's cached frame (`frames_log`, one per second) cropped to fill after de-squeeze and passed through the clip's own grade cube on a worker thread, ~0.1 s; `full`: a real render of the whole graph (titles, transitions, layered tracks), seconds. Cells without cached frames are rendered |
+| `monitor.play_range` | play `from`..`to` of `sequence` in the timeline viewer and park at `to` (a newer call replaces the watcher; a pause by the artist ends it) |
+| `monitor.render_frame` | one source frame of a timeline clip (`clipId`, `frame`), through the sequence when inside the clip; refused when `sequence` is not in the open document (a bin id would name another clip there) |
 | `monitor.contact_sheet` | many frames on one JPEG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions`; same `quality` (a 26-cell sheet: 0.05 to 0.2 s fast, ~21 s full). At most 64 frames (more `positions` are refused with a plain message; `cuts` and `even` stop at 64); the cell width shrinks so the sheet stays at most 4096 px wide and 32 MP (`cellWidth` in the result); drawn and encoded on a worker thread. Rendered cells (no cached frame) need the sequence's XML, written on the GUI thread (about 0.3 s for 2,000 clips) |
 | `library.shoot_sheets` | one labelled sheet per shoot (every clip's thumbnail with clip id and length, title row), cached in `<library>/sheets/`, made at the end of every ingest; how the agent finds footage by content |
 | `library.title_shoot` | a short descriptive title for a shoot (`shoot`, `title`): `library.json` summary (the ingest's name is kept as `dateTitle`), `documents.json`, and the open document's bin folder and string-out (one undo step). Only folders of the old title that hold the shoot's clips are renamed; in sequence names only a trailing "– <old title>"; a bins-list entry only when it is the only one of that name (else `ambiguous`). The library files are written first; if that fails nothing is renamed |
@@ -508,7 +581,16 @@ adopted). `sequence.get` summarises them as `grade, gain -3.0 dB, fill`.
 
 **Card payloads from `ui.open_panel`** (`kind` = the panel): all carry `sequence` (uuid), `sequenceName` and, inside a
 proposal, `proposalId`. `trim`: `clipId`, `clip` (facts), `edge`, `cut` (timeline position of the cut), `incoming` or
-`outgoing` (the neighbour's facts). `color`: `clipId`, `clip` or `binId`, `name`; `grade` (the current dict). `audio`:
+`outgoing` (the neighbour's facts); the card itself is posted with the `sequence.cut_info` result: `{sequence: {id, name,
+duration}, fps, aspect (display aspect of the document), mode, cut: {id, index, count, track, position, locked (the tag of a
+locked track among the cut's clips and partners), split ({outEnd, inStart, track}: frames from the picture cut to the
+partners' cut, when they differ), out: {clipId, binId, name, in, end, mediaStart, mediaEnd, speed}, in: {... start,
+end ...}}}`. Source frames of a clip with a speed change are its timeline (warped) frames: `mediaEnd` is the source
+length / speed, and the card shows source timecodes (frame × speed). One-sided (an edge no clip touches): `cut.edge`
+`out` | `in`, id `out:<clipId>` | `in:<clipId>`, `room` (free frames beyond the edge on the track; -1 = nothing after
+it), and the missing side is `{name: "End of the track" | "Gap" | "Start of the sequence", none: true}`; modes trim_out /
+ripple_out or ripple_in / trim_in. The card's exact frames are background refinements (`CardFrame.backgroundCall`): the
+card is complete once the fast frames and lanes are on screen. `color`: `clipId`, `clip` or `binId`, `name`; `grade` (the current dict). `audio`:
 `clips` (audio clips' facts plus `gain`). [two-tier] `ui.open_panel` also takes `target` (resolved by the editor at call
 time, section 9.5; the result carries `resolved: {target, clipId, edge, clipIds, n, label}`) and a pending change
 (section 9.6): trim `by` / `to` (frames) -> payload `preset: {by | to, edge}`; audio `db` -> `preset: {db}`. A card with

@@ -810,7 +810,8 @@ void registerMonitorTools()
 
     add(QStringLiteral("ui.open_panel"), ToolSpec::View,
         QStringLiteral("Open a manual-control card in the chat for a target, so the artist can adjust by hand: panel trim (the cut at the out edge "
-                       "of clipId: both sides, nudge, roll / ripple), color (the grade of clipId or binId), audio (levels of a sequence's clips, "
+                       "of clipId, or at edge in: both sides, nudge, roll / ripple; an edge with no touching neighbour opens as a one-sided "
+                       "trim of that edge), color (the grade of clipId or binId), audio (levels of a sequence's clips, "
                        "or of clipIds). Returns the card id."),
         TR::obj({{QStringLiteral("panel"), enumOf({QStringLiteral("trim"), QStringLiteral("color"), QStringLiteral("audio")})},
                  {QStringLiteral("sequence"), sequenceArg()},
@@ -866,16 +867,12 @@ void registerMonitorTools()
             } else if (panel == QLatin1String("audio") && args.contains(QLatin1String("db"))) {
                 preset.insert(QStringLiteral("db"), args.value(QLatin1String("db")).toDouble());
             }
-            if (!str(args, "binId").isEmpty() && panel == QLatin1String("color")) {
-                auto clip = binClip(str(args, "binId"));
-                if (!clip) {
-                    return fail(QStringLiteral("unknown bin id"));
-                }
-                auto e = findEffect(clip->getEffectStack(), QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
-                payload = QJsonObject{{QStringLiteral("binId"), clip->clipId()}, {QStringLiteral("name"), clip->clipName()}};
-                if (e) {
-                    payload.insert(QStringLiteral("grade"), QJsonDocument::fromJson(filterProperty(e, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object());
-                }
+            QString seqUuid; // the sequence the trim card's cut was found in (ctx may route to a proposal copy)
+            if (!str(args, "binId").isEmpty() && panel == QLatin1String("color") && !args.contains(QLatin1String("clipId"))) {
+                // the colour card edits the grade of clips in a sequence (grade.set); a card on a bin clip alone had no
+                // frames and no target and waited forever (color-4): refuse with what to do instead
+                return fail(QStringLiteral("the colour card works on a clip in a sequence: pass clipId (a timeline clip of the bin clip, from "
+                                           "sequence.get), or use grade.set with binId to change the bin clip's grade"));
             } else {
                 auto t = resolveTimeline(args, ctx, &error);
                 if (!t) {
@@ -892,6 +889,7 @@ void registerMonitorTools()
                     return fail(QStringLiteral("%1 needs clipId").arg(panel));
                 }
                 payload = panelPayload(panel, t, clipId);
+                seqUuid = t->uuid().toString();
                 if (panel == QLatin1String("trim")) {
                     payload.insert(QStringLiteral("edge"), str(args, "edge", QStringLiteral("out")));
                     const bool out = str(args, "edge", QStringLiteral("out")) == QLatin1String("out");
@@ -900,6 +898,9 @@ void registerMonitorTools()
                     if (other > -1 && other != clipId) {
                         payload.insert(out ? QStringLiteral("incoming") : QStringLiteral("outgoing"), clipFacts(t, other));
                         payload.insert(QStringLiteral("cutId"), out ? QStringLiteral("%1-%2").arg(clipId).arg(other) : QStringLiteral("%1-%2").arg(other).arg(clipId));
+                    } else {
+                        // no clip touches this edge (first / last clip, or a gap): the card trims that one edge (trim-1)
+                        payload.insert(QStringLiteral("cutId"), QStringLiteral("%1:%2").arg(out ? QStringLiteral("out") : QStringLiteral("in")).arg(clipId));
                     }
                     payload.insert(QStringLiteral("cut"), edgePos);
                 } else if (panel == QLatin1String("color")) {
@@ -943,6 +944,7 @@ void registerMonitorTools()
                         clips.append(row);
                     }
                     payload.insert(QStringLiteral("clips"), clips);
+                    payload.insert(QStringLiteral("fps"), fps()); // durations in frames: the card weighs the programme by length (audio-5)
                 }
             }
             QVariantMap options;
@@ -961,7 +963,9 @@ void registerMonitorTools()
             if (panel == QLatin1String("trim") && payload.contains(QLatin1String("cutId"))) {
                 // the trim card needs the same facts as sequence.cut_info (outgoing / incoming, media around the cut)
                 QJsonObject a{{QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
-                if (!str(args, "sequence").isEmpty()) {
+                if (!seqUuid.isEmpty()) {
+                    a.insert(QStringLiteral("sequence"), seqUuid);
+                } else if (!str(args, "sequence").isEmpty()) {
                     a.insert(QStringLiteral("sequence"), str(args, "sequence"));
                 }
                 ToolRegistry::self()->call(QStringLiteral("sequence.cut_info"), a, ctx, [options, preset](bool ok, const QJsonObject &info, const QString &e) {

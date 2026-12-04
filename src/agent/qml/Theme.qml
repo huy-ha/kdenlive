@@ -19,6 +19,8 @@ QtObject {
     readonly property color panel: "#1e1e1e"         // card body, library body
     readonly property color panelAlt: "#222222"      // alternate rows in tables, the user message block
     readonly property color bar: "#282828"           // card title bar, column header, composer
+    readonly property int burstIdleMs: 450              // a burst of arrow-key nudges commits once after this idle
+    readonly property double sessionStart: Date.now()   // cards posted before this were restored from the store
     readonly property color control: "#353535"       // button, segmented track, chip fill
     readonly property color controlHover: "#404040"
     readonly property color controlPressed: "#2b2b2b"

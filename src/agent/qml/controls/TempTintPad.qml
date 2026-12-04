@@ -24,12 +24,17 @@ FocusScope {
     signal edited(real temp, real tint)
     signal committed(real temp, real tint)
     activeFocusOnTab: true
+    // the keys a focused control handles are not taken by the editor's shortcuts (ChatController::eventFilter, E)
+    readonly property bool takesKeys: true
     implicitWidth: Theme.padSize
     implicitHeight: Theme.padSize
     opacity: enabled ? 1 : Theme.disabledOpacity
     function kelvin() { return Math.round(baseKelvin + temp * kelvinRange) }
-    function set(t, n, commit) {
-        t = Math.max(-1, Math.min(1, t)); n = Math.max(-1, Math.min(1, n))
+    // a true value beyond the pad stays as it is until the artist moves it (E): bounds include the gesture's start
+    function set(t, n, commit, t0, n0) {
+        var tl = Math.min(-1, t0 === undefined ? -1 : t0), th = Math.max(1, t0 === undefined ? 1 : t0)
+        var nl = Math.min(-1, n0 === undefined ? -1 : n0), nh = Math.max(1, n0 === undefined ? 1 : n0)
+        t = Math.max(tl, Math.min(th, t)); n = Math.max(nl, Math.min(nh, n))
         if (t !== temp || n !== tint) { temp = t; tint = n; edited(t, n) }
         if (commit) committed(temp, tint)
     }
@@ -54,10 +59,11 @@ FocusScope {
     UiText { role: "meta"; color: Theme.textOnPicture; x: Theme.space2; anchors.bottom: parent.bottom; anchors.bottomMargin: Theme.space1; text: "green" }
     UiText { role: "meta"; color: Theme.textOnPicture; anchors.right: parent.right; anchors.rightMargin: Theme.space2; anchors.bottom: parent.bottom
              anchors.bottomMargin: Theme.space1; text: "warm" }
+    UiText { role: "meta"; color: Theme.textOnPicture; x: Theme.space2; anchors.verticalCenter: parent.verticalCenter; text: "cool" }
     Rectangle {   // the puck: white ring with a dark outer ring, readable on any colour
         width: Theme.puckSize; height: width; radius: width / 2
-        x: (p.temp + 1) / 2 * p.width - width / 2
-        y: (1 - (p.tint + 1) / 2) * p.height - height / 2
+        x: (Math.max(-1, Math.min(1, p.temp)) + 1) / 2 * p.width - width / 2      // pinned to the edge when beyond
+        y: (1 - (Math.max(-1, Math.min(1, p.tint)) + 1) / 2) * p.height - height / 2
         color: "transparent"
         border.width: Theme.focusWidth
         border.color: p.dragging ? Theme.knobActive : Theme.knob
@@ -70,18 +76,27 @@ FocusScope {
         anchors.fill: parent
         preventStealing: true
         property real px; property real py; property real pt; property real pn
-        onPressed: (m) => { p.forceActiveFocus(); px = m.x; py = m.y; pt = p.temp; pn = p.tint }
+        property bool moved: false
+        onPressed: (m) => { p.forceActiveFocus(); px = m.x; py = m.y; pt = p.temp; pn = p.tint; moved = false }
         onPositionChanged: (m) => {
+            if (!moved && Math.abs(m.x - px) < 1 && Math.abs(m.y - py) < 1) return
+            moved = true
             var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-            p.set(pt + (m.x - px) / p.width * 2 * f, pn - (m.y - py) / p.height * 2 * f, false)
+            p.set(pt + (m.x - px) / p.width * 2 * f, pn - (m.y - py) / p.height * 2 * f, false, pt, pn)
         }
-        onReleased: p.committed(p.temp, p.tint)
+        // a click without movement writes nothing (color-2)
+        onReleased: if (moved) p.committed(p.temp, p.tint)
         onDoubleClicked: p.set(0, 0, true)
     }
     function stepBy(e, dx, dy) {
         var k = (e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-        set(temp + dx * step * k, tint + dy * step * k, true)
+        if (!burst.running) { burst.t0 = temp; burst.n0 = tint }
+        set(temp + dx * step * k, tint + dy * step * k, false, burst.t0, burst.n0)
+        burst.restart()
     }
+    // a burst of arrow keys is one commit (one undo step)
+    Timer { id: burst; interval: Theme.burstIdleMs; property real t0: 0; property real n0: 0; onTriggered: p.committed(p.temp, p.tint) }
+    onActiveFocusChanged: if (!activeFocus && burst.running) { burst.stop(); committed(temp, tint) }
     Keys.onLeftPressed: (e) => stepBy(e, -1, 0)
     Keys.onRightPressed: (e) => stepBy(e, 1, 0)
     Keys.onUpPressed: (e) => stepBy(e, 0, 1)

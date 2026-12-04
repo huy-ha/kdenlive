@@ -8,6 +8,7 @@
 #include "toolregistry.h"
 #include "timelinetrace.h"
 #include "tracerecorder.h"
+#include "chatcontroller.h"
 
 #include "bin/bin.h"
 #include "bin/projectclip.h"
@@ -1907,6 +1908,9 @@ QJsonObject AutomationServer::cmdOpen(const QJsonObject &args)
 QJsonObject AutomationServer::cmdQuit(const QJsonObject &args)
 {
     if (args.value(QLatin1String("force")).toBool(false)) {
+        // a forced quit skips the event loop's shutdown: write the conversation and the trace first (H)
+        ChatController::self()->flushStore();
+        TraceRecorder::self()->flush();
         QTimer::singleShot(50, this, []() { std::_Exit(0); });
         return QJsonObject{{QStringLiteral("forced"), true}};
     }

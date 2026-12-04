@@ -288,6 +288,7 @@ Item {
                 cardState: row.mstate || "live"
                 ui: row.ui
                 taskId: row.taskId
+                time: model.time
                 animateAppear: row.fresh
                 asynchronous: !row.fresh && row.chatView !== null && row.chatView.ready
                 onPinToggled: function (id, p) { if (row.chatView) row.chatView.setPinned(id, p) }

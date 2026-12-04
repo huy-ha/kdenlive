@@ -18,6 +18,7 @@ Item {
     property string cardState: "live"
     property var ui: ({})
     property string taskId: ""
+    property var time: undefined          // when the card was posted: earlier than this session = restored (README 2.9)
     property bool animateAppear: true
     // create heavy cards off the critical path (incubated over several frames) when they come into view by scrolling;
     // new cards are created at once so they can animate in
@@ -51,6 +52,8 @@ Item {
         onLoaded: {
             var c = item
             c.animateAppear = host.animateAppear
+            if (c.restored !== undefined && host.time !== undefined && host.time !== null)
+                c.restored = new Date(host.time).getTime() < Theme.sessionStart
             c.width = Qt.binding(function () { return loader.width })
             c.cardId = Qt.binding(function () { return host.cardId })
             c.kind = Qt.binding(function () { return host.cardKind })

@@ -12,6 +12,7 @@ import "LibraryData.js" as LD
 // (persisted by a card through saveUi). Keyboard: Up / Down move and choose, Left / Right fold and unfold.
 ListView {
     id: tree
+    readonly property bool takesKeys: true   // arrow keys navigate here, not the monitor (ChatController::eventFilter)
     property var lib
     property var expanded: ({})
     property string currentNode: "all"

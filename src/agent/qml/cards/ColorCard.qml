@@ -143,13 +143,47 @@ CardFrame {
         return m ? m[1].split(/\s*,\s*/) : null
     }
     function isUnknownTool(e) { return /unknown tool|no such tool|not available/i.test(String(e || "")) }
+    // a list without grade.get is a registry still filling in (a card restored at start): never downgrade on it,
+    // ask again shortly (color-5)
+    property int probeTries: 0
+    Timer { id: probeRetry; interval: 1000; onTriggered: card.probeTools() }
     function probeTools() {
         if (payload.tools) { applyToolList(payload.tools); return }
         readCall("app.tools", {}).then(function (r) {
-            if (r && r.tools) card.applyToolList(r.tools.map(function (t) { return typeof t === "string" ? t : t.name }))
-        }, function (e) { card.applyToolList(card.toolsFromError(e)) })
+            var names = r && r.tools ? r.tools.map(function (t) { return typeof t === "string" ? t : t.name }) : []
+            if (names.indexOf("grade.get") < 0) { if (++card.probeTries < 10) probeRetry.start(); return }
+            card.applyToolList(names)
+        }, function (e) {
+            var names = card.toolsFromError(e)
+            if (names && names.indexOf("grade.get") >= 0) card.applyToolList(names)
+            else if (++card.probeTries < 10) probeRetry.start()
+        })
     }
     Component.onCompleted: { committedGrade = copy(grade); probeTools(); if (!payload.scopes) requestScopes() }
+
+    // ---------------------------------------------------------------- the truth (README 2.9, A)
+    // the clips this card shows; their grade is re-read whenever the project changes them (undo, another card, the
+    // agent, a restart). A gesture or commit of this card in flight is kept: the read waits until it has settled.
+    targetClipIds: { var ids = (target && target.clipIds) || (payload.clip && payload.clip.clipIds) || []
+                     return ids.map(function (x) { return Number(x) }) }
+    onTargetUpdated: function (change) { syncTimer.restart() }
+    Timer { id: syncTimer; interval: 60; onTriggered: card.syncFromProject() }
+    function syncFromProject() {
+        if (!interactive || perClip || targetClipIds.length !== 1) return     // option cards: one grade per shot (left to the colour team)
+        if (dirty || committing || commitQueue.length) { syncTimer.restart(); return }
+        var a = { clipId: targetClipIds[0] }
+        if (payload.sequence || target.sequence) a.sequence = String(payload.sequence || target.sequence)
+        readCall("grade.get", a).then(function (r) {
+            if (card.dirty || card.committing || card.commitQueue.length) { syncTimer.restart(); return }
+            if (!r || !r.grades || !r.grades.length) return
+            var g = r.grades[0].grade || ({})          // an ungraded clip: the technical defaults
+            if (!card.same(g, card.committedGrade)) {
+                card.committedGrade = card.copy(g)
+                card.grade = card.copy(g)
+                card.requestScopes()
+            }
+        }, function (e) { card.artistError(e) })
+    }
 
     // ---------------------------------------------------------------- live preview and commits
     // what the project holds (after the last successful grade.set). Set ONCE at start, never bound to `grade`: a binding
@@ -265,8 +299,8 @@ CardFrame {
                 card.saveAvailable = false
                 return
             }
-            card.error = "Could not apply " + job.label.charAt(0).toLowerCase() + job.label.substring(1) + ": " + e
-                       + ". The frame still shows your change."
+            card.error = card.artistError(e, "Could not apply " + job.label.charAt(0).toLowerCase() + job.label.substring(1))
+                       + (card.targetGone ? "" : " The frame still shows your change.")
             card.retry = { keys: Object.keys(job.patch), label: job.label, kind: job.kind, undoes: job.undoes }
             card.saveUi({ lastError: card.error, retryKeys: card.retry.keys, retryLabel: job.label, retryKind: job.kind, retryUndoes: job.undoes })
             card.pumpCommits()
@@ -646,7 +680,7 @@ CardFrame {
             spacing: Theme.space3
             BusyDots { color: Theme.agentMark }
             UiText { Layout.fillWidth: true; role: "label"; color: Theme.text3; elide: Text.ElideRight
-                     text: "The agent is working. Your adjustments still apply and run first." }
+                     text: (typeof chat !== "undefined" && chat && chat.busyText ? chat.busyText : "The editor is working") + ". Your adjustments still apply and run first." }
         }
 
         RowLayout {

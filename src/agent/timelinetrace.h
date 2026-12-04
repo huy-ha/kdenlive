@@ -91,6 +91,12 @@ public:
         s.lastMismatch = m_stats.lastMismatch;
         m_stats = s;
     }
+Q_SIGNALS:
+    /** @brief What an undo step (or a coalesced gesture) changed, for the chat's cards: {cause: [...], sequences:
+        {uuid: [timeline clip ids]}, closed: [uuid], bin: [bin ids]}. GUI thread. */
+    void changed(const QJsonObject &change);
+
+public:
     /** @brief Time one full snapshot (ms), without changing state. */
     double measureFullSnapshot();
 

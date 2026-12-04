@@ -30,28 +30,53 @@ FocusScope {
     property string demoState: ""          // gallery only: "edit" | "focus"
     readonly property bool editing: input.activeFocus || demoState === "edit"
     readonly property bool scrubbing: scrub.pressed && scrub.moved
-    property var format: function (v) { return (signed && v > 0 ? "+" : "") + v.toFixed(decimals) + (unit.length ? " " + unit : "") }
-    property var parse: function (t) { return parseFloat(String(t).replace(/[^0-9eE+\-.,]/g, "").replace(",", ".")) }
+    // negatives with a true minus (U+2212), as everywhere else in the cards (color-16); parse accepts both
+    property var format: function (v) { return (signed && v > 0 ? "+" : "") + v.toFixed(decimals).replace("-", "−") + (unit.length ? " " + unit : "") }
+    property var parse: function (t) { return parseFloat(String(t).replace(/−/g, "-").replace(/[^0-9eE+\-.,]/g, "").replace(",", ".")) }
     signal edited(real value)                // every change made by the user (drag, type, keys, reset)
     signal committed(real value)             // the end of a gesture: release, Return, reset (one undo step)
     activeFocusOnTab: true
+    // the keys a focused control handles are not taken by the editor's shortcuts (ChatController::eventFilter, E)
+    readonly property bool takesKeys: true
     implicitHeight: Theme.controlHeight - Theme.space1
     implicitWidth: Theme.fieldWidth
     opacity: enabled ? 1 : Theme.disabledOpacity
 
-    function clampRound(v) {
-        v = Math.max(from, Math.min(to, v))
+    // A true value outside [from, to] is shown as it is and never pulled into the range by a touch (README 2.9, E):
+    // relative changes (drag, keys) may stay between the range and where they started.
+    function clampRound(v, start) {
+        var lo = from, hi = to
+        if (start !== undefined && !isNaN(start)) { lo = Math.min(from, start); hi = Math.max(to, start) }
+        v = Math.max(lo, Math.min(hi, v))
         var q = step * Theme.fineFactor
         return Math.round(v / q) * q
     }
-    function set(v, commit) {
+    function set(v, commit, start) {
         if (isNaN(v)) return
-        v = clampRound(v)
+        v = clampRound(v, start)
         if (v !== value) { value = v; edited(v) }
         if (commit) committed(value)
     }
-    function reset() { set(defaultValue, true) }
-    function beginEdit() { input.text = value.toFixed(decimals); input.forceActiveFocus(); input.selectAll() }
+    // the default exactly, not rounded to the fine step
+    function reset() { if (value !== defaultValue) { value = defaultValue; edited(defaultValue) } committed(value) }
+    // a burst of arrow keys is one gesture: the value follows each press, one commit when the keys stop (one undo step)
+    function nudge(d) {
+        if (!burst.running) burst.start0 = value
+        set(value + d, false, burst.start0)
+        burst.restart()
+    }
+    function flushBurst() { if (burst.running) { burst.stop(); committed(value) } }
+    Timer { id: burst; interval: Theme.burstIdleMs; property real start0: 0; onTriggered: nf.committed(nf.value) }
+    onActiveFocusChanged: if (!activeFocus) flushBurst()
+    function beginEdit() { input.text = value.toFixed(decimals); input.startText = input.text; input.forceActiveFocus(); input.selectAll() }
+    // leave edit mode (a press elsewhere in the control): commits only what the artist typed (E: a touch writes nothing)
+    function endEdit() {
+        if (!input.activeFocus) return
+        if (input.text !== input.startText) set(parse(input.text), true)
+        input.focus = false
+    }
+    // a value changed from outside while the editor is open but untouched: the editor shows it (A)
+    onValueChanged: if (input.activeFocus && input.text === input.startText) { input.text = value.toFixed(decimals); input.startText = input.text; input.selectAll() }
 
     Rectangle {
         id: box
@@ -88,9 +113,14 @@ FocusScope {
         font.pixelSize: Theme.fontSizeLabel
         font.features: { "tnum": 1 }
         clip: true
-        onAccepted: { nf.set(nf.parse(text), true); nf.forceActiveFocus() }
-        onEditingFinished: if (activeFocus) nf.set(nf.parse(text), true)
-        Keys.onEscapePressed: nf.forceActiveFocus()
+        // Return commits and leaves edit mode; the key must not travel on to the field's own Return (which edits again)
+        // (the FocusScope would hand focus straight back to this input if it kept its focus flag: drop it first)
+        property string startText: ""
+        function leave() { focus = false; nf.forceActiveFocus() }
+        Keys.onReturnPressed: (e) => { e.accepted = true; nf.set(nf.parse(text), true); leave() }
+        Keys.onEnterPressed: (e) => { e.accepted = true; nf.set(nf.parse(text), true); leave() }
+        onEditingFinished: if (activeFocus && text !== startText) nf.set(nf.parse(text), true)
+        Keys.onEscapePressed: leave()
     }
     MouseArea {
         id: scrub
@@ -108,14 +138,14 @@ FocusScope {
             if (Math.abs(m.x - px) > Theme.space1) moved = true
             if (!moved) return
             var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
-            nf.set(pv + (m.x - px) / Theme.scrubPixelsPerStep * nf.step * f, false)
+            nf.set(pv + (m.x - px) / Theme.scrubPixelsPerStep * nf.step * f, false, pv)
         }
         onReleased: { if (moved) nf.committed(nf.value); else if (!dbl.running) dbl.start() }
         onDoubleClicked: { dbl.stop(); nf.reset() }
         Timer { id: dbl; interval: Qt.styleHints.mouseDoubleClickInterval; onTriggered: nf.beginEdit() }
     }
     FocusRing { target: box; shown: (nf.activeFocus && !input.activeFocus) || demoState === "focus" }
-    Keys.onUpPressed: (e) => set(value + step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1), true)
-    Keys.onDownPressed: (e) => set(value - step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1), true)
+    Keys.onUpPressed: (e) => nudge(step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1))
+    Keys.onDownPressed: (e) => nudge(-step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1))
     Keys.onReturnPressed: beginEdit()
 }

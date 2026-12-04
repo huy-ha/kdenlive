@@ -28,9 +28,11 @@ CardFrame {
     id: card
     readonly property var p: payload || ({})
     readonly property string status: p.status || "open"
-    readonly property bool open: status === "open" && cardState !== "error" && cardState !== "superseded"
+    // F: the card state is honoured: done, interrupted, cancelled, superseded (and a gone target or an unusable payload)
+    // leave no live edit button; error keeps Preview / Try again / Discard (the unfinished version can be looked at)
+    readonly property bool open: status === "open" && interactive
     // Preview and Discard stay reachable on a failed proposal, so its partial sequence can be inspected and removed
-    readonly property bool actionable: status === "open" && cardState !== "superseded"
+    readonly property bool actionable: status === "open" && (interactive || (cardState === "error" && !targetGone && payloadProblem.length === 0))
     // the agent is revising THIS proposal (set by the runtime from the revise task, or our own call in flight):
     // merging or deleting it now would take a half-made sequence. The global chat.busy is deliberately not used.
     readonly property bool revising: busyAction === "revise" || p.revising === true
@@ -84,7 +86,7 @@ CardFrame {
     }
     // plain words for the artist; the raw error goes to the tooltip (and the trace, through the tool call)
     property string actionErrorRaw: ""
-    function fail(what, e) { actionError = what + "."; actionErrorRaw = String(e); busyAction = "" }
+    function fail(what, e) { actionError = card.artistError(e, what); actionErrorRaw = String(e); busyAction = "" }
 
     // ------------------------------------------------------------------ actions (all tool calls)
     function fetchDiff() {

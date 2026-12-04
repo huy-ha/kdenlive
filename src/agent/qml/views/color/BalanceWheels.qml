@@ -37,13 +37,21 @@ RowLayout {
         return [Math.round(t * 100) / 100, Math.round(m * 100) / 100]
     }
     function zone(z) { return grade && grade.balance && grade.balance[z] ? grade.balance[z] : [0, 0] }
-    function patchFor(z, w) {
-        var b = { shadows: zone("shadows"), midtones: zone("midtones"), highlights: zone("highlights") }
-        b[z] = fromWheel(w.bx, w.by)
-        var p = { balance: b }
-        if (z === "shadows") p.shadows = Math.round(w.level * 180) / 100
-        else if (z === "highlights") p.highlights = Math.round(w.level * 180) / 100
-        else p.exposure = Math.round(w.level * 100) / 100
+    // only what the gesture changed (E): the balance for a puck gesture, the level for a strip gesture; a level is
+    // written from the wheel's true value (never one clamped to the strip's range by being shown)
+    function patchFor(z, w, scale) {
+        var p = {}
+        if (w.balanceMoved) {
+            var b = { shadows: zone("shadows"), midtones: zone("midtones"), highlights: zone("highlights") }
+            b[z] = fromWheel(w.bx, w.by)
+            p.balance = b
+        }
+        if (w.levelMoved) {
+            var v = Math.round(w.levelTrue * scale * 100) / 100
+            if (z === "shadows") p.shadows = v
+            else if (z === "highlights") p.highlights = v
+            else p.exposure = v
+        }
         return p
     }
     readonly property int changedCount: ["shadows", "midtones", "highlights"].filter(function (z) {
@@ -60,9 +68,11 @@ RowLayout {
             readonly property var pos: bw.toWheel(bw.zone(modelData.z))
             Binding on bx { value: wheel.pos.x }
             Binding on by { value: wheel.pos.y }
-            Binding on level { value: Math.max(-1, Math.min(1, (bw.grade[wheel.modelData.level] || 0) / wheel.modelData.scale)) }
-            onEdited: bw.edited(bw.patchFor(modelData.z, wheel))
-            onCommitted: bw.committed(bw.patchFor(modelData.z, wheel))
+            readonly property real trueLevel: (bw.grade[wheel.modelData.level] || 0) / wheel.modelData.scale
+            Binding on level { value: Math.max(-1, Math.min(1, wheel.trueLevel)) }
+            Binding on levelTrue { value: wheel.trueLevel }
+            onEdited: bw.edited(bw.patchFor(modelData.z, wheel, modelData.scale))
+            onCommitted: bw.committed(bw.patchFor(modelData.z, wheel, modelData.scale))
         }
     }
 }
