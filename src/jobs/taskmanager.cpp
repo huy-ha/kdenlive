@@ -125,7 +125,10 @@ void TaskManager::discardJobs(const ObjectId &owner, AbstractTask::JOBTYPE type,
             m_taskList[owner.itemId].erase(std::remove(m_taskList[owner.itemId].begin(), m_taskList[owner.itemId].end(), t), m_taskList[owner.itemId].end());
             t->m_runMutex.lock();
             t->m_runMutex.unlock();
-            t->deleteLater();
+            // Do not delete the task here: every task's run() ends in AbstractTaskDone -> taskDone(), which is the one
+            // place that calls deleteLater() on a task that has run. Deleting it here as well let the GUI thread
+            // destroy the object before the pool thread reached deleteLater() in taskDone() (it waits for the list
+            // lock that we hold), which crashed when clips were reloaded in quick succession.
         }
         ix--;
     }
@@ -177,7 +180,7 @@ void TaskManager::discardJob(const ObjectId &owner, const QUuid &uuid)
             // Block until the task is finished
             t->m_runMutex.lock();
             t->m_runMutex.unlock();
-            t->deleteLater();
+            // taskDone() deletes the task (see discardJobs)
         }
         ix--;
     }
