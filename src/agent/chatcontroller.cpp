@@ -4,6 +4,9 @@
 */
 
 #include "chatcontroller.h"
+
+#include <KConfigGroup>
+#include <KSharedConfig>
 #include "toolregistry.h"
 #include "tracerecorder.h"
 
@@ -293,7 +296,37 @@ QString ChatController::qmlBase() const
 
 bool ChatController::agentConnected() const
 {
+    if (m_agentDeclared) {
+        return m_agentConnected;
+    }
     return m_agentConnected || isSignalConnected(QMetaMethod::fromSignal(&ChatController::messageSent));
+}
+
+void ChatController::setAgentAvailable(bool available, const QString &problem)
+{
+    m_agentDeclared = true;
+    m_agentConnected = available;
+    m_agentProblem = available ? QString() : problem;
+    Q_EMIT agentConnectedChanged();
+}
+
+bool ChatController::picturesAllowed() const
+{
+    return KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("picturesAllowed", true);
+}
+
+void ChatController::setPicturesAllowed(bool on)
+{
+    if (on == picturesAllowed()) {
+        return;
+    }
+    { KConfigGroup g = KSharedConfig::openConfig()->group(QStringLiteral("agentic")); g.writeEntry("picturesAllowed", on); g.sync(); }
+    Q_EMIT picturesAllowedChanged();
+}
+
+QStringList ChatController::tools() const
+{
+    return ToolRegistry::self()->names();
 }
 
 QString ChatController::nextId(const QString &prefix)
@@ -343,7 +376,8 @@ QString ChatController::sendImpl(const QString &text, const QVariantList &attach
     if (!agentConnected()) {
         ChatMessage s;
         s.kind = QStringLiteral("status");
-        s.text = QStringLiteral("No agent is connected in this session; the message is kept in the conversation.");
+        s.text = m_agentProblem.isEmpty() ? QStringLiteral("No agent is connected in this session; the message is kept in the conversation.")
+                                          : QStringLiteral("The assistant cannot answer: %1 Ingest, set-up, cards and manual edits still work.").arg(m_agentProblem);
         addMessage(s);
     }
     return id;
@@ -560,6 +594,23 @@ void ChatController::setLibrary(const QVariantMap &library)
     scheduleSave();
 }
 
+void ChatController::adoptLibrary(const QVariantMap &library)
+{
+    for (auto it = library.constBegin(); it != library.constEnd(); ++it) {
+        m_library.insert(it.key(), it.value());
+    }
+    TraceRecorder::self()->setLibraryId(m_library.value(QStringLiteral("id")).toString());
+    { KConfigGroup g = KSharedConfig::openConfig()->group(QStringLiteral("agentic")); g.writeEntry("lastLibrary", m_library.value(QStringLiteral("id")).toString()); g.sync(); }
+    Q_EMIT libraryChanged();
+    save();
+}
+
+void ChatController::setLibrarySelection(const QVariantList &clipIds)
+{
+    m_librarySelection = clipIds;
+    refreshContext();
+}
+
 void ChatController::setStatus(const QVariantMap &status)
 {
     for (auto it = status.constBegin(); it != status.constEnd(); ++it) {
@@ -602,6 +653,12 @@ void ChatController::refreshContext()
                                          {QStringLiteral("ids"), ids}});
             }
         }
+    }
+    if (!m_librarySelection.isEmpty()) {
+        chips.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("clips")},
+                                 {QStringLiteral("label"), m_librarySelection.size() == 1 ? m_librarySelection.first().toString()
+                                                                                          : QStringLiteral("%1 library clips").arg(m_librarySelection.size())},
+                                 {QStringLiteral("ids"), m_librarySelection}});
     }
     if (chips != m_context) {
         m_context = chips;

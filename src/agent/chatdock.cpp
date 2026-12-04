@@ -4,6 +4,9 @@
 */
 
 #include "chatdock.h"
+#include "agentruntime.h"
+#include "gradeservice.h"
+#include "ingestmanager.h"
 #include "tools_common.h"
 #include "chatcontroller.h"
 #include "toolregistry.h"
@@ -121,6 +124,11 @@ ChatViewWidget::ChatViewWidget(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     setMinimumWidth(280);
     rootContext()->setContextProperty(QStringLiteral("chat"), ChatController::self());
+    static bool typesRegistered = false;
+    if (!typesRegistered) {
+        typesRegistered = true;
+        GradeService::registerQmlTypes();
+    }
     load();
 }
 
@@ -202,6 +210,12 @@ void AgentFrontend::init()
     // the editor's tool families (tools_*.cpp); after the automation server has registered its older tools of the same
     // names, which these replace (main.cpp starts the server right after this function)
     QTimer::singleShot(0, r, &AgentTools::registerAll);
+    // after the tools and the automation socket exist: ingest pipeline and the built-in agent's task flow
+    QTimer::singleShot(0, r, []() {
+        IngestManager::init();
+        AgentRuntime::init();
+        ChatController::self()->notifyToolsChanged();
+    });
 
     ToolSpec reload;
     reload.name = QStringLiteral("chat.reload");

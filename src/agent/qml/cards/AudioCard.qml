@@ -81,6 +81,7 @@ CardFrame {
     ListModel { id: rows }
     Timer { id: dragTick; interval: 33; onTriggered: card.revision++ }
     function rowFromClip(c, i) {
+        if (c.clipId === undefined && c.id !== undefined) { c = JSON.parse(JSON.stringify(c)); c.clipId = c.id; if (c.gainDb === undefined) c.gainDb = c.gain }
         var edits = (ui && ui.edits) || {}
         var e = edits[String(c.clipId)]
         var gain = c.gainDb !== undefined && c.gainDb !== null ? c.gainDb : 0
@@ -130,6 +131,30 @@ CardFrame {
         var n = ui && ui.normalised
         if (n) { undoSnapshot = n.snapshot || null; undoIndex = n.undoIndex !== undefined ? n.undoIndex : -1; lastNote = n.note || "" }
         sync()
+        Qt.callLater(measureMissing)
+    }
+    // a card opened without measurements (ui.open_panel) measures its clips once and stores them in its payload
+    function measureMissing() {
+        var clips = payload.clips || [], missing = false
+        for (var i = 0; i < clips.length; ++i) if (clips[i].lufs === undefined || clips[i].lufs === null) missing = true
+        if (!missing || !interactive || payload.measuring) return
+        card.call("audio.measure", { sequence: payload.sequence || "", all: true }).then(function (r) {
+            var by = {}, list = (r && r.clips) || []
+            for (var j = 0; j < list.length; ++j) by[String(list[j].clipId)] = list[j]
+            var out = []
+            for (var k = 0; k < clips.length; ++k) {
+                var c = JSON.parse(JSON.stringify(clips[k]))
+                if (c.clipId === undefined) c.clipId = c.id
+                var m = by[String(c.clipId)] || by[String(c.partner)]
+                if (m) {
+                    if (m.lufs !== undefined) c.lufs = m.lufs
+                    if (m.truePeak !== undefined) c.truePeak = m.truePeak
+                    if (m.gain !== undefined) c.gainDb = m.gain
+                }
+                out.push(c)
+            }
+            card.call("ui.card", { op: "update", id: cardId, payload: { clips: out } })
+        }, function (e) { lastNote = "Could not measure the clips: " + e })
     }
     function saveNormalised() {
         saveUi({ normalised: undoSnapshot || lastNote.length ? { snapshot: undoSnapshot, undoIndex: undoIndex, note: lastNote } : null })

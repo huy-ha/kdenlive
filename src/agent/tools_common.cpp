@@ -43,6 +43,7 @@ void registerAll()
     registerGradeTools();
     registerProposalTools();
     registerMonitorTools();
+    registerGradeCardTools();
 }
 
 QJsonObject fail(const QString &message)

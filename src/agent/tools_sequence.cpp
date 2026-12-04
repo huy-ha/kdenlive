@@ -6,6 +6,7 @@
 // sequence.* (listing, creating, duplicating, editing clips on a timeline, guides) and transform.* (fill / fit / de-squeeze)
 
 #include "tools_common.h"
+#include "mainwindow.h"
 
 #include "bin/bin.h"
 #include "bin/bincommands.h"
@@ -551,7 +552,10 @@ void registerSequenceTools()
             }
             const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
             if (pCore->currentDoc()->getTimeline(uuid, true)) {
-                pCore->projectManager()->setActiveTimeline(uuid);
+                // bring its tab to the front (that also makes it the active timeline)
+                if (!pCore->window() || !pCore->window()->raiseTimeline(uuid)) {
+                    pCore->projectManager()->setActiveTimeline(uuid);
+                }
             } else {
                 pCore->projectManager()->openTimeline(binId, -1, uuid);
             }

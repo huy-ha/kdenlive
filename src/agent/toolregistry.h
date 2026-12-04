@@ -109,6 +109,18 @@ public:
         are held back. The action runs with the context of the call that deferred it (for tracing). */
     void defer(std::function<void()> action);
     bool busy() const;
+    /** @brief True while a tool call runs or within @p ms after one finished: UI side effects of tool edits (raising
+        the effect stack tab) are suppressed then, so edits through tools never change which dock tab is in front. */
+    static bool recentlyActive(int ms = 1500);
+    /** @brief Makes @p ctx the current context while it lives: the deferred completion of an asynchronous tool (an
+        undo push after a bake or a measurement) is then traced with the calling actor, not as a user action. */
+    class ScopedContext
+    {
+    public:
+        ScopedContext(const ToolContext &ctx, const QString &tool);
+        ~ScopedContext();
+    };
+    static void markActivity();
 
     /** @brief The context of the tool call currently executing on the GUI thread, or nullptr outside the tool layer. */
     static const ToolContext *current();

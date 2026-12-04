@@ -401,11 +401,17 @@ void registerGradeTools()
                  QJsonObject p = targetProps;
                  p.insert(QStringLiteral("grade"), TR::obj({}, {}, QStringLiteral("colorsci grade dict")));
                  p.insert(QStringLiteral("merge"), TR::boolean(QStringLiteral("patch the current grade")));
+                 p.insert(QStringLiteral("offset"), TR::obj({}, {}, QStringLiteral("relative change applied to each clip's own current grade: exposure, shadows, highlights, temp, tint "
+                                                                                     "are added; contrast, saturation multiplied (e.g. {\"exposure\": 0.3, \"temp\": 5}). Implies merge.")));
                  p.insert(QStringLiteral("size"), TR::integer(QStringLiteral("LUT size, 33 (default) or 65 for final renders")));
                  return p;
              }(),
-                     {QStringLiteral("grade")}),
+                     {}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 if (!args.contains(QLatin1String("grade")) && !args.contains(QLatin1String("offset"))) {
+                     reply.fail(QStringLiteral("give grade (a grade dict) or offset (a relative change)"));
+                     return;
+                 }
                  QList<Target> list;
                  std::shared_ptr<TimelineItemModel> timeline;
                  QString error;
@@ -415,7 +421,8 @@ void registerGradeTools()
                      return;
                  }
                  const QJsonObject patch = args.value(QLatin1String("grade")).toObject();
-                 const bool merge = args.value(QLatin1String("merge")).toBool();
+                 const QJsonObject offset = args.value(QLatin1String("offset")).toObject();
+                 const bool merge = args.value(QLatin1String("merge")).toBool() || !offset.isEmpty();
                  const int size = qBound(9, integer(args, "size", 33), 65);
                  // the grade per target (merge may differ per target); group targets by identical grade to bake once
                  struct Job
@@ -433,6 +440,15 @@ void registerGradeTools()
                          QJsonObject current = e ? QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object() : QJsonObject();
                          for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
                              current.insert(it.key(), it.value());
+                         }
+                         for (auto it = offset.constBegin(); it != offset.constEnd(); ++it) {
+                             const QString k = it.key();
+                             const double v = it.value().toDouble();
+                             if (k == QLatin1String("contrast") || k == QLatin1String("saturation")) {
+                                 current.insert(k, current.value(k).toDouble(1.0) * v);
+                             } else {
+                                 current.insert(k, current.value(k).toDouble(0.0) + v);
+                             }
                          }
                          g = current;
                      }
@@ -452,6 +468,7 @@ void registerGradeTools()
                  auto remaining = std::make_shared<int>(jobs->size());
                  auto failed = std::make_shared<QString>();
                  auto apply = [reply, jobs, list, failed]() {
+                     const ToolRegistry::ScopedContext scope(reply.context(), QStringLiteral("grade.set"));
                      if (!failed->isEmpty()) {
                          reply.fail(*failed);
                          return;
@@ -769,6 +786,7 @@ void registerGradeTools()
                              return;
                          }
                          ToolRegistry::self()->defer([=]() {
+                             const ToolRegistry::ScopedContext scope(reply.context(), QStringLiteral("audio.normalize"));
                              auto tl = wt.lock();
                              if (!tl) {
                                  reply.fail(QStringLiteral("the sequence was closed"));

@@ -44,6 +44,8 @@ public:
 
     /** @brief Create and start a server if KDENLIVE_AUTOMATION_SOCKET is set; returns nullptr otherwise. */
     static AutomationServer *startFromEnvironment(QObject *parent = nullptr);
+    /** The path the server listens on (empty before it started). */
+    static QString socketPath();
     /** @brief Keep the most recent Qt log messages in memory so that they can be fetched with the "log" command.
         Safe to call before the QApplication exists and more than once. */
     static void installLogCapture();

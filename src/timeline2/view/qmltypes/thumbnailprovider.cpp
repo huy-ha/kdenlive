@@ -6,6 +6,7 @@
 */
 
 #include "thumbnailprovider.h"
+#include <QCoreApplication>
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
@@ -45,7 +46,20 @@ QImage ThumbnailProvider::requestImage(const QString &id, QSize *size, const QSi
     bool ok;
     int frameNumber = id.section('#', -1).toInt(&ok);
     if (ok) {
-        std::shared_ptr<ProjectClip> binClip = pCore->projectItemModel()->getClipByBinID(binId);
+        // agentic fork: this runs on the image provider's thread; if the project is closed meanwhile, this pointer can
+        // be the clip's last owner, and ~ProjectClip must not run here (crash on closing a project while thumbnails load)
+        struct GuiRelease
+        {
+            std::shared_ptr<ProjectClip> p;
+            ~GuiRelease()
+            {
+                if (p) {
+                    QMetaObject::invokeMethod(qApp, [c = std::move(p)]() mutable { c.reset(); }, Qt::QueuedConnection);
+                }
+            }
+        } guard;
+        guard.p = pCore->projectItemModel()->getClipByBinID(binId);
+        std::shared_ptr<ProjectClip> &binClip = guard.p;
         if (binClip) {
             int duration = binClip->frameDuration();
             if (frameNumber > duration && duration > 0) {

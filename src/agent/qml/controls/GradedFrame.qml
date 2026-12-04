@@ -84,7 +84,7 @@ Item {
         property real readout: root.readout
         property real tetra: root.tetrahedral ? 1 : 0
         property real lineWidth: 1.5 / Math.max(1, width)
-        fragmentShader: Qt.resolvedUrl("../../shaders/lut3d.frag.qsb")
+        fragmentShader: "qrc:/agent/shaders/lut3d.frag.qsb"
     }
 
     Rectangle {

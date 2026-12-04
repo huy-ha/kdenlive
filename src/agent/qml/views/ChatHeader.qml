@@ -79,6 +79,31 @@ Rectangle {
                 }
             }
         }
+        // "Let the assistant see pictures": the built-in agent runs through the artist's Claude Code login, so frames it
+        // is shown leave this machine under that account's terms; off = it gets captions and numbers only
+        RowLayout {
+            Layout.fillWidth: true
+            visible: typeof chat !== "undefined" && chat.picturesAllowed !== undefined
+            spacing: Theme.space3
+            UiText {
+                Layout.fillWidth: true
+                role: "meta"
+                color: Theme.text3
+                elide: Text.ElideRight
+                text: typeof chat !== "undefined" && !chat.agentConnected && chat.agentProblem ? "Assistant unavailable: " + chat.agentProblem : ""
+            }
+            Button {
+                objectName: "picturesToggle"
+                small: true
+                variant: "quiet"
+                checkable: true
+                checked: typeof chat !== "undefined" && chat.picturesAllowed === true
+                text: checked ? "Assistant sees pictures" : "Assistant: no pictures"
+                tooltip: "Let the assistant see pictures. The assistant runs through your Claude Code login: frames it looks at leave this Mac "
+                         + "under that account's terms. Off: it gets captions and numbers only."
+                onClicked: chat.picturesAllowed = checked
+            }
+        }
         Flow {
             Layout.fillWidth: true
             spacing: Theme.space2

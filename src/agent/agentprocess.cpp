@@ -118,9 +118,9 @@ QString AgentProcess::writeMcpConfig()
     QJsonObject env{{QStringLiteral("KDL_AGENT_SOCKET"), m_config.socketPath},
                     {QStringLiteral("KDL_AGENT_TASK_ID"), m_config.taskId},
                     {QStringLiteral("KDL_AGENT_PROPOSAL_ID"), m_config.proposalId},
-                    {QStringLiteral("KDL_AGENT_NAME_MAP"), m_tempDir + QStringLiteral("/tool-names.json")},
-                    {QStringLiteral("KDL_AGENT_CONTEXT"), m_tempDir + QStringLiteral("/context.json")},
-                    {QStringLiteral("KDL_AGENT_IMAGE_LOG"), m_tempDir + QStringLiteral("/images.jsonl")}};
+                    {QStringLiteral("KDL_AGENT_NAME_MAP"), QString(m_tempDir + QStringLiteral("/tool-names.json"))},
+                    {QStringLiteral("KDL_AGENT_CONTEXT"), QString(m_tempDir + QStringLiteral("/context.json"))},
+                    {QStringLiteral("KDL_AGENT_IMAGE_LOG"), QString(m_tempDir + QStringLiteral("/images.jsonl"))}};
     if (!m_config.toolFilter.isEmpty()) {
         env.insert(QStringLiteral("KDL_AGENT_TOOL_FILTER"), m_config.toolFilter.join(QLatin1Char(',')));
     }
@@ -390,7 +390,7 @@ void AgentProcess::cancel()
     setState(State::Cancelling);
     // 1. ask nicely: an interrupt ends the turn with a result and keeps the session for a follow-up
     writeLine(QJsonObject{{QStringLiteral("type"), QStringLiteral("control_request")},
-                          {QStringLiteral("request_id"), QStringLiteral("interrupt-") + QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                          {QStringLiteral("request_id"), QString(QStringLiteral("interrupt-") + QUuid::createUuid().toString(QUuid::WithoutBraces))},
                           {QStringLiteral("request"), QJsonObject{{QStringLiteral("subtype"), QStringLiteral("interrupt")}}}});
     // 2. then terminate, 3. then kill (the whole process group, so the bridge goes too)
     m_killTimer.disconnect();

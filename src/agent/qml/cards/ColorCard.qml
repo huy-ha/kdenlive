@@ -77,6 +77,12 @@ CardFrame {
     function rawPath(u) { u = String(u || ""); return u.indexOf("file://") === 0 ? decodeURIComponent(u.substring(7)) : u }
     function targetArgs() {
         var a = { scope: target.id }
+        // the registry's grade.set: timeline clip ids (integers) in a sequence
+        var ids = target.clipIds || (payload.clip && payload.clip.clipIds) || null
+        if (ids) a.clipIds = ids.map(function (x) { return Number(x) })
+        if (target.sequence || payload.sequence) a.sequence = String(target.sequence || payload.sequence)
+        if (payload.proposalId) a.proposalId = String(payload.proposalId)
+        if (ids) return a
         if (payload.clip && payload.clip.id !== undefined) a.clipId = String(payload.clip.id)
         if (target.clipIds) a.clipIds = target.clipIds
         if (target.sceneId !== undefined) a.sceneId = String(target.sceneId)
@@ -159,6 +165,17 @@ CardFrame {
         if (!changed) { if (job.kind === "undo") dropHistory(job.undoes); pumpCommits(); return }
         var args = targetArgs()
         args.set = job.patch; args.before = before; args.label = job.label
+        // relative keys go as an offset (each shot keeps its own base exposure / balance), the rest as a merge
+        var additive = ["exposure", "shadows", "highlights", "temp", "tint"], mult = ["contrast", "saturation"]
+        var off = {}, abs = {}
+        for (var key0 in job.patch) {
+            var v = job.patch[key0], b = before[key0]
+            if (additive.indexOf(key0) >= 0 && typeof v === "number") off[key0] = v - (typeof b === "number" ? b : 0)
+            else if (mult.indexOf(key0) >= 0 && typeof v === "number") off[key0] = v / (typeof b === "number" && b !== 0 ? b : 1)
+            else abs[key0] = v
+        }
+        if (Object.keys(off).length) args.offset = off
+        if (Object.keys(abs).length) { args.grade = abs; args.merge = true }
         committing = true
         call("grade.set", args).then(function (r) {
             card.committing = false

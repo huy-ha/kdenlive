@@ -345,10 +345,23 @@ CardFrame {
         if (!o || !interactive || o.state === "pending" || o.state === "error") return
         var cl = []
         for (var i = 0; i < clips.length; ++i) cl.push(clips[i])
+        // the colour card's own payload: frames of the shots, one target (every shot of the option in the sequence)
+        var frames = [], ids = []
+        for (var j = 0; j < cl.length; ++j) {
+            frames.push({ src: cl[j].frame, clipId: cl[j].clipIds && cl[j].clipIds.length ? cl[j].clipIds[0] : undefined,
+                          label: cl[j].name, pixelAspect: cl[j].pixelAspect || 1 })
+            if (cl[j].clipIds) ids = ids.concat(cl[j].clipIds)
+        }
+        var first = cl.length ? cl[0].id : ""
+        var g0 = (o.grades && o.grades[first]) || o.grade || {}
+        var b0 = (opts.length && opts[0].grades && opts[0].grades[first]) || opts.length && opts[0].grade || {}
         call("ui.card", { op: "post", card: "color", payload: {
                  title: "Colour · option " + o.letter, subtitle: "on: option " + o.letter + ", " + o.name,
-                 scope: "option", option: o.id, sourceCard: cardId, target: target, clips: cl,
-                 grades: o.grades || null, grade: o.grade || null, luts: o.luts || null, lut: o.lut || null } }).then(function () {
+                 scope: "option", option: o.id, sourceCard: cardId, clips: cl, frames: frames,
+                 targets: [{ id: "option", label: "Option " + o.letter + " · all " + cl.length + " shots", clipIds: ids,
+                             sequence: target.sequence || (target.kind !== "proposal" ? target.id : undefined) }],
+                 target: "option", grade: g0, base: b0, sequence: target.sequence,
+                 grades: o.grades || null, luts: o.luts || null, lut: o.lut || null } }).then(function () {
             emitEvent("adjust", { option: o.id, letter: o.letter })
         }, function (err) {
             _fail("Could not open the colour card.", err)

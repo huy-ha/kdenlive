@@ -106,6 +106,7 @@ file(GLOB kdenlive_UIS "ui/*.ui")
 ki18n_wrap_ui(kdenlive_UIS ${kdenlive_UIS})
 
 add_library(kdenliveLib STATIC ${kdenlive_SRCS} ${kdenlive_UIS} definitions.h lib/localeHandling.cpp lib/localeHandling.h)
+target_compile_definitions(kdenliveLib PRIVATE AGENTIC_SOURCE_DIR="${CMAKE_SOURCE_DIR}") # agentic fork: agentic/autoedit lives in the source tree
 
 # Precompile some stdlib/Qt headers for faster build time
 target_precompile_headers(kdenliveLib PRIVATE
@@ -227,7 +228,17 @@ qt_add_executable(kdenlive MACOSX_BUNDLE main.cpp ${kdenlive_extra_SRCS} ${kdenl
 # agentic fork: the chat front end's QML (src/agent/qml) under qrc:/agent/; new files are picked up at the next configure
 file(GLOB_RECURSE AGENT_QML_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.qml ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.js ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*qmldir)
+list(FILTER AGENT_QML_FILES EXCLUDE REGEX "^agent/qml/dev/") # gallery, fixtures and test benches stay out of the app
 qt_add_resources(kdenlive "agentqml" PREFIX "/agent" BASE "agent/qml" FILES ${AGENT_QML_FILES})
+# the grade preview's fragment shader (GradedFrame.qml loads qrc:/agent/shaders/lut3d.frag.qsb)
+find_package(Qt${QT_MAJOR_VERSION} REQUIRED COMPONENTS ShaderTools)
+qt_add_shaders(kdenlive "agentshaders" GLSL "300es,330" PREFIX "/agent" BASE agent FILES agent/shaders/lut3d.frag)
+# the built-in agent's MCP bridge lives next to the application executable
+add_subdirectory(agent/mcpbridge)
+add_dependencies(kdenlive kdenlive_agent_mcp)
+if(APPLE)
+  add_custom_command(TARGET kdenlive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:kdenlive_agent_mcp> $<TARGET_FILE_DIR:kdenlive>/)
+endif()
 target_include_directories(kdenlive
     PRIVATE ${CMAKE_BINARY_DIR}
     )

@@ -207,7 +207,9 @@ std::shared_ptr<ProjectClip> ProjectClip::construct(const QString &id, const QDo
 
 ProjectClip::~ProjectClip()
 {
-    if (pCore->closing || pCore->currentDoc()->closing) {
+    // agentic fork: the document can already be gone when the last owner of a clip lets go (a thumbnail request that
+    // finished while another project was being opened): treat that as closing instead of dereferencing it
+    if ((pCore->closing || !pCore->currentDoc() || pCore->currentDoc()->closing) && m_effectStack) {
         for (auto &p : m_audioProducers) {
             m_effectStack->removeService(p.second);
         }

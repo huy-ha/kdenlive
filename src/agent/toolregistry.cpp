@@ -285,6 +285,7 @@ void ToolRegistry::execute(const Queued &q)
             done(ok, result, error);
         }
         if (guard) {
+            ToolRegistry::markActivity();
             Q_EMIT guard->callFinished(ctx.callId, spec.name, ok);
         }
     };
@@ -348,6 +349,30 @@ void ToolRegistry::drain()
 bool ToolRegistry::busy() const
 {
     return m_busy > 0;
+}
+
+namespace {
+QElapsedTimer s_lastActivity;
+}
+
+ToolRegistry::ScopedContext::ScopedContext(const ToolContext &ctx, const QString &tool)
+{
+    s_stack.append({ctx, tool});
+}
+
+ToolRegistry::ScopedContext::~ScopedContext()
+{
+    s_stack.removeLast();
+}
+
+void ToolRegistry::markActivity()
+{
+    s_lastActivity.start();
+}
+
+bool ToolRegistry::recentlyActive(int ms)
+{
+    return current() != nullptr || ToolRegistry::self()->busy() || (s_lastActivity.isValid() && s_lastActivity.elapsed() < ms);
 }
 
 const ToolContext *ToolRegistry::current()

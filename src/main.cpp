@@ -203,8 +203,28 @@ protected:
     }
 };
 
+// agentic fork: write a symbolised stack to stderr (the run log) on a crash; macOS does not always keep a report
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+static void agenticCrashHandler(int sig)
+{
+    void *frames[96];
+    const int n = backtrace(frames, 96);
+    const char msg[] = "\n*** agentic crash handler: fatal signal, stack follows ***\n";
+    write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 int main(int argc, char *argv[])
 {
+    if (qEnvironmentVariableIsSet("KDENLIVE_AUTOMATION_SOCKET")) {
+        signal(SIGSEGV, agenticCrashHandler);
+        signal(SIGBUS, agenticCrashHandler);
+        signal(SIGABRT, agenticCrashHandler);
+    }
     int result = EXIT_SUCCESS;
 #ifdef USE_DRMINGW
     ExcHndlInit();

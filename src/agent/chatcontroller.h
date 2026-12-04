@@ -78,6 +78,12 @@ class ChatController : public QObject
     Q_PROPERTY(QVariantList context READ context NOTIFY contextChanged)
     Q_PROPERTY(QString qmlBase READ qmlBase CONSTANT)
     Q_PROPERTY(bool agentConnected READ agentConnected NOTIFY agentConnectedChanged)
+    /** plain reason why the built-in agent cannot answer (empty when it can) */
+    Q_PROPERTY(QString agentProblem READ agentProblem NOTIFY agentConnectedChanged)
+    /** "Let the assistant see pictures": frames shown to the agent leave this machine under the Claude account's terms */
+    Q_PROPERTY(bool picturesAllowed READ picturesAllowed WRITE setPicturesAllowed NOTIFY picturesAllowedChanged)
+    /** names of the registered tools (cards hide or adapt controls whose tool does not exist) */
+    Q_PROPERTY(QStringList tools READ tools NOTIFY toolsChanged)
 public:
     static ChatController *self();
 
@@ -92,6 +98,14 @@ public:
     QString qmlBase() const;
     static QUrl qmlBaseUrl();
     bool agentConnected() const;
+    QString agentProblem() const { return m_agentProblem; }
+    void setAgentAvailable(bool available, const QString &problem = QString());
+    bool picturesAllowed() const;
+    void setPicturesAllowed(bool on);
+    QStringList tools() const;
+    Q_INVOKABLE void reconnect() { Q_EMIT reconnectRequested(); }
+    Q_INVOKABLE void retry(const QString &taskId) { Q_EMIT retryRequested(taskId); }
+    void notifyToolsChanged() { Q_EMIT toolsChanged(); }
 
     // ---- QML API (see README) ----
     /** @brief Send a user message (goes through the tool chat.send). Returns the message id. */
@@ -117,6 +131,10 @@ public:
 
     void setBusy(bool busy, const QString &text = QString());
     void setLibrary(const QVariantMap &library);
+    /** Give the current conversation a library id without switching conversations (the first ingest of a new library). */
+    void adoptLibrary(const QVariantMap &library);
+    /** the artist's selection in the library browser (library clip ids); shown as a context chip */
+    void setLibrarySelection(const QVariantList &clipIds);
     void setStatus(const QVariantMap &status);
     bool loadFixture(const QJsonObject &fixture, bool replace, QString *error = nullptr);
     QJsonObject exportConversation() const;
@@ -136,6 +154,10 @@ Q_SIGNALS:
     void statusChanged();
     void contextChanged();
     void agentConnectedChanged();
+    void picturesAllowedChanged();
+    void toolsChanged();
+    void reconnectRequested();
+    void retryRequested(const QString &taskId);
 
 private:
     explicit ChatController(QObject *parent = nullptr);
@@ -159,4 +181,7 @@ private:
     quint64 m_counter{0};
     bool m_restoring{false};
     bool m_agentConnected{false};
+    bool m_agentDeclared{false};
+    QString m_agentProblem;
+    QVariantList m_librarySelection;
 };

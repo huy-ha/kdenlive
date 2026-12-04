@@ -230,11 +230,20 @@ void AutomationServer::installLogCapture()
     }
 }
 
+static QString s_socketPath;
+
+QString AutomationServer::socketPath()
+{
+    return s_socketPath;
+}
+
 AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
 {
-    const QString path = qEnvironmentVariable("KDENLIVE_AUTOMATION_SOCKET");
+    QString path = qEnvironmentVariable("KDENLIVE_AUTOMATION_SOCKET");
     if (path.isEmpty()) {
-        return nullptr;
+        // agentic fork: the built-in agent's MCP bridge reaches the tools through this socket, so a private one is
+        // always opened (owner-only, short path for macOS's 104-byte limit)
+        path = QStringLiteral("/tmp/kdl-agent-%1.sock").arg(QCoreApplication::applicationPid());
     }
     installLogCapture();
     auto *server = new AutomationServer(parent);
@@ -243,6 +252,7 @@ AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
         delete server;
         return nullptr;
     }
+    s_socketPath = path;
     qInfo() << "Automation server listening on" << path;
     return server;
 }

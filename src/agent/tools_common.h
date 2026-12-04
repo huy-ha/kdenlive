@@ -39,6 +39,7 @@ void registerSequenceTools();
 void registerGradeTools();
 void registerProposalTools();
 void registerMonitorTools();
+void registerGradeCardTools();
 
 // ---- registration helpers -----------------------------------------------------------------------------------------
 void add(const QString &name, ToolSpec::Effect effect, const QString &description, const QJsonObject &schema, const RunFn &run,

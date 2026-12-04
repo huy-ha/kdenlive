@@ -33,6 +33,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "jobs/transcodetask.h"
 #include "kddocksetup.h"
 #include "agent/chatdock.h" // agentic fork
+#include "agent/toolregistry.h"
 #include "kdenlivesettings.h"
 #include "keysequencehandler.h"
 #include "layouts/layoutmanagement.h"
@@ -372,6 +373,10 @@ void MainWindow::init()
                 m_assetPanel->showEffectStack(clipName, model, size, showKeyframes);
                 if (m_effectStackDock->asDockWidgetController()->isTabbed() && m_effectStackDock->parent() == m_timelineDock->parent()) {
                     // Don't raise if tabbed with timeline
+                    return;
+                }
+                if (ToolRegistry::recentlyActive()) {
+                    // agentic fork: an edit made through a tool must not change which dock tab is in front
                     return;
                 }
                 bool isClip = model && model->getOwnerId().type == KdenliveObjectType::TimelineClip;

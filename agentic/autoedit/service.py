@@ -315,6 +315,44 @@ def measure(path, rect=None, grade=None, skin_hue=None):
     return res
 
 
+def scopes(path, grade, width=256, out_dir=None):
+    """Waveform and vectorscope of a log frame under a grade (scopes.py instruments), written as small PNGs, plus a skin
+    readout of the warm, moderately saturated pixels (hue on the vectorscope, level, swatch)."""
+    sc = OPTIONAL.get('scopes')
+    if sc is None:
+        raise RuntimeError('scopes.py is not available')
+    from PIL import Image
+    code = _load_code(path).astype(np.float64)[::4, ::4]
+    h, w = code.shape[:2]
+    disp = np.clip(cs.grade_transform(code.reshape(-1, 3), grade).reshape(h, w, 3), 0.0, 1.0)
+    out_dir = out_dir or os.path.join(CACHE_DIR or '/tmp', 'scopes')
+    os.makedirs(out_dir, exist_ok=True)
+    stamp = '%d-%d' % (os.getpid(), int(time.time() * 1000) % 100000000)
+    wf = os.path.join(out_dir, 'wf-%s.png' % stamp)
+    vs = os.path.join(out_dir, 'vs-%s.png' % stamp)
+    Image.fromarray(sc.render_waveform(disp, height=max(64, width // 2), codes=False)).save(wf)
+    Image.fromarray(sc.render_vectorscope(disp, size=width)).save(vs)
+    for old in sorted(f for f in os.listdir(out_dir) if f.endswith('.png'))[:-40]:   # keep the folder small
+        try:
+            os.unlink(os.path.join(out_dir, old))
+        except OSError:
+            pass
+    # skin: pixels near the skin line, mid-level and moderately saturated
+    y = disp @ np.array([0.2126, 0.7152, 0.0722])
+    cb, cr = (disp[..., 2] - y) / 1.8556, (disp[..., 0] - y) / 1.5748
+    hue = np.degrees(np.arctan2(cr, cb)) % 360.0
+    chroma = np.hypot(cb, cr)
+    m = (np.abs(hue - 123.0) < 25) & (chroma > 0.02) & (chroma < 0.25) & (y > 0.2) & (y < 0.85)
+    skin = None
+    if m.mean() > 0.01:
+        rgb = disp[m].mean(0)
+        skin = {'faces': 0, 'hue': float(np.degrees(np.arctan2(float(cr[m].mean()), float(cb[m].mean()))) % 360.0),
+                'level': int(round(float(y[m].mean()) * 100)),
+                'swatch': '#%02x%02x%02x' % tuple(int(round(v * 255)) for v in rgb), 'share': round(float(m.mean()), 3),
+                'note': 'warm mid-tone pixels near the skin line (no face detection)'}
+    return {'waveform': wf, 'vectorscope': vs, 'skin': skin}
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # options
 
@@ -432,6 +470,8 @@ def handle(method, p):
         return {'path': frame_path(p['clip'], p.get('index'), p.get('time'), p.get('cache'))}, b''
     if method == 'measure':
         return measure(_check_path(p['path'], False), p.get('rect'), p.get('grade'), p.get('skin_hue')), b''
+    if method == 'scopes':
+        return scopes(_check_path(p['frame'], False), p.get('grade') or {}, int(p.get('width', 256)), p.get('out')), b''
     if method == 'options':
         return options(p.get('base'), p.get('clips'), p.get('parametric', True)), b''
     if method == 'write_cube':

@@ -14,4 +14,10 @@ set(kdenlive_SRCS
   agent/tools_grade.cpp
   agent/tools_proposal.cpp
   agent/tools_monitor.cpp
+  agent/gradeservice.cpp
+  agent/agentprocess.cpp
+  agent/agentprompt.cpp
+  agent/agentruntime.cpp
+  agent/ingestmanager.cpp
+  agent/tools_gradecards.cpp
   PARENT_SCOPE)

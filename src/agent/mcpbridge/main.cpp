@@ -616,6 +616,11 @@ private:
             const QJsonObject im = v.isString() ? QJsonObject{{QStringLiteral("path"), v.toString()}} : v.toObject();
             const QString path = im.value(QLatin1String("path")).toString();
             const QString caption = im.value(QLatin1String("caption")).toString();
+            if (qEnvironmentVariableIntValue("KDL_AGENT_NO_PICTURES") != 0) {
+                // the artist turned off "Let the assistant see pictures": only the caption and numbers leave the machine
+                content.append(textContent(QStringLiteral("[picture not shown: the artist has turned pictures off] %1").arg(caption)));
+                continue;
+            }
             if (shown >= m_maxImages) {
                 content.append(textContent(QStringLiteral("[%1 more image(s) not shown: limit %2 per result]").arg(images.size() - shown).arg(m_maxImages)));
                 break;

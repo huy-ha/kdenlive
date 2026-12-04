@@ -18,6 +18,9 @@
 // application's undo history (it cannot be undone), archiving is one ordinary undo step.
 
 #include "tools_common.h"
+#include "core.h"
+#include "mainwindow.h"
+#include "doc/docundostack.hpp"
 
 #include "bin/bin.h"
 #include "bin/bincommands.h"
@@ -25,6 +28,7 @@
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "doc/docundostack.hpp"
 #include "doc/kdenlivedoc.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "macros.hpp"
@@ -291,8 +295,27 @@ void setState(const QString &id, const QString &state, Fun &undo, Fun &redo)
 
 } // namespace
 
+namespace {
+QString proposalArg(const QJsonObject &args)
+{
+    const QString id = args.value(QLatin1String("id")).toString();
+    return id.isEmpty() ? args.value(QLatin1String("proposalId")).toString() : id;
+}
+} // namespace
+
 void registerProposalTools()
 {
+    add(QStringLiteral("proposal.undo_merge"), ToolSpec::Edit,
+        QStringLiteral("Undo the merge of a proposal, if it is the last change (otherwise use Edit > Undo)."),
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            QUndoStack *st = pCore ? pCore->undoStack().get() : nullptr;
+            if (!st || !st->canUndo() || !st->undoText().startsWith(QLatin1String("Merge proposal"))) {
+                return fail(QStringLiteral("the merge is not the last change any more; use Edit > Undo"));
+            }
+            st->undo();
+            return QJsonObject{{QStringLiteral("undone"), true}};
+        });
+
     addAsync(QStringLiteral("proposal.begin"), ToolSpec::Edit,
              QStringLiteral("Start a reversible change: duplicate a sequence (default the active one) as '<name> (proposal: <request>)' and return its "
                             "proposal id. Then call edit tools with that proposal id in the call context (the agent runtime sets it for the task; "
@@ -378,10 +401,10 @@ void registerProposalTools()
         QStringLiteral("What a proposal changes against its original: clips added, removed, moved, trimmed (in/out before and after), regraded "
                        "(grade dicts), audio gain changes and other effect changes, and the length; as compact text (one line per change, for the "
                        "proposal card's summary) and as data (clip ids of the proposal, positions for before/after frames)."),
-        TR::obj({{QStringLiteral("id"), TR::str(QStringLiteral("proposal id"))}}, {QStringLiteral("id")}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str(QStringLiteral("proposal id"))}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             Proposal p;
-            if (!findProposal(str(args, "id"), &p)) {
-                return fail(QStringLiteral("unknown proposal '%1'").arg(str(args, "id")));
+            if (!findProposal(proposalArg(args), &p)) {
+                return fail(QStringLiteral("unknown proposal '%1'").arg(proposalArg(args)));
             }
             QString error;
             auto a = loadTimeline(p.original, &error);
@@ -396,19 +419,23 @@ void registerProposalTools()
 
     add(QStringLiteral("proposal.preview"), ToolSpec::View,
         QStringLiteral("Show the proposal's sequence (side proposal, default) or the original (side original) in the timeline and viewer, to compare."),
-        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("side"), enumOf({QStringLiteral("proposal"), QStringLiteral("original")})}}, {QStringLiteral("id")}),
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("show"), TR::boolean(QStringLiteral("false: show the original"))},
+                 {QStringLiteral("side"), enumOf({QStringLiteral("proposal"), QStringLiteral("original")})}}),
         [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             Proposal p;
-            if (!findProposal(str(args, "id"), &p)) {
-                return fail(QStringLiteral("unknown proposal '%1'").arg(str(args, "id")));
+            if (!findProposal(proposalArg(args), &p)) {
+                return fail(QStringLiteral("unknown proposal '%1'").arg(proposalArg(args)));
             }
-            const bool original = str(args, "side") == QLatin1String("original");
+            const bool original = str(args, "side") == QLatin1String("original")
+                || (args.contains(QLatin1String("show")) && !args.value(QLatin1String("show")).toBool());
             const QUuid uuid = original ? p.original : p.copy;
             QString error;
             if (!loadTimeline(uuid, &error)) {
                 return fail(error);
             }
-            pCore->projectManager()->setActiveTimeline(uuid);
+            if (!pCore->window() || !pCore->window()->raiseTimeline(uuid)) {
+                pCore->projectManager()->setActiveTimeline(uuid);
+            }
             return sequenceSummary(uuid);
         });
 
@@ -416,14 +443,14 @@ void registerProposalTools()
         QStringLiteral("Accept a proposal: it becomes the current version of the sequence (takes the original's name and bin folder, becomes "
                        "active; sequences that embed the original are re-pointed to it) and the previous version is archived as '<name> v<N>' in "
                        "the 'Versions' bin folder. One undo step (undo restores everything); the archived version can be reopened at any time."),
-        TR::obj({{QStringLiteral("id"), TR::str()}}, {QStringLiteral("id")}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 return fail(gate);
             }
             Proposal p;
             QString error;
-            if (!openProposal(str(args, "id"), &p, &error)) {
+            if (!openProposal(proposalArg(args), &p, &error)) {
                 return fail(error);
             }
             const QString name = sequenceName(p.original);
@@ -519,14 +546,14 @@ void registerProposalTools()
     add(QStringLiteral("proposal.discard"), ToolSpec::Edit,
         QStringLiteral("Reject a proposal: its sequence is archived as '<name> (discarded)' in 'Versions/Discarded' (deleting a sequence cannot be "
                        "undone in this application; archiving can), and the original is shown again. One undo step."),
-        TR::obj({{QStringLiteral("id"), TR::str()}}, {QStringLiteral("id")}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 return fail(gate);
             }
             Proposal p;
             QString error;
-            if (!openProposal(str(args, "id"), &p, &error)) {
+            if (!openProposal(proposalArg(args), &p, &error)) {
                 return fail(error);
             }
             Fun undo = []() { return true; };
