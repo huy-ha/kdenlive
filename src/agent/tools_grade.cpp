@@ -9,9 +9,12 @@
 // Where the grade lives: on the LUT effect itself. The MLT filter avfilter.lut3d carries the grade dict as the property
 // kdenlive:agentic.grade (JSON) next to av.file (the baked .cube). The filter is part of the sequence's MLT XML, so the
 // grade is saved and loaded with the document, copied by sequence.duplicate / proposal.begin (which clone that XML), and
-// follows undo/redo with the effect object. No sidecar to keep in step. The .cube is named by a hash of the grade, so a
-// grade is baked once and undo never needs to delete files; it is written next to the document (<dir>/luts/) or, for a
-// document never saved, in the cache. grade.get reports lutMissing when the file is gone, and grade.set rebakes it.
+// follows undo/redo with the effect object. No sidecar to keep in step. The .cube is named by a hash of everything the
+// table depends on: the grade dict, the table size, the CONTENT of the look the grade names and the colour engine
+// (bakeStamp). So a grade is baked once, undo never needs to delete files, a look that was refined since can never be
+// served from a file baked with its old content, and a new bake never rewrites a file other clips or documents point at.
+// The file is written next to the document (<dir>/luts/) or, for a document never saved, in the cache. grade.get reports
+// lutMissing when the file is gone and lutOutdated when it was baked from an older look or engine; grade.set rebakes.
 //
 // Baking seam: GradeService (gradeservice.h, the persistent preview service) is not built into the application yet, so
 // bakeCube() runs one short Python process (colorsci.validate_grade + bake_lut + write_cube, about 0.3 s). Replace the
@@ -33,8 +36,11 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QProcess>
@@ -80,6 +86,64 @@ QString lutDir()
 QString canonical(const QJsonObject &grade)
 {
     return QString::fromUtf8(QJsonDocument(grade).toJson(QJsonDocument::Compact));
+}
+
+/** @brief Digest of a file's content, remembered per path until its modification time or size changes. */
+QByteArray fileDigest(const QString &path)
+{
+    struct Entry
+    {
+        QDateTime modified;
+        qint64 size{-1};
+        QByteArray digest;
+    };
+    static QHash<QString, Entry> cache;
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        return QByteArrayLiteral("-");
+    }
+    Entry &e = cache[path];
+    if (e.digest.isEmpty() || e.modified != info.lastModified() || e.size != info.size()) {
+        QFile f(path);
+        e.digest = f.open(QIODevice::ReadOnly) ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha1) : QByteArrayLiteral("?");
+        e.modified = info.lastModified();
+        e.size = info.size();
+    }
+    return e.digest;
+}
+
+/** @brief What a baked table depends on besides the grade dict: the content of the look the grade names (a grade refers
+ *  to its look by name or file, and what is behind the name changes whenever the look is refined) and the colour engine
+ *  that bakes it. Resolved the way looks.load_look resolves a reference: a path that exists, else <engine dir>/looks/NAME.json. */
+QByteArray bakeStamp(const QJsonObject &grade)
+{
+    const QString dir = autoeditDir();
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(fileDigest(dir + QStringLiteral("/colorsci.py")));
+    const QJsonObject look = grade.value(QLatin1String("look")).toObject();
+    QString ref = look.value(QLatin1String("file")).toString();
+    if (ref.isEmpty()) {
+        ref = look.value(QLatin1String("name")).toString();
+    }
+    if (!ref.isEmpty()) {
+        h.addData(fileDigest(dir + QStringLiteral("/looks.py")));
+        QString file = ref;
+        if (!QFileInfo(file).isFile()) {
+            file = dir + QStringLiteral("/looks/") + ref + (ref.endsWith(QLatin1String(".json")) ? QString() : QStringLiteral(".json"));
+        }
+        h.addData(fileDigest(file));
+    }
+    return h.result();
+}
+
+/** @brief The file name of the baked table of a grade (see the note at the top of this file). */
+QString cubeName(const QJsonObject &grade, int size)
+{
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(canonical(grade).toUtf8());
+    h.addData(QByteArray::number(size));
+    h.addData(bakeStamp(grade));
+    return QStringLiteral("grade-%1-%2.cube").arg(QString::fromLatin1(h.result().toHex().left(16))).arg(size);
 }
 
 /** @brief Bake a grade dict to a .cube at @p path (asynchronous; @p done on the GUI thread with an error or empty). */
@@ -230,6 +294,20 @@ QJsonObject gradeState(const Target &t)
     o.insert(QStringLiteral("lut"), file);
     if (!file.isEmpty() && !QFileInfo::exists(file)) {
         o.insert(QStringLiteral("lutMissing"), true);
+    } else if (!json.isEmpty()) {
+        // baked by grade.set: the name says what it was baked from (grade, size, look content, engine). A different name
+        // today means that the look this grade names, or the colour engine, has changed since; a name without a size was
+        // made before the look and the engine were part of it, so nothing can be said about it. Either way the picture is
+        // left as it was graded: grade.set with the same grade brings it up to date.
+        static const QRegularExpression re(QStringLiteral("^grade-[0-9a-f]{16}(?:-(\\d+))?\\.cube$"));
+        const QString name = QFileInfo(file).fileName();
+        const QRegularExpressionMatch m = re.match(name);
+        if (m.hasMatch()) {
+            const int size = m.captured(1).toInt();
+            if (size == 0 || name != cubeName(QJsonDocument::fromJson(json.toUtf8()).object(), size)) {
+                o.insert(QStringLiteral("lutOutdated"), true);
+            }
+        }
     }
     return o;
 }
@@ -376,8 +454,9 @@ void registerGradeTools()
 
     add(QStringLiteral("grade.get"), ToolSpec::Read,
         QStringLiteral("The grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId): the grade dict (colorsci format: exposure, "
-                       "temp, tint, contrast, saturation, shadows, highlights, balance, look ...), the baked LUT file, whether it is enabled, and "
-                       "lutMissing if the file is gone (grade.set rebakes it)."),
+                       "temp, tint, contrast, saturation, shadows, highlights, balance, look ...), the baked LUT file, whether it is enabled, "
+                       "lutMissing if the file is gone, and lutOutdated if it was baked from an older version of the grade's look or of the "
+                       "colour engine (the picture is as it was graded; grade.set with the same grade rebakes it)."),
         TR::obj(targetProps), [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
             QList<Target> list;
             std::shared_ptr<TimelineItemModel> t;
@@ -481,7 +560,6 @@ void registerGradeTools()
                          g = current;
                      }
                      const QString c = canonical(g);
-                     const QString hash = QString::fromLatin1(QCryptographicHash::hash(QByteArray(c.toUtf8() + QByteArray::number(size)), QCryptographicHash::Sha1).toHex().left(16));
                      bool found = false;
                      for (Job &j : *jobs) {
                          if (canonical(j.grade) == c) {
@@ -490,7 +568,7 @@ void registerGradeTools()
                          }
                      }
                      if (!found) {
-                         jobs->append({g, QStringLiteral("%1/grade-%2.cube").arg(dir, hash), {i}});
+                         jobs->append({g, dir + QLatin1Char('/') + cubeName(g, size), {i}});
                      }
                  }
                  auto remaining = std::make_shared<int>(jobs->size());
