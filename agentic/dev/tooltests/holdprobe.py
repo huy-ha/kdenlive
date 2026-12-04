@@ -149,12 +149,28 @@ def main():
     lone = Timed(ed, "audio.set_gain", {"sequence": seq, "clipId": pre, "db": -9}, USER)
     lone.start()
     was_running = paced.is_alive()
+    # the artist's own reads must not wait behind that waiting edit: a card keeps showing the project while it waits
+    time.sleep(0.3)
+    read_waits, read_ok = [], True
+    for tool, args in (("sequence.get", {"sequence": seq}), ("grade.get", {"sequence": seq, "clipId": pre}),
+                       ("monitor.frame", {"sequence": seq, "position": 5, "width": 320})):
+        if not paced.is_alive():
+            break
+        s0 = time.monotonic()
+        r = ed.call(tool, args, USER, timeout=120)
+        if paced.is_alive():      # answered while the append was still running: this is the case under test
+            read_waits.append((tool, time.monotonic() - s0))
+            read_ok = read_ok and bool(r.get("ok"))
+    gain_waiting = lone.is_alive()
     paced.join()
     lone.join()
     ed.ok("debug.pace_chunks", {"pauseMs": -1, "maxItems": 0})
     check(was_running, "the paced append was still running when the card edit was sent")
     check(paced.result.get("ok") and lone.result.get("ok"), "append and card gain both succeeded (%s)" % (lone.result.get("error") or "")[:80])
     check(lone.end >= paced.end, "the card edit of another clip waited for the append (it would land in its undo macro)")
+    check(len(read_waits) >= 2 and read_ok and gain_waiting,
+          "the artist's reads answered during the append while their own edit waited (%s)" % ", ".join("%s %.2f s" % x for x in read_waits))
+    check(all(w < 2.0 for _, w in read_waits), "none of those reads waited for the append (slowest %.2f s)" % max([w for _, w in read_waits] or [0]))
     index, texts = undo_texts(ed)
     check(index == base_index + 2 and texts[-2] == "Append 20 clips" and texts[-1].split()[0] == "Audio",
           "undo stack: the append, then the artist's gain as its own step (%s)" % texts[-2:])

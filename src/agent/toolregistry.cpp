@@ -570,9 +570,15 @@ void ToolRegistry::dispatch(const Queued &q, int waitedMs)
             return;
         }
     }
-    // calls of one actor (and task) never overtake each other: a top-level call queues behind an earlier one of the same
-    // actor that still waits (nested calls made by a running tool are part of that tool and are not held back)
-    if (s_stack.isEmpty() && !m_queue.isEmpty()) {
+    // edits of one actor (and task) never overtake each other: a top-level edit queues behind an earlier call of the
+    // same actor that still waits (nested calls made by a running tool are part of that tool and are not held back).
+    // Only calls that CHANGE the project have an order to keep. A read, a measurement, a monitor call or a card post
+    // may pass the same actor's waiting edit: it sees the project as it is, the edit not having happened yet, which
+    // is what a card must be able to show while it says that its edit waits. Without this, one waiting card edit
+    // froze every later read of the artist's cards until the held operation ended.
+    const ToolSpec *incoming = find(q.name);
+    const bool keepsOrder = !incoming || incoming->effect == ToolSpec::Edit;
+    if (keepsOrder && s_stack.isEmpty() && !m_queue.isEmpty()) {
         const QString who = q.ctx.actor + QLatin1Char('/') + q.ctx.taskId;
         for (const Queued &w : std::as_const(m_queue)) {
             if (w.ctx.actor + QLatin1Char('/') + w.ctx.taskId == who) {
@@ -653,18 +659,22 @@ void ToolRegistry::drainLanes()
         return;
     }
     Q_EMIT lanesOpen();
-    QSet<QString> blocked; // an actor whose earlier call still waits keeps its order
+    QSet<QString> blocked; // an actor whose earlier edit still waits keeps the order of its edits (see dispatch())
     for (int i = 0; i < m_queue.size() && m_deferDepth == 0 && m_busy > 0;) {
         const Queued &q = m_queue.at(i);
         const QString who = q.ctx.actor + QLatin1Char('/') + q.ctx.taskId;
-        if (!blocked.contains(who) && mayRunNow(q.name, q.args, q.ctx)) {
+        const ToolSpec *spec = find(q.name);
+        const bool keepsOrder = !spec || spec->effect == ToolSpec::Edit;
+        if ((!keepsOrder || !blocked.contains(who)) && mayRunNow(q.name, q.args, q.ctx)) {
             const Queued run = m_queue.takeAt(i);
             execute(run);
             i = 0; // the call may have changed the queue
             blocked.clear();
             continue;
         }
-        blocked.insert(who);
+        if (keepsOrder) {
+            blocked.insert(who);
+        }
         ++i;
     }
 }
