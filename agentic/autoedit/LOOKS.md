@@ -9,7 +9,21 @@ has made every shot correct and consistent, and it is the artist's decision: the
 artist picks, refines or adjusts. A look never fixes a technical problem; if a shot needs a look to "work", its grade
 is wrong.
 
-Code: `looks.py`. Looks: `looks/*.json`. Shipped: `neutral` (identity) and `filmic-soft` (restrained, general purpose).
+Code: `looks.py`. Looks: `looks/*.json`. Shipped: `neutral` (identity), `filmic-soft` (restrained, general purpose) and
+a family of four warm looks made for daylight footage of people in a park, after the palette of the film "Her" (one
+warm family from red to yellow, cool hues drained, a cream white ceiling, deep blacks):
+
+| look | what it is | measured on the picnic test cut (10 shots) |
+|---|---|---|
+| `warm-pastel` | closest to the reference | white ceiling 85-87 % and cream; cool colours 1-5 % of all colour (16 % where a pale blue suit fills the frame); grass at 0.6 of its colour strength, hue 2 deg towards yellow |
+| `warm-pastel-gentle` | the same palette with half of the tone curve, tint and glow | ceiling 89-93 %; grass as in warm-pastel |
+| `sunlit-olive` | sunnier: grass turns to a warm olive and keeps more colour | ceiling 88-91 %; grass at 0.8 of its colour strength, hue 7-8 deg towards yellow |
+| `soft-coral` | softest: pastel greens, almost colourless sky | ceiling 86-89 %; grass at 0.63, hue 5 deg towards yellow |
+
+Skin under all four (masked skin instrument): sunlit faces stay on the skin-tone line (123-125 deg), shaded faces sit
+4-8 deg towards yellow (1-3 deg more than in the technical grade), and the spread across shots drops from 14 to 8-10 deg.
+The numbers are from 2026-12-04, after an independent review asked for quieter greens (warm-pastel), deep blacks
+(soft-coral) and less lime in the grass (sunlit-olive).
 
 ## Interface
 

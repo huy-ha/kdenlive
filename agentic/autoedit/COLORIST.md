@@ -44,7 +44,7 @@ A directory containing:
 | history.jsonl | every change: seq, time, cmd, target, note, `grades: {id: [before, after]}`, plus undo / redo records |
 | versions/NAME.json | saved versions |
 | views/ | every picture, numbered in creation order |
-| cache/ | preview LUTs (`luts/*.npy`, 33^3, keyed by a grade hash), exact decodes (`frames/*.npy`, float16), key numbers (`keynums.json`) |
+| cache/ | preview LUTs (`luts/*.npy`, 33^3, keyed by a hash of the grade and of the content of the look it names, so an edited look file is picked up at once), exact decodes (`frames/*.npy`, float16), key numbers (`keynums.json`) |
 
 ## Shot targets
 

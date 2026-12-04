@@ -140,6 +140,14 @@ to drag skin onto a line.
 COMMANDS: `$PY colorist.py compare skin`; `$PY colorist.py view 2 --overlay matte:skin:faces` (confirm the
 mask sits on skin and not on hair, hands over faces or prints); the skin numbers are in `measure 2` (`skin~ hue(dev) Y`).
 
+**Never change a shot on the strength of `skin~` alone.** It samples the face box and is approximate: on a face lying
+sideways with hands in front of it, it read Y' 46 % where the masked instrument found 31 % (1.1 stops under the
+scene), and a correction made from it went the wrong way until a second opinion caught it. Before any exposure,
+saturation or balance change that is justified by a face, run the masked instrument on the cut and look at its strip:
+`$PY skin.py report --edl SESSION/edl.json --grades SESSION/grades.json --out DIR` (`stops vs scene`, `chroma x`,
+confidence; `skin_strip.jpg`). Run it again after the change. When the two disagree, the masked instrument and your
+eyes on the strip decide, not `skin~`.
+
 ### Step 5: Match the group to the hero
 
 For every other shot in the group, compare it with the hero in this order: **exposure/key → black → white /

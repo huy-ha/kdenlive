@@ -22,6 +22,9 @@ sound.
   - *Warm / golden*: warmer highlights, mids nudged back toward neutral so skin does not go orange, neutral shadows.
   - *Cool / calm*: cooler shadows and mids, skin held in band, slightly lower saturation.
   - *Filmic soft*: gentler contrast toe, highlight roll-off, restrained saturation (`looks/filmic-soft.json`).
+  - *Warm pastel family* (after the palette of "Her"; daylight, people, a park): `warm-pastel` (closest to the
+    reference), `warm-pastel-gentle` (same palette, half the tone curve and tint), `sunlit-olive` (grass to a warm
+    olive, more colour kept), `soft-coral` (softest). Measured facts for each are in `LOOKS.md`.
   - *Rich contrast*: more mid contrast, mid saturation up, shadow saturation rolled off.
 - Offer each at two strengths (e.g. 0.5 and 1.0). `looks.options(base_grade)` gives both as grade references.
 

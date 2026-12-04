@@ -76,6 +76,21 @@ def _hash(obj):
     return hashlib.sha1(json.dumps(obj, sort_keys=True, default=float).encode()).hexdigest()[:16]
 
 
+def _grade_key(grade):
+    """Cache key of a grade's rendering. A grade names its look ({'name' or 'file', 'strength'}), so the key must also
+    cover what that name currently means: without it, a look edited on disk kept coming out of the LUT cache in its old
+    form for every shot rendered before the edit, and an options sheet silently mixed old and new."""
+    g = {k: v for k, v in grade.items() if k not in cs.META_KEYS}
+    lk = g.get('look')
+    if isinstance(lk, dict) and ('name' in lk or 'file' in lk):
+        try:
+            import looks
+            g['look@content'] = _hash(looks.resolve_look(lk)[0])
+        except Exception:   # an unknown look fails later, where the grade is validated, with a proper message
+            pass
+    return _hash(g)
+
+
 def _r(x, n=4):
     if isinstance(x, dict):
         return {k: _r(v, n) for k, v in x.items()}
@@ -492,7 +507,7 @@ class Session:
         return self.effective(doc['grades'][gid])
 
     def lut(self, grade):
-        key = _hash({k: v for k, v in grade.items() if k not in cs.META_KEYS})
+        key = _grade_key(grade)
         if key in self._luts:
             return self._luts[key]
         p = os.path.join(self.path, 'cache', 'luts', key + '.npy')
@@ -578,7 +593,7 @@ class Session:
     def shot_keynums(self, i, version=None, grade=None, at='mid'):
         g = grade if grade is not None else self.grade_of(i, version)
         clip = self.segments[i]['clip']
-        key = '%s|%d|%s' % (_hash({k: v for k, v in g.items() if k not in cs.META_KEYS}), self.footage.cached_index(clip, self.time_of(i, at)), clip)
+        key = '%s|%d|%s' % (_grade_key(g), self.footage.cached_index(clip, self.time_of(i, at)), clip)
         if key not in self._sigs:
             img, boxes, _ = self.picture(i, at, grade=g)
             self._sigs[key] = self.keynums(img, boxes)
