@@ -1,0 +1,162 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+#pragma once
+
+#include <QAbstractListModel>
+#include <QDateTime>
+#include <QJsonObject>
+#include <QObject>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantMap>
+
+/** @brief One entry of the conversation: a user message, agent text, a card or a status line. */
+struct ChatMessage
+{
+    QString id;
+    QString kind; // user | agent | card | status
+    QString text;
+    QString card; // card kind for kind == card, e.g. "grade-options"
+    QVariantMap payload;
+    QString state; // live | pending | running | done | superseded | error  (free for cards; documented in README)
+    QVariantMap ui; // the card's own persisted UI state (selected row, scroll, expanded sections ...)
+    qint64 time{0}; // ms since epoch
+    QString taskId;
+    QVariantList attachments; // [{name, path, url, kind}]
+
+    QJsonObject toJson() const;
+    static ChatMessage fromJson(const QJsonObject &o);
+};
+
+/** @class ChatMessageModel
+    @brief List model of the conversation. Streaming text updates one row in place (dataChanged on the text role only). */
+class ChatMessageModel : public QAbstractListModel
+{
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+public:
+    enum Roles { IdRole = Qt::UserRole + 1, KindRole, TextRole, CardRole, PayloadRole, StateRole, UiRole, TimeRole, TaskIdRole, AttachmentsRole };
+    explicit ChatMessageModel(QObject *parent = nullptr);
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    int count() const;
+
+    int indexOf(const QString &id) const;
+    const ChatMessage *find(const QString &id) const;
+    void append(const ChatMessage &m);
+    bool update(const QString &id, const std::function<void(ChatMessage &)> &change, const QList<int> &roles);
+    bool remove(const QString &id);
+    void reset(const QList<ChatMessage> &messages);
+    const QList<ChatMessage> &messages() const;
+    Q_INVOKABLE QJsonObject get(int row) const;
+
+Q_SIGNALS:
+    void countChanged();
+    void changed();
+
+private:
+    QList<ChatMessage> m_messages;
+};
+
+/** @class ChatController
+    @brief The application-level back end of the chat front end, exposed to QML as the context object "chat".
+    It survives closing and opening documents; the conversation is stored per library and restored at start.
+    The contract for QML authors is src/agent/README.md.
+ */
+class ChatController : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QObject *messages READ messagesObject CONSTANT)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString busyText READ busyText NOTIFY busyChanged)
+    Q_PROPERTY(QVariantMap library READ library NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList context READ context NOTIFY contextChanged)
+    Q_PROPERTY(QString qmlBase READ qmlBase CONSTANT)
+    Q_PROPERTY(bool agentConnected READ agentConnected NOTIFY agentConnectedChanged)
+public:
+    static ChatController *self();
+
+    QObject *messagesObject();
+    ChatMessageModel *model();
+    bool busy() const;
+    QString busyText() const;
+    QVariantMap library() const;
+    QVariantMap status() const;
+    QVariantList context() const;
+    /** @brief Where the chat QML comes from: "qrc:/agent/" or file:// of KDENLIVE_AGENT_QML_DIR (with a trailing slash). */
+    QString qmlBase() const;
+    static QUrl qmlBaseUrl();
+    bool agentConnected() const;
+
+    // ---- QML API (see README) ----
+    /** @brief Send a user message (goes through the tool chat.send). Returns the message id. */
+    Q_INVOKABLE QString send(const QString &text, const QVariantList &attachments = QVariantList());
+    /** @brief Files or folders dropped from the Finder (goes through chat.drop, which starts ingest). */
+    Q_INVOKABLE void drop(const QVariantList &urls);
+    /** @brief Call a tool as the user. Returns a request id; the result arrives with toolResult(requestId, ...). */
+    Q_INVOKABLE QString call(const QString &tool, const QVariantMap &args = QVariantMap(), const QVariantMap &options = QVariantMap());
+    Q_INVOKABLE QString postCard(const QString &card, const QVariantMap &payload, const QVariantMap &options = QVariantMap());
+    Q_INVOKABLE bool updateCard(const QString &id, const QVariantMap &payloadPatch, const QString &state = QString());
+    Q_INVOKABLE QString postMessage(const QString &kind, const QString &text, const QVariantMap &options = QVariantMap());
+    Q_INVOKABLE bool appendText(const QString &id, const QString &chunk);
+    Q_INVOKABLE bool setState(const QString &id, const QString &state);
+    /** @brief Persist a card's own UI state (shallow merge); restored as the "ui" role after a restart. */
+    Q_INVOKABLE bool setCardUi(const QString &id, const QVariantMap &ui);
+    Q_INVOKABLE QJsonObject message(const QString &id) const;
+    Q_INVOKABLE bool remove(const QString &id);
+    Q_INVOKABLE void clear();
+    /** @brief A card tells the agent about something the artist did in it (a choice, a selection). Traced. */
+    Q_INVOKABLE void cardEvent(const QString &id, const QString &name, const QVariantMap &data = QVariantMap());
+    Q_INVOKABLE void cancelTask(const QString &taskId);
+    Q_INVOKABLE void refreshContext();
+
+    void setBusy(bool busy, const QString &text = QString());
+    void setLibrary(const QVariantMap &library);
+    void setStatus(const QVariantMap &status);
+    bool loadFixture(const QJsonObject &fixture, bool replace, QString *error = nullptr);
+    QJsonObject exportConversation() const;
+
+    /** @brief Register the chat.* and ui.card tools. */
+    void registerTools();
+
+Q_SIGNALS:
+    void toolResult(const QString &requestId, bool ok, const QVariant &result, const QString &error);
+    /** the artist sent a message: the agent runtime listens to this */
+    void messageSent(const QString &id, const QString &text, const QVariantList &attachments);
+    void filesDropped(const QStringList &paths);
+    void taskCancelRequested(const QString &taskId);
+    void cardEventEmitted(const QString &id, const QString &name, const QVariantMap &data);
+    void busyChanged();
+    void libraryChanged();
+    void statusChanged();
+    void contextChanged();
+    void agentConnectedChanged();
+
+private:
+    explicit ChatController(QObject *parent = nullptr);
+    QString nextId(const QString &prefix);
+    QString addMessage(ChatMessage m);
+    QString storeDir() const;
+    void scheduleSave();
+    void save();
+    void loadLibrary(const QString &libraryId);
+    QString sendImpl(const QString &text, const QVariantList &attachments);
+    QJsonObject dropImpl(const QStringList &paths);
+
+    ChatMessageModel m_model;
+    bool m_busy{false};
+    QString m_busyText;
+    QVariantMap m_library;
+    QVariantMap m_status;
+    QVariantList m_context;
+    QTimer m_saveTimer;
+    QTimer m_contextTimer;
+    quint64 m_counter{0};
+    bool m_restoring{false};
+    bool m_agentConnected{false};
+};

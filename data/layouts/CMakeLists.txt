@@ -3,6 +3,7 @@
 
 INSTALL (FILES
     audio.json
+    chat.json
     color.json
     editing.json
     editing_vertical.json

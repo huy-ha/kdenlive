@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kdenlive-agentic/ingest-library/2",
+  "title": "Ingest library (DIR/library.json)",
+  "description": "Single description of an ingested library for the chat interface. Paths of caches are relative to the library folder; source paths are absolute. See INGEST.md.",
+  "type": "object",
+  "required": ["schema", "version", "library", "clips", "groups", "collections"],
+  "properties": {
+    "schema": {"const": "kdenlive-agentic/ingest-library"},
+    "version": {"const": 2},
+    "library": {
+      "type": "object",
+      "required": ["name", "root"],
+      "properties": {
+        "name": {"type": "string"},
+        "root": {"type": "string", "description": "absolute path of the library folder"},
+        "created": {"type": "string"},
+        "updated": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+        "settings": {
+          "type": "object",
+          "properties": {
+            "squeeze": {"type": "number"},
+            "manual_lens_is_anamorphic": {"type": "boolean"},
+            "target_lufs": {"type": "number"},
+            "jobs": {"type": "integer"}
+          }
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "state": {"enum": ["running", "done", "failed", "cancelled"], "description": "running: an ingest holds DIR/.lock (if no process holds it, the run was killed hard: re-run to resume)"},
+        "started": {"type": ["string", "null"]},
+        "finished": {"type": "string"},
+        "seconds": {"type": "number"},
+        "pid": {"type": "integer"},
+        "files": {"type": "integer"},
+        "new": {"type": "integer"},
+        "jobs": {"type": "integer"},
+        "load": {"type": "array", "items": {"type": "number"}, "description": "1, 5, 15 min load averages at the end"},
+        "message": {"type": "string", "description": "failed: why"},
+        "reason": {"type": ["string", "null"], "description": "cancelled: the signal"},
+        "timing": {"type": "object", "additionalProperties": {"$ref": "#/$defs/stageTiming"}},
+        "history": {"type": "array", "description": "earlier runs (last 20), oldest first, same fields without history", "items": {"type": "object"}}
+      }
+    },
+    "tools": {"type": "object"},
+    "grade_key": {"type": ["string", "null"], "description": "Fingerprint of the inputs of the last library-level colour solve; the solve is skipped when unchanged."},
+    "clocks": {
+      "description": "Per camera body (device key): is its clock trusted for time of day? Kept across runs; 'doubtful' is sticky. Time of day appears in titles and tags only for 'trusted' bodies.",
+      "type": "object",
+      "additionalProperties": {"type": "object", "required": ["state"], "properties": {
+        "state": {"enum": ["trusted", "doubtful", "unknown"]},
+        "evidence": {"type": ["string", "null"]}}}
+    },
+    "clips": {"type": "array", "items": {"$ref": "#/$defs/clip"}},
+    "groups": {
+      "type": "object",
+      "required": ["shoots"],
+      "properties": {
+        "method": {"type": ["string", "null"]},
+        "shoots": {"type": "array", "items": {"$ref": "#/$defs/shoot"}}
+      }
+    },
+    "collections": {"type": "array", "items": {"$ref": "#/$defs/collection"}},
+    "summary": {
+      "type": "object",
+      "description": "the ingest card's closing summary",
+      "properties": {
+        "clips": {"type": "integer", "description": "clips with facts (analysed), missing ones excluded"},
+        "duration_s": {"type": "number"},
+        "shoots": {"type": "array"}, "cameras": {"type": "array"}, "log_formats": {"type": "array"},
+        "anamorphic": {"type": "array"}, "needs_attention": {"type": "array"},
+        "errors": {"type": "array", "description": "per-clip stage errors (a clip can have facts and still miss e.g. its strip)"},
+        "failed": {"type": "array", "description": "clips without facts: not even probed; nothing else is known", "items": {"type": "object", "properties": {"clip": {"type": "string"}, "name": {"type": "string"}, "reason": {"type": "string"}}}},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "clips whose source file no longer exists"}
+      }
+    },
+    "grade_report": {"type": "array", "items": {"type": "string"}},
+    "plan": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/plan"}]}
+  },
+  "$defs": {
+    "stageTiming": {
+      "type": "object",
+      "properties": {
+        "busy_s": {"type": "number", "description": "summed worker time"},
+        "first_t": {"type": ["number", "null"], "description": "wall seconds from start to the first finished unit"},
+        "last_t": {"type": ["number", "null"]},
+        "units": {"type": "integer"}
+      }
+    },
+    "clip": {
+      "type": "object",
+      "required": ["id", "name", "source", "done"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_.~-]+$", "description": "file stem with other characters replaced by _, made unique with ~N"},
+        "name": {"type": "string"},
+        "source": {
+          "type": "object",
+          "required": ["path", "size", "mtime_ns"],
+          "properties": {"path": {"type": "string"}, "size": {"type": "integer"}, "mtime_ns": {"type": "integer"}}
+        },
+        "done": {"type": "array", "items": {"enum": ["probe", "thumbnail", "decode", "quality", "audio", "rtmd", "grade-measure", "vision"]}},
+        "errors": {"type": "object", "additionalProperties": {"type": "string"}},
+        "missing": {"type": "boolean", "description": "the source file no longer exists: kept for reference, left out of groups, tags and plan"},
+        "facts": {"$ref": "#/$defs/facts"},
+        "display": {
+          "type": "object",
+          "properties": {
+            "aspect": {"type": "number", "description": "display aspect after de-squeeze"},
+            "squeeze_applied": {"type": "number", "description": "horizontal factor applied to thumbnail and strip"}
+          }
+        },
+        "thumbnail": {
+          "type": "object",
+          "required": ["path", "w", "h"],
+          "properties": {"path": {"type": "string"}, "w": {"type": "integer"}, "h": {"type": "integer"}, "at_s": {"type": "number"},
+                         "look": {"enum": ["display transform", "as recorded"]}}
+        },
+        "strip": {
+          "type": "object",
+          "required": ["path", "count", "cols", "rows", "frame_w", "frame_h", "times"],
+          "description": "sprite for hover skimming: frame i is at column i % cols, row i // cols; times[i] is its source time in s",
+          "properties": {"path": {"type": "string"}, "count": {"type": "integer"}, "cols": {"type": "integer"}, "rows": {"type": "integer"},
+                         "frame_w": {"type": "integer"}, "frame_h": {"type": "integer"},
+                         "times": {"type": "array", "items": {"type": "number"}},
+                         "look": {"type": "string"}, "decoder": {"enum": ["videotoolbox", "software", "videotoolbox keyframes", "software keyframes"]}}
+        },
+        "frames": {
+          "type": "object",
+          "description": "log frames for the colour solver: dir/NNNNN.jpg, frame N at times[N-1]",
+          "properties": {"dir": {"type": "string"}, "count": {"type": "integer"}, "step_s": {"type": "number"}, "w": {"type": "integer"},
+                         "h": {"type": "integer"}, "times": {"type": "array", "items": {"type": "number"}}, "look": {"type": "string"}}
+        },
+        "analysis": {
+          "type": "object",
+          "properties": {
+            "anamorphic": {
+              "type": "object",
+              "required": ["is_anamorphic", "confidence", "squeeze", "reason"],
+              "properties": {"is_anamorphic": {"type": ["boolean", "null"]}, "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                             "squeeze": {"type": "number"}, "needs_desqueeze": {"type": "boolean"}, "reason": {"type": "string"},
+                             "evidence": {"type": "array", "items": {"type": "string"}}}
+            },
+            "audio": {"type": "object", "properties": {
+              "integrated_lufs": {"type": ["number", "null"]}, "true_peak_dbtp": {"type": ["number", "null"]}, "range_lu": {"type": ["number", "null"]},
+              "class": {"enum": ["none", "near-silent", "ambience", "loud events", "speech or activity"]},
+              "class_is_estimate": {"type": "boolean"}, "suggested_gain_db": {"type": "number"}, "target_lufs": {"type": "number"},
+              "gain_limited_by_peak": {"type": "boolean"}, "noise_floor_lufs": {"type": "number"}}},
+            "image": {"type": "object", "description": "exposure in scene stops re 18% grey (log footage) or code values; sharpness score (relative within a shoot)"},
+            "motion": {"type": "object", "properties": {"samples": {"type": "integer"}, "fps": {"type": "number", "description": "whole-clip sample rate (keyframe rate in keyframe mode)"},
+                                                        "ends_from": {"type": "string"}, "jitter_pct": {"type": ["number", "null"]}, "jitter_p90_pct": {"type": "number"},
+                                                        "shaky_start_s": {"type": "number"}, "shaky_end_s": {"type": "number"}, "shaky_fraction": {"type": "number"}}},
+            "rtmd": {"type": "object", "properties": {"path": {"type": "string"}, "packets": {"type": "integer"},
+                                                      "changed": {"type": "array", "items": {"type": "string"}}}},
+            "vision": {"type": "object", "properties": {"faces_frac": {"type": "number"}, "animals_frac": {"type": "number"},
+                                                        "max_face_area": {"type": "number"}, "frames": {"type": "integer"}}}
+          }
+        },
+        "grade": {
+          "type": "object",
+          "properties": {"kind": {"const": "technical-base"}, "solver": {"type": ["string", "null"]}, "lut": {"type": ["string", "null"]},
+                         "params": {"type": "object", "description": "the solver's grade dict (gamma, gamut, black, exposure, neutral, ...)"}}
+        },
+        "flags": {"type": "array", "items": {"$ref": "#/$defs/flag"}},
+        "usable_s": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "trims": {"type": "array", "description": "silent trims behind usable_s (record-button shake): facts, not flags",
+                  "items": {"type": "object", "required": ["what", "span_s"], "properties": {"what": {"enum": ["shaky-start", "shaky-end"]},
+                            "span_s": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}}},
+        "tags": {
+          "type": "object",
+          "required": ["auto", "model"],
+          "properties": {
+            "auto": {"type": "array", "items": {"type": "string"}, "description": "factual tags from ingest, rewritten on every run"},
+            "model": {"type": "array", "items": {"type": "string"}, "description": "tags added later by the language model; preserved by ingest"}
+          }
+        },
+        "shoot": {"type": "string"},
+        "scene": {"type": "string"}
+      }
+    },
+    "facts": {
+      "type": "object",
+      "required": ["duration_s", "video", "log"],
+      "properties": {
+        "container": {"type": ["string", "null"]},
+        "size_bytes": {"type": "integer"},
+        "duration_s": {"type": "number"},
+        "bit_rate": {"type": "integer"},
+        "video": {"type": "object", "required": ["width", "height", "fps"], "properties": {
+          "codec": {"type": ["string", "null"]}, "width": {"type": "integer"}, "height": {"type": "integer"}, "fps": {"type": ["number", "null"]},
+          "fps_rational": {"type": ["string", "null"]}, "frames": {"type": "integer"}, "sar": {"type": "number"}, "color": {"type": "object"}}},
+        "audio": {"type": ["object", "null"]},
+        "creation_time_utc": {"type": ["string", "null"]},
+        "capture_local": {"type": ["string", "null"], "description": "camera local time with UTC offset (Sony XML)"},
+        "timecode": {"type": ["string", "null"]},
+        "camera": {"type": "object", "properties": {
+          "make": {"type": "string"}, "model": {"type": "string"}, "serial": {"type": "string"}, "lens_model": {"type": "string"},
+          "source": {"enum": ["tags", "sony-xml", "sony-rtmd"]}, "rtmd_stream": {"type": "integer"},
+          "settings": {"type": "object", "properties": {"gamma": {"type": "string"}, "iso": {"type": "integer"}, "gain_db": {"type": "number"},
+                                                         "shutter": {"type": "string"}, "shutter_s": {"type": "number"}, "f_number": {"type": "number"},
+                                                         "wb_mode": {"type": "string"}, "wb_kelvin": {"type": "integer"}}}}},
+        "log": {"type": "object", "required": ["gamma", "known"], "properties": {
+          "gamma": {"type": "string"}, "gamut": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]},
+          "known": {"type": "boolean"}, "is_log": {"type": ["boolean", "null"]}}},
+        "ev100": {"type": ["number", "null"]}
+      }
+    },
+    "flag": {
+      "type": "object",
+      "required": ["flag", "severity", "detail"],
+      "properties": {
+        "flag": {"enum": ["very-short", "underexposed", "overexposed", "possibly-soft", "shaky-start", "shaky-end", "shaky",
+                          "unknown-log-format", "silent-audio", "audio-clipping", "lens-unknown"]},
+        "severity": {"enum": ["low", "medium", "high"]},
+        "detail": {"type": "string"},
+        "span_s": {"type": "array", "items": {"type": "number"}}
+      }
+    },
+    "shoot": {
+      "type": "object",
+      "required": ["id", "title", "clips", "scenes"],
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string", "description": "neutral, factual: date, time of day, light; never identifies anyone"},
+        "facts": {"type": "object"},
+        "device": {"type": "string"},
+        "clips": {"type": "array", "items": {"type": "string"}},
+        "start_utc": {"type": "string"},
+        "end_utc": {"type": "string"},
+        "clock": {"type": "string"},
+        "method": {"type": "string"},
+        "scenes": {"type": "array", "items": {"type": "object", "required": ["id", "clips"], "properties": {
+          "id": {"type": "string"}, "title": {"type": "string"}, "clips": {"type": "array", "items": {"type": "string"}},
+          "split_reason": {"type": "string"}}}}
+      }
+    },
+    "collection": {
+      "type": "object",
+      "required": ["id", "title", "kind", "clips"],
+      "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "kind": {"enum": ["tag"]}, "tag": {"type": "string"},
+                     "source": {"enum": ["ingest", "model"]}, "clips": {"type": "array", "items": {"type": "string"}}}
+    },
+    "plan": {
+      "type": "object",
+      "required": ["documents", "steps"],
+      "properties": {
+        "version": {"const": 1},
+        "documents": {"type": "array", "items": {"type": "object", "required": ["id", "file", "profile", "bins", "sequences", "clips"], "properties": {
+          "id": {"type": "string"}, "file": {"type": "string"},
+          "profile": {"type": "object", "required": ["width", "height", "frame_rate_num", "frame_rate_den"], "properties": {
+            "width": {"type": "integer"}, "height": {"type": "integer"}, "frame_rate_num": {"type": "integer"}, "frame_rate_den": {"type": "integer"},
+            "fps": {"type": "number"}, "display_aspect": {"type": "string"}, "progressive": {"type": "boolean"}, "colorspace": {"type": "integer"},
+            "name": {"type": "string"}}},
+          "colour_pipeline": {"type": "string"},
+          "bins": {"type": "array"},
+          "sequences": {"type": "array", "items": {"type": "object", "required": ["name", "items"], "properties": {
+            "name": {"type": "string"}, "shoot": {"type": "string"}, "kind": {"const": "string-out"},
+            "items": {"type": "array", "items": {"type": "object", "required": ["clip", "in_frame", "out_frame"], "properties": {
+              "clip": {"type": "string"}, "in_frame": {"type": "integer"}, "out_frame": {"type": "integer", "description": "inclusive"},
+              "in_s": {"type": "number"}, "out_s": {"type": "number"}, "trimmed": {"type": "array", "items": {"type": "string"}}}}},
+            "excluded": {"type": "array"}, "duration_frames": {"type": "integer"}}}},
+          "clips": {"type": "object", "additionalProperties": {"type": "object", "properties": {
+            "source": {"type": "string"},
+            "placement": {"type": "object", "properties": {"source_display_aspect": {"type": "number"}, "desqueeze": {"type": "number"},
+                                                           "mode": {"enum": ["fit", "fill"]}, "crop": {"enum": ["sides", "top-bottom", null]},
+                                                           "letterbox": {"type": "boolean"}}},
+            "lut": {"type": ["string", "null"]}, "lut_kind": {"type": ["string", "null"]}, "audio_gain_db": {"type": "number"}}}}
+        }}},
+        "steps": {"type": "array", "items": {"type": "object", "required": ["tool", "args"]}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

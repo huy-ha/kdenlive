@@ -1,0 +1,274 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+#include "chatdock.h"
+#include "chatcontroller.h"
+#include "toolregistry.h"
+#include "tracerecorder.h"
+
+#include "core.h"
+#include "mainwindow.h"
+
+#include <KActionCollection>
+#include <KLocalizedString>
+
+#include <QAction>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPointer>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QSaveFile>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <kddockwidgets/LayoutSaver.h>
+#include <kddockwidgets/core/DockRegistry.h>
+#include <kddockwidgets/core/DockWidget.h>
+#include <kddockwidgets/core/MainWindow.h>
+
+using TR = ToolRegistry;
+
+namespace {
+QPointer<QWidget> s_panel;
+QPointer<ChatViewWidget> s_view;
+
+void showChatWorkspace()
+{
+    if (!pCore) {
+        return;
+    }
+    Q_EMIT pCore->loadLayoutById(QStringLiteral("chat"), false);
+    if (auto *dock = KDDockWidgets::DockRegistry::self()->dockByName(QStringLiteral("chat"))) {
+        dock->open();
+        dock->setAsCurrentTab();
+    }
+    if (s_view) {
+        s_view->setFocus(Qt::ShortcutFocusReason);
+        if (QQuickItem *root = s_view->rootObject()) {
+            QMetaObject::invokeMethod(root, "focusComposer");
+        }
+    }
+}
+
+/** Arrange the docks as the Chat workspace: chat on the left at @p chatFraction of the width, full height; monitors top
+    right (project monitor in front, clip monitor, bin and effect stack tabbed behind it); timeline bottom right; every other
+    dock closed (they stay in the View menu). Used to produce data/layouts/chat.json. */
+QJsonObject arrangeChatWorkspace(double chatFraction, double timelineFraction, const QString &savePath)
+{
+    namespace KD = KDDockWidgets;
+    auto *registry = KD::DockRegistry::self();
+    KD::Core::MainWindow *main = registry->mainWindowByName(QStringLiteral("KdenliveKDDock"));
+    KD::Core::DockWidget *chat = registry->dockByName(QStringLiteral("chat"));
+    KD::Core::DockWidget *project = registry->dockByName(QStringLiteral("projectmonitor"));
+    KD::Core::DockWidget *clip = registry->dockByName(QStringLiteral("clipmonitor"));
+    KD::Core::DockWidget *timeline = registry->dockByName(QStringLiteral("timeline"));
+    if (!main || !chat || !project || !clip || !timeline) {
+        return TR::error(QStringLiteral("main window or one of the docks chat, projectmonitor, clipmonitor, timeline was not found"));
+    }
+    const QSize total = main->view()->size();
+    const QVector<KD::Core::DockWidget *> all = registry->dockwidgets();
+    for (KD::Core::DockWidget *d : all) {
+        if (d->isOpen()) {
+            d->close();
+        }
+    }
+    main->addDockWidget(project, KD::Location_OnTop);
+    main->addDockWidget(timeline, KD::Location_OnBottom, project, KD::InitialOption(QSize(0, int(total.height() * timelineFraction))));
+    main->addDockWidget(chat, KD::Location_OnLeft, nullptr, KD::InitialOption(QSize(int(total.width() * chatFraction), 0)));
+    project->addDockWidgetAsTab(clip);
+    const QStringList behind{QStringLiteral("project_bin"), QStringLiteral("effect_stack")};
+    for (const QString &name : behind) {
+        if (KD::Core::DockWidget *d = registry->dockByName(name)) {
+            project->addDockWidgetAsTab(d);
+        }
+    }
+    project->setAsCurrentTab();
+    QJsonObject result{{QStringLiteral("window"), QJsonArray{total.width(), total.height()}},
+                       {QStringLiteral("chatWidth"), chat->view()->width()},
+                       {QStringLiteral("timelineHeight"), timeline->view()->height()}};
+    if (!savePath.isEmpty()) {
+        KD::LayoutSaver saver(KD::RestoreOption_RelativeToMainWindow);
+        QJsonObject layout = QJsonDocument::fromJson(saver.serializeLayout()).object();
+        layout.insert(QStringLiteral("kdenliveInfo"), QJsonArray{QJsonObject{{QStringLiteral("layoutVersion"), 1},
+                                                                             {QStringLiteral("displayName"), QStringLiteral("Chat")},
+                                                                             {QStringLiteral("default"), true},
+                                                                             {QStringLiteral("vertical"), false}}});
+        QSaveFile f(savePath);
+        if (!f.open(QIODevice::WriteOnly)) {
+            return TR::error(QStringLiteral("cannot write %1").arg(savePath));
+        }
+        f.write(QJsonDocument(layout).toJson(QJsonDocument::Indented));
+        f.commit();
+        result.insert(QStringLiteral("saved"), savePath);
+    }
+    return result;
+}
+} // namespace
+
+ChatViewWidget::ChatViewWidget(QWidget *parent)
+    : QQuickWidget(parent)
+{
+    setObjectName(QStringLiteral("chatView"));
+    setResizeMode(QQuickWidget::SizeRootObjectToView);
+    setClearColor(QColor(0x1c, 0x1c, 0x1e));
+    setFocusPolicy(Qt::StrongFocus);
+    setMinimumWidth(280);
+    rootContext()->setContextProperty(QStringLiteral("chat"), ChatController::self());
+    load();
+}
+
+void ChatViewWidget::load()
+{
+    m_errors.clear();
+    const QUrl url(ChatController::qmlBaseUrl().toString() + QStringLiteral("ChatView.qml"));
+    setSource(url);
+    const QList<QQmlError> errs = errors();
+    for (const QQmlError &e : errs) {
+        m_errors << e.toString();
+        qWarning() << "ChatView:" << e.toString();
+    }
+}
+
+QString ChatViewWidget::reload()
+{
+    // used only when there is no panel to rebuild the view in; singletons (Theme) survive this
+    setSource(QUrl());
+    engine()->clearComponentCache();
+    load();
+    return source().toString();
+}
+
+/** Replace the view by a new one with a fresh QML engine, so that singletons such as Theme are reloaded too. */
+static ChatViewWidget *rebuildView()
+{
+    if (!s_panel) {
+        if (s_view) {
+            s_view->reload();
+        }
+        return s_view.data();
+    }
+    const bool hadFocus = s_view && s_view->hasFocus();
+    if (s_view) {
+        s_view->hide();
+        s_view->deleteLater();
+    }
+    s_view = new ChatViewWidget(s_panel.data());
+    s_panel->layout()->addWidget(s_view.data());
+    if (hadFocus) {
+        s_view->setFocus();
+    }
+    return s_view.data();
+}
+
+QStringList ChatViewWidget::lastErrors() const
+{
+    return m_errors;
+}
+
+QWidget *AgentFrontend::createChatWidget(QWidget *parent)
+{
+    if (!s_panel) {
+        s_panel = new QWidget(parent);
+        s_panel->setObjectName(QStringLiteral("chatPanel"));
+        auto *layout = new QVBoxLayout(s_panel.data());
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        s_view = new ChatViewWidget(s_panel.data());
+        layout->addWidget(s_view.data());
+        s_panel->setFocusProxy(s_view.data());
+    }
+    return s_panel.data();
+}
+
+void AgentFrontend::init()
+{
+    static bool done = false;
+    if (done) {
+        return;
+    }
+    done = true;
+    ChatController::self();
+    // after the first layout restore, so that the trace starts with the real document
+    QTimer::singleShot(0, TraceRecorder::self(), &TraceRecorder::attachToApplication);
+
+    ToolRegistry *r = ToolRegistry::self();
+
+    ToolSpec reload;
+    reload.name = QStringLiteral("chat.reload");
+    reload.aliases = {QStringLiteral("chat_reload")};
+    reload.description = QStringLiteral("Reload the chat view's QML (from KDENLIVE_AGENT_QML_DIR when set) without restarting; the conversation is kept.");
+    reload.effect = ToolSpec::View;
+    reload.agent = false;
+    reload.run = [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+        if (!s_view) {
+            return TR::error(QStringLiteral("the chat view does not exist"));
+        }
+        ChatViewWidget *view = rebuildView();
+        if (s_panel) {
+            s_panel->setFocusProxy(view);
+        }
+        const QString source = view->source().toString();
+        return QJsonObject{{QStringLiteral("source"), source},
+                           {QStringLiteral("status"), view->status() == QQuickWidget::Ready ? QStringLiteral("ready") : QStringLiteral("error")},
+                           {QStringLiteral("errors"), QJsonArray::fromStringList(view->lastErrors())}};
+    };
+    r->add(reload);
+
+    ToolSpec workspace;
+    workspace.name = QStringLiteral("ui.chat_workspace");
+    workspace.description = QStringLiteral("Switch to the Chat workspace (chat left, viewer top right, timeline bottom right).");
+    workspace.effect = ToolSpec::View;
+    workspace.run = [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+        ToolRegistry::self()->defer([]() { showChatWorkspace(); });
+        return QJsonObject{{QStringLiteral("queued"), true}};
+    };
+    r->add(workspace);
+
+    ToolSpec arrange;
+    arrange.name = QStringLiteral("ui.arrange_chat_workspace");
+    arrange.description = QStringLiteral("Developer tool: arrange the docks as the Chat workspace and optionally save the layout file (path).");
+    arrange.schema = TR::obj({{QStringLiteral("chat"), TR::num(QStringLiteral("fraction of the width for the chat, default 0.4"))},
+                              {QStringLiteral("timeline"), TR::num(QStringLiteral("fraction of the height for the timeline, default 0.42"))},
+                              {QStringLiteral("path"), TR::str(QStringLiteral("where to save the layout JSON"))}});
+    arrange.effect = ToolSpec::View;
+    arrange.agent = false;
+    arrange.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+        return arrangeChatWorkspace(a.value(QLatin1String("chat")).toDouble(0.4), a.value(QLatin1String("timeline")).toDouble(0.42),
+                                    a.value(QLatin1String("path")).toString());
+    };
+    r->add(arrange);
+
+    ToolSpec trace;
+    trace.name = QStringLiteral("trace.tail");
+    trace.aliases = {QStringLiteral("trace")};
+    trace.description = QStringLiteral("The last lines of this session's action trace (JSON lines); type filters by event type prefix, e.g. tool. or undo.");
+    trace.schema = TR::obj({{QStringLiteral("n"), TR::integer(QStringLiteral("number of lines, default 30"))}, {QStringLiteral("type"), TR::str()}});
+    trace.agent = false;
+    trace.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+        TraceRecorder *t = TraceRecorder::self();
+        const QStringList lines = t->tail(a.value(QLatin1String("n")).toInt(30), a.value(QLatin1String("type")).toString());
+        return QJsonObject{{QStringLiteral("file"), t->filePath()}, {QStringLiteral("session"), t->sessionId()}, {QStringLiteral("lines"), QJsonArray::fromStringList(lines)}};
+    };
+    r->add(trace);
+
+    // menu action and shortcut
+    if (pCore && pCore->window()) {
+        MainWindow *window = pCore->window();
+        auto *action = new QAction(QIcon::fromTheme(QStringLiteral("dialog-messages")), i18n("Chat Workspace"), window);
+        action->setObjectName(QStringLiteral("chat_workspace"));
+        window->actionCollection()->addAction(QStringLiteral("chat_workspace"), action);
+        KActionCollection::setDefaultShortcut(action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
+        QObject::connect(action, &QAction::triggered, window, []() { showChatWorkspace(); });
+        if (auto *view = window->menuBar()->findChild<QMenu *>(QStringLiteral("view"))) {
+            QAction *first = view->actions().value(0);
+            view->insertAction(first, action);
+            view->insertSeparator(first);
+        }
+    }
+}

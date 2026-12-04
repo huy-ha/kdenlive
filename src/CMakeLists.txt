@@ -224,6 +224,10 @@ ecm_add_app_icon(kdenlive ICONS ${ICON_FILES})
 
 ## Kdenlive Executable
 qt_add_executable(kdenlive MACOSX_BUNDLE main.cpp ${kdenlive_extra_SRCS} ${kdenlive})
+# agentic fork: the chat front end's QML (src/agent/qml) under qrc:/agent/; new files are picked up at the next configure
+file(GLOB_RECURSE AGENT_QML_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.qml ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.js ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*qmldir)
+qt_add_resources(kdenlive "agentqml" PREFIX "/agent" BASE "agent/qml" FILES ${AGENT_QML_FILES})
 target_include_directories(kdenlive
     PRIVATE ${CMAKE_BINARY_DIR}
     )

@@ -1,0 +1,556 @@
+# SPDX-FileCopyrightText: 2026 huy-ha
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+"""Grade service: a persistent child process of the editor that wraps the colour pipeline for real-time previews.
+
+Transport (why): the editor starts exactly one of these per session and is its only client, so a pipe pair is the
+simplest thing that works: no socket path to choose, clean up or secure, and the service exits by itself when the
+editor dies (stdin reaches end of file). The client may pipeline requests.
+
+Protocol, version 1. Every message is one line of UTF-8 JSON terminated by "\\n".
+  request  (stdin):  {"id": <int>, "method": "<name>", "params": {...}}
+  response (stdout): {"id": <int>, "ok": true, "result": {...}, "bytes": <n>}   then exactly <n> raw bytes if n > 0
+                     {"id": <int>, "ok": false, "error": "<text>"}
+  At start the service writes one unsolicited line {"event": "ready", "id": 0, "ok": true, "result": {"ready": true,
+  ...capabilities}}; it is the only message with an "event" key. A line that is not a JSON object is answered with
+  {"id": null, "ok": false, "error": ...}; clients ignore replies whose id is null.
+  Replies may come out of request order: bakes run on their own worker so that slow methods never delay a LUT. Match
+  replies by id. Logging goes to stderr only.
+
+Methods
+  hello()                                    -> version, which optional modules were found, bake formats
+  bake(grade, size=33, format="rgba16f", exact=False)
+                                             -> {"size", "width", "height", "format", "exact", "ms"} + the LUT as a block:
+        width = size*size, height = size, texel (x = r + b*size, y = g) holds the display code values for camera code
+        (r, g, b) / (size - 1), as RGBA (alpha 1), little-endian half floats ("rgba16f") or floats ("rgba32f").
+        exact=False (the preview default) takes a look in the grade from a cached table (max 4 10-bit codes from the
+        exact bake, see LookTables); exact=True is bit-identical to colorsci.bake_lut. write_cube is always exact.
+  frame(clip, index=None, time=None)         -> {"path"} of a cached log frame (one frame per second, 1-based files);
+                                                clip is a bare name (no path separators)
+  measure(path, rect=[x, y, w, h], grade=None)
+        rect is normalised (0..1) on the log frame. Returns the patch's log code values, the "neutral" a grade needs
+        so that this patch renders neutral (white-balance pick), and, if a grade is given, the patch and whole-frame
+        display levels (percentiles, clipping) and a skin-tone readout (hue angle versus the skin line).
+  options(base=None, clips=None)             -> {"options": [{"id", "name", "grade"}, ...]}: the neutral technical grade
+        first, then looks (from the looks module if it exists, else a few restrained parametric variations)
+  write_cube(grade, path, size=33)           -> {"path"}: a .cube file for the editor's LUT effect, written atomically
+        (temporary file + rename). path must be absolute and inside an allowed root (see set_roots); default deny.
+  set_roots(roots=[abs paths])               -> the directories write_cube may write to and measure may read from (the
+        frame cache is always readable). Also KDL_GRADE_ROOTS (os.pathsep-separated) at start.
+  shutdown()                                 -> exits after answering; queued bakes are answered "cancelled", the
+        bake in progress and queued non-bake requests are completed first
+
+Grades are colorsci grade dicts (v1 or v2, see colorsci.py); they are passed through unchanged.
+"""
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import colorsci as cs  # noqa: E402
+
+
+def _optional(name):
+    try:
+        return __import__(name)
+    except Exception as e:  # missing or broken: the service works without it
+        print('service: optional module %s not available (%s)' % (name, e.__class__.__name__), file=sys.stderr)
+        return None
+
+
+OPTIONAL = {n: _optional(n) for n in ('scopes', 'skin', 'looks', 'colorist', 'shotmatch')}
+
+PROTOCOL_VERSION = 1
+
+# ---------------------------------------------------------------------------------------------------------------------
+# baking
+#
+# The engine (colorsci v2) is staged: layer A (camera decode, flare, clip desaturation) depends only on the camera
+# settings and the white-balance neutral, layers B-F on everything else. A slider drag (exposure, temp, tint, contrast,
+# saturation, balance, look strength ...) therefore re-runs B-F on a cached layer-A grid, split over a few threads
+# (numpy releases the GIL in its kernels). The library's own stage functions are used, so the preview LUT is exactly
+# the render LUT (float64), whatever the engine grows next.
+
+BAKE_THREADS = int(os.environ.get('KDL_GRADE_THREADS', '4'))
+import threading  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
+# created once at import (both workers use it); the grid cache is shared by both workers, so it has a lock
+_pool_obj = ThreadPoolExecutor(BAKE_THREADS)
+_grid_cache = {}
+_grid_lock = threading.Lock()
+
+
+def _pool():
+    return _pool_obj
+
+
+def _staged():
+    return all(hasattr(cs, n) for n in ('prepare_grade', 'camera_to_working', 'apply_scene_grade', 'display_render', 'display_finish'))
+
+
+def _grid_code(size):
+    grid = np.linspace(0.0, 1.0, size)
+    b, g, r = np.meshgrid(grid, grid, grid, indexing='ij')
+    return np.stack([r.ravel(), g.ravel(), b.ravel()], 1)
+
+
+def _layer_a(size, g):
+    key = (size, g['gamut'], tuple(map(float, g['black'])), float(g['flare']), float(g['clip_code']), float(g['clip_soft']),
+           float(g['clip_desat']), tuple(map(float, g['neutral'])))
+    with _grid_lock:
+        w = _grid_cache.get(key)
+    if w is None:
+        code = _grid_code(size)
+        parts = np.array_split(code, BAKE_THREADS)
+        w = np.concatenate(list(_pool().map(
+            lambda c: cs.camera_to_working(c, g['gamut'], g['black'], g['flare'], g, prepared=True), parts)))
+        with _grid_lock:
+            if len(_grid_cache) > 16:
+                _grid_cache.clear()
+            _grid_cache[key] = w
+    return w
+
+
+def _fast_finish_ok():
+    return all(hasattr(cs, n) for n in ('apply_secondaries', 'gamut_compress', 'soft_peak', 'bt1886_encode',
+                                        'REC709_THRESHOLD', 'REC709_LIMIT')) and OPTIONAL.get('looks') is not None and \
+        all(hasattr(OPTIONAL['looks'], n) for n in ('apply_look', 'resolve_look', 'linear709_to_oklab', 'oklab_to_linear709'))
+
+
+def _layers_bf(w, g, exact=True):
+    disp = cs.display_render(cs.apply_scene_grade(w, g, prepared=True), g, prepared=True)
+    if exact or g.get('look') is None or not _fast_finish_ok():
+        return cs.display_finish(disp, g, prepared=True)
+    # colorsci.display_finish with the look (layer E) taken from a cached table, see LookTable
+    rgb = disp
+    if g['secondaries']:
+        rgb = cs.apply_secondaries(rgb, g['secondaries'])
+    rgb = LOOK_TABLES.apply(rgb, g['look'])
+    rgb = cs.gamut_compress(rgb, cs.REC709_THRESHOLD, cs.REC709_LIMIT)
+    rgb = cs.soft_peak(rgb, g['peak_knee'])
+    return cs.bt1886_encode(rgb, g['display_gamma'])
+
+
+class LookTables:
+    """Fast path for the look (layer E) while previewing: looks.apply_look costs about 3 us per point (about 100 ms
+    for a 33-point grid on a loaded machine), more than the rest of the engine together. A look acts on each colour
+    independently, in OkLab, and its strength s only blends: lab = before + s * (look(before) - before). So the delta
+    look(lab) - lab at full strength is tabulated once per look on a 65-point OkLab grid (about 0.3 s, cached, warmed
+    in the background at start) and interpolated trilinearly; colours outside the grid fall back to the exact call.
+    Error against the exact bake, final display code values, filmic-soft: max 4 10-bit codes, p99 1.0, mean 0.17,
+    which is below the interpolation error of a 33-point LUT itself (tetrahedral: max 5.8). Bakes for write_cube and
+    bake(exact=true) use the exact library call."""
+    N = 65
+    LO = np.array([-0.05, -0.45, -0.45])
+    HI = np.array([1.10, 0.45, 0.45])
+
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._tables = {}
+
+    def _key(self, look):
+        full, _ = OPTIONAL['looks'].resolve_look(look)
+        return json.dumps(full, sort_keys=True, default=str), full
+
+    def table(self, look):
+        key, full = self._key(look)
+        with self._lock:   # one build per look even if two threads ask at once
+            t = self._tables.get(key)
+            if t is None:
+                lk = OPTIONAL['looks']
+                grid = np.linspace(0.0, 1.0, self.N)
+                b, g, r = np.meshgrid(grid, grid, grid, indexing='ij')
+                lab = np.stack([r.ravel(), g.ravel(), b.ravel()], 1) * (self.HI - self.LO) + self.LO
+                t = lk.linear709_to_oklab(lk.apply_look(lk.oklab_to_linear709(lab), full, 1.0)) - lab
+                if len(self._tables) > 32:
+                    self._tables.clear()
+                self._tables[key] = t
+        return t
+
+    def apply(self, rgb, look):
+        lk = OPTIONAL['looks']
+        _, s = lk.resolve_look(look)
+        if s == 0.0:
+            return np.asarray(rgb, dtype=np.float64).copy()
+        t = self.table(look)
+        n = self.N
+        before = lk.linear709_to_oklab(rgb)
+        u = (before - self.LO) / (self.HI - self.LO)
+        inr = np.all((u >= 0.0) & (u <= 1.0), 1)
+        p = u[inr] * (n - 1)
+        i0 = np.minimum(p.astype(np.intp), n - 2)
+        f = p - i0
+        base = i0[:, 0] + n * (i0[:, 1] + n * i0[:, 2])
+        fr, fg, fb = f[:, 0:1], f[:, 1:2], f[:, 2:3]
+
+        def along_r(o):
+            c = t[base + o]
+            return c + fr * (t[base + o + 1] - c)
+        c00, c01, c10, c11 = along_r(0), along_r(n), along_r(n * n), along_r(n * n + n)
+        c0, c1 = c00 + fg * (c01 - c00), c10 + fg * (c11 - c10)
+        delta = c0 + fb * (c1 - c0)   # trilinear
+        out = np.empty_like(before)
+        out[inr] = before[inr] + s * delta
+        if not inr.all():
+            out[~inr] = lk.linear709_to_oklab(lk.apply_look(rgb[~inr], look))
+        return lk.oklab_to_linear709(out)
+
+    def warm(self):
+        lk = OPTIONAL.get('looks')
+        if lk is None or not hasattr(lk, 'list_looks') or not _fast_finish_ok():
+            return
+        for name in lk.list_looks():
+            try:
+                self.table({'name': name, 'strength': 1.0})
+            except Exception as e:
+                print('service: look table %s: %r' % (name, e), file=sys.stderr)
+
+
+LOOK_TABLES = LookTables()
+
+
+def bake_table(grade, size=33, exact=True):
+    """(size**3, 3) float64 table in colorsci order (red fastest), identical to colorsci.bake_lut(grade, size).
+    exact=False takes the look from a cached table (see LookTables); without a look both are identical."""
+    if not _staged():
+        return np.asarray(cs.bake_lut(dict(grade or {}), size), dtype=np.float64).reshape(-1, 3)
+    g = cs.prepare_grade(dict(grade or {}))
+    w = _layer_a(size, g)
+    if len(w) < 20000 or BAKE_THREADS < 2:
+        return _layers_bf(w, g, exact)
+    return np.concatenate(list(_pool().map(lambda part: _layers_bf(part, g, exact), np.array_split(w, BAKE_THREADS))))
+
+
+def table_to_texture(table, size, fmt='rgba16f'):
+    """(size**3, 3) table -> bytes of a (size) x (size*size) RGBA image, row = green, column = red + blue*size."""
+    t = table.reshape(size, size, size, 3).transpose(1, 0, 2, 3)  # [b, g, r] -> [g, b, r]
+    img = np.ones((size, size * size, 4), dtype=np.float16 if fmt == 'rgba16f' else np.float32)
+    img[..., :3] = t.reshape(size, size * size, 3)
+    return img.tobytes()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# frames and measurements
+
+CACHE_DIR = os.environ.get('KDL_GRADE_CACHE', '')
+
+
+def frame_path(clip, index=None, time_s=None, cache=None):
+    clip = str(clip)
+    if not clip or clip in ('.', '..') or '/' in clip or '\\' in clip or '\0' in clip:
+        raise ValueError('invalid clip name %r' % clip)
+    d = os.path.join(cache or CACHE_DIR, 'frames_log', clip)
+    files = sorted(f for f in os.listdir(d) if f.endswith('.jpg'))
+    if not files:
+        raise FileNotFoundError('no frames for %s' % clip)
+    i = int(index) if index is not None else int(float(time_s or 0.0)) + 1
+    i = min(max(i, 1), len(files))
+    return os.path.join(d, files[i - 1])
+
+
+def _load_code(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        return np.asarray(im.convert('RGB'), dtype=np.float32) / 255.0
+
+
+def _patch(code, rect):
+    h, w = code.shape[:2]
+    x, y, rw, rh = (rect or [0.0, 0.0, 1.0, 1.0])
+    x0, y0 = int(np.clip(x, 0, 1) * w), int(np.clip(y, 0, 1) * h)
+    x1, y1 = max(x0 + 1, int(np.clip(x + rw, 0, 1) * w)), max(y0 + 1, int(np.clip(y + rh, 0, 1) * h))
+    return code[y0:y1, x0:x1].reshape(-1, 3)
+
+
+def _levels(disp):
+    y = disp @ cs.LUMA_709
+    p = np.percentile(y, [1, 5, 50, 95, 99])
+    return {'p1': float(p[0]), 'p5': float(p[1]), 'p50': float(p[2]), 'p95': float(p[3]), 'p99': float(p[4]),
+            'clip_low': float(np.mean(disp.min(1) <= 1.0 / 1023)), 'clip_high': float(np.mean(disp.max(1) >= 1022.0 / 1023))}
+
+
+def _skin_readout(disp):
+    """Hue of the patch on a Rec.709 vectorscope (angle of (Cb, Cr), degrees), compared with the conventional skin-tone
+    line at about 123 degrees (between red and yellow)."""
+    r, g, b = disp.mean(0)
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    cb, cr = (b - y) / 1.8556, (r - y) / 1.5748
+    hue = float(np.degrees(np.arctan2(cr, cb)) % 360.0)
+    return {'hue_deg': hue, 'skin_line_deg': 123.0, 'offset_deg': hue - 123.0, 'chroma': float(np.hypot(cb, cr))}
+
+
+def measure(path, rect=None, grade=None, skin_hue=None):
+    """White-balance pick and readouts for a rectangle of a log frame.
+    neutral: the grade's 'neutral' that makes this patch render neutral (the technical white balance; the creative
+    trims 'temp' / 'tint' still apply on top, so set them to 0 for a strictly neutral patch)."""
+    code = _load_code(path).astype(np.float64)
+    patch = _patch(code, rect)
+    med = np.median(patch, 0)
+    g = cs.prepare_grade(dict(grade or {})) if hasattr(cs, 'prepare_grade') else dict(cs.DEFAULT_GRADE, **(grade or {}))
+    if hasattr(cs, 'prepare_grade'):
+        work = cs.camera_to_working(med[None, :], g['gamut'], g['black'], g['flare'])[0]
+    else:
+        work = cs.camera_to_working(med[None, :], g['gamut'], g['black'])[0]
+    work = np.maximum(work, 1e-6)
+    res = {'patch_code': [float(v) for v in med],
+           'neutral': [float(np.log2(work[0] / work[1])), float(np.log2(work[2] / work[1]))],
+           'patch_stops': float(np.log2(max(float(cs.LUMA_WORK @ work), 1e-6) / 0.18)),
+           'clipped': bool(med.max() >= 0.86)}
+    if grade is not None:
+        disp_patch = cs.grade_transform(patch, grade)
+        res['frame_levels'] = _levels(cs.grade_transform(code[::4, ::4].reshape(-1, 3), grade))
+        res['patch_levels'] = _levels(disp_patch)
+        res['skin'] = _skin_readout(disp_patch)
+        sk = OPTIONAL.get('skin')
+        if sk is not None and skin_hue is not None and hasattr(sk, 'suggest_neutral'):
+            try:
+                n, hue = sk.suggest_neutral(patch, grade, float(skin_hue))
+                res['skin_neutral'] = {'neutral': [float(v) for v in n], 'hue_deg': float(hue)}
+            except Exception as e:
+                res['skin_neutral_error'] = '%s: %s' % (e.__class__.__name__, e)
+    return res
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# options
+
+# restrained parametric variations (v2 units: temp / tint steps of 0.002 u'v', about 3.9 mired)
+PARAMETRIC_LOOKS = [
+    ('warm', 'Warm', {'temp': 6.0, 'saturation': 1.05}),
+    ('cool', 'Cool', {'temp': -5.0}),
+    ('rich', 'Rich contrast', {'contrast': 1.15, 'saturation': 1.12}),
+    ('soft', 'Soft', {'contrast': 0.9, 'shadows': 0.35, 'saturation': 0.95}),
+    ('muted', 'Muted', {'saturation': 0.78, 'contrast': 1.05}),
+]
+
+
+def combine(base, delta):
+    """Apply a relative change: gains multiply, offsets add, anything else replaces."""
+    g = dict(base)
+    for k, v in delta.items():
+        if k in ('contrast', 'saturation'):
+            g[k] = float(g.get(k, 1.0)) * v
+        elif k in ('exposure', 'shadows', 'highlights', 'temp', 'tint'):
+            g[k] = float(g.get(k, 0.0)) + v
+        else:
+            g[k] = v
+    return g
+
+
+def options(base=None, clips=None, parametric=True):
+    """The neutral technical grade first, then the looks of the looks module (each at full strength on the base), then
+    parametric variations."""
+    base = dict(base or {})
+    out = [{'id': 'neutral', 'name': 'Neutral (technical)', 'grade': base}]
+    sources = []
+    lk = OPTIONAL.get('looks')
+    if lk is not None and hasattr(lk, 'list_looks'):
+        try:
+            for name in lk.list_looks():
+                if name != 'neutral':
+                    out.append({'id': 'look:' + name, 'name': name.replace('-', ' ').capitalize(),
+                                'grade': dict(base, look={'name': name, 'strength': 1.0})})
+            sources.append('looks')
+        except Exception as e:
+            print('service: looks.list_looks failed: %r' % e, file=sys.stderr)
+    if parametric:
+        out += [{'id': i, 'name': n, 'grade': combine(base, d)} for i, n, d in PARAMETRIC_LOOKS]
+        sources.append('parametric')
+    return {'options': out, 'source': '+'.join(sources)}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# main loop
+
+
+# Files the service may read (measure) or write (write_cube): only under these roots (and, for reading, the frame
+# cache). Configured by KDL_GRADE_ROOTS (os.pathsep-separated) or the set_roots method. Nothing configured = no
+# write_cube at all (default deny), measure only inside the cache.
+ROOTS = [r for r in os.environ.get('KDL_GRADE_ROOTS', '').split(os.pathsep) if r]
+
+
+def _inside(path, roots):
+    real = os.path.realpath(path)
+    for r in roots:
+        r = os.path.realpath(r)
+        if real == r or real.startswith(r.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _check_path(path, write):
+    if not isinstance(path, str) or not path or not os.path.isabs(path):
+        raise ValueError('path must be an absolute path')
+    roots = list(ROOTS) + ([] if write or not CACHE_DIR else [CACHE_DIR])
+    # for a file that does not exist yet, its directory decides (realpath resolves symlinked parents)
+    if not _inside(path if os.path.exists(path) or not write else os.path.join(os.path.dirname(path), '_'), roots):
+        raise PermissionError('path outside the allowed roots%s' % ('' if ROOTS else ' (none configured: set_roots or KDL_GRADE_ROOTS)'))
+    return path
+
+
+def write_cube_atomic(path, table, size, title, comments):
+    """Writes next to the target and renames, so that a kill (shutdown grace, crash) never leaves a truncated .cube."""
+    import glob
+    for stale in glob.glob(glob.escape(path) + '.*.tmp'):   # left by a killed earlier service
+        try:
+            os.unlink(stale)
+        except OSError:
+            pass
+    tmp = '%s.%d.tmp' % (path, os.getpid())
+    try:
+        try:
+            cs.write_cube(tmp, table, size, title, comments)
+        except TypeError:   # older colorsci without comments
+            cs.write_cube(tmp, table, size, title)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def handle(method, p):
+    global CACHE_DIR, ROOTS
+    if method == 'hello':
+        return {'version': PROTOCOL_VERSION, 'modules': {k: v is not None for k, v in OPTIONAL.items()},
+                'formats': ['rgba16f', 'rgba32f'], 'cache': CACHE_DIR, 'roots': ROOTS}, b''
+    if method == 'bake':
+        size = int(p.get('size', 33))
+        if not 2 <= size <= 65:
+            raise ValueError('size out of range')
+        fmt = p.get('format', 'rgba16f')
+        if fmt not in ('rgba16f', 'rgba32f'):
+            raise ValueError('format must be rgba16f or rgba32f, got %r' % (fmt,))
+        t0 = time.perf_counter()
+        data = table_to_texture(bake_table(p.get('grade') or {}, size, bool(p.get('exact', False))), size, fmt)
+        return {'size': size, 'width': size * size, 'height': size, 'format': fmt,
+                'exact': bool(p.get('exact', False)), 'ms': round((time.perf_counter() - t0) * 1000.0, 3)}, data
+    if method == 'frame':
+        return {'path': frame_path(p['clip'], p.get('index'), p.get('time'), p.get('cache'))}, b''
+    if method == 'measure':
+        return measure(_check_path(p['path'], False), p.get('rect'), p.get('grade'), p.get('skin_hue')), b''
+    if method == 'options':
+        return options(p.get('base'), p.get('clips'), p.get('parametric', True)), b''
+    if method == 'write_cube':
+        size = int(p.get('size', 33))
+        grade = p.get('grade') or {}
+        if not 2 <= size <= 65:
+            raise ValueError('size out of range')
+        path = _check_path(p['path'], True)
+        comments = cs.describe_grade(grade) if hasattr(cs, 'describe_grade') else ()
+        write_cube_atomic(path, bake_table(grade, size), size, p.get('title', 'grade'), comments)
+        return {'path': p['path']}, b''
+    if method == 'set_roots':
+        roots = p.get('roots') or []
+        if not isinstance(roots, list) or not all(isinstance(r, str) and os.path.isabs(r) for r in roots):
+            raise ValueError('roots must be a list of absolute paths')
+        ROOTS = list(roots)
+        return {'roots': ROOTS}, b''
+    if method == 'set_cache':
+        CACHE_DIR = p['cache']
+        return {'cache': CACHE_DIR}, b''
+    raise ValueError('unknown method %s' % method)
+
+
+def serve(inp=sys.stdin.buffer, out=sys.stdout.buffer):
+    """Reader (this thread) -> two queues -> two workers. Bakes have their own worker so that a slow request (measure,
+    options, a 65-point write_cube) never delays a LUT the user is waiting for; replies therefore may come out of
+    request order (the client matches them by id). Each reply (header + block) is written atomically."""
+    import queue
+    out_lock = threading.Lock()
+
+    def send(obj, data=b''):
+        obj['bytes'] = len(data)
+        with out_lock:
+            out.write(json.dumps(obj, separators=(',', ':')).encode() + b'\n')
+            if data:
+                out.write(data)
+            out.flush()
+
+    def run(q):
+        while True:
+            req = q.get()
+            if req is None:
+                return
+            rid = req.get('id')
+            try:
+                res, data = handle(req.get('method'), req.get('params') or {})
+                send({'id': rid, 'ok': True, 'result': res}, data)
+            except Exception as e:
+                send({'id': rid, 'ok': False, 'error': '%s: %s' % (e.__class__.__name__, e)})
+
+    bake_table({}, 33)  # warm the common case (layer-A grid, thread pool, imports)
+    queues = {'bake': queue.Queue(), 'other': queue.Queue()}
+    workers = [threading.Thread(target=run, args=(q,), daemon=True, name='kdl-grade-' + k) for k, q in queues.items()]
+    for w in workers:
+        w.start()
+    threading.Thread(target=LOOK_TABLES.warm, daemon=True, name='kdl-grade-looks').start()
+    # the banner is the only message with "event"; error replies to unparsable lines carry "id": null
+    send({'event': 'ready', 'id': 0, 'ok': True, 'result': dict(handle('hello', {})[0], ready=True)})
+    shutdown_id = None
+    for line in inp:
+        if not line.strip():
+            continue
+        try:
+            req = json.loads(line)
+            if not isinstance(req, dict):
+                raise ValueError('request must be a JSON object')
+        except Exception as e:
+            send({'id': None, 'ok': False, 'error': '%s: %s' % (e.__class__.__name__, e)})
+            continue
+        if req.get('method') == 'shutdown':
+            shutdown_id = req.get('id')
+            break
+        queues['bake' if req.get('method') == 'bake' else 'other'].put(req)
+    # end of input or shutdown: queued bakes are stale (only their requester cared) and are answered 'cancelled' at
+    # once; other queued requests (write_cube, measure) are finished; the request in progress always completes
+    while True:
+        try:
+            req = queues['bake'].get_nowait()
+        except queue.Empty:
+            break
+        if req is not None:
+            send({'id': req.get('id'), 'ok': False, 'error': 'cancelled: shutting down'})
+    for q in queues.values():
+        q.put(None)
+    for w in workers:
+        w.join(timeout=10.0)
+    if shutdown_id is not None:
+        send({'id': shutdown_id, 'ok': True, 'result': {}})
+
+
+def bench():
+    """Bake time per size while one parameter changes every call (the slider-drag case), and the equality with the
+    library's own baker. 'look fast' is the preview path (bake default), 'look exact' the write_cube path."""
+    base = {'version': 2, 'exposure': 0.3, 'neutral': [0.05, -0.1], 'temp': 4.0, 'contrast': 1.1, 'saturation': 1.1,
+            'shadows': 0.2}
+    look = dict(base, look={'name': 'filmic-soft', 'strength': 1.0})
+    runs = [('plain', base, True)]
+    if OPTIONAL.get('looks') is not None:
+        t0 = time.perf_counter()
+        LOOK_TABLES.table(look['look'])
+        print('look table build (once per look, done in the background at start): %.0f ms' % ((time.perf_counter() - t0) * 1e3))
+        runs += [('look fast', look, False), ('look exact', look, True)]
+    for label, g, exact in runs:
+        for n in (17, 33, 49):
+            ref = np.asarray(cs.bake_lut(g, n), dtype=np.float64)
+            diff = np.abs(bake_table(g, n, exact) - ref)
+            times = []
+            for i in range(40):
+                t0 = time.perf_counter()
+                table_to_texture(bake_table(dict(g, exposure=0.3 + 0.01 * i), n, exact), n)
+                times.append((time.perf_counter() - t0) * 1000.0)
+            t = np.array(times)
+            print('%-10s size %2d: bake+pack min %6.2f  median %6.2f  p90 %6.2f ms  (threads %d)  |service - colorsci.bake_lut| max %.2f mean %.3f 10-bit codes'
+                  % (label, n, t.min(), np.median(t), np.percentile(t, 90), BAKE_THREADS, diff.max() * 1023, diff.mean() * 1023))
+    print('load average: %.1f %.1f %.1f on %d cores' % (os.getloadavg() + (os.cpu_count(),)))
+
+
+if __name__ == '__main__':
+    if '--bench' in sys.argv:
+        bench()
+    else:
+        serve()

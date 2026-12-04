@@ -32,6 +32,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "jobs/stabilizetask.h"
 #include "jobs/transcodetask.h"
 #include "kddocksetup.h"
+#include "agent/chatdock.h" // agentic fork
 #include "kdenlivesettings.h"
 #include "keysequencehandler.h"
 #include "layouts/layoutmanagement.h"
@@ -304,6 +305,8 @@ void MainWindow::init()
     m_clipMonitorDock = addDock(i18n("Clip Monitor"), QStringLiteral("clipmonitor"), m_clipMonitor, KDDockWidgets::Location_OnRight, m_projectBinDock);
     m_projectMonitorDock =
         addDock(i18n("Project Monitor"), QStringLiteral("projectmonitor"), m_projectMonitor, KDDockWidgets::Location_OnRight, m_clipMonitorDock);
+    // agentic fork: the chat front end (src/agent/README.md); the "chat" workspace places it
+    addDock(i18n("Chat"), QStringLiteral("chat"), AgentFrontend::createChatWidget(this), KDDockWidgets::Location_OnLeft);
 
     m_clipMonitorDock->addDockWidgetAsTab(dockLib);
     pCore->bin()->buildPropertiesDock(m_clipMonitorDock);

@@ -14,6 +14,10 @@ usage: kdlctl.py [--socket PATH] COMMAND [key=value ...] [JSON]
   kdlctl.py drag target=timeline 'from=[300,120]' 'to=[500,120]'
   kdlctl.py qml 'expr=root.timeScale'
   kdlctl.py project
+  kdlctl.py tools brief=true                      every tool (family.verb) with its effect; old names still work
+  kdlctl.py call tool=chat.post 'args={"kind": "agent", "text": "hi"}' 'ctx={"actor": "agent", "taskId": "t1"}'
+  kdlctl.py chat.load_fixture path=/abs/fixture.json
+  kdlctl.py trace.tail n=20 type=undo.
 Values are parsed as JSON when possible (numbers, true/false, lists), otherwise taken as strings.
 The socket defaults to $KDENLIVE_AUTOMATION_SOCKET or /tmp/kdl-dev.sock. Results with a "text" field are printed as text.
 """

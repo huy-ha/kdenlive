@@ -155,7 +155,7 @@ void LayoutManagement::initializeLayouts()
     // Get all layouts and use the first 5 for the switcher
     QList<LayoutInfo> allLayouts = m_layoutCollection.getAllLayouts();
     QList<QPair<QString, QString>> switcherLayouts;
-    int maxSwitcher = 5;
+    int maxSwitcher = 6; // agentic fork: 5 + the Chat workspace
     for (int i = 0; i < allLayouts.size() && i < maxSwitcher; ++i) {
         const LayoutInfo &layout = allLayouts.at(i);
         switcherLayouts.append(qMakePair(layout.internalId, layout.displayName));

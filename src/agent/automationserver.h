@@ -25,8 +25,10 @@ class QQuickWidget;
     foundation of the agent bridge.
 
     The server listens on a local (unix domain) socket and speaks newline-delimited JSON:
-      request:  {"id": 1, "cmd": "screenshot", "args": {"target": "main", "path": "/tmp/a.png"}}
+      request:  {"id": 1, "cmd": "screenshot", "args": {"target": "main", "path": "/tmp/a.png"}, "ctx": {"actor": "automation"}}
       response: {"id": 1, "ok": true, "result": {...}}   or   {"id": 1, "ok": false, "error": "..."}
+    Every command is a tool of the ToolRegistry: "cmd" is a tool name (ui.screenshot) or an old command name (screenshot).
+    Two commands belong to the socket itself: "tools" (the tool list with schemas) and "call" ({"tool", "args", "ctx"}).
 
     Everything runs on the GUI thread. Commands that may open modal dialogs (trigger, click, key ...) are
     executed from the event loop after the response has been sent, so the caller is never blocked by a dialog.
@@ -47,12 +49,12 @@ public:
     static void installLogCapture();
 
     bool listen(const QString &socketPath);
-    /** @brief Execute one request object and return the response object. */
-    QJsonObject handle(const QJsonObject &request);
+    /** @brief Execute one request object; @p reply receives the response object (possibly later, for asynchronous tools). */
+    void handle(const QJsonObject &request, const std::function<void(const QJsonObject &)> &reply);
 
 private:
-    using Handler = std::function<QJsonObject(const QJsonObject &)>;
-    void registerCommands();
+    /** @brief Register every command as a tool of the ToolRegistry (name family.verb, the old command name as alias). */
+    void registerTools();
     void onNewConnection();
     void onReadyRead(QLocalSocket *socket);
     /** @brief Run an action from the event loop after the current request has been answered. While it runs, further
@@ -61,6 +63,7 @@ private:
         can dead-lock on the locks that operation holds. */
     void defer(std::function<void()> action);
     void drainPending();
+    QJsonObject cmdTools(const QJsonObject &args);
 
     // object registry
     quint64 idFor(QObject *object);
@@ -111,10 +114,8 @@ private:
 
     QLocalServer m_server;
     QHash<QLocalSocket *, QByteArray> m_buffers;
-    QHash<QString, Handler> m_commands;
     QHash<quint64, QPointer<QObject>> m_objects;
     QHash<QObject *, quint64> m_ids;
     quint64 m_nextId{1};
-    int m_busy{0};
     QSet<QLocalSocket *> m_pending;
 };

@@ -4,4 +4,8 @@
 set(kdenlive_SRCS
   ${kdenlive_SRCS}
   agent/automationserver.cpp
+  agent/toolregistry.cpp
+  agent/tracerecorder.cpp
+  agent/chatcontroller.cpp
+  agent/chatdock.cpp
   PARENT_SCOPE)

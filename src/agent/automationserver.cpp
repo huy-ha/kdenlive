@@ -4,6 +4,7 @@
 */
 
 #include "automationserver.h"
+#include "toolregistry.h"
 
 #include "bin/bin.h"
 #include "bin/projectclip.h"
@@ -203,8 +204,13 @@ QRect rectInWindow(QWidget *w)
 AutomationServer::AutomationServer(QObject *parent)
     : QObject(parent)
 {
-    registerCommands();
+    registerTools();
     connect(&m_server, &QLocalServer::newConnection, this, &AutomationServer::onNewConnection);
+    connect(ToolRegistry::self(), &ToolRegistry::idle, this, [this]() {
+        if (!m_pending.isEmpty()) {
+            QTimer::singleShot(0, this, &AutomationServer::drainPending);
+        }
+    });
 }
 
 AutomationServer::~AutomationServer()
@@ -264,7 +270,7 @@ void AutomationServer::onReadyRead(QLocalSocket *socket)
 {
     QByteArray &buffer = m_buffers[socket];
     buffer.append(socket->readAll());
-    if (m_busy > 0 && !QApplication::activeModalWidget()) {
+    if (ToolRegistry::self()->busy() && !QApplication::activeModalWidget()) {
         // an action of ours is still running (possibly inside a nested event loop): answer when it is done
         m_pending.insert(socket);
         return;
@@ -276,37 +282,38 @@ void AutomationServer::onReadyRead(QLocalSocket *socket)
         if (line.isEmpty()) {
             continue;
         }
+        QPointer<QLocalSocket> guarded(socket);
+        auto reply = [this, guarded](const QJsonObject &response) {
+            // the socket may have gone away while the command ran a nested event loop
+            if (!guarded || !m_buffers.contains(guarded.data())) {
+                return;
+            }
+            guarded->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            guarded->flush();
+        };
         QJsonParseError parseError;
         const QJsonDocument doc = QJsonDocument::fromJson(line, &parseError);
-        QJsonObject response;
         if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-            response = QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QString(QStringLiteral("invalid JSON: ") + parseError.errorString())}};
+            reply(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QString(QStringLiteral("invalid JSON: ") + parseError.errorString())}});
         } else {
-            response = handle(doc.object());
+            handle(doc.object(), reply);
         }
-        // the socket may have gone away while the command ran a nested event loop
         if (!m_buffers.contains(socket)) {
             return;
         }
-        socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
-        socket->flush();
     }
 }
 
 void AutomationServer::defer(std::function<void()> action)
 {
-    QTimer::singleShot(0, this, [this, action]() {
-        ++m_busy;
-        action();
-        --m_busy;
-        if (m_busy == 0 && !m_pending.isEmpty()) {
-            QTimer::singleShot(0, this, &AutomationServer::drainPending);
-        }
-    });
+    ToolRegistry::self()->defer(std::move(action));
 }
 
 void AutomationServer::drainPending()
 {
+    if (ToolRegistry::self()->busy()) {
+        return;
+    }
     const QSet<QLocalSocket *> sockets = m_pending;
     m_pending.clear();
     for (QLocalSocket *socket : sockets) {
@@ -316,68 +323,200 @@ void AutomationServer::drainPending()
     }
 }
 
-QJsonObject AutomationServer::handle(const QJsonObject &request)
+void AutomationServer::handle(const QJsonObject &request, const std::function<void(const QJsonObject &)> &reply)
 {
     QJsonObject response;
     if (request.contains(QLatin1String("id"))) {
         response.insert(QStringLiteral("id"), request.value(QLatin1String("id")));
     }
-    const QString cmd = request.value(QLatin1String("cmd")).toString();
-    const auto it = m_commands.constFind(cmd);
-    if (it == m_commands.constEnd()) {
-        QStringList names = m_commands.keys();
-        names.sort();
-        response.insert(QStringLiteral("ok"), false);
-        response.insert(QStringLiteral("error"), QStringLiteral("unknown command '%1'; available: %2").arg(cmd, names.join(QLatin1String(", "))));
-        return response;
-    }
-    const QJsonObject result = (*it)(request.value(QLatin1String("args")).toObject());
-    if (result.contains(QLatin1String("__error"))) {
-        response.insert(QStringLiteral("ok"), false);
-        response.insert(QStringLiteral("error"), result.value(QLatin1String("__error")));
-    } else {
+    QString cmd = request.value(QLatin1String("cmd")).toString();
+    QJsonObject args = request.value(QLatin1String("args")).toObject();
+    QJsonObject ctxJson = request.value(QLatin1String("ctx")).toObject();
+    if (cmd == QLatin1String("tools")) {
         response.insert(QStringLiteral("ok"), true);
-        response.insert(QStringLiteral("result"), result);
+        response.insert(QStringLiteral("result"), cmdTools(args));
+        reply(response);
+        return;
     }
-    return response;
+    if (cmd == QLatin1String("call")) {
+        cmd = args.value(QLatin1String("tool")).toString();
+        if (args.contains(QLatin1String("ctx"))) {
+            ctxJson = args.value(QLatin1String("ctx")).toObject();
+        }
+        args = args.value(QLatin1String("args")).toObject();
+    }
+    ToolContext ctx = ToolContext::fromJson(ctxJson, QStringLiteral("automation"));
+    if (ctx.origin.isEmpty()) {
+        ctx.origin = QStringLiteral("socket");
+    }
+    ToolRegistry::self()->call(cmd, args, ctx, [response, reply](bool ok, const QJsonObject &result, const QString &error) {
+        QJsonObject r = response;
+        r.insert(QStringLiteral("ok"), ok);
+        if (ok) {
+            r.insert(QStringLiteral("result"), result);
+        } else {
+            r.insert(QStringLiteral("error"), error);
+        }
+        reply(r);
+    });
 }
 
-void AutomationServer::registerCommands()
+QJsonObject AutomationServer::cmdTools(const QJsonObject &args)
 {
-    m_commands = {
-        {QStringLiteral("ping"), [this](const QJsonObject &a) { return cmdPing(a); }},
-        {QStringLiteral("windows"), [this](const QJsonObject &a) { return cmdWindows(a); }},
-        {QStringLiteral("tree"), [this](const QJsonObject &a) { return cmdTree(a); }},
-        {QStringLiteral("find"), [this](const QJsonObject &a) { return cmdFind(a); }},
-        {QStringLiteral("items"), [this](const QJsonObject &a) { return cmdItems(a); }},
-        {QStringLiteral("screenshot"), [this](const QJsonObject &a) { return cmdScreenshot(a); }},
-        {QStringLiteral("actions"), [this](const QJsonObject &a) { return cmdActions(a); }},
-        {QStringLiteral("trigger"), [this](const QJsonObject &a) { return cmdTrigger(a); }},
-        {QStringLiteral("menu"), [this](const QJsonObject &a) { return cmdMenu(a); }},
-        {QStringLiteral("activate"), [this](const QJsonObject &a) { return cmdActivate(a); }},
-        {QStringLiteral("click"), [this](const QJsonObject &a) { return cmdClick(a); }},
-        {QStringLiteral("drag"), [this](const QJsonObject &a) { return cmdDrag(a); }},
-        {QStringLiteral("wheel"), [this](const QJsonObject &a) { return cmdWheel(a); }},
-        {QStringLiteral("key"), [this](const QJsonObject &a) { return cmdKey(a); }},
-        {QStringLiteral("type"), [this](const QJsonObject &a) { return cmdType(a); }},
-        {QStringLiteral("props"), [this](const QJsonObject &a) { return cmdProps(a); }},
-        {QStringLiteral("setprop"), [this](const QJsonObject &a) { return cmdSetProp(a); }},
-        {QStringLiteral("invoke"), [this](const QJsonObject &a) { return cmdInvoke(a); }},
-        {QStringLiteral("qml"), [this](const QJsonObject &a) { return cmdQml(a); }},
-        {QStringLiteral("qmltree"), [this](const QJsonObject &a) { return cmdQmlTree(a); }},
-        {QStringLiteral("log"), [this](const QJsonObject &a) { return cmdLog(a); }},
-        {QStringLiteral("project"), [this](const QJsonObject &a) { return cmdProject(a); }},
-        {QStringLiteral("undostack"), [this](const QJsonObject &a) { return cmdUndoStack(a); }},
-        {QStringLiteral("import"), [this](const QJsonObject &a) { return cmdImport(a); }},
-        {QStringLiteral("open"), [this](const QJsonObject &a) { return cmdOpen(a); }},
-        {QStringLiteral("newproject"), [this](const QJsonObject &a) { return cmdNewProject(a); }},
-        {QStringLiteral("timeline_insert"), [this](const QJsonObject &a) { return cmdTimelineInsert(a); }},
-        {QStringLiteral("effect_add"), [this](const QJsonObject &a) { return cmdEffectAdd(a); }},
-        {QStringLiteral("clip_property"), [this](const QJsonObject &a) { return cmdClipProperty(a); }},
-        {QStringLiteral("seek"), [this](const QJsonObject &a) { return cmdSeek(a); }},
-        {QStringLiteral("save"), [this](const QJsonObject &a) { return cmdSave(a); }},
-        {QStringLiteral("quit"), [this](const QJsonObject &a) { return cmdQuit(a); }},
+    const QJsonArray tools = ToolRegistry::self()->describe(args.value(QLatin1String("agent")).toBool(false), args.value(QLatin1String("prefix")).toString());
+    QJsonObject result{{QStringLiteral("tools"), tools}, {QStringLiteral("count"), tools.size()}};
+    if (args.value(QLatin1String("brief")).toBool(false)) {
+        QStringList lines;
+        for (const QJsonValue &v : tools) {
+            const QJsonObject t = v.toObject();
+            QStringList aliases;
+            for (const QJsonValue &a : t.value(QLatin1String("aliases")).toArray()) {
+                aliases << a.toString();
+            }
+            lines << QStringLiteral("%1 [%2%3]%4").arg(t.value(QLatin1String("name")).toString(), t.value(QLatin1String("effect")).toString(),
+                                                      t.value(QLatin1String("agent")).toBool() ? QStringLiteral(", agent") : QString(),
+                                                      aliases.isEmpty() ? QString() : QStringLiteral(" (old name: %1)").arg(aliases.join(QLatin1String(", "))));
+        }
+        result = QJsonObject{{QStringLiteral("text"), lines.join(QLatin1Char('\n'))}, {QStringLiteral("count"), tools.size()}};
+    }
+    return result;
+}
+
+void AutomationServer::registerTools()
+{
+    using TR = ToolRegistry;
+    using Member = QJsonObject (AutomationServer::*)(const QJsonObject &);
+    ToolRegistry *registry = ToolRegistry::self();
+    auto add = [this, registry](const QString &name, const QString &alias, ToolSpec::Effect effect, bool agent, const QString &description,
+                                const QJsonObject &schema, Member member) {
+        ToolSpec t;
+        t.name = name;
+        t.aliases = {alias};
+        t.effect = effect;
+        t.agent = agent;
+        t.description = description;
+        t.schema = schema;
+        QPointer<AutomationServer> self(this);
+        t.run = [self, member](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+            if (!self) {
+                return TR::error(QStringLiteral("the automation server is gone"));
+            }
+            return (self.data()->*member)(a);
+        };
+        registry->add(t);
     };
+    const QJsonObject target = TR::any(QStringLiteral("widget: numeric id from ui.windows/ui.tree/ui.find, or main, active, focus, timeline, clipmonitor, "
+                                                      "projectmonitor, name:<objectName>, class:<ClassName>"));
+    const QJsonObject mods = TR::any(QStringLiteral("modifiers: \"ctrl+shift\" or [\"ctrl\", \"shift\"] (ctrl is Cmd on macOS)"));
+    const auto R = ToolSpec::Read;
+    const auto V = ToolSpec::View;
+    const auto E = ToolSpec::Edit;
+
+    add(QStringLiteral("app.ping"), QStringLiteral("ping"), R, true, QStringLiteral("Check that the editor answers; returns version, Qt version and platform."), TR::obj(),
+        &AutomationServer::cmdPing);
+    add(QStringLiteral("app.quit"), QStringLiteral("quit"), E, false, QStringLiteral("Quit the application (force:true exits at once without saving)."),
+        TR::obj({{QStringLiteral("force"), TR::boolean()}}), &AutomationServer::cmdQuit);
+
+    add(QStringLiteral("ui.windows"), QStringLiteral("windows"), R, false, QStringLiteral("List top-level windows, the active modal dialog and the focus widget."),
+        TR::obj({{QStringLiteral("hidden"), TR::boolean()}}), &AutomationServer::cmdWindows);
+    add(QStringLiteral("ui.tree"), QStringLiteral("tree"), R, false, QStringLiteral("Widget tree under a target, one line per widget with id, class, text and geometry."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("depth"), TR::integer()}, {QStringLiteral("max"), TR::integer()},
+                 {QStringLiteral("hidden"), TR::boolean()}, {QStringLiteral("filter"), TR::str()}}),
+        &AutomationServer::cmdTree);
+    add(QStringLiteral("ui.find"), QStringLiteral("find"), R, false, QStringLiteral("Find widgets by text, class or object name."),
+        TR::obj({{QStringLiteral("text"), TR::str()}, {QStringLiteral("class"), TR::str()}, {QStringLiteral("name"), TR::str()},
+                 {QStringLiteral("hidden"), TR::boolean()}, {QStringLiteral("max"), TR::integer()}}),
+        &AutomationServer::cmdFind);
+    add(QStringLiteral("ui.items"), QStringLiteral("items"), R, false, QStringLiteral("Rows of an item view (list, tree) with their rectangles."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("max"), TR::integer()}}), &AutomationServer::cmdItems);
+    add(QStringLiteral("ui.screenshot"), QStringLiteral("screenshot"), R, false,
+        QStringLiteral("Grab a window or widget (QML included) into a PNG file in-process."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("path"), TR::str()}, {QStringLiteral("maxWidth"), TR::integer()}, {QStringLiteral("quick"), TR::boolean()}},
+                {QStringLiteral("path")}),
+        &AutomationServer::cmdScreenshot);
+    add(QStringLiteral("ui.actions"), QStringLiteral("actions"), R, false, QStringLiteral("List named actions (name | text | shortcut | state)."),
+        TR::obj({{QStringLiteral("filter"), TR::str()}, {QStringLiteral("enabled"), TR::boolean()}}), &AutomationServer::cmdActions);
+    add(QStringLiteral("ui.trigger"), QStringLiteral("trigger"), E, false, QStringLiteral("Trigger a named action, as a menu item or shortcut would."),
+        TR::obj({{QStringLiteral("name"), TR::str()}}, {QStringLiteral("name")}), &AutomationServer::cmdTrigger);
+    add(QStringLiteral("ui.menu"), QStringLiteral("menu"), R, false, QStringLiteral("The menu bar as an indented outline with action names."), TR::obj(),
+        &AutomationServer::cmdMenu);
+    add(QStringLiteral("ui.activate"), QStringLiteral("activate"), V, false, QStringLiteral("Raise and activate a window, focus a widget."),
+        TR::obj({{QStringLiteral("target"), target}}), &AutomationServer::cmdActivate);
+    add(QStringLiteral("ui.click"), QStringLiteral("click"), E, false, QStringLiteral("Simulated mouse click (kind: click, double, press, release, move)."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("x"), TR::integer()}, {QStringLiteral("y"), TR::integer()},
+                 {QStringLiteral("button"), TR::str()}, {QStringLiteral("modifiers"), mods}, {QStringLiteral("kind"), TR::str()}}),
+        &AutomationServer::cmdClick);
+    add(QStringLiteral("ui.drag"), QStringLiteral("drag"), E, false, QStringLiteral("Simulated mouse drag from [x,y] to [x,y] in target coordinates."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("from"), TR::array(TR::integer())}, {QStringLiteral("to"), TR::array(TR::integer())},
+                 {QStringLiteral("steps"), TR::integer()}, {QStringLiteral("stepMs"), TR::integer()}, {QStringLiteral("holdMs"), TR::integer()},
+                 {QStringLiteral("button"), TR::str()}, {QStringLiteral("modifiers"), mods}},
+                {QStringLiteral("from"), QStringLiteral("to")}),
+        &AutomationServer::cmdDrag);
+    add(QStringLiteral("ui.wheel"), QStringLiteral("wheel"), V, false, QStringLiteral("Simulated wheel event."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("x"), TR::integer()}, {QStringLiteral("y"), TR::integer()}, {QStringLiteral("dx"), TR::integer()},
+                 {QStringLiteral("dy"), TR::integer()}, {QStringLiteral("pixelDx"), TR::integer()}, {QStringLiteral("pixelDy"), TR::integer()},
+                 {QStringLiteral("modifiers"), mods}}),
+        &AutomationServer::cmdWheel);
+    add(QStringLiteral("ui.key"), QStringLiteral("key"), E, false, QStringLiteral("Simulated key sequence (keys: \"Ctrl+Z\", \"Space\") to the focus or a target."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("keys"), TR::str()}}, {QStringLiteral("keys")}), &AutomationServer::cmdKey);
+    add(QStringLiteral("ui.type"), QStringLiteral("type"), E, false, QStringLiteral("Type text into the focus widget or a target."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("text"), TR::str()}}, {QStringLiteral("text")}), &AutomationServer::cmdType);
+
+    add(QStringLiteral("debug.props"), QStringLiteral("props"), R, false, QStringLiteral("Properties (and optionally invokable methods) of an object."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("filter"), TR::str()}, {QStringLiteral("methods"), TR::boolean()}}),
+        &AutomationServer::cmdProps);
+    add(QStringLiteral("debug.setprop"), QStringLiteral("setprop"), E, false, QStringLiteral("Set a property of an object."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("name"), TR::str()}, {QStringLiteral("value"), TR::any()}}, {QStringLiteral("name")}),
+        &AutomationServer::cmdSetProp);
+    add(QStringLiteral("debug.invoke"), QStringLiteral("invoke"), E, false, QStringLiteral("Invoke an argument-less slot or invokable of an object."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("method"), TR::str()}}, {QStringLiteral("method")}), &AutomationServer::cmdInvoke);
+    add(QStringLiteral("debug.qml"), QStringLiteral("qml"), R, false, QStringLiteral("Evaluate a QML expression in a QQuickWidget (target) or one of its items."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("item"), TR::any()}, {QStringLiteral("expr"), TR::str()}}, {QStringLiteral("expr")}),
+        &AutomationServer::cmdQml);
+    add(QStringLiteral("debug.qmltree"), QStringLiteral("qmltree"), R, false, QStringLiteral("Item tree of a QQuickWidget with scene coordinates."),
+        TR::obj({{QStringLiteral("target"), target}, {QStringLiteral("item"), TR::any()}, {QStringLiteral("depth"), TR::integer()}, {QStringLiteral("max"), TR::integer()},
+                 {QStringLiteral("hidden"), TR::boolean()}, {QStringLiteral("filter"), TR::str()}}),
+        &AutomationServer::cmdQmlTree);
+    add(QStringLiteral("debug.log"), QStringLiteral("log"), R, false, QStringLiteral("Recent application log lines (since: sequence number, grep: regex)."),
+        TR::obj({{QStringLiteral("since"), TR::integer()}, {QStringLiteral("tail"), TR::integer()}, {QStringLiteral("grep"), TR::str()},
+                 {QStringLiteral("warningsOnly"), TR::boolean()}}),
+        &AutomationServer::cmdLog);
+
+    add(QStringLiteral("project.info"), QStringLiteral("project"), R, true,
+        QStringLiteral("The open project: file, frame format (profile), bin clips (binId, name, frames), sequences with tracks and clips "
+                       "(id, binId, position, in, duration, all in frames), monitor positions. clips:false omits timeline clips."),
+        TR::obj({{QStringLiteral("clips"), TR::boolean()}}), &AutomationServer::cmdProject);
+    add(QStringLiteral("project.undo_stack"), QStringLiteral("undostack"), E, true,
+        QStringLiteral("The undo history (last commands, current index); do: undo | redo steps once."),
+        TR::obj({{QStringLiteral("do"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("enum"), QJsonArray{QStringLiteral("undo"), QStringLiteral("redo"), QString()}}}},
+                 {QStringLiteral("last"), TR::integer()}}),
+        &AutomationServer::cmdUndoStack);
+    add(QStringLiteral("project.open"), QStringLiteral("open"), E, false, QStringLiteral("Open a project file (.kdenlive)."),
+        TR::obj({{QStringLiteral("path"), TR::str()}}, {QStringLiteral("path")}), &AutomationServer::cmdOpen);
+    add(QStringLiteral("project.new"), QStringLiteral("newproject"), E, false,
+        QStringLiteral("Create a new project with an MLT profile name such as uhd_2160p_2398 (a modified project asks to save first)."),
+        TR::obj({{QStringLiteral("profile"), TR::str()}}, {QStringLiteral("profile")}), &AutomationServer::cmdNewProject);
+    add(QStringLiteral("project.save"), QStringLiteral("save"), E, false, QStringLiteral("Save the project to a path."),
+        TR::obj({{QStringLiteral("path"), TR::str()}}, {QStringLiteral("path")}), &AutomationServer::cmdSave);
+    add(QStringLiteral("library.import"), QStringLiteral("import"), E, true, QStringLiteral("Add media files to the project bin (asynchronous: clips load in the background)."),
+        TR::obj({{QStringLiteral("paths"), TR::array(TR::str())}}, {QStringLiteral("paths")}), &AutomationServer::cmdImport);
+    add(QStringLiteral("library.set_clip_property"), QStringLiteral("clip_property"), E, true,
+        QStringLiteral("Set properties of a bin clip, undoable (e.g. {\"force_aspect_ratio\": \"1.6\"} for an anamorphic de-squeeze)."),
+        TR::obj({{QStringLiteral("binId"), TR::str()}, {QStringLiteral("props"), TR::obj()}}, {QStringLiteral("binId"), QStringLiteral("props")}),
+        &AutomationServer::cmdClipProperty);
+    add(QStringLiteral("sequence.insert_clip"), QStringLiteral("timeline_insert"), E, true,
+        QStringLiteral("Insert a bin clip into the active sequence at a frame position on a track (id or tag such as V1); in/out select a range of the source."),
+        TR::obj({{QStringLiteral("binId"), TR::str()}, {QStringLiteral("track"), TR::any()}, {QStringLiteral("position"), TR::integer()},
+                 {QStringLiteral("in"), TR::integer()}, {QStringLiteral("out"), TR::integer()}},
+                {QStringLiteral("binId")}),
+        &AutomationServer::cmdTimelineInsert);
+    add(QStringLiteral("sequence.add_effect"), QStringLiteral("effect_add"), E, true,
+        QStringLiteral("Append an effect (MLT/Kdenlive effect id) to a timeline clip and set its parameters, undoable."),
+        TR::obj({{QStringLiteral("clipId"), TR::integer()}, {QStringLiteral("effect"), TR::str()}, {QStringLiteral("params"), TR::obj()}},
+                {QStringLiteral("clipId"), QStringLiteral("effect")}),
+        &AutomationServer::cmdEffectAdd);
+    add(QStringLiteral("monitor.seek"), QStringLiteral("seek"), V, true, QStringLiteral("Move the playhead of the project (default) or clip monitor to a frame."),
+        TR::obj({{QStringLiteral("position"), TR::integer()}, {QStringLiteral("monitor"), TR::str(QStringLiteral("project | clip"))}}), &AutomationServer::cmdSeek);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

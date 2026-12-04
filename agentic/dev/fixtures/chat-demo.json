@@ -1,0 +1,22 @@
+{
+  "library": {"id": "demo-library", "name": "Demo library", "summary": {"clips": 12, "shoots": 2, "duration": "6 min"}},
+  "status": {"format": "3840x2160", "fps": "23.976", "pipeline": "S-Log3 > Rec.709"},
+  "context": [{"kind": "sequence", "label": "Shoot 1 string-out"}, {"kind": "selection", "label": "2 clips"}],
+  "busy": true,
+  "busyText": "Analysing audio",
+  "messages": [
+    {"kind": "user", "attachments": [{"name": "Shoot 1", "kind": "folder"}, {"name": "Shoot 2", "kind": "folder"}]},
+    {"kind": "status", "text": "Reading metadata of 12 clips"},
+    {"kind": "card", "card": "placeholder", "payload": {"title": "Set up for you", "subtitle": "Technical choices, each one can be changed", "format": "UHD 3840x2160", "fps": "23.976", "pipeline": "S-Log3 > Rec.709", "sequences": ["Shoot 1", "Shoot 2"], "actions": [{"label": "Keep", "tool": "app.ping", "primary": true}, {"label": "Change frame rate", "tool": "project.info"}]}},
+    {"kind": "agent", "text": "I found **two shoots**. Shoot 2 was filmed with the anamorphic lens, so it has its own 2.39:1 project.\n\nWhat would you like to make?"},
+    {"kind": "user", "text": "A two-minute piece for the family, warm and calm."},
+    {"kind": "card", "card": "placeholder", "text": "Here are three looks across four shots of the first scene:", "payload": {"title": "Grade options", "options": ["Neutral", "Warm film", "Soft pastel"], "frames": 4, "actions": [{"label": "Refine", "tool": "grade.refine", "args": {"prompt": "warmer"}}, {"label": "Adjust", "tool": "ui.card", "args": {"op": "post", "card": "placeholder", "payload": {"title": "Adjust (posted by a card)"}}}]}},
+    {"kind": "card", "card": "example-unknown", "state": "running", "taskId": "t1", "payload": {"title": "Trim the first cut", "subtitle": "A card kind with no QML yet falls back to the placeholder", "cut": 3, "frames": 12}},
+    {"kind": "agent", "state": "streaming", "text": "Working on the first assembly"}
+  ],
+  "toolResponses": {
+    "app.ping": {"ok": true, "result": {"pong": true}},
+    "grade.refine": {"ok": false, "error": "grade.refine is not available in the preview"}
+  },
+  "agentReplies": ["Understood. I will put together a first assembly inside a proposal, so your sequence stays untouched."]
+}

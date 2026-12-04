@@ -579,8 +579,8 @@ void Core::restoreLayout()
         return;
     }
     if (KdenliveSettings::kdockLayout().isEmpty() || !KdenliveSettings::kdockLayout().contains(QStringLiteral("KdenliveKDDock"))) {
-        // No existing layout, probably first run
-        Q_EMIT loadLayoutById(QStringLiteral("editing"), true);
+        // No existing layout, probably first run; agentic fork: the Chat workspace is the default (src/agent)
+        Q_EMIT loadLayoutById(QStringLiteral("chat"), true);
     } else {
         Q_EMIT loadLayoutFromData(KdenliveSettings::kdockLayout().toUtf8(), true);
     }
