@@ -127,7 +127,10 @@ def main():
         fin = int(round(s['in_s'] * FPS))
         fout = int(round(s['out_s'] * FPS)) - 1
         r = call('timeline_insert', binId=bin_id[s['clip']], track='V1', position=position, **{'in': fin, 'out': fout})
-        lut = os.path.abspath(os.path.join(a.luts, s['clip'] + '.cube'))
+        # render.py (v2) names one LUT per segment grade in its report; older reports have one LUT per clip
+        lut = os.path.abspath(os.path.join(a.luts, s.get('lut') or (s['clip'] + '.cube')))
+        if not os.path.exists(lut):
+            sys.exit('missing LUT for segment %s: %s' % (s['n'], lut))
         call('effect_add', clipId=r['clipId'], effect='avfilter.lut3d', params={'av.file': lut, 'av.interp': 'tetrahedral'})
         extras = ['grade']
         # fill the frame: the transform effect keeps the source's aspect inside its rectangle, so a rectangle of the
