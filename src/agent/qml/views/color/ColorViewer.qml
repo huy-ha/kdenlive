@@ -177,7 +177,8 @@ FocusScope {
     Rectangle { anchors.fill: parent; color: "transparent"; radius: Theme.radiusFrame; border.width: Theme.borderWidth; border.color: Theme.pictureEdge }
     FocusRing { target: v; shown: v.activeFocus && !v.picking }
 
-    Keys.onEscapePressed: (e) => { if (v.picking) { v.picking = false; v.pickCancelled(); e.accepted = true } else e.accepted = false }
+    // never assign picking here: it is bound to the card's state (color-6); the card turns it off
+    Keys.onEscapePressed: (e) => { if (v.picking) { v.pickCancelled(); e.accepted = true } else e.accepted = false }
     Keys.onLeftPressed: (e) => { if (v.compare === "split") { v.split = Math.max(0, v.split - ((e.modifiers & Qt.AltModifier) ? 0.005 : 0.05)); v.splitMoved(v.split) } else e.accepted = false }
     Keys.onRightPressed: (e) => { if (v.compare === "split") { v.split = Math.min(1, v.split + ((e.modifiers & Qt.AltModifier) ? 0.005 : 0.05)); v.splitMoved(v.split) } else e.accepted = false }
 }

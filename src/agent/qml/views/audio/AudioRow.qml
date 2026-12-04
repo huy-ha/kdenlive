@@ -185,7 +185,7 @@ FocusScope {
             visible: !row.narrow && row.interactive && row.disabledReason.length === 0
             anchors.fill: parent
             labelWidth: 0
-            from: -20; to: 20; step: 0.1; decimals: 1; unit: "dB"
+            from: -24; to: 24; step: 0.1; decimals: 1; unit: "dB"     // the tools' range reaches +24 dB (audio-2)
             defaultValue: row.suggestion
             enabled: row.interactive && row.known && !row.muted
             busy: row.busy
@@ -198,7 +198,7 @@ FocusScope {
             visible: row.narrow && row.interactive && row.disabledReason.length === 0
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.fieldWidth
-            from: -20; to: 20; step: 0.1; decimals: 1; unit: "dB"; signed: true
+            from: -60; to: 24; step: 0.1; decimals: 1; unit: "dB"; signed: true
             defaultValue: row.suggestion
             enabled: row.interactive && row.known && !row.muted
             Binding on value { value: row.gain }

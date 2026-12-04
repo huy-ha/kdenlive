@@ -647,10 +647,12 @@ void TraceRecorder::attachUndoStack(QUndoStack *stack)
     m_known.clear();
     m_timelineTrace->reset();
     if (!stack) {
+        Q_EMIT stackMoved(QStringLiteral("document"), -1);
         return;
     }
     // the structured edit trace needs a baseline of the new document before its first change
     m_timelineTrace->baseline();
+    Q_EMIT stackMoved(QStringLiteral("document"), stack->index());
     for (int i = 0; i < stack->count(); ++i) {
         m_known << stack->command(i);
     }
@@ -676,6 +678,7 @@ void TraceRecorder::onUndoIndexChanged(int index)
     if (count == 0 && m_lastCount > 0) {
         m_timelineTrace->reset();
         record(QStringLiteral("undo.clear"), QJsonObject{{QStringLiteral("discarded"), m_lastCount}});
+        Q_EMIT stackMoved(QStringLiteral("clear"), index);
     } else if (isNew) {
         record(QStringLiteral("undo.push"), QJsonObject{{QStringLiteral("text"), stack->text(index - 1)},
                                                        {QStringLiteral("index"), index},
@@ -689,6 +692,7 @@ void TraceRecorder::onUndoIndexChanged(int index)
         }
         record(QStringLiteral("undo.undo"), QJsonObject{{QStringLiteral("commands"), texts}, {QStringLiteral("index"), index}, {QStringLiteral("count"), count}});
         m_timelineTrace->stackChanged(QStringLiteral("undo"), texts.isEmpty() ? QString() : texts.first().toString(), index, actor);
+        Q_EMIT stackMoved(QStringLiteral("undo"), index);
     } else if (index > m_lastIndex) {
         QJsonArray texts;
         for (int i = m_lastIndex; i < index && i < count; ++i) {
@@ -696,6 +700,7 @@ void TraceRecorder::onUndoIndexChanged(int index)
         }
         record(QStringLiteral("undo.redo"), QJsonObject{{QStringLiteral("commands"), texts}, {QStringLiteral("index"), index}, {QStringLiteral("count"), count}});
         m_timelineTrace->stackChanged(QStringLiteral("redo"), texts.isEmpty() ? QString() : texts.last().toString(), index, actor);
+        Q_EMIT stackMoved(QStringLiteral("redo"), index);
     } else if (top && index == m_lastIndex && count == m_lastCount) {
         // the top command absorbed a new one (mergeWith: a dragged value): no undo event, but the values changed
         m_timelineTrace->stackChanged(QStringLiteral("merge"), stack->text(index - 1), index, actor);

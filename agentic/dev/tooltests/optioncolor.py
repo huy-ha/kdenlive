@@ -60,7 +60,7 @@ def frames(out):
     return paths
 
 
-def fixture(out):
+def fixture(out, seq="{00000000-0000-0000-0000-000000000000}"):
     fr = frames(out)
     clips = [{"id": "S%d" % i, "name": "S%d.MP4" % i, "frame": "file://" + p, "pixelAspect": 1, "clipIds": [100 + i]}
              for i, p in enumerate(fr)]
@@ -74,7 +74,7 @@ def fixture(out):
     opts.append({"id": "r1", "letter": "C", "name": "B refined", "kind": "look", "grades": ref})
     card = {"kind": "card", "id": "optcolor-go", "card": "grade-options",
             "payload": {"title": "Test - grade options", "scene": "test", "clips": clips, "options": opts,
-                        "target": {"kind": "sequence", "id": "{00000000-0000-0000-0000-000000000000}"}}}
+                        "target": {"kind": "sequence", "id": seq}}}
     path = os.path.join(out, 'optioncolor-fixture.json')
     with open(path, 'w') as f:
         json.dump({"messages": [card]}, f)
@@ -82,7 +82,7 @@ def fixture(out):
 
 
 def find(sock, filt):
-    r = raw(sock, "qmltree", {"target": "name:chatView", "filter": filt, "depth": 60, "max": 400})
+    r = raw(sock, "qmltree", {"target": "name:chatView", "filter": filt, "depth": 60, "max": 4000})
     text = r.get("result", {}).get("text", "") if isinstance(r.get("result"), dict) else ""
     ids = []
     for line in text.splitlines():
@@ -107,7 +107,9 @@ def main():
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    path, opts, clips = fixture(a.out)
+    # the card targets the open document's sequence: a card whose sequence is not open is a read-only record (README 2.9)
+    seqs = raw(a.socket, "call", {"tool": "sequence.list", "args": {}}).get("result", {}).get("sequences", [])
+    path, opts, clips = fixture(a.out, *([seqs[0]["uuid"]] if seqs else []))
     r = raw(a.socket, "call", {"tool": "chat.load_fixture", "args": {"path": path}})
     check(r.get("ok"), "fixture loaded")
     time.sleep(1.5)
@@ -117,10 +119,17 @@ def main():
     for row, o in enumerate(opts):
         qml(a.socket, go[0], "adjust(%d), true" % row)
         time.sleep(1.0)
+        # the conversation does not follow while the pointer rests on it (README 2.9, I / J): show the new card
+        raw(a.socket, "qml", {"target": "name:chatView", "expr": "revealCard(msgAt(count - 1).id), true"})
+        time.sleep(0.8)
         cc = find(a.socket, "ColorCard_QMLTYPE")
         if not check(len(cc) >= 1, "Adjust on %s opened a colour card" % o["letter"]):
             continue
-        card = cc[-1]
+        # the card of this option (the list recycles delegates, so the order of the tree is not the order of posting)
+        mine = [c for c in cc if qml(a.socket, c, "String(payload.letter)") == o["letter"]]
+        if not check(len(mine) >= 1, "%s: its colour card is shown" % o["letter"]):
+            continue
+        card = mine[-1]
         got = json.loads(qml(a.socket, card, "JSON.stringify(frameGrades)") or "null")
         want = [o["grades"][c["id"]] for c in clips]
         check(got is not None and len(got) == len(want), "%s: one grade per frame" % o["letter"])

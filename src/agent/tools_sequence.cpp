@@ -196,11 +196,42 @@ int insertClip(const std::shared_ptr<TimelineItemModel> &t, const QString &binId
     return clipId;
 }
 
-/** @brief Resize one edge to an absolute size (group-aware: the audio partner follows). */
-bool resizeTo(const std::shared_ptr<TimelineItemModel> &t, int clipId, int size, bool right, bool ripple, Fun &undo, Fun &redo, QString *error)
+/** @brief The tag of the first locked track among the clips' tracks (and those of their group), or "" when none is locked. */
+QString lockedTrackOf(const std::shared_ptr<TimelineItemModel> &t, const QList<int> &clipIds, bool withGroup)
+{
+    for (int id : clipIds) {
+        if (id < 0 || !t->isClip(id)) {
+            continue;
+        }
+        QList<int> all{id};
+        if (withGroup && t->isInGroup(id)) {
+            const int partner = t->getClipSplitPartner(id);
+            if (partner > -1) {
+                all << partner;
+            }
+        }
+        for (int c : std::as_const(all)) {
+            const int tid = t->getClipTrackId(c);
+            if (tid > -1 && t->trackIsLocked(tid)) {
+                return t->getTrackTagById(tid);
+            }
+        }
+    }
+    return QString();
+}
+
+/** @brief Resize one edge to an absolute size (group-aware: the audio partner follows, unless single). */
+bool resizeTo(const std::shared_ptr<TimelineItemModel> &t, int clipId, int size, bool right, bool ripple, Fun &undo, Fun &redo, QString *error,
+              bool single = false)
 {
     if (size < 1) {
         *error = QStringLiteral("clip %1 would become shorter than one frame").arg(clipId);
+        return false;
+    }
+    const QString locked = lockedTrackOf(t, {clipId}, !single);
+    if (!locked.isEmpty()) {
+        // a locked track refuses every resize: say so, instead of blaming the media (trim-8)
+        *error = QStringLiteral("%1 is locked: unlock it to trim").arg(locked);
         return false;
     }
     Fun u = []() { return true; }, r = []() { return true; };
@@ -208,7 +239,7 @@ bool resizeTo(const std::shared_ptr<TimelineItemModel> &t, int clipId, int size,
     if (ripple) {
         ok = t->requestItemRippleResize(t, clipId, size, right, true, false, u, r);
     } else {
-        const int got = t->requestItemResize(clipId, size, right, true, -1, false, u, r);
+        const int got = t->requestItemResize(clipId, size, right, true, -1, single, u, r);
         ok = got == size;
     }
     if (!ok) {
@@ -931,6 +962,12 @@ void registerSequenceTools()
             if (!t) {
                 return fail(error);
             }
+            for (const Proposal &p : proposals()) {
+                if (p.copy == t->uuid() && p.state == QLatin1String("discarded")) {
+                    // trim-6: a card or an agent holding a discarded copy must not keep editing it silently
+                    return fail(QStringLiteral("this sequence is a discarded proposal (%1): it is kept only as an archive").arg(p.request));
+                }
+            }
             const int id = resolveClip(t, args.value(QLatin1String("clipId")), ctx, &error);
             if (id < 0) {
                 return fail(error);
@@ -970,13 +1007,22 @@ void registerSequenceTools()
                 const int otherSize = t->getClipPlaytime(other);
                 // the cut moves by delta (out edge) or by delta (in edge: the start of this clip moves by delta)
                 const int otherNew = out ? otherSize - delta : otherSize + delta;
+                /* A roll acts on the cut's own track, and on the partners' track only where the partners make the SAME cut
+                   (the outgoing partner touches the incoming partner at the same frame). Otherwise (a split edit, an ungrouped
+                   audio clip, a partner only on one side) each side is resized alone: a group resize would drag the
+                   neighbour's partner along and open a hole in the picture (trim-2). */
+                const int pThis = t->getClipSplitPartner(id), pOther = t->getClipSplitPartner(other);
+                const bool sameCut = pThis > -1 && pOther > -1 && t->getClipTrackId(pThis) == t->getClipTrackId(pOther) &&
+                                     (out ? nextClip(t, pThis) == pOther : prevClip(t, pThis) == pOther) &&
+                                     (out ? t->getClipPosition(pOther) : t->getClipPosition(pThis)) == (out ? t->getClipPosition(other) : t->getClipPosition(id));
+                const bool single = !sameCut;
                 // shrink first, then grow into the freed frames
                 const bool thisShrinks = newSize < dur;
                 bool ok;
                 if (thisShrinks) {
-                    ok = resizeTo(t, id, newSize, out, false, undo, redo, &error) && resizeTo(t, other, otherNew, !out, false, undo, redo, &error);
+                    ok = resizeTo(t, id, newSize, out, false, undo, redo, &error, single) && resizeTo(t, other, otherNew, !out, false, undo, redo, &error, single);
                 } else {
-                    ok = resizeTo(t, other, otherNew, !out, false, undo, redo, &error) && resizeTo(t, id, newSize, out, false, undo, redo, &error);
+                    ok = resizeTo(t, other, otherNew, !out, false, undo, redo, &error, single) && resizeTo(t, id, newSize, out, false, undo, redo, &error, single);
                 }
                 if (!ok) {
                     undo();

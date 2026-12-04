@@ -1352,6 +1352,27 @@ void TimelineTrace::emitPending()
     if (actor.isEmpty() && !m_pendingCauses.isEmpty()) {
         actor = m_pendingCauses.constFirst().actor;
     }
+    // what the cards need to know: which sequences and clips changed (README 2.9)
+    QJsonObject changedSeqs;
+    QJsonArray closedSeqs;
+    std::function<void(const QJsonValue &, QJsonArray &)> collectIds = [&collectIds](const QJsonValue &v, QJsonArray &out) {
+        if (v.isObject()) {
+            const QJsonObject o = v.toObject();
+            for (auto i = o.constBegin(); i != o.constEnd(); ++i) {
+                if ((i.key() == QLatin1String("id") || i.key() == QLatin1String("clipId")) && i.value().isDouble()) {
+                    if (!out.contains(i.value())) {
+                        out.append(i.value());
+                    }
+                } else if (i.value().isObject() || i.value().isArray()) {
+                    collectIds(i.value(), out);
+                }
+            }
+        } else if (v.isArray()) {
+            for (const QJsonValue &x : v.toArray()) {
+                collectIds(x, out);
+            }
+        }
+    };
     QHash<QString, QString> proposalOf;
     for (const AgentTools::Proposal &p : AgentTools::proposals()) {
         proposalOf.insert(p.copy.toString(QUuid::WithoutBraces), p.id);
@@ -1379,10 +1400,14 @@ void TimelineTrace::emitPending()
         if (proposalOf.contains(it.key())) {
             f.insert(QStringLiteral("proposal"), proposalOf.value(it.key()));
         }
+        QJsonArray ids;
+        collectIds(ops, ids);
+        changedSeqs.insert(it.key(), ids);
         TraceRecorder::self()->recordAs(QStringLiteral("timeline.edit"), TraceRecorder::sanitize(f).toObject(), actor);
     }
     for (auto it = a.sequences.constBegin(); it != a.sequences.constEnd(); ++it) {
         if (!b.sequences.contains(it.key())) {
+            closedSeqs.append(it.key());
             TraceRecorder::self()->recordAs(QStringLiteral("timeline.edit"),
                                             QJsonObject{{QStringLiteral("sequence"), it.key()},
                                                         {QStringLiteral("sequenceName"), it->name},
@@ -1393,6 +1418,18 @@ void TimelineTrace::emitPending()
         }
     }
     const QJsonArray binOps = diffBin(a, b);
+    QJsonArray binIds;
+    for (const QJsonValue &v : binOps) {
+        const QJsonValue bin = v.toObject().value(QLatin1String("clip")).toObject().value(QLatin1String("bin"));
+        const QJsonValue id = bin.isUndefined() ? v.toObject().value(QLatin1String("bin")) : bin;
+        if (id.isString() && !binIds.contains(id)) {
+            binIds.append(id);
+        }
+    }
+    if (!changedSeqs.isEmpty() || !closedSeqs.isEmpty() || !binOps.isEmpty()) {
+        Q_EMIT changed(QJsonObject{{QStringLiteral("cause"), causes}, {QStringLiteral("sequences"), changedSeqs},
+                                   {QStringLiteral("closed"), closedSeqs}, {QStringLiteral("bin"), binIds}, {QStringLiteral("binChanged"), !binOps.isEmpty()}});
+    }
     if (!binOps.isEmpty()) {
         TraceRecorder::self()->recordAs(QStringLiteral("library.edit"), TraceRecorder::sanitize(QJsonObject{{QStringLiteral("cause"), causes}, {QStringLiteral("ops"), binOps}}).toObject(), actor);
     }

@@ -45,12 +45,14 @@ FocusScope {
     signal edited(real value)
     signal committed(real value)
     activeFocusOnTab: true
+    // the keys a focused control handles are not taken by the editor's shortcuts (ChatController::eventFilter, E)
+    readonly property bool takesKeys: true
     implicitHeight: Theme.rowHeight
     implicitWidth: labelWidth + Theme.thumbWidth + fieldWidth + Theme.iconSize + 3 * Theme.space2
     opacity: enabled ? 1 : Theme.disabledOpacity
 
     function frac(v) { return to === from ? 0 : (v - from) / (to - from) }
-    function set(v, commit) { field.set(v, commit) }
+    function set(v, commit, start) { field.set(v, commit, start) }
     function reset() { field.reset() }
 
     UiText {
@@ -122,12 +124,18 @@ FocusScope {
             preventStealing: true
             property real px
             property real pv
+            property real p0
+            property bool moved: false
             onPressed: (m) => {
+                // the slider itself takes the keys: an open number editor closes (keeping only what was typed)
+                field.endEdit(); field.focus = false
                 s.forceActiveFocus()
                 px = m.x
                 pv = s.value
+                p0 = s.value
+                moved = false
                 // a press never jumps the value (precise tool): Cmd-click jumps to the point, double-click resets
-                if (m.modifiers & Qt.ControlModifier) { s.set(s.from + (m.x - Theme.space1) / track.width * (s.to - s.from), false); pv = s.value }
+                if (m.modifiers & Qt.ControlModifier) { s.set(s.from + (m.x - Theme.space1) / track.width * (s.to - s.from), false); pv = s.value; p0 = pv; moved = true }
             }
             onPositionChanged: (m) => {
                 if (!pressed) return
@@ -135,11 +143,16 @@ FocusScope {
                 // the whole range spans at least 300 px of travel, so a short drag is a small change
                 var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
                 var span = Math.max(track.width, 300)
-                pv = Math.max(Math.min(s.from, s.to), Math.min(Math.max(s.from, s.to), pv + (m.x - px) / span * (s.to - s.from) * f))
+                if (!moved && Math.abs(m.x - px) < 1) return
+                moved = true
+                // a true value outside the range stays reachable: the drag is bounded by the range and its start (E)
+                var lo = Math.min(s.from, s.to, p0), hi = Math.max(s.from, s.to, p0)
+                pv = Math.max(lo, Math.min(hi, pv + (m.x - px) / span * (s.to - s.from) * f))
                 px = m.x
-                s.set(pv, false)
+                s.set(pv, false, p0)
             }
-            onReleased: s.committed(s.value)
+            // a click without movement writes nothing (E)
+            onReleased: if (moved) s.committed(s.value)
             onDoubleClicked: s.reset()
         }
         FocusRing { target: groove; shown: (s.activeFocus && !field.editing) || s.demoState === "focus"; targetRadius: groove.radius }
@@ -170,7 +183,9 @@ FocusScope {
         MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; enabled: s.changed; onClicked: s.reset() }
         Tooltip { text: "Reset to " + field.format(s.defaultValue); shown: rm.containsMouse && s.changed }
     }
-    Keys.onLeftPressed: (e) => set(value - step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1), true)
-    Keys.onRightPressed: (e) => set(value + step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1), true)
+    // a burst of key presses is one gesture and one commit (E)
+    Keys.onLeftPressed: (e) => field.nudge(-step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1))
+    Keys.onRightPressed: (e) => field.nudge(step * ((e.modifiers & Qt.ShiftModifier) ? Theme.coarseFactor : (e.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1))
+    onActiveFocusChanged: if (!activeFocus) field.flushBurst()
     Keys.onReturnPressed: field.beginEdit()
 }

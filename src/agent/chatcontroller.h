@@ -139,6 +139,9 @@ public:
     Q_INVOKABLE void cardEvent(const QString &id, const QString &name, const QVariantMap &data = QVariantMap());
     Q_INVOKABLE void cancelTask(const QString &taskId);
     Q_INVOKABLE void refreshContext();
+    /** @brief Emits projectChanged {cause: "sequences"} when the open document, its sequences (loaded or not) or a
+        proposal's state changed since the last check (B, C: a discarded copy, a document that finished loading). */
+    void checkSequences();
     /** @brief Start a native drag of library clips (to the timeline or another application), from a pointer handler.
         @param binIds bin clip ids of the current document (dragged as the bin's own text/producerslist)
         @param paths source files of clips that are not in this document's bin (dragged as file URLs)
@@ -161,6 +164,8 @@ public:
 
     /** @brief Register the chat.* and ui.card tools. */
     void registerTools();
+    /** @brief Write the conversation now if a save is pending (application quit, forced quit). */
+    void flushStore();
 
 Q_SIGNALS:
     void keyboardFocusChanged();
@@ -185,6 +190,10 @@ Q_SIGNALS:
     void commandRequested(const QString &name);
     /** a library clip drag ended; @p action is the drop action (Qt::IgnoreAction when cancelled) */
     void clipDragFinished(int action);
+    /** the project changed, whoever changed it (README 2.9): {cause: "undo"|"redo"|"clear"|"document"|"edit",
+        sequences: {uuid: [timeline clip ids]} (only for "edit"; absent means "anything may have changed"), closed: [uuid],
+        bin: [bin ids], index}. Cards re-read what they show (CardFrame.targetChanged). */
+    void projectChanged(const QVariantMap &change);
 
 private:
     bool m_keyboardFocus{false};
@@ -223,4 +232,5 @@ private:
     bool m_agentDeclared{false};
     QString m_agentProblem;
     QVariantList m_librarySelection;
+    QString m_sequenceFingerprint;
 };

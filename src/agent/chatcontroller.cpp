@@ -6,13 +6,18 @@
 #include "chatcontroller.h"
 #include <QApplication>
 #include <QKeyEvent>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QQuickWindow>
 
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include "toolregistry.h"
 #include "tools_common.h"
 #include "tracerecorder.h"
+#include "timelinetrace.h"
 
+#include "bin/projectitemmodel.h"
 #include "core.h"
 #include "doc/kdenlivedoc.h"
 #include "mainwindow.h"
@@ -255,6 +260,30 @@ ChatController::ChatController(QObject *parent)
     }
     loadLibrary(current);
     registerTools();
+    // one notification path from the project to the cards (README 2.9)
+    if (TraceRecorder *tr = TraceRecorder::self()) {
+        connect(tr, &TraceRecorder::stackMoved, this, [this](const QString &kind, int index) {
+            Q_EMIT projectChanged(QVariantMap{{QStringLiteral("cause"), kind}, {QStringLiteral("index"), index}});
+        }, Qt::QueuedConnection);
+        if (TimelineTrace *tt = tr->timelineTrace()) {
+            connect(tt, &TimelineTrace::changed, this, [this](const QJsonObject &c) {
+                QVariantMap m = c.toVariantMap();
+                m.insert(QStringLiteral("cause"), QStringLiteral("edit"));
+                Q_EMIT projectChanged(m);
+            }, Qt::QueuedConnection);
+        }
+    }
+    // proposal tools and document loads change what exists without an undo step: check after every tool call too
+    connect(ToolRegistry::self(), &ToolRegistry::callFinished, this, [this]() { checkSequences(); }, Qt::QueuedConnection);
+    // nothing is lost on quit: the conversation is written when the application quits (H)
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &ChatController::flushStore);
+}
+
+void ChatController::flushStore()
+{
+    if (m_saveTimer.isActive()) {
+        save();
+    }
 }
 
 QObject *ChatController::messagesObject()
@@ -892,8 +921,32 @@ void ChatController::endSyntheticDrag(bool drop, const QPoint &global)
     });
 }
 
+void ChatController::checkSequences()
+{
+    QString fp;
+    if (pCore && pCore->projectManager() && pCore->currentDoc() && pCore->projectItemModel()) {
+        fp = QString::number(quintptr(pCore->currentDoc()), 16);
+        const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+        for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+            fp += QLatin1Char(' ') + it.key().toString(QUuid::WithoutBraces) + (pCore->currentDoc()->getTimeline(it.key(), true) ? QStringLiteral("+") : QStringLiteral("-"));
+        }
+        for (const AgentTools::Proposal &p : AgentTools::proposals()) {
+            fp += QLatin1Char(' ') + p.id + QLatin1Char(':') + p.state;
+        }
+    }
+    if (fp == m_sequenceFingerprint) {
+        return;
+    }
+    const bool first = m_sequenceFingerprint.isNull();
+    m_sequenceFingerprint = fp.isNull() ? QStringLiteral("") : fp;
+    if (!first) {
+        Q_EMIT projectChanged(QVariantMap{{QStringLiteral("cause"), QStringLiteral("sequences")}});
+    }
+}
+
 void ChatController::refreshContext()
 {
+    checkSequences();
     QVariantList chips;
     if (pCore && pCore->window() && pCore->projectManager() && pCore->currentDoc()) {
         const QUuid uuid = pCore->currentTimelineId();
@@ -949,7 +1002,8 @@ QString ChatController::storeDir() const
 
 void ChatController::scheduleSave()
 {
-    if (!m_restoring) {
+    // at most 0.8 s late, even while changes keep coming (a restart of the timer on each change postponed it forever)
+    if (!m_restoring && !m_saveTimer.isActive()) {
         m_saveTimer.start();
     }
 }
@@ -1335,10 +1389,50 @@ void ChatController::registerTools()
     r->add(exp);
 }
 
+// E: the editor's application shortcuts (Left / Right step the monitor, Up / Down jump to edits, Space plays) must not
+// steal the keys of a focused card control. A QML item that handles keys declares `property bool takesKeys: true`
+// (the shared controls do); text fields take every key. For those, the shortcut override is accepted, so the key
+// press reaches the control. Keys with Ctrl / Cmd / Meta stay shortcuts (Cmd+Z is still Undo).
+static bool chatItemTakesKey(QQuickItem *item, const QKeyEvent *ke)
+{
+    if (!item || (ke->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+        return false;
+    }
+    if (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit")) {
+        return true;
+    }
+    switch (ke->key()) {
+    case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down:
+    case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Escape: case Qt::Key_Space:
+    case Qt::Key_Home: case Qt::Key_End: case Qt::Key_PageUp: case Qt::Key_PageDown:
+        break;
+    default:
+        return false;
+    }
+    for (QQuickItem *i = item; i; i = i->parentItem()) {
+        if (i->property("takesKeys").toBool()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ChatController::eventFilter(QObject *watched, QEvent *event)
 {
     if (m_synthMime && watched->isWidgetType() && syntheticDragEvent(event)) {
         return true;
+    }
+    if (event->type() == QEvent::ShortcutOverride) {
+        QQuickItem *focus = nullptr;
+        if (auto *qw = qobject_cast<QQuickWidget *>(watched)) {
+            focus = qw->quickWindow() ? qw->quickWindow()->activeFocusItem() : nullptr;
+        } else if (auto *qi = qobject_cast<QQuickItem *>(watched)) {
+            focus = qi->hasActiveFocus() ? qi : nullptr;
+        }
+        if (focus && chatItemTakesKey(focus, static_cast<QKeyEvent *>(event))) {
+            event->accept();
+            return true;
+        }
     }
     bool kb = m_keyboardFocus;
     if (event->type() == QEvent::KeyPress) {

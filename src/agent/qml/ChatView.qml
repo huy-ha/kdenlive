@@ -138,7 +138,7 @@ Rectangle {
             for (var i = first; i <= last; ++i) {
                 var m = chat.messages.get(i)
                 if (root.ready) root._new[m.id] = true
-                if (!list.stick && (m.kind === "user" || m.kind === "agent" || m.kind === "card")) list.unseen++
+                if ((!list.stick || list.holding) && (m.kind === "user" || m.kind === "agent" || m.kind === "card")) list.unseen++
                 if (m.kind === "card" && Tools.obj(m.ui).pinned === true) pinChange = true
                 if (m.kind === "user" && m.text && m.text.length) { h = h.concat([m.text]); hChanged = true }
             }
@@ -146,7 +146,16 @@ Rectangle {
             if (pinChange) root.scanPinned()
         }
         function onRowsRemoved() { root.pinnedIds = root.pinnedIds.filter(function (id) { return root.indexOfId(id) >= 0 }) }
-        function onModelReset() { root._seen = ({}); root.scanPinned(); root.rebuildHistory() }
+        function onModelReset() { root._seen = ({}); list.unseen = 0; root.scanPinned(); root.rebuildHistory() }
+        // a card pinned or unpinned by its own button (ui.pinned) must reach the stack even if its delegate is gone (G)
+        function onDataChanged(topLeft, bottomRight) {
+            for (var i = topLeft.row; i <= bottomRight.row; ++i) {
+                var m = chat.messages.get(i)
+                if (!m || m.kind !== "card") continue
+                var p = Tools.obj(m.ui).pinned === true
+                if (p !== (root.pinnedIds.indexOf(m.id) >= 0)) { root.scanPinned(); if (p) pinnedStack.expanded = true; return }
+            }
+        }
     }
     Component.onCompleted: {
         scanPinned()
@@ -257,7 +266,7 @@ Rectangle {
                 // a click or key) auto-follow waits; contentY stays, so the card being worked on keeps its place
                 property bool workedOn: false
                 readonly property bool holding: inputHold.running || pressHold.running || workedOn || list.dragging || list.flicking
-                onHoldingChanged: if (!holding && stick) Qt.callLater(scrollToEnd)
+                onHoldingChanged: if (!holding && stick) { unseen = 0; Qt.callLater(scrollToEnd) }
                 onContentHeightChanged: if (stick) Qt.callLater(scrollToEnd)
                 onHeightChanged: if (stick) Qt.callLater(scrollToEnd)
                 onCountChanged: if (stick) Qt.callLater(scrollToEnd)
@@ -272,7 +281,7 @@ Rectangle {
                         follow.restart()
                     }
                 }
-                function jumpToEnd() { stick = true; unseen = 0; positionViewAtEnd(); Qt.callLater(scrollToEnd) }
+                function jumpToEnd() { inputHold.stop(); pressHold.stop(); workedOn = false; stick = true; unseen = 0; positionViewAtEnd(); Qt.callLater(scrollToEnd) }
                 NumberAnimation {
                     id: follow
                     target: list; property: "contentY"
@@ -330,7 +339,7 @@ Rectangle {
             Rectangle {
                 id: jump
                 objectName: "jumpToLatest"
-                readonly property bool shown: !list.stick && list.count > 0 && list.endY - list.contentY > Theme.space8
+                readonly property bool shown: (!list.stick || (list.holding && list.unseen > 0)) && list.count > 0 && list.endY - list.contentY > Theme.space8
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.space4 + (shown ? 0 : -Theme.appearRise)

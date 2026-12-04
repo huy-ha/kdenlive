@@ -43,7 +43,8 @@ CardFrame {
     readonly property var target: targets[Math.max(0, Math.min(targets.length - 1, targetIndex))]
     readonly property real scaleMin: payload.scale && payload.scale.min !== undefined ? payload.scale.min : -50
     readonly property real scaleMax: payload.scale && payload.scale.max !== undefined ? payload.scale.max : 0
-    readonly property bool measuring: payload.phase === "measuring"
+    readonly property bool measuring: payload.phase === "measuring" || localMeasuring
+    property bool localMeasuring: false   // the card measures its own clips (measureMissing): rows say Measuring (audio-4)
     readonly property bool busyAgent: agentBusy || (typeof chat !== "undefined" && chat && chat.busy === true)
     readonly property int maxVisibleRows: narrow ? 6 : 8
     property int revision: 0              // bumped when gains settle (commit, normalise, payload): programme recomputes
@@ -105,7 +106,8 @@ CardFrame {
             gain: gain, muted: muted, flag: reasons.join("; "), clipFlag: clipR, quietFlag: quietR, note: "",
             error: c.error || "", busy: false,
             badge: c.anamorphic ? (typeof c.anamorphic === "number" ? c.anamorphic + "×" : "ANA") : "",
-            duration: c.duration_s || 1, position: c.position !== undefined ? c.position : -1
+            duration: c.duration_s || (c.duration && payload.fps ? c.duration / payload.fps : 1), frames: c.duration || 0,
+            position: c.position !== undefined ? c.position : -1
         }
     }
     function sync() {
@@ -133,12 +135,59 @@ CardFrame {
         sync()
         Qt.callLater(measureMissing)
     }
+    // the saved state may arrive after creation (restored cards): re-apply it (audio-3)
+    onUiChanged: {
+        var n = ui && ui.normalised
+        if (n && !lastNote.length) { undoSnapshot = n.snapshot || null; undoIndex = n.undoIndex !== undefined ? n.undoIndex : -1; lastNote = n.note || "" }
+    }
+    // A: the rows always show the project's gains, whoever changed them (undo, another card, the agent, a restart).
+    // Rows with a call in flight keep their value; the next read after it settles corrects them.
+    onTargetUpdated: function (change) { refreshFromProject() }
+    function refreshFromProject() {
+        if (!interactive) return
+        readBack().then(function (lv) {
+            var list = (lv && lv.clips) || []
+            var have = {}
+            for (var k = 0; k < list.length; ++k) have[String(list[k].clipId)] = true
+            var byId = {}
+            for (var j = 0; j < list.length; ++j) byId[String(list[j].clipId)] = list[j]
+            var stale = false
+            for (var i = 0; i < rows.count; ++i) {
+                var r = rows.get(i)
+                var l = byId[r.clipId]
+                if (r.busy) continue                                                    // a call of this card in flight
+                if (card.rowGainBefore[r.clipId] !== undefined) {
+                    // a gesture of the artist's in progress (drag, key burst): it is rebased on the project's value, so the
+                    // row shows the truth plus the gesture so far and its commit writes what it shows (audio-9)
+                    var g0 = l ? (typeof l.gain === "number" ? l.gain : l.gainDb) : undefined
+                    var before = card.rowGainBefore[r.clipId]
+                    if (typeof g0 === "number" && Math.abs(g0 - before) > 0.05) {
+                        card.rowGainBefore[r.clipId] = g0
+                        rows.setProperty(i, "gain", Math.round((g0 + r.gain - before) * 100) / 100)
+                    }
+                    continue
+                }
+                if (!l) { rows.setProperty(i, "error", "This clip is no longer in the sequence."); continue }
+                if (r.error === "This clip is no longer in the sequence.") rows.setProperty(i, "error", "")
+                var g = typeof l.gain === "number" ? l.gain : l.gainDb
+                if (typeof g === "number" && Math.abs(g - r.gain) > 0.05) { rows.setProperty(i, "gain", g); stale = true }
+                if (l.muted !== undefined && (l.muted === true) !== r.muted) { rows.setProperty(i, "muted", l.muted === true); stale = true }
+            }
+            if (stale) {
+                measuredProgramme = null; gainRevision++
+                saveUi({ edits: null })   // the project is the truth now: older edits of this card are not replayed
+            }
+            revision++
+        }, function (e) { card.artistError(e) })
+    }
     // a card opened without measurements (ui.open_panel) measures its clips once and stores them in its payload
     function measureMissing() {
         var clips = payload.clips || [], missing = false
         for (var i = 0; i < clips.length; ++i) if (clips[i].lufs === undefined || clips[i].lufs === null) missing = true
         if (!missing || !interactive || payload.measuring) return
+        localMeasuring = true
         card.call("audio.measure", { sequence: payload.sequence || "", all: true }).then(function (r) {
+            localMeasuring = false
             var by = {}, list = (r && r.clips) || []
             for (var j = 0; j < list.length; ++j) by[String(list[j].clipId)] = list[j]
             var out = []
@@ -154,7 +203,7 @@ CardFrame {
                 out.push(c)
             }
             card.call("ui.card", { op: "update", id: cardId, payload: { clips: out } })
-        }, function (e) { lastNote = "Could not measure the clips: " + e })
+        }, function (e) { localMeasuring = false; cardError = card.artistError(e, "Could not measure the clips") })
     }
     function saveNormalised() {
         saveUi({ normalised: undoSnapshot || lastNote.length ? { snapshot: undoSnapshot, undoIndex: undoIndex, note: lastNote } : null })
@@ -264,7 +313,7 @@ CardFrame {
         }, function (e) {
             rows.setProperty(i, "busy", false)
             rows.setProperty(i, "gain", before)
-            rows.setProperty(i, "error", "Could not set the gain: " + e)
+            rows.setProperty(i, "error", card.artistError(e, "Could not set the gain"))
             revision++
         })
     }
@@ -277,22 +326,16 @@ CardFrame {
             rows.setProperty(i, "busy", false); saveEdit(i); measuredProgramme = null; gainRevision++; revision++
         }, function (e) {
             rows.setProperty(i, "busy", false); rows.setProperty(i, "muted", !m)
-            rows.setProperty(i, "error", "Could not " + (m ? "mute" : "unmute") + ": " + e); revision++
+            rows.setProperty(i, "error", card.artistError(e, "Could not " + (m ? "mute" : "unmute"))); revision++
         })
     }
+    // plays the clip's range in the viewer and parks at its end (monitor.play_range); a note, never a flag (audio-7)
     function play(i) {
         var r = rows.get(i)
-        var seq = payload.sequence || ""
-        // monitor.play_clip is not in the registry yet (notes_for_others); until it is, move the playhead to the clip
-        card.call("monitor.play_clip", { sequence: seq, clipId: toolId(r.clipId) }).then(function () {}, function () {
-            if (r.position < 0) { rows.setProperty(i, "error", "Play is not available yet"); return }
-            var a = { position: r.position }
-            if (seq.length) a.sequence = seq
-            card.call("monitor.seek", a).then(function () {
-                rows.setProperty(i, "note", "Play is not available yet: the playhead is at the clip's start")
-                revision++
-            }, function () { rows.setProperty(i, "error", "Play is not available yet") })
-        })
+        if (r.position < 0) { rows.setProperty(i, "note", "This clip's place in the sequence is not known"); return }
+        var a = { from: r.position, to: r.position + Math.max(1, r.frames || Math.round(r.duration * (payload.fps || 24))) }
+        if (payload.sequence) a.sequence = String(payload.sequence)
+        card.call("monitor.play_range", a).then(function () {}, function (e) { cardError = card.artistError(e, "Could not play") })
     }
     // One undoable call. The card shows only gains the project reports: the result's clips[], or, when the result
     // has none, a read-back through audio.get_levels. It never fills in its own estimate as if it had been applied.
@@ -445,20 +488,29 @@ CardFrame {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.space2
-            visible: card.measuring || card.cardError.length > 0 || (payload.error || "").length > 0 || card.undoSnapshot !== null || (card.busyAgent && card.interactive)
-            RowLayout {
-                visible: card.measuring
+            visible: card.measuring || card.cardError.length > 0 || (payload.error || "").length > 0 || card.undoSnapshot !== null || card.interactive
+            // one status slot whose height is reserved while the card is live: rows never move under the pointer
+            // when the chat turns busy or measuring starts (busy-6, I)
+            Item {
                 Layout.fillWidth: true
-                spacing: Theme.space4
-                UiText { text: "Measuring " + (payload.measured || 0) + " of " + (payload.total || rows.count) + " clips" }
-                ProgressBar { Layout.fillWidth: true; tone: "agent"
-                              value: payload.total ? (payload.measured || 0) / payload.total : 0 }
-            }
-            RowLayout {
-                visible: card.busyAgent && card.interactive && !card.measuring
-                spacing: Theme.space3
-                BusyDots { running: parent.visible }
-                UiText { text: "The agent is working; changes here still apply in order." }
+                Layout.preferredHeight: card.interactive || card.measuring ? Theme.rowHeight : 0
+                visible: card.interactive || card.measuring
+                RowLayout {
+                    anchors.fill: parent
+                    visible: card.measuring
+                    spacing: Theme.space4
+                    UiText { text: payload.total ? "Measuring " + (payload.measured || 0) + " of " + payload.total + " clips" : "Measuring " + rows.count + " clips…" }
+                    ProgressBar { Layout.fillWidth: true; tone: "agent"
+                                  value: payload.total ? (payload.measured || 0) / payload.total : 0 }
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    visible: card.busyAgent && card.interactive && !card.measuring
+                    spacing: Theme.space3
+                    BusyDots { running: parent.visible }
+                    UiText { Layout.fillWidth: true; elide: Text.ElideRight
+                             text: (typeof chat !== "undefined" && chat && chat.busyText ? chat.busyText : "The editor is working") + "; changes here still apply in order." }
+                }
             }
             // the outcome line keeps its height reserved while the card is live, so the rows below never move under the
             // pointer when a result arrives (one line, elided; the full text is the tooltip)

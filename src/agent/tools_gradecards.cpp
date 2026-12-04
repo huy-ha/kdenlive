@@ -19,6 +19,7 @@
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "core.h"
+#include "monitor/monitor.h"
 #include "monitor/monitormanager.h"
 
 #include <QDateTime>
@@ -28,6 +29,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QPointer>
+#include <QTimer>
 #include <QUrl>
 
 using TR = ToolRegistry;
@@ -733,7 +736,7 @@ struct Cut
     QJsonObject out, in;
     int position = 0;
 };
-QList<Cut> cutsOf(const QJsonObject &seq, const QString &track = QStringLiteral("V1"))
+QList<QJsonObject> trackClips(const QJsonObject &seq, const QString &track)
 {
     QList<QJsonObject> clips;
     for (const QJsonValue &v : seq.value(QLatin1String("clips")).toArray()) {
@@ -742,6 +745,11 @@ QList<Cut> cutsOf(const QJsonObject &seq, const QString &track = QStringLiteral(
         }
     }
     std::sort(clips.begin(), clips.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value(QLatin1String("position")).toInt() < b.value(QLatin1String("position")).toInt(); });
+    return clips;
+}
+QList<Cut> cutsOf(const QJsonObject &seq, const QString &track = QStringLiteral("V1"))
+{
+    const QList<QJsonObject> clips = trackClips(seq, track);
     QList<Cut> out;
     for (int i = 0; i + 1 < clips.size(); ++i) {
         const int end = clips.at(i).value(QLatin1String("position")).toInt() + clips.at(i).value(QLatin1String("duration")).toInt();
@@ -751,6 +759,27 @@ QList<Cut> cutsOf(const QJsonObject &seq, const QString &track = QStringLiteral(
     }
     return out;
 }
+QJsonObject clipById(const QJsonObject &seq, int id)
+{
+    for (const QJsonValue &v : seq.value(QLatin1String("clips")).toArray()) {
+        if (v.toObject().value(QLatin1String("id")).toInt(-2) == id) {
+            return v.toObject();
+        }
+    }
+    return {};
+}
+/** the track a cut id ("<out>-<in>" or "out:<id>" / "in:<id>") lives on; V1 when unknown */
+QString trackOfCut(const QJsonObject &seq, const QString &id)
+{
+    if (!id.contains(QLatin1Char(':')) && !id.contains(QLatin1Char('-'))) {
+        return QStringLiteral("V1"); // a cut index ("2"), not a clip id
+    }
+    const QString first = id.contains(QLatin1Char(':')) ? id.section(QLatin1Char(':'), 1, 1) : id.section(QLatin1Char('-'), 0, 0);
+    bool ok = false;
+    const int cid = first.toInt(&ok);
+    const QJsonObject c = ok ? clipById(seq, cid) : QJsonObject();
+    return c.isEmpty() ? QStringLiteral("V1") : c.value(QLatin1String("track")).toString(QStringLiteral("V1"));
+}
 
 int mediaFrames(const QString &name)
 {
@@ -759,13 +788,29 @@ int mediaFrames(const QString &name)
     return d > 0 ? int(d * 24000.0 / 1001.0) : -1;
 }
 
+/* One side of a cut, in the clip's own frames. A clip with a speed change counts its in / out in warped frames (the
+   timeline's), so the media it can reach is the source length / speed; speed is passed on so the card can show source
+   timecodes (trim-7). */
 QJsonObject side(const QJsonObject &c, bool outgoing)
 {
     const int in = c.value(QLatin1String("in")).toInt(), out = c.value(QLatin1String("out")).toInt();
-    const int media = mediaFrames(c.value(QLatin1String("name")).toString());
+    const double speed = c.value(QLatin1String("speed")).toDouble(1.0);
+    int media = mediaFrames(c.value(QLatin1String("name")).toString());
+    if (media <= 0) {
+        if (auto clip = binClip(c.value(QLatin1String("bin")).toVariant().toString())) {
+            media = int(clip->frameDuration());
+        }
+    }
+    if (media > 0 && qAbs(speed) > 0.001 && !qFuzzyCompare(speed, 1.0)) {
+        media = int(media / qAbs(speed));
+    }
+    media = qMax(media, out + 1);
     QJsonObject o{{QStringLiteral("clipId"), c.value(QLatin1String("id"))}, {QStringLiteral("binId"), c.value(QLatin1String("bin"))},
                   {QStringLiteral("name"), c.value(QLatin1String("name"))}, {QStringLiteral("in"), in}, {QStringLiteral("mediaStart"), 0},
-                  {QStringLiteral("mediaEnd"), media > 0 ? media : out + 1}};
+                  {QStringLiteral("mediaEnd"), media}};
+    if (!qFuzzyCompare(speed, 1.0)) {
+        o.insert(QStringLiteral("speed"), speed);
+    }
     if (outgoing) {
         o.insert(QStringLiteral("end"), out + 1);
     } else {
@@ -780,17 +825,160 @@ QString cutId(const Cut &c)
     return QStringLiteral("%1-%2").arg(c.out.value(QLatin1String("id")).toInt()).arg(c.in.value(QLatin1String("id")).toInt());
 }
 
-QJsonObject cutPayload(const QJsonObject &seq, const QList<Cut> &cuts, int i)
+/* Facts of the document that the sequence JSON does not carry: the display aspect of the frames (trim-10) and the first
+   locked track among the clips of the cut and their partners (trim-8). */
+void addTimelineFacts(QJsonObject &payload, QJsonObject &cut, const QJsonObject &seq, const ToolContext &ctx, const QList<int> &clipIds)
 {
-    const Cut &c = cuts.at(i);
-    return QJsonObject{{QStringLiteral("sequence"), QJsonObject{{QStringLiteral("id"), seq.value(QLatin1String("uuid"))}, {QStringLiteral("name"), seq.value(QLatin1String("name"))}}},
-                       {QStringLiteral("fps"), 24000.0 / 1001.0},
-                       {QStringLiteral("cut"), QJsonObject{{QStringLiteral("id"), cutId(c)}, {QStringLiteral("index"), i + 1}, {QStringLiteral("count"), int(cuts.size())},
-                                                           {QStringLiteral("track"), QStringLiteral("V1")}, {QStringLiteral("position"), c.position},
-                                                           {QStringLiteral("out"), side(c.out, true)}, {QStringLiteral("in"), side(c.in, false)}}}};
+    if (pCore) {
+        payload.insert(QStringLiteral("aspect"), pCore->getCurrentDar());
+    }
+    payload.insert(QStringLiteral("fps"), fps());
+    QString error;
+    auto t = resolveTimeline(QJsonObject{{QStringLiteral("sequence"), seq.value(QLatin1String("uuid"))}}, ctx, &error);
+    if (!t) {
+        return;
+    }
+    for (int id : clipIds) {
+        if (id < 0 || !t->isClip(id)) {
+            continue;
+        }
+        for (int c : {id, t->getClipSplitPartner(id)}) {
+            const int tid = c > -1 && t->isClip(c) ? t->getClipTrackId(c) : -1;
+            if (tid > -1 && t->trackIsLocked(tid)) {
+                cut.insert(QStringLiteral("locked"), t->getTrackTagById(tid));
+                return;
+            }
+        }
+    }
 }
 
-int findCut(const QList<Cut> &cuts, const QString &id)
+QJsonObject sequenceOf(const QJsonObject &seq)
+{
+    return QJsonObject{{QStringLiteral("id"), seq.value(QLatin1String("uuid"))}, {QStringLiteral("name"), seq.value(QLatin1String("name"))},
+                       {QStringLiteral("duration"), seq.value(QLatin1String("duration"))}};
+}
+
+QJsonObject cutPayload(const QJsonObject &seq, const QList<Cut> &cuts, int i, const ToolContext &ctx, const QString &track = QStringLiteral("V1"))
+{
+    const Cut &c = cuts.at(i);
+    QJsonObject cut{{QStringLiteral("id"), cutId(c)}, {QStringLiteral("index"), i + 1}, {QStringLiteral("count"), int(cuts.size())},
+                    {QStringLiteral("track"), track}, {QStringLiteral("position"), c.position},
+                    {QStringLiteral("out"), side(c.out, true)}, {QStringLiteral("in"), side(c.in, false)}};
+    // a split edit (L / J cut): the partners' cut is not at the picture cut. Say where it is, in frames from the cut.
+    const QJsonObject po = clipById(seq, c.out.value(QLatin1String("partner")).toInt(-2));
+    const QJsonObject pi = clipById(seq, c.in.value(QLatin1String("partner")).toInt(-2));
+    if (!po.isEmpty() || !pi.isEmpty()) {
+        const int oEnd = po.isEmpty() ? c.position : po.value(QLatin1String("position")).toInt() + po.value(QLatin1String("duration")).toInt();
+        const int iStart = pi.isEmpty() ? c.position : pi.value(QLatin1String("position")).toInt();
+        if (oEnd != c.position || iStart != c.position) {
+            cut.insert(QStringLiteral("split"), QJsonObject{{QStringLiteral("outEnd"), oEnd - c.position}, {QStringLiteral("inStart"), iStart - c.position},
+                                                           {QStringLiteral("track"), (po.isEmpty() ? pi : po).value(QLatin1String("track"))}});
+        }
+    }
+    QJsonObject payload{{QStringLiteral("sequence"), sequenceOf(seq)}};
+    addTimelineFacts(payload, cut, seq, ctx, {c.out.value(QLatin1String("id")).toInt(-1), c.in.value(QLatin1String("id")).toInt(-1)});
+    payload.insert(QStringLiteral("cut"), cut);
+    return payload;
+}
+
+/* An edge with no touching neighbour on its track (the first clip's head, the last clip's tail, an edge facing a gap):
+   the card trims that one edge (trim-1). id "out:<clipId>" or "in:<clipId>". The missing side carries only a name;
+   room = frames of free track beyond the edge (-1: none limit it, the end of the track). */
+QJsonObject edgePayload(const QJsonObject &seq, const QJsonObject &clip, bool out, const ToolContext &ctx)
+{
+    const QString track = clip.value(QLatin1String("track")).toString();
+    const QList<QJsonObject> clips = trackClips(seq, track);
+    const int pos = clip.value(QLatin1String("position")).toInt(), end = pos + clip.value(QLatin1String("duration")).toInt();
+    const int edge = out ? end : pos;
+    int room = out ? -1 : pos;
+    for (const QJsonObject &o : clips) {
+        if (o.value(QLatin1String("id")) == clip.value(QLatin1String("id"))) {
+            continue;
+        }
+        const int op = o.value(QLatin1String("position")).toInt(), oe = op + o.value(QLatin1String("duration")).toInt();
+        if (out && op >= end && (room < 0 || op - end < room)) {
+            room = op - end;
+        } else if (!out && oe <= pos && pos - oe < room) {
+            room = pos - oe;
+        }
+    }
+    const QString other = out ? (room < 0 ? QStringLiteral("End of the track") : QStringLiteral("Gap"))
+                              : (room == pos && pos == 0 ? QStringLiteral("Start of the sequence") : QStringLiteral("Gap"));
+    QJsonObject cut{{QStringLiteral("id"), QStringLiteral("%1:%2").arg(out ? QStringLiteral("out") : QStringLiteral("in")).arg(clip.value(QLatin1String("id")).toInt())},
+                    {QStringLiteral("edge"), out ? QStringLiteral("out") : QStringLiteral("in")},
+                    {QStringLiteral("index"), 0}, {QStringLiteral("count"), int(cutsOf(seq, track).size())},
+                    {QStringLiteral("track"), track}, {QStringLiteral("position"), edge}, {QStringLiteral("room"), room},
+                    {QStringLiteral("out"), out ? side(clip, true) : QJsonObject{{QStringLiteral("name"), other}, {QStringLiteral("none"), true}}},
+                    {QStringLiteral("in"), out ? QJsonObject{{QStringLiteral("name"), other}, {QStringLiteral("none"), true}} : side(clip, false)}};
+    QJsonObject payload{{QStringLiteral("sequence"), sequenceOf(seq)}, {QStringLiteral("mode"), out ? QStringLiteral("trim_out") : QStringLiteral("ripple_in")}};
+    addTimelineFacts(payload, cut, seq, ctx, {clip.value(QLatin1String("id")).toInt(-1)});
+    payload.insert(QStringLiteral("cut"), cut);
+    return payload;
+}
+
+/** "out:<id>" / "in:<id>": the clip (found again by bin and edge position when the id is gone), or an empty object */
+QJsonObject edgeClip(const QJsonObject &seq, const QString &id, const QJsonObject &args, bool *out)
+{
+    *out = id.startsWith(QLatin1String("out:"));
+    const QJsonObject c = clipById(seq, id.section(QLatin1Char(':'), 1, 1).toInt());
+    const QString bin = args.value(QLatin1String("edgeBin")).toVariant().toString();
+    if (!c.isEmpty() && (bin.isEmpty() || c.value(QLatin1String("bin")).toVariant().toString() == bin)) {
+        return c;
+    }
+    if (bin.isEmpty()) {
+        return {};
+    }
+    const int want = args.value(QLatin1String("position")).toInt(-1);
+    QJsonObject best;
+    int bestD = 1 << 30;
+    for (const QJsonValue &v : seq.value(QLatin1String("clips")).toArray()) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QLatin1String("bin")).toVariant().toString() != bin) {
+            continue;
+        }
+        const int at = o.value(QLatin1String("position")).toInt() + (*out ? o.value(QLatin1String("duration")).toInt() : 0);
+        const int d = want < 0 ? 0 : qAbs(at - want);
+        if (d < bestD) {
+            bestD = d;
+            best = o;
+        }
+    }
+    return best;
+}
+
+bool isEdgeId(const QString &id)
+{
+    return id.startsWith(QLatin1String("out:")) || id.startsWith(QLatin1String("in:"));
+}
+
+int findCutById(const QList<Cut> &cuts, const QString &id);
+/* C: timeline clip ids are per session. With outBin / inBin (and position) the cut is found by stable identity: the cut
+   whose outgoing and incoming bin clips match, nearest to position. An id that names a cut of other bin clips (ids reused
+   after a restart) does not count. */
+int findCut(const QList<Cut> &cuts, const QString &id, const QJsonObject &args = {})
+{
+    const QString ob = args.value(QLatin1String("outBin")).toVariant().toString(), ib = args.value(QLatin1String("inBin")).toVariant().toString();
+    auto binsMatch = [&](int i) {
+        return cuts.at(i).out.value(QLatin1String("bin")).toVariant().toString() == ob && cuts.at(i).in.value(QLatin1String("bin")).toVariant().toString() == ib;
+    };
+    const int byId = id.isEmpty() ? -1 : findCutById(cuts, id);
+    if (ob.isEmpty() || ib.isEmpty()) {
+        return byId;
+    }
+    if (byId >= 0 && binsMatch(byId)) {
+        return byId;
+    }
+    const int pos = args.value(QLatin1String("position")).toInt(-1);
+    int best = -1;
+    for (int i = 0; i < cuts.size(); ++i) {
+        if (binsMatch(i) && (best < 0 || (pos >= 0 && qAbs(cuts.at(i).position - pos) < qAbs(cuts.at(best).position - pos)))) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+int findCutById(const QList<Cut> &cuts, const QString &id)
 {
     for (int i = 0; i < cuts.size(); ++i) {
         if (cutId(cuts.at(i)) == id) {
@@ -810,6 +998,24 @@ int findCut(const QList<Cut> &cuts, const QString &id)
     }
     return -1;
 }
+
+/** the payload of the edge cut `id`; a touching neighbour (the gap was closed) turns it into that cut. Empty when gone. */
+QJsonObject edgeOrCut(const QJsonObject &seq, const QString &id, const QJsonObject &args, const ToolContext &ctx)
+{
+    bool out = true;
+    const QJsonObject c = edgeClip(seq, id, args, &out);
+    if (c.isEmpty()) {
+        return {};
+    }
+    const QString track = c.value(QLatin1String("track")).toString();
+    const QList<Cut> cuts = cutsOf(seq, track);
+    for (int i = 0; i < cuts.size(); ++i) {
+        if ((out ? cuts.at(i).out : cuts.at(i).in).value(QLatin1String("id")) == c.value(QLatin1String("id"))) {
+            return cutPayload(seq, cuts, i, ctx, track);
+        }
+    }
+    return edgePayload(seq, c, out, ctx);
+}
 } // namespace
 
 void registerTrimCardTools()
@@ -817,43 +1023,86 @@ void registerTrimCardTools()
     TR *r = TR::self();
     ToolSpec info;
     info.name = QStringLiteral("sequence.cut_info");
-    info.description = QStringLiteral("Facts about one cut of a sequence (on V1) for the trim card: outgoing and incoming clip, their source ranges and "
-                                      "the media around them. cut: a cut id from an earlier result, or its index (0 = first cut); step -1 / +1 moves to the "
-                                      "previous / next cut. Post the result as a trim card (ui.card card=trim) to let the artist adjust it.");
-    info.schema = TR::obj({{QStringLiteral("sequence"), TR::str()}, {QStringLiteral("cut"), TR::str()}, {QStringLiteral("step"), TR::integer()}});
+    info.description = QStringLiteral("Facts about one cut of a sequence (on V1, or the track of the cut's clips) for the trim card: outgoing and incoming "
+                                      "clip, their source ranges and the media around them, a split edit (audio cut elsewhere), a locked track. cut: a cut id "
+                                      "from an earlier result, or its index (0 = first cut), or out:<clipId> / in:<clipId> for an edge with no touching "
+                                      "neighbour (the first clip's head, the last clip's tail, an edge facing a gap); step -1 / +1 moves to the previous / "
+                                      "next cut. Post the result as a trim card (ui.card card=trim) to let the artist adjust it.");
+    info.schema = TR::obj({{QStringLiteral("sequence"), TR::str()}, {QStringLiteral("cut"), TR::str()}, {QStringLiteral("step"), TR::integer()},
+                           {QStringLiteral("outBin"), TR::any()}, {QStringLiteral("inBin"), TR::any()}, {QStringLiteral("edgeBin"), TR::any()},
+                           {QStringLiteral("position"), TR::integer()}});
     info.effect = ToolSpec::Read;
     info.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
         QJsonObject a;
         if (!args.value(QLatin1String("sequence")).toString().isEmpty()) {
             a.insert(QStringLiteral("sequence"), args.value(QLatin1String("sequence")));
         }
-        TR::self()->call(QStringLiteral("sequence.get"), a, ctx, [args, reply](bool ok, const QJsonObject &seq, const QString &e) {
+        TR::self()->call(QStringLiteral("sequence.get"), a, ctx, [args, reply, ctx](bool ok, const QJsonObject &seq, const QString &e) {
             if (!ok) {
                 reply.fail(e);
                 return;
             }
-            const QList<Cut> cuts = cutsOf(seq);
-            if (cuts.isEmpty()) {
-                reply.fail(QStringLiteral("the sequence has no cuts on V1"));
+            const QString id = args.value(QLatin1String("cut")).toVariant().toString();
+            if (isEdgeId(id) && args.value(QLatin1String("step")).toInt(0) == 0) {
+                const QJsonObject p = edgeOrCut(seq, id, args, ctx);
+                if (p.isEmpty()) {
+                    reply.fail(QStringLiteral("no such clip edge (the clip was removed)"));
+                } else {
+                    reply.ok(p);
+                }
                 return;
             }
-            int i = args.contains(QLatin1String("cut")) ? findCut(cuts, args.value(QLatin1String("cut")).toVariant().toString()) : 0;
+            const QString track = trackOfCut(seq, id);
+            const QList<Cut> cuts = cutsOf(seq, track);
+            if (cuts.isEmpty()) {
+                reply.fail(QStringLiteral("the sequence has no cuts on %1").arg(track));
+                return;
+            }
+            int i = -1;
+            if (isEdgeId(id)) {
+                // step from an edge: the nearest cut in that direction
+                bool out = true;
+                const QJsonObject c = edgeClip(seq, id, args, &out);
+                const int at = c.value(QLatin1String("position")).toInt() + (out ? c.value(QLatin1String("duration")).toInt() : 0);
+                const int step = args.value(QLatin1String("step")).toInt();
+                for (int k = 0; k < cuts.size(); ++k) {
+                    if (step > 0 ? cuts.at(k).position > at : cuts.at(k).position < at) {
+                        i = k;
+                        if (step > 0) {
+                            break;
+                        }
+                    }
+                }
+                if (i < 0) {
+                    reply.fail(QStringLiteral("no %1 cut").arg(step > 0 ? QStringLiteral("next") : QStringLiteral("previous")));
+                    return;
+                }
+                reply.ok(cutPayload(seq, cuts, i, ctx, track));
+                return;
+            }
+            i = args.contains(QLatin1String("cut")) ? findCut(cuts, id, args) : (args.contains(QLatin1String("outBin")) ? findCut(cuts, QString(), args) : 0);
             if (i < 0) {
                 reply.fail(QStringLiteral("no such cut"));
                 return;
             }
             i = qBound(0, i + args.value(QLatin1String("step")).toInt(0), int(cuts.size()) - 1);
-            reply.ok(cutPayload(seq, cuts, i));
+            reply.ok(cutPayload(seq, cuts, i, ctx, track));
         });
     };
     r->add(info);
 
     ToolSpec trim;
     trim.name = QStringLiteral("sequence.trim_cut");
-    trim.description = QStringLiteral("Move one cut: mode roll (the cut moves, the length stays), ripple_out (the outgoing clip ends earlier / later, "
-                                      "everything after moves), ripple_in (the incoming clip starts later / earlier). delta in frames. One undo step.");
+    trim.description = QStringLiteral("Move one cut: mode roll (the cut moves, the length stays; only the cut's own track, plus its partners' track when "
+                                      "they make the same cut), ripple_out (the outgoing clip ends earlier / later, everything after moves), ripple_in (the "
+                                      "incoming clip starts later / earlier). For an edge cut (out:<clipId> / in:<clipId>): trim_out / ripple_out, or "
+                                      "trim_in / ripple_in (trim: nothing else moves). delta in frames. expectOutEnd / expectInStart: refuse when the cut is "
+                                      "no longer where the caller believes. One undo step.");
     trim.schema = TR::obj({{QStringLiteral("sequence"), TR::str()}, {QStringLiteral("cut"), TR::str()}, {QStringLiteral("mode"), TR::str()}, {QStringLiteral("delta"), TR::integer()},
-                           {QStringLiteral("outClipId"), TR::any()}, {QStringLiteral("inClipId"), TR::any()}},
+                           {QStringLiteral("outClipId"), TR::any()}, {QStringLiteral("inClipId"), TR::any()},
+                           {QStringLiteral("outBin"), TR::any()}, {QStringLiteral("inBin"), TR::any()}, {QStringLiteral("edgeBin"), TR::any()},
+                           {QStringLiteral("position"), TR::integer()}, {QStringLiteral("expectOutEnd"), TR::integer()}, {QStringLiteral("expectInStart"), TR::integer()},
+                           {QStringLiteral("session"), TR::str()}},
                           {QStringLiteral("delta")});
     trim.effect = ToolSpec::Edit;
     trim.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
@@ -866,32 +1115,93 @@ void registerTrimCardTools()
                 reply.fail(e);
                 return;
             }
-            const QList<Cut> cuts = cutsOf(seq);
-            const int i = findCut(cuts, args.value(QLatin1String("cut")).toVariant().toString());
-            if (i < 0) {
-                reply.fail(QStringLiteral("no such cut (it may have been changed elsewhere)"));
-                return;
-            }
+            const QString id = args.value(QLatin1String("cut")).toVariant().toString();
             const QString mode = args.value(QLatin1String("mode")).toString(QStringLiteral("roll"));
             const int delta = args.value(QLatin1String("delta")).toInt();
             QJsonObject t = a;
-            if (mode == QLatin1String("ripple_in")) {
-                t.insert(QStringLiteral("clipId"), cuts.at(i).in.value(QLatin1String("id")));
-                t.insert(QStringLiteral("edge"), QStringLiteral("in"));
-                t.insert(QStringLiteral("mode"), QStringLiteral("ripple"));
+            QJsonObject outClip, inClip;
+            bool edge = false, edgeOut = true;
+            int i = -1;
+            QString track = QStringLiteral("V1");
+            if (isEdgeId(id)) {
+                const QJsonObject c = edgeClip(seq, id, args, &edgeOut);
+                if (c.isEmpty()) {
+                    reply.fail(QStringLiteral("no such clip edge (the clip was removed)"));
+                    return;
+                }
+                edge = true;
+                (edgeOut ? outClip : inClip) = c;
+                const bool ripple = mode.startsWith(QLatin1String("ripple"));
+                if (mode != (edgeOut ? QStringLiteral("trim_out") : QStringLiteral("trim_in")) && mode != (edgeOut ? QStringLiteral("ripple_out") : QStringLiteral("ripple_in"))) {
+                    reply.fail(QStringLiteral("this edge has no neighbouring clip: use mode %1 or %2").arg(edgeOut ? QStringLiteral("trim_out") : QStringLiteral("trim_in"),
+                                                                                                          edgeOut ? QStringLiteral("ripple_out") : QStringLiteral("ripple_in")));
+                    return;
+                }
+                t.insert(QStringLiteral("clipId"), c.value(QLatin1String("id")));
+                t.insert(QStringLiteral("edge"), edgeOut ? QStringLiteral("out") : QStringLiteral("in"));
+                t.insert(QStringLiteral("mode"), ripple ? QStringLiteral("ripple") : QStringLiteral("trim"));
             } else {
-                t.insert(QStringLiteral("clipId"), cuts.at(i).out.value(QLatin1String("id")));
-                t.insert(QStringLiteral("edge"), QStringLiteral("out"));
-                t.insert(QStringLiteral("mode"), mode == QLatin1String("roll") ? QStringLiteral("roll") : QStringLiteral("ripple"));
+                track = trackOfCut(seq, id);
+                const QList<Cut> cuts = cutsOf(seq, track);
+                i = findCut(cuts, id, args);
+                if (i < 0) {
+                    reply.fail(QStringLiteral("no such cut (it may have been changed elsewhere)"));
+                    return;
+                }
+                outClip = cuts.at(i).out;
+                inClip = cuts.at(i).in;
+                if (mode == QLatin1String("ripple_in")) {
+                    t.insert(QStringLiteral("clipId"), inClip.value(QLatin1String("id")));
+                    t.insert(QStringLiteral("edge"), QStringLiteral("in"));
+                    t.insert(QStringLiteral("mode"), QStringLiteral("ripple"));
+                } else if (mode == QLatin1String("roll") || mode == QLatin1String("ripple_out")) {
+                    t.insert(QStringLiteral("clipId"), outClip.value(QLatin1String("id")));
+                    t.insert(QStringLiteral("edge"), QStringLiteral("out"));
+                    t.insert(QStringLiteral("mode"), mode == QLatin1String("roll") ? QStringLiteral("roll") : QStringLiteral("ripple"));
+                } else {
+                    reply.fail(QStringLiteral("unknown mode %1: roll, ripple_out or ripple_in").arg(mode));
+                    return;
+                }
+            }
+            // trim-5: a card that has not seen a change made elsewhere (an undo, the agent) must not nudge the real cut blindly
+            if (args.contains(QLatin1String("expectOutEnd")) && !outClip.isEmpty() &&
+                outClip.value(QLatin1String("out")).toInt() + 1 != args.value(QLatin1String("expectOutEnd")).toInt()) {
+                reply.fail(QStringLiteral("the cut was changed elsewhere (an undo or another edit): %1 now ends at source frame %2. Nothing was trimmed.")
+                               .arg(outClip.value(QLatin1String("name")).toString())
+                               .arg(outClip.value(QLatin1String("out")).toInt() + 1));
+                return;
+            }
+            if (args.contains(QLatin1String("expectInStart")) && !inClip.isEmpty() &&
+                inClip.value(QLatin1String("in")).toInt() != args.value(QLatin1String("expectInStart")).toInt()) {
+                reply.fail(QStringLiteral("the cut was changed elsewhere (an undo or another edit): %1 now starts at source frame %2. Nothing was trimmed.")
+                               .arg(inClip.value(QLatin1String("name")).toString())
+                               .arg(inClip.value(QLatin1String("in")).toInt()));
+                return;
             }
             t.insert(QStringLiteral("by"), delta);
-            TR::self()->call(QStringLiteral("sequence.trim"), t, ctx, [reply, a, ctx, i](bool ok2, const QJsonObject &, const QString &e2) {
+            TR::self()->call(QStringLiteral("sequence.trim"), t, ctx, [reply, a, ctx, i, edge, id, args, track](bool ok2, const QJsonObject &, const QString &e2) {
                 if (!ok2) {
                     reply.fail(e2);
                     return;
                 }
-                TR::self()->call(QStringLiteral("sequence.get"), a, ctx, [reply, i](bool, const QJsonObject &seq2, const QString &) {
-                    const QList<Cut> c2 = cutsOf(seq2);
+                TR::self()->call(QStringLiteral("sequence.get"), a, ctx, [reply, i, edge, id, args, ctx, track](bool, const QJsonObject &seq2, const QString &) {
+                    if (edge) {
+                        bool o = true;
+                        const QJsonObject c = edgeClip(seq2, id, args, &o);
+                        if (c.isEmpty()) {
+                            reply.ok({});
+                            return;
+                        }
+                        const QJsonObject ep = edgeOrCut(seq2, id, args, ctx).value(QLatin1String("cut")).toObject();
+                        reply.ok(QJsonObject{{QStringLiteral("outEnd"), c.value(QLatin1String("out")).toInt() + 1},
+                                             {QStringLiteral("inStart"), c.value(QLatin1String("in")).toInt()},
+                                             {QStringLiteral("position"), ep.value(QLatin1String("position"))},
+                                             {QStringLiteral("room"), ep.value(QLatin1String("room"))},
+                                             {QStringLiteral("sequenceDuration"), seq2.value(QLatin1String("duration"))},
+                                             {QStringLiteral("cut"), id}});
+                        return;
+                    }
+                    const QList<Cut> c2 = cutsOf(seq2, track);
                     if (i >= c2.size()) {
                         reply.ok({});
                         return;
@@ -933,6 +1243,13 @@ void registerTrimCardTools()
                 sa.insert(QStringLiteral("sequence"), args.value(QLatin1String("sequence")));
             }
             auto t = resolveTimeline(sa, ctx, &error);
+            QString unknown;
+            if (!t && args.contains(QLatin1String("sequence")) && editGate().isEmpty() && sequenceUuid(args.value(QLatin1String("sequence")), &unknown).isNull()) {
+                // the sequence is not in the open document (a card restored from another document of the library): a bin
+                // id names another clip here, so never fall back to it
+                reply.fail(unknown.isEmpty() ? QStringLiteral("the sequence is not in the open document") : unknown);
+                return;
+            }
             const int cid = t ? resolveClip(t, args.value(QLatin1String("clipId")), ctx, &error) : -1;
             if (cid > -1) {
                 const int f = args.value(QLatin1String("frame")).toInt();
@@ -964,18 +1281,52 @@ void registerTrimCardTools()
     play.effect = ToolSpec::View;
     play.agent = false;
     play.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
-        TR::self()->call(QStringLiteral("monitor.seek"), QJsonObject{{QStringLiteral("position"), args.value(QLatin1String("from")).toInt()}}, ctx,
-                         [reply](bool ok, const QJsonObject &, const QString &e) {
-                             if (!ok) {
-                                 reply.fail(e);
-                                 return;
-                             }
-                             if (pCore && pCore->monitorManager()) {
-                                 pCore->monitorManager()->activateMonitor(Kdenlive::ProjectMonitor);
-                                 pCore->monitorManager()->slotPlay();
-                             }
-                             reply.ok({});
-                         });
+        // seek in the sequence asked for (not whichever is active), play, and park at "to" (trim-3)
+        QJsonObject seek{{QStringLiteral("position"), args.value(QLatin1String("from")).toInt()}};
+        if (!args.value(QLatin1String("sequence")).toString().isEmpty()) {
+            seek.insert(QStringLiteral("sequence"), args.value(QLatin1String("sequence")).toString());
+        }
+        const int to = args.value(QLatin1String("to")).toInt(-1);
+        TR::self()->call(QStringLiteral("monitor.seek"), seek, ctx, [reply, to](bool ok, const QJsonObject &, const QString &e) {
+            if (!ok) {
+                reply.fail(e);
+                return;
+            }
+            if (pCore && pCore->monitorManager()) {
+                pCore->monitorManager()->activateMonitor(Kdenlive::ProjectMonitor);
+                pCore->monitorManager()->slotPlay();
+                Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor);
+                if (m && to >= 0) {
+                    // one watcher per monitor: a newer play_range replaces the older one
+                    static QPointer<QTimer> s_watch;
+                    if (s_watch) {
+                        s_watch->deleteLater();
+                    }
+                    auto *t = new QTimer(m);
+                    s_watch = t;
+                    t->setInterval(15);
+                    QPointer<Monitor> mon(m);
+                    const qint64 started = QDateTime::currentMSecsSinceEpoch();
+                    QObject::connect(t, &QTimer::timeout, t, [t, mon, to, started]() {
+                        if (!mon) {
+                            t->deleteLater();
+                            return;
+                        }
+                        const bool playing = mon->isPlaying();
+                        if (mon->position() >= to) {
+                            if (playing) {
+                                mon->pause();
+                            }
+                            t->deleteLater();
+                        } else if (!playing && QDateTime::currentMSecsSinceEpoch() - started > 1500) {
+                            t->deleteLater(); // stopped by the artist
+                        }
+                    });
+                    t->start();
+                }
+            }
+            reply.ok(QJsonObject{{QStringLiteral("to"), to}});
+        });
     };
     r->add(play);
 }

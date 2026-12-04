@@ -93,7 +93,7 @@
   "monitor.seek": {
    "ok": true
   },
-  "sequence.cut_info": {
+  "sequence.cut_info:step": {
    "ok": true,
    "result": {
     "cut": {
