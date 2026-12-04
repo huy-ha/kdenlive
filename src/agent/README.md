@@ -458,7 +458,11 @@ adopted). `sequence.get` summarises them as `grade, gain -3.0 dB, fill`.
 **Card payloads from `ui.open_panel`** (`kind` = the panel): all carry `sequence` (uuid), `sequenceName` and, inside a
 proposal, `proposalId`. `trim`: `clipId`, `clip` (facts), `edge`, `cut` (timeline position of the cut), `incoming` or
 `outgoing` (the neighbour's facts). `color`: `clipId`, `clip` or `binId`, `name`; `grade` (the current dict). `audio`:
-`clips` (audio clips' facts plus `gain`). Cards then call `sequence.trim`, `grade.set` (`merge:true` while dragging is
+`clips` (audio clips' facts plus `gain`). [two-tier] `ui.open_panel` also takes `target` (resolved by the editor at call
+time, section 9.5; the result carries `resolved: {target, clipId, edge, clipIds, n, label}`) and a pending change
+(section 9.6): trim `by` / `to` (frames) -> payload `preset: {by | to, edge}`; audio `db` -> `preset: {db}`. A card with
+a preset shows it as an unapplied preview with Apply (primary, Return) and Drop (Escape); the card stores `ui.presetDone`
+once either was chosen. Cards then call `sequence.trim`, `grade.set` (`merge:true` while dragging is
 fine: identical grades are baked once), `audio.set_gain`, `audio.normalize`.
 
 **Known limits.** Clip property changes are refused while the clip is still loading (the application deadlocks if a
@@ -554,18 +558,19 @@ at). Verified with the installed 2.1.x: a task leaves no new entry under `~/.cla
 cannot resume, the runtime puts a recap of the conversation (last user and agent texts, at most about 6000 characters,
 no pictures) before the first message of every replacement process.
 
-Every task runs in a fresh process (`AgentRuntime::recycleProcess`, setting `agentic/freshSessionPerTask`, default
-true): when a task ends its process is stopped and the next one is started at once, so the next request does not wait for
-it. The context therefore never grows past one task plus the recap and the `<editor_state>` digest, and the limits are
-per task: `agentic/maxTurns` (default 30, env `KDL_AGENT_MAX_TURNS`) and `agentic/maxBudgetUsd` (default 1.5, env
-`KDL_AGENT_MAX_BUDGET_USD`). After an ingest that ran normally (not a set-up-only run), the runtime queues a task of kind
-`wake` whose message starts with `[ingest finished]` (setting `agentic/wakeAfterIngest`, default true): the agent
+Two kinds of process run (section 9): the warm chat agent (one per conversation, swapped for a pre-started spare
+every `agentic/chatSwapEvery` artist messages, with a `<recap>` of the last four exchanges, their cards and the task
+outcomes) and one editor agent per task (a pre-started one waits for the next task). The editor agent's context
+therefore never grows past one task plus its brief and the `<editor_state>` digest, and the limits are per task: `agentic/maxTurns` (default 30, env `KDL_AGENT_MAX_TURNS`) and `agentic/maxBudgetUsd` (default 1.5, env
+`KDL_AGENT_MAX_BUDGET_USD`). After an ingest that ran normally (not a set-up-only run), the runtime queues a task of mode
+`setup` (kind wake) whose message starts with `[ingest finished]` (it is skipped if another library is open when its turn
+comes) (setting `agentic/wakeAfterIngest`, default true): the agent
 summarises and, when pictures are allowed, titles the shoots from `library.shoot_sheets` (`library.title_shoot`). When a
 library is opened whose shoots still carry date-and-facts names (no `dateTitle` in `library.json`), the same kind of
 task (`[library opened]`) is queued once per library (remembered in `agentic/retitledLibraries`). Proposal cards follow
 the proposal's real state whatever path changed it (card, agent, `history.undo_task`, Edit > Undo): the state change
-patches every card of that proposal id, on do and on undo. Text the agent writes between its opening line and a later
-tool call is interim narration: it leaves the reply and becomes a line of the task card. Task
+patches every card of that proposal id, on do and on undo. The editor agent writes no reply of its own while it works;
+its last words (at most three sentences, cut there by the runtime) are shown under its card when the task ends. Task
 card steps are human words made by `AgentRuntime::humanStep` from the tool and its arguments (sequence names, never ids).
 What is stored, where, how long:
 
@@ -685,3 +690,242 @@ layout with `kdenliveInfo`), first in the layout switcher and the default on fir
 action `chat_workspace` (View menu, Ctrl+Alt+C, which is Cmd+Option+C on macOS) switches to it and focuses the
 composer. To regenerate the layout file: `kdlctl.py ui.arrange_chat_workspace chat=0.4 timeline=0.42 path=/abs/chat.json`.
 A project file stores its own layout and applies it when opened (upstream behaviour).
+
+---
+
+## 9. Two agents: the chat agent and the editor agents (two-tier runtime)
+
+`agentruntime.*` (the runtime), `agentprocess.*` (one Claude Code process), `agentroles.*` (what each kind may call),
+`agenttargets.*` (targets the editor resolves), `prompts/chat_system.md` and `prompts/editor_system.md` (the system
+prompts, read when a process starts: edit them and the next process uses them, no rebuild; `KDL_PROMPT_DIR` overrides the
+folder; then `Contents/Resources/agent-prompts/`, then the copies compiled into the application as
+`qrc:/agent/prompts/`, so a bundled build always has them; only if none is found does a minimal built-in prompt run,
+with a warning in the log).
+
+### 9.1 The two kinds of process (both owned by the runtime, never by a model)
+
+| | chat agent | editor agent |
+|---|---|---|
+| how many | ONE warm process per conversation, started 1.5 s after the editor starts, plus one pre-started spare | one per task; one pre-started for the next task |
+| model (settings group `agentic`) | `chatModel` = claude-sonnet-5-5 (env `KDL_CHAT_MODEL`; claude-haiku-5-5 is the economy choice), `chatEffort` = low, `chatFallbackModel` = claude-haiku-5-5 | `editorModel` = claude-opus-5-5 (the older key `model` maps to it; claude-fable-5-2 may be chosen but is never a default), `editorFallbackModel` = claude-sonnet-5-5 |
+| limits | `chatMaxTurns` 8, `chatMaxBudgetUsd` 3 per process, `chatTimeoutMs` 45000 (a message unanswered that long counts as a failure), `chatSwapEvery` 12, `chatThinking` false (`MAX_THINKING_TOKENS=0`) | `maxTurns` 30, `maxBudgetUsd` 1.5, 10 minutes per task |
+| input per message | the compact `<editor_state>` (below) + the artist's text | the full `<editor_state>` + `[task <id>, mode <m>] <mode line>`, the brief, the artist's exact words |
+| tools | its role's set (9.3); no pictures | every agent tool except `task.*`, `history.undo_task`, `project.undo_stack`; pictures when allowed |
+| token | `AutomationServer::chatToken()` | `AutomationServer::agentToken()` |
+
+Both run `claude -p --input-format stream-json --output-format stream-json --replay-user-messages` with no built-in
+tools, `--no-session-persistence`, `--setting-sources ""`, the bridge as the only MCP server, its own folder in
+`$TMPDIR` for its configuration files (5.1), and ONE shared, empty working directory for every agent process
+(`$TMPDIR/kdenlive-agent-cwd`). Nothing under `~/.claude` is ever read or deleted by the editor (the shared working
+directory means Claude Code keeps at most one empty folder for all of them). A message written while the process is in a turn is written at once: Claude Code takes it at its next
+tool boundary or as its next turn, and echoes it when it takes it (`AgentProcess::userEchoed`); `AgentProcess::chatMode`
+counts written messages against results, so a result ends the turn only when nothing written is unanswered.
+
+**Never lose a message (9.3 of the decision).** On Return the artist's message and an empty agent reply in state
+`streaming` (the breathing caret) are in the model at once, before any process answers. Every message is written to
+the chat agent in order; none is superseded or interrupted. The reply counts as complete for the interface as soon as
+its action landed (a tool other than a read returned ok): the caret stops; the model's turn runs to its end, and words
+it writes after that action, in a new text block, are not shown (the sentence came first). If a tool of the reply
+failed and the model said nothing after it, the runtime adds "That did not work: <reason>". When the chat agent calls
+`task.start` before writing anything, the runtime writes the first sentence itself at once ("Starting: <brief>" or
+"Preparing options: <brief>"; the model's own sentence replaces it if one follows; a failed `task.start` removes it
+before the correction), so the first sign never waits on model text. The runtime holds every chat reply to at most two
+sentences (`AgentRuntime::firstSentences`; a model notice and a correction come on top); the editor agent's summary
+is cut to three. Several messages that one failed turn had taken are written again, in order, to ONE fresh process
+(the spare is promoted once).
+
+**Failures (9.8).** A chat process that fails (exit, an error result, no answer within `chatTimeoutMs`) is replaced by
+the spare and its unanswered messages that had not run a tool are written again; a second failure disables the chat
+agent: the artist reads ONE sentence (`plainFailure`: not logged in, unknown model, rate limit, spending limit, step
+limit, program missing) and every message from then on starts an editor task directly, as before the two tiers
+(Reconnect re-enables it). A model other than the one asked for that answers (Claude Code's `--fallback-model`) is said
+in words: "(Answered by X because Y was not available.)" in the reply, `modelNote` on the task card, `agent.model_switch`
+in the trace.
+
+### 9.2 The task table (`AgentRuntime::Task`)
+
+`id, brief, words (the artist's exact messages), mode (edit | options | check | setup), sequence, state (queued |
+running | done | failed | cancelled), progress (human lines), steers, proposalId, cost, models, card`. One task runs at a
+time; later ones are `queued` with "Queued behind: <title>" on their card. Liveness: every second the runtime checks the
+running task's process; exit, crash, budget or turn limit, model or login errors and an unreachable editor tool server
+each end the task with one plain sentence on its card, a line under it, and a `<task_event>` for the chat agent. A
+failed task is never restarted unless the artist asks (Try again on its card). `finishTask` runs once per task
+(`finishing`); it forgets the process pointer before stopping it, so a dying process can never be used after it is
+freed. A cancelled task never shows "done". A stopped or failed task's half-made version stays, marked on its card
+with **Discard** and **Keep**; the document marks it too (document property `agentic.unfinished.<proposal id>`: the
+task id while the task runs, `stopped` afterwards, cleared when the task ends well), so after a restart, or a quit while
+the task ran, the compact state still lists it as "[stopped before it was finished]". Task-related trace events: `task.lifecycle` (`started | queued | steered | done | failed
+| cancelled`), `agent.usage` (`role` editor), `agent.failure` (`role` chat), `policy.refusal`.
+
+### 9.3 The `task.*` tools and the role sets
+
+Answered by the runtime at once, in the lane that never waits on the project (they are `agent:false`, offered to the
+chat agent through its role):
+
+| tool | args | result |
+|---|---|---|
+| `task.start` | `brief` (required), `sequence`, `mode` edit \| options \| check | `{id, state: running \| queued, queuedBehind?}`; the runtime posts the task card and appends the artist's current message to the brief verbatim |
+| `task.steer` | `message`, `id` (default: the running task) | `{id, state, steered}`; the artist's exact message is written into the running process (taken at its next tool boundary; the card shows "Adjusting: ...") or added to a queued task |
+| `task.cancel` | `id` (default: running, else the newest queued) | `{id, state}`; kills the process group at once |
+| `task.status` | `id` | one task, or the last eight with `running` |
+| `ui.proposal_card` | `proposal` (optional) | re-posts the card of the open or latest version ("show me that again") |
+
+Tests only (developer socket): `task.list`, `agent.metrics {message | last}` (per artist message, ms since it was sent:
+`indicator, taken, first_text, card, landed, landed_tool, task_start, deep_started, deep_message, task_finished,
+reply_complete`, the chat agent's `tools` with args and results, `cards`, `cost_usd`, `context_tokens`, `state`),
+`agent.debug` (pids, failures, models, arguments), `agent.reset {restart, cold, hideHistory, chatModel, editorModel,
+editorProgram, chatFallbackModel, editorFallbackModel, failTools}`.
+
+Chat role (`AgentRoles::chatTools`): `ui.open_panel, ui.card` (not task / proposal / grade-options cards),
+`ui.proposal_card, ui.select, monitor.seek, monitor.play_range, project.undo_stack` (undo / redo / read only),
+`history.undo_task, project.save, audio.mute`, reads (`project.info, sequence.list, sequence.get, library.get,
+library.list, proposal.list`) and `task.*`. The role comes from the token on the private socket (`ctx.role`), never from
+the client; the checks apply to the agent's own calls, not to calls a tool makes inside its handler. Nested is decided
+explicitly: `ToolRegistry::call` marks a call made while a handler runs (`ToolContext::nested`), and the sockets enter
+through `ToolRegistry::callFromClient`, which is never nested, so a client's call that arrives while a handler pumps the
+event loop is still checked.
+
+### 9.4 Reversible and non-creative by construction
+
+- (a) Every change an editor agent makes to a sequence or its clips (`sequence.*` edits, `transform.*`, `grade.set`,
+  `grade.remove`, `grade.apply_option`, `audio.set_gain`, `audio.mute`, `audio.normalize` included, also as the task's
+  FIRST edit) is routed into the task's proposal, opened lazily at its first edit; a call that belongs to no task that
+  can open one is refused (`policy.refusal`, rule `proposal-only`). `audio.normalize_document` and `audio.normalize`
+  with `scope` document / library touch every sequence and cannot go into one version: refused for the editor agent
+  (rule `role`). Technical set-up by the pipeline (actor system) stays direct.
+- (b) For actor agent, `grade.set` with a `look` (or a grade dict naming one) and `grade.apply_option` are refused: "a
+  look is the artist's choice: offer options with grade.options; the artist chooses" (rule `look-is-the-artists`).
+- (c) When the artist's words leave a creative decision to the agent ("you decide", "choose which", "pick the best",
+  "decide where ... and do it"), `task.start` runs the task in mode `options` whatever the chat agent asked for (rule
+  `creative-ask-becomes-options`); the editor prompt makes options tasks produce the options card or two to three
+  alternative versions, never a merge.
+
+### 9.5 Targets the editor resolves
+
+`ui.open_panel target`: `selection`, `playhead` (the clip under it), `nearest_cut`, `cut:<n>` (between clip n and n+1),
+`clip:<n>`, `first_clip`, `last_clip`, `clip_in:<n>`, `clip_out:<n>`, `music` (the longest audio clip without a picture
+partner), `sequence`, or a comma-separated list for audio (`clip:2,clip:3`). Clip n counts the clips of the main
+picture track (the video track with the most clips) in order, as the compact state numbers them. The result reports
+what it resolved to.
+
+### 9.6 Pre-set cards
+
+For one exact numeric change with no judgement ("make the first clip end half a second earlier", "music 3 dB down") the
+chat agent opens the hands-on card with the change pending (`by`, `to`, `db`); nothing is applied until the artist
+applies it (Apply / Return; Drop / Escape).
+
+### 9.7 The compact editor state (with every chat message)
+
+Library name; the document's sequences with their clip counts and lengths; the active sequence: one line per picture
+clip `n. id/audio id start+frames name [effects]`; the music clip; the selection as clip numbers; the playhead with the
+clip under it and the previous and next cut (`cut:<n>`); open versions; the artist's last five manual actions; the
+running task with its last four progress lines and steers, queued tasks, the last three finished tasks with their
+summary; pending `<task_event>` lines (one per finished task, carried with the next message instead of a turn of its
+own). About 2.3 k characters for ten clips.
+
+### 9.8 Regression suite
+
+`agentic/dev/agenttests/`: `run.py` (runner), `fixture.py` (the evaluation's editor state from synthetic media),
+`cases.json` (the lead's 59 cases, 42 single-message robustness probes, 22 timed sessions, among them one per defect
+fixed after review: `e-02` normalize as first edit, `f-07` two messages in one failed turn, `s-06` stopped version
+marked in the document, `h-01` shared working directory), `sessions.py`,
+`standin_editor.py` (a scripted editor agent: set `KDL_DEEP_STANDIN` to it; `KDL_STANDIN_SECONDS`; markers through
+`KDL_STANDIN_CONTROL`), `editor.py`. See the docstring of `run.py` for how to run it and the thresholds it enforces;
+`--real-editor` runs cases with the real claude-opus-5-5 editor agent. The fixture folder is an ingested library
+(`library.json`, `frames_log/` of synthetic frames), so `grade.options` runs on it. Gates (exit code 1): every session
+passes (an editor crash fails it); no chat reply in cases or sessions over two sentences; first sign and card medians
+over the warm cases AND over all cases; with `--real-editor`, every sampled task finishes and an options task shows
+the options card or two or more versions.
+
+## 10. The instant layer: replies without a model (`agentinstant.*`)
+
+The fastest reply is no model call. Three entry points act at once, as the artist (actor `user`, origin
+`instant:<launcher|slash|menu|typed>`), through the same tools as the cards, and every one is traced.
+
+### 10.1 Launchers
+
+A quiet row of buttons above the composer's field (`qml/views/LauncherRow.qml`) and the same commands in the Chat
+menu with ⌥⌘1..5 (`chat_open_trim`, `_colour`, `_levels`, `_looks`, `_library`; Ctrl+Alt+digits are free in Kdenlive's
+default and alternative schemes). Each opens its card on the target the editor resolves when it runs:
+
+| launcher | target |
+|---|---|
+| Trim | the selected clip's edge nearest the playhead (an edge with a clip on the other side), else the cut nearest the playhead |
+| Colour | the selected clip, else the clip under the playhead |
+| Levels | the selected clips, else the whole active sequence |
+| Looks | `grade.options` for the active sequence (the artist chooses; nothing is applied) |
+| Library | a library card with every clip of the open library |
+
+A launcher that cannot act is dimmed and its tooltip (and Accessible description) says why ("No sequence is open.",
+"Select a clip, or put the playhead over one."). Its state comes from `instant.commands`; the composer refreshes it on a
+context, busy or library change and when the pointer comes over the row. A shortcut always runs and answers with the
+reason in a status line when it cannot act. Stabilise has a reserved row in `commands()`.
+
+### 10.2 Slash commands
+
+"/" at the start of the composer opens `qml/views/SlashMenu.qml` above the field: trim, colour, levels, looks, library,
+undo, redo, play, save, stop (the running task), filtered as the artist types (aliases: color, wb, grade, audio,
+options, cancel). Up / Down move, Return runs the highlighted one here, Right at the end of the text completes it (Tab
+moves the focus in a QQuickWidget before the field sees it), Escape closes the menu and keeps the text. Arguments:
+`/trim 3` = the cut after clip 3, `/colour last`, `/levels music`, `/play start`, `/play 4`. A command that cannot run
+("/trim 99") answers with one sentence. An unknown "/word" is sent to the chat agent as text. `chat.send` with a "/"
+text takes the same path.
+
+### 10.3 The local recogniser (`Instant::recognise`, pure)
+
+Runs on every artist message before the chat agent (in `AgentRuntime::onMessageSent`; median 8 µs, worst 0.25 ms).
+It acts ONLY on unambiguous single-intent commands whose every word is in a closed vocabulary:
+
+- undo, redo (exact forms; deferred when a task ran in the last two minutes or runs now: "undo" could mean its work),
+  save, play (from the playhead, from the start, clip n), mute / unmute and select a named, numbered or selected clip;
+- while a task runs: stop (an exact list: stop, cancel, never mind, forget it ...) and the status question (answered
+  from the task table). While the viewer plays (or a local "play" went out in the last 2.5 s) a bare "stop" / "pause"
+  stops PLAYBACK (`monitor.pause`), never the task; "cancel" / "never mind" then defer; only "stop the task",
+  "cancel the task", /stop or ⌘. stop a task while something plays;
+- ORDER: undo, redo, mute, unmute and select are deferred while an earlier message is still with the chat agent or a
+  task is queued (taskView `chatPending`): a local edit never overtakes an earlier request. Opening a card and the
+  status answer still go at once. /undo and /redo (slash, menu, `instant.run`) are refused in a sentence while a task
+  runs or an earlier request is pending ("A task is editing; undo its work from its card, or /stop it first.");
+- a hands-on card (trim, colour, levels, looks, library) with an explicit target (cut between n and n+1, the cut after
+  / before clip n, the in / out point of clip n, this / the next / the previous cut, clip n, the nth / last clip, the
+  selected clip, the clip under the playhead, the music, the sequence) or none (the launcher's target), including the
+  terse words (wb, colour, exposure, trim, levels, looks, library). A hands-on verb (adjust, fix, set, trim, grade ...)
+  needs a first-person or by-hand marker ("let me", "can I", "myself", "by hand") or an opener ("open", "show"):
+  "fix the white balance on this shot" may be a request to do it, and goes to the chat agent.
+
+It defers (the message goes to the chat agent unchanged, with the reason in the metrics and the trace) on: any word
+outside the vocabulary (footage described by content, a shoot's name, units, other languages), a conjunction or second
+clause (and outside "between n and m" / "clips n and m", also, then, a comma list), a pronoun that needs the
+conversation (it, that, them, same, again, too, one), two targets, two card kinds, a number out of range, more than
+one typo, any typo in a direct action, a direction that asks for a change (up, down, louder, warmer, more ...; "up"
+only after open / show / bring / pull), and "cut" used as a verb ("cut here", "cut clip 3", "cut at the playhead":
+that is a split; only "the / this / next ... cut" names a cut). Typos are corrected only toward a domain word, only when the word is not in the
+system word list, and only when one candidate is within one edit.
+
+A local reply is written after the tool succeeded ("Here is the cut between clip 3 and 4."), or the failure in one
+sentence ("That did not open: ..."). Every local action is added to the chat agent's next state blocks ("Done by the
+editor without you: The artist typed "trim 3"; the editor itself opened the trim card on ... [target cut:3]"; the last
+four are kept), so "do that for the next one too" has its context.
+
+### 10.4 Trace and metrics
+
+- `instant.action` per launcher, menu command, slash command and recognised message: origin, typed, intent, tool,
+  args, target, resolved (in words), ok / error, recognise_us, tool_ms, card_ms, total_ms (from the call to the card
+  posted), message, corrections.
+- `chat.routed` per message that went to the chat agent: route (chat | fallback | revision), local_why_not,
+  recognise_ms, and the times (indicator, first_text, card, landed, reply_complete, deep_started), tools, task_id.
+- `agent.metrics` of a locally handled message has route `local` and `local_intent`, with the same keys as a chat
+  reply (tools, cards, first_text, reply_complete), so the regression suite scores it the same way.
+
+### 10.5 Tools and tests
+
+`instant.run {command, arg | text, origin}` (answers at once; the card or step follows), `instant.commands` (state for
+the composer), `instant.recognise {text, view?}` (tests: the decision on a synthetic view, nothing runs). None is
+offered to a model.
+
+- `agentic/dev/agenttests/recogniser.py`: every phrasing set (phrasings.json: the bench router's 60 tuning and 30
+  hold-out phrasings; the 59 evaluation cases and the 42 robustness probes of cases.json) through instant.recognise.
+  Gate: no wrong action, every model-bound phrasing deferred.
+- `agentic/dev/agenttests/instant_ui.py`: launchers by pointer clicks, the slash menu by real keys (type, Return, Down,
+  Right, Escape), the Chat menu actions, a disabled launcher and its reason; times from the input event to the card
+  (budget 150 ms median, warm).

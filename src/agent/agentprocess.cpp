@@ -62,42 +62,18 @@ AgentProcess::~AgentProcess()
             m_process->waitForFinished(100);
         }
     }
-    // Claude Code keys its per-folder state by the working directory (~/.claude/projects/<cwd with every
-    // non-alphanumeric character replaced by '-'>). With --no-session-persistence no transcript is written there, only an
-    // empty folder; remove that folder (and any transcript, should persistence have been on) for this task's directory.
-    removeClaudeProjectState(m_tempDir);
+    // [two-tier] review: nothing under ~/.claude is ever deleted (the filmmaker's rule). Every agent process runs in one
+    // fixed, empty working directory (sharedWorkingDirectory), so Claude Code keeps at most one empty folder for all of them.
     if (!m_tempDir.isEmpty() && m_config.workingDirectory.isEmpty()) {
         QDir(m_tempDir).removeRecursively();
     }
 }
 
-void AgentProcess::removeClaudeProjectState(const QString &workingDirectory)
+QString AgentProcess::sharedWorkingDirectory()
 {
-    if (workingDirectory.isEmpty()) {
-        return;
-    }
-    QString cwd = QFileInfo(workingDirectory).canonicalFilePath();
-    if (cwd.isEmpty()) {
-        cwd = workingDirectory;
-    }
-    QString key = cwd;
-    for (QChar &c : key) {
-        if (!(c.isLetterOrNumber() && c.unicode() < 128)) {
-            c = QLatin1Char('-');
-        }
-    }
-    // only ever the folder of one of our own task directories
-    if (!key.contains(QLatin1String("kdenlive-agent-")) || key.size() > 200) {
-        return;
-    }
-    QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
-    if (config.isEmpty()) {
-        config = QDir::homePath() + QStringLiteral("/.claude");
-    }
-    QDir dir(config + QStringLiteral("/projects/") + key);
-    if (dir.exists()) {
-        dir.removeRecursively();
-    }
+    const QString dir = QDir::tempPath() + QStringLiteral("/kdenlive-agent-cwd");
+    QDir().mkpath(dir);
+    return dir;
 }
 
 QString AgentProcess::locateProgram(const QString &setting)
@@ -192,6 +168,9 @@ QStringList AgentProcess::arguments() const
                   // settings isolation: no user / project / local settings (hooks, plugins, permissions) are loaded
                   QStringLiteral("--setting-sources"), QString(),
                   QStringLiteral("--disable-slash-commands")};
+    if (m_config.chatMode) {
+        a << QStringLiteral("--replay-user-messages");
+    }
     if (m_sessionCreated) {
         a << QStringLiteral("--resume") << m_sessionId;
     } else {
@@ -308,7 +287,7 @@ bool AgentProcess::startProcess()
     m_process = new QProcess(this);
     m_process->setProgram(m_program);
     m_process->setArguments(arguments());
-    m_process->setWorkingDirectory(m_tempDir);
+    m_process->setWorkingDirectory(m_config.workingDirectory.isEmpty() ? sharedWorkingDirectory() : m_tempDir);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     // when the editor itself was started from a Claude Code session (development), do not look nested
     for (const char *v : {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK_VERSION"}) {
@@ -367,6 +346,14 @@ bool AgentProcess::sendMessage(const QString &text, const QStringList &imagePath
     content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")}, {QStringLiteral("text"), text}});
     const QJsonObject msg{{QStringLiteral("type"), QStringLiteral("user")},
                           {QStringLiteral("message"), QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), content}}}};
+    if (m_config.chatMode && m_turnActive && m_process && m_process->state() == QProcess::Running) {
+        // a turn runs: write only (taken at the next tool boundary, or as the next turn); nothing of the running
+        // turn is reset
+        ++m_outstanding;
+        writeLine(msg);
+        return true;
+    }
+    ++m_outstanding;
     m_cancelRequested = false;
     m_timedOut = false;
     m_turnActive = true;
@@ -402,6 +389,21 @@ bool AgentProcess::warmUp()
         m_process = nullptr;
     }
     return startProcess();
+}
+
+qint64 AgentProcess::pid() const
+{
+    return m_process ? m_process->processId() : 0;
+}
+
+void AgentProcess::kill()
+{
+    m_wallClock.stop();
+    m_killTimer.stop();
+    m_queued.clear();
+    m_stopRequested = true;
+    m_cancelRequested = true;
+    killGroup(SIGKILL);
 }
 
 void AgentProcess::writeLine(const QJsonObject &o)
@@ -515,6 +517,10 @@ void AgentProcess::handleEvent(const QJsonObject &e)
                 m_currentText += t;
                 Q_EMIT textDelta(t);
             }
+        } else if (et == QLatin1String("message_start")) {
+            const QJsonObject u = ev.value(QLatin1String("message")).toObject().value(QLatin1String("usage")).toObject();
+            m_lastContext = u.value(QLatin1String("input_tokens")).toInteger() + u.value(QLatin1String("cache_read_input_tokens")).toInteger()
+                + u.value(QLatin1String("cache_creation_input_tokens")).toInteger();
         } else if (et == QLatin1String("content_block_start")) {
             const QJsonObject b = ev.value(QLatin1String("content_block")).toObject();
             if (b.value(QLatin1String("type")).toString() == QLatin1String("tool_use")) {
@@ -544,6 +550,18 @@ void AgentProcess::handleEvent(const QJsonObject &e)
     }
     if (type == QLatin1String("user")) {
         const QJsonValue c = e.value(QLatin1String("message")).toObject().value(QLatin1String("content"));
+        {
+            bool toolResult = false;
+            for (const QJsonValue &v : c.toArray()) {
+                toolResult = toolResult || v.toObject().value(QLatin1String("type")).toString() == QLatin1String("tool_result");
+            }
+            if (!toolResult) {
+                // one of our messages, echoed when the model takes it (--replay-user-messages)
+                ++m_echoed;
+                Q_EMIT userEchoed();
+                return;
+            }
+        }
         for (const QJsonValue &v : c.toArray()) {
             const QJsonObject b = v.toObject();
             if (b.value(QLatin1String("type")).toString() != QLatin1String("tool_result")) {
@@ -569,7 +587,7 @@ void AgentProcess::handleEvent(const QJsonObject &e)
                         Q_EMIT pictureShown(id, pic.first, pic.second);
                     }
                 } else if (summary.isEmpty()) {
-                    summary = elide(t, 160);
+                    summary = elide(t, 600);
                 }
             }
             Q_EMIT toolFinished(id, !isError, summary);
@@ -629,6 +647,7 @@ void AgentProcess::handleResult(const QJsonObject &e)
     m_usage.apiDurationMs += e.value(QLatin1String("duration_api_ms")).toInteger();
     Q_EMIT usageUpdated(m_usage);
 
+    m_lastModels = e.value(QLatin1String("modelUsage")).toObject().keys();
     const QString sub = e.value(QLatin1String("subtype")).toString();
     const bool isError = e.value(QLatin1String("is_error")).toBool(false) || sub != QLatin1String("success");
     const QString result = e.value(QLatin1String("result")).toString();
@@ -655,6 +674,18 @@ void AgentProcess::handleResult(const QJsonObject &e)
         }
     }
     const bool ok = error.isEmpty();
+    if (m_config.chatMode) {
+        // a result covers the messages taken since the last one (at least one)
+        m_outstanding = qMax(0, m_outstanding - qMax(1, m_echoed));
+        m_echoed = 0;
+        if (m_outstanding > 0 && !m_cancelRequested && isError == false) {
+            // more messages were written: they run as the next turn
+            m_currentText.clear();
+            Q_EMIT turnFinished(ok, result, error);
+            return;
+        }
+        m_outstanding = 0;
+    }
     m_turnActive = false;
     m_cancelRequested = false;
     m_timedOut = false;

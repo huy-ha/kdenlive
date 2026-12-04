@@ -4,6 +4,7 @@
 */
 
 #include "automationserver.h"
+#include "agentroles.h"
 #include "toolregistry.h"
 
 #include "bin/bin.h"
@@ -254,6 +255,7 @@ static QString s_socketPath;
 static QString s_devSocketPath;
 static QString s_agentToken;
 static QString s_systemToken;
+static QString s_chatToken; // [two-tier]
 
 QString AutomationServer::socketPath()
 {
@@ -273,6 +275,11 @@ bool AutomationServer::developerMode()
 QString AutomationServer::agentToken()
 {
     return s_agentToken;
+}
+
+QString AutomationServer::chatToken()
+{
+    return s_chatToken;
 }
 
 QString AutomationServer::systemToken()
@@ -312,6 +319,7 @@ AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
     installLogCapture();
     s_agentToken = randomToken();
     s_systemToken = randomToken();
+    s_chatToken = randomToken();
     // the private socket, always: the built-in agent's MCP bridge and the ingest pipeline reach the tools through it.
     // An owner-only folder in the per-user temporary directory (macOS: /var/folders/.../T/, itself 0700), short enough
     // for the 104-byte limit of a unix socket path.
@@ -470,14 +478,31 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
     if (cmd == QLatin1String("tools")) {
         if (m_mode == Mode::Private) {
             const QString token = request.value(QLatin1String("token")).toString();
-            if (token.isEmpty() || (token != s_agentToken && token != s_systemToken)) {
+            if (token.isEmpty() || (token != s_agentToken && token != s_systemToken && token != s_chatToken)) {
                 response.insert(QStringLiteral("ok"), false);
                 response.insert(QStringLiteral("error"), QStringLiteral("refused: this socket needs a valid token"));
                 reply(response);
                 return;
             }
-            if (token == s_agentToken) {
-                args.insert(QStringLiteral("agent"), true);
+            if (token == s_agentToken || token == s_chatToken) {
+                // [two-tier] each role sees its own tool set
+                const QString role = token == s_chatToken ? QStringLiteral("chat") : QStringLiteral("editor");
+                const QJsonArray all = ToolRegistry::self()->describe(false, args.value(QLatin1String("prefix")).toString());
+                QJsonArray mine;
+                for (const QJsonValue &v : all) {
+                    QJsonObject t = v.toObject();
+                    const QString name = t.value(QLatin1String("name")).toString();
+                    if (AgentRoles::offered(role, name, t.value(QLatin1String("agent")).toBool())
+                        && (role == QLatin1String("chat") ? AgentRoles::chatTools().contains(name)
+                                                          : !privateSocketRefuses(name) && ToolRegistry::self()->describe(true, name).size() > 0)) {
+                        t.insert(QStringLiteral("agent"), true); // offered to this role (the bridge drops entries marked false)
+                        mine.append(t);
+                    }
+                }
+                response.insert(QStringLiteral("ok"), true);
+                response.insert(QStringLiteral("result"), QJsonObject{{QStringLiteral("tools"), mine}, {QStringLiteral("count"), mine.size()}});
+                reply(response);
+                return;
             }
         }
         response.insert(QStringLiteral("ok"), true);
@@ -506,8 +531,28 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
             reply(r);
         };
         const ToolSpec *spec = ToolRegistry::self()->find(cmd);
-        if (token.isEmpty() || (token != s_agentToken && token != s_systemToken)) {
+        if (token.isEmpty() || (token != s_agentToken && token != s_systemToken && token != s_chatToken)) {
             refuse(QStringLiteral("refused: this socket needs a valid token"));
+            return;
+        }
+        if (token == s_chatToken) {
+            // [two-tier] the chat agent: only its own tools (project.undo_stack included: undo / redo of the artist's step)
+            ctx.actor = QStringLiteral("agent");
+            ctx.role = QStringLiteral("chat");
+            ctx.origin = QStringLiteral("mcp");
+            ctx.taskId.clear();
+            ctx.proposalId.clear();
+            const QString name = spec ? spec->name : cmd;
+            if (!AgentRoles::chatTools().contains(name)) {
+                refuse(QStringLiteral("refused: %1 is not available to the chat agent").arg(cmd));
+                return;
+            }
+            ToolRegistry::self()->callFromClient(cmd, args, ctx, [response, reply](bool ok, const QJsonObject &result, const QString &error) {
+                QJsonObject r = response;
+                r.insert(QStringLiteral("ok"), ok);
+                r.insert(ok ? QStringLiteral("result") : QStringLiteral("error"), ok ? QJsonValue(result) : QJsonValue(error));
+                reply(r);
+            });
             return;
         }
         if (privateSocketRefuses(spec ? spec->name : cmd)) {
@@ -516,6 +561,7 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
         }
         if (token == s_agentToken) {
             ctx.actor = QStringLiteral("agent");
+            ctx.role = QStringLiteral("editor");
             ctx.origin = QStringLiteral("mcp");
                         if (spec && !spec->agent) {
                 refuse(QStringLiteral("refused: %1 is not available to the assistant").arg(cmd));
@@ -528,7 +574,7 @@ void AutomationServer::handle(const QJsonObject &request, const std::function<vo
             }
         }
     }
-    ToolRegistry::self()->call(cmd, args, ctx, [response, reply](bool ok, const QJsonObject &result, const QString &error) {
+    ToolRegistry::self()->callFromClient(cmd, args, ctx, [response, reply](bool ok, const QJsonObject &result, const QString &error) {
         QJsonObject r = response;
         r.insert(QStringLiteral("ok"), ok);
         if (ok) {

@@ -17,7 +17,11 @@ import "../controls"
 //   steps       [{text, tool, state: running|ok|error, ms}] one line per tool call, oldest first, human words in text
 //   outcome     one line when done ("Made a proposal: beach 4:10 to 1:32"); becomes the collapsed summary
 //   error       plain message when it failed
-// card state: running (Cancel shown), done (collapses to the outcome), error, interrupted (Try again).
+//   [two-tier, README 9.2] mode (edit | options | check | setup), queuedBehind (task id: "Queued behind ..." in status),
+//   adjusting (the artist's last steer: "Adjusting: ..."), summary (the editor agent's own words, at most three
+//   sentences), modelNote ("Answered by ... because ..."), stoppedProposal (a half-made version of a stopped or failed
+//   task: Discard / Keep), keptProposal (the artist kept it)
+// card state: pending (queued), running (Cancel shown), done (collapses to the outcome), error, cancelled, interrupted.
 // Cancel calls chat.cancelTask(taskId); the runtime answers by setting the state. ui: {cancelling, showAll}.
 CardFrame {
     id: card
@@ -38,6 +42,7 @@ CardFrame {
     readonly property string usageText: p.usage && p.usage.costUsd > 0 ? "$" + p.usage.costUsd.toFixed(p.usage.costUsd < 0.1 ? 3 : 2) : ""
     summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "") + (usageText.length ? "  ·  " + usageText : "")
            : cardState === "error" ? "Failed: " + (p.error || "the task stopped") + (usageText.length ? "  ·  " + usageText : "")
+           : cardState === "cancelled" ? (p.outcome || "Stopped") + (p.stoppedProposal && !p.keptProposal ? "  ·  a half-made version waits" : "")
            : cardState === "interrupted" ? "Interrupted when the editor quit" : ""
 
     // one format throughout: m:ss, h:mm:ss past an hour
@@ -186,6 +191,57 @@ CardFrame {
             }
         }
 
+        // the artist's change of mind, passed to the running task
+        UiText {
+            Layout.fillWidth: true
+            visible: card.running && (card.p.adjusting || "").length > 0
+            role: "label"
+            color: Theme.textAgent
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            text: "Adjusting: “" + (card.p.adjusting || "") + "”"
+        }
+
+        // a stopped or failed task's half-made version: never applied silently, never lost silently
+        Rectangle {
+            Layout.fillWidth: true
+            visible: !card.running && (card.p.stoppedProposal || "").length > 0 && !card.p.keptProposal && !card.p.discardedProposal
+            implicitHeight: stopCol.implicitHeight + 2 * Theme.space3
+            radius: Theme.radiusSmall
+            color: Theme.panelAlt
+            Rectangle { width: Theme.stripeWidth; height: parent.height; color: Theme.warn }
+            ColumnLayout {
+                id: stopCol
+                x: Theme.space4; y: Theme.space3
+                width: parent.width - Theme.space4 - Theme.space3
+                spacing: Theme.space3
+                UiText {
+                    Layout.fillWidth: true
+                    role: "label"
+                    wrapMode: Text.Wrap
+                    text: "Stopped with a half-made version of the sequence. The original is untouched."
+                }
+                RowLayout {
+                    spacing: Theme.space3
+                    Button {
+                        objectName: "taskDiscardVersion"
+                        text: "Discard"
+                        tooltip: "Delete the half-made version"
+                        onClicked: card.call("proposal.discard", { id: card.p.stoppedProposal }).then(function () {
+                            if (typeof chat !== "undefined" && chat) chat.updateCard(card.cardId, { discardedProposal: true })
+                        }, function (e) {})
+                    }
+                    Button {
+                        objectName: "taskKeepVersion"
+                        text: "Keep"
+                        tooltip: "Keep it as a version to look at, merge or discard later"
+                        onClicked: if (typeof chat !== "undefined" && chat) chat.updateCard(card.cardId, { keptProposal: true })
+                    }
+                }
+            }
+        }
+
         // failure: what failed, and what still works
         Rectangle {
             Layout.fillWidth: true
@@ -211,10 +267,18 @@ CardFrame {
 
         UiText {   // the outcome, when done and expanded
             Layout.fillWidth: true
-            visible: card.cardState === "done" && (card.p.outcome || "").length > 0
+            visible: card.cardState === "done" && (card.p.outcome || "").length > 0 && card.p.outcome !== card.p.summary
             role: "body"
             wrapMode: Text.Wrap
             text: card.p.outcome || ""
+        }
+        UiText {   // the editor agent's own words (at most three sentences) and a model switch, said plainly
+            Layout.fillWidth: true
+            visible: !card.running && ((card.p.summary || "").length > 0 || (card.p.modelNote || "").length > 0) && card.cardState !== "error"
+            role: "body"
+            color: Theme.textAgent
+            wrapMode: Text.Wrap
+            text: (card.p.summary || "") + ((card.p.modelNote || "").length ? " (" + card.p.modelNote + ")" : "")
         }
 
         // footer: elapsed time, Cancel / Try again

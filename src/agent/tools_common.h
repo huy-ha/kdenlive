@@ -78,6 +78,10 @@ std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *erro
  *  bring the Project Monitor to the front, so the viewer follows what a card or tool just changed or showed. */
 void showSequenceInViewer(const QString &sequence, const ToolContext &ctx);
 std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid);
+/** @brief [two-tier] review: ProjectManager::syncTimeline with the sequence's tractor locked, so the monitor's consumer thread
+ * never reads it while the sync rewrites the sequence clip's properties and producers (crash seen in MLT's avformat
+ * producer while the timeline played and a card rendered frames). */
+void syncTimelineLocked(const QUuid &uuid);
 QString sequenceName(const QUuid &uuid);
 /** @brief Track id from an id, a tag (V1, A2), or default: the first video (or audio) track. */
 int resolveTrack(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonValue &ref, bool audio, QString *error);

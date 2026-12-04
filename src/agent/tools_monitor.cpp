@@ -8,6 +8,7 @@
 #include "tools_common.h"
 
 #include "agent/chatcontroller.h"
+#include "agent/agenttargets.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -62,7 +63,7 @@ QString snapshotXml(const QUuid &sequence, const QString &binId, QString *error)
     if (!sequence.isNull()) {
         if (pCore->currentDoc()->getTimeline(sequence, true)) {
             pCore->currentDoc()->storeGroups(sequence);
-            pCore->projectManager()->syncTimeline(sequence, true);
+            syncTimelineLocked(sequence);
         }
         clip = sequenceBinClip(sequence);
     } else {
@@ -791,16 +792,54 @@ void registerMonitorTools()
                  {QStringLiteral("clipIds"), TR::array(TR::integer())},
                  {QStringLiteral("binId"), TR::str()},
                  {QStringLiteral("edge"), enumOf({QStringLiteral("in"), QStringLiteral("out")})},
-                 {QStringLiteral("text"), TR::str(QStringLiteral("caption above the card"))}},
+                 {QStringLiteral("text"), TR::str(QStringLiteral("caption above the card"))},
+                 // [two-tier] targets the editor resolves (README 9.5) and pre-set changes (README 9.6)
+                 {QStringLiteral("target"), TR::str(QStringLiteral("PREFERRED over ids: selection, playhead (the clip under it), nearest_cut, cut:<n> (between clip "
+                                                                   "n and n+1), clip:<n>, first_clip, last_clip, clip_in:<n>, clip_out:<n>, music, "
+                                                                   "sequence. The result says what it resolved to."))},
+                 {QStringLiteral("by"), TR::integer(QStringLiteral("trim: a pending change of the edge by this many frames (negative = earlier); the artist applies it"))},
+                 {QStringLiteral("to"), TR::integer(QStringLiteral("trim: a pending move of the edge to this sequence frame; the artist applies it"))},
+                 {QStringLiteral("db"), TR::num(QStringLiteral("audio: a pending gain in dB for the target clips (relative change); the artist applies it"))}},
                 {QStringLiteral("panel")}),
-        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+        [](const QJsonObject &argsIn, const ToolContext &ctx) -> QJsonObject {
             ChatController *chat = ChatController::self();
             if (!chat) {
                 return fail(QStringLiteral("no chat"));
             }
+            QJsonObject args = argsIn;
             const QString panel = str(args, "panel");
             QString error;
             QJsonObject payload;
+            QJsonObject resolved;
+            if (!str(args, "target").isEmpty()) {
+                auto tt = resolveTimeline(args, ctx, &error);
+                if (!tt) {
+                    return fail(error);
+                }
+                resolved = AgentTargets::resolve(tt, str(args, "target"), panel, &error);
+                if (resolved.isEmpty()) {
+                    return fail(error);
+                }
+                if (resolved.contains(QLatin1String("clipId")) && panel != QLatin1String("audio")) {
+                    args.insert(QStringLiteral("clipId"), resolved.value(QLatin1String("clipId")));
+                }
+                if (resolved.contains(QLatin1String("edge"))) {
+                    args.insert(QStringLiteral("edge"), resolved.value(QLatin1String("edge")));
+                }
+                if (panel == QLatin1String("audio") && resolved.contains(QLatin1String("clipIds"))) {
+                    args.insert(QStringLiteral("clipIds"), resolved.value(QLatin1String("clipIds")));
+                }
+            }
+            QJsonObject preset;
+            if (panel == QLatin1String("trim") && args.contains(QLatin1String("by"))) {
+                preset.insert(QStringLiteral("by"), args.value(QLatin1String("by")).toInt());
+                preset.insert(QStringLiteral("edge"), str(args, "edge", QStringLiteral("out")));
+            } else if (panel == QLatin1String("trim") && args.contains(QLatin1String("to"))) {
+                preset.insert(QStringLiteral("to"), args.value(QLatin1String("to")).toInt());
+                preset.insert(QStringLiteral("edge"), str(args, "edge", QStringLiteral("out")));
+            } else if (panel == QLatin1String("audio") && args.contains(QLatin1String("db"))) {
+                preset.insert(QStringLiteral("db"), args.value(QLatin1String("db")).toDouble());
+            }
             if (!str(args, "binId").isEmpty() && panel == QLatin1String("color")) {
                 auto clip = binClip(str(args, "binId"));
                 if (!clip) {
@@ -890,23 +929,40 @@ void registerMonitorTools()
             if (!ctx.proposalId.isEmpty()) {
                 payload.insert(QStringLiteral("proposalId"), ctx.proposalId);
             }
+            if (!preset.isEmpty()) {
+                payload.insert(QStringLiteral("preset"), preset);
+            }
             if (panel == QLatin1String("trim") && payload.contains(QLatin1String("cutId"))) {
                 // the trim card needs the same facts as sequence.cut_info (outgoing / incoming, media around the cut)
                 QJsonObject a{{QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
                 if (!str(args, "sequence").isEmpty()) {
                     a.insert(QStringLiteral("sequence"), str(args, "sequence"));
                 }
-                ToolRegistry::self()->call(QStringLiteral("sequence.cut_info"), a, ctx, [options](bool ok, const QJsonObject &info, const QString &e) {
+                ToolRegistry::self()->call(QStringLiteral("sequence.cut_info"), a, ctx, [options, preset](bool ok, const QJsonObject &info, const QString &e) {
                     QVariantMap p = info.toVariantMap();
                     if (!ok) {
                         p.insert(QStringLiteral("error"), e);
                     }
+                    if (!preset.isEmpty()) {
+                        p.insert(QStringLiteral("preset"), preset.toVariantMap());
+                    }
                     ChatController::self()->postCard(QStringLiteral("trim"), p, options);
                 });
-                return QJsonObject{{QStringLiteral("card"), panel}, {QStringLiteral("posting"), true}, {QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
+                QJsonObject r{{QStringLiteral("card"), panel}, {QStringLiteral("posting"), true}, {QStringLiteral("cut"), payload.value(QLatin1String("cutId"))}};
+                if (!resolved.isEmpty()) {
+                    r.insert(QStringLiteral("resolved"), resolved);
+                }
+                return r;
             }
             const QString id = chat->postCard(panel, payload.toVariantMap(), options);
-            return QJsonObject{{QStringLiteral("cardId"), id}, {QStringLiteral("card"), panel}};
+            QJsonObject r{{QStringLiteral("cardId"), id}, {QStringLiteral("card"), panel}};
+            if (!resolved.isEmpty()) {
+                r.insert(QStringLiteral("resolved"), resolved);
+            }
+            if (!preset.isEmpty()) {
+                r.insert(QStringLiteral("pending"), preset);
+            }
+            return r;
         });
 }
 

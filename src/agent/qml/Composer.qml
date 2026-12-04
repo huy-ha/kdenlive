@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import "."
 import "controls"
+import "views"
 
 // The composer (DESIGN.md section 6):
 //   Applies to  [sequence: Shoot 2 string-out x] [3 clips x] [00:12-00:31 x]      <- chat.context, removable
@@ -36,6 +37,44 @@ Rectangle {
     signal sent(string id)
     signal cancelRequested()
     signal escaped()
+
+    // ---- [instant] launchers and slash commands (README 10): no model call, the editor resolves the target
+    property var commands: []                // instant.commands: name, label, hint, enabled, why, what, shortcut, launcher
+    property string commandsRequest: ""
+    property bool slashDismissed: false       // Escape closed the menu: it stays closed until the "/" is typed again
+    readonly property var slashParts: { var m = /^\/(\S*)\s*(.*)$/.exec(field.text); return m ? { query: m[1], arg: m[2] } : null }
+    readonly property bool slashActive: slashParts !== null && field.text.indexOf("\n") < 0 && !slashDismissed && field.activeFocus
+    function refreshCommands() {
+        if (typeof chat === "undefined" || typeof chat.call !== "function") return
+        commandsRequest = chat.call("instant.commands", {})
+    }
+    function runCommand(name, origin) {
+        if (typeof chat === "undefined" || typeof chat.call !== "function") return
+        chat.call("instant.run", { command: name, origin: origin || "launcher" })
+        refreshSoon.restart()
+    }
+    function runSlash(cmd) {
+        var a = slashParts ? slashParts.arg.trim() : ""
+        if (typeof chat !== "undefined" && typeof chat.call === "function")
+            chat.call("instant.run", { text: "/" + cmd.name + (a.length ? " " + a : ""), origin: "slash" })
+        field.text = ""
+        historyIndex = -1
+        draft = ""
+        refreshSoon.restart()
+    }
+    onSlashActiveChanged: if (slashActive) refreshCommands()
+    Timer { id: refreshSoon; interval: 150; onTriggered: composer.refreshCommands() }
+    Component.onCompleted: refreshCommands()
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        ignoreUnknownSignals: true
+        function onToolResult(requestId, ok, result, error) {
+            if (requestId === composer.commandsRequest && ok && result && result.commands) composer.commands = result.commands
+        }
+        function onContextChanged() { refreshSoon.restart() }
+        function onBusyChanged() { refreshSoon.restart() }
+        function onLibraryChanged() { refreshSoon.restart() }
+    }
 
     function contextKey(c) { return (c.kind || "") + ":" + (c.id || c.label || "") }
     readonly property var activeContext: context.filter(function (c) { return !excluded[contextKey(c)] })
@@ -93,6 +132,17 @@ Rectangle {
         anchors.leftMargin: Theme.margin
         anchors.rightMargin: Theme.margin
         spacing: Theme.space3
+
+        // ---- [instant] launchers: Trim, Colour, Levels, Looks, Library
+        LauncherRow {
+            id: launchers
+            Layout.fillWidth: true
+            Layout.leftMargin: -Theme.space2
+            commands: composer.commands
+            visible: launchers.launchers.length > 0
+            onRun: (name) => composer.runCommand(name, "launcher")
+            onHovered: composer.refreshCommands()
+        }
 
         // ---- Applies to
         RowLayout {
@@ -208,9 +258,29 @@ Rectangle {
                         persistentSelection: true
                         activeFocusOnTab: true
                         onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
-                        onTextChanged: if (composer.historyIndex >= 0 && text !== composer.history[composer.historyIndex]) composer.historyIndex = -1
+                        onTextChanged: {
+                            if (composer.historyIndex >= 0 && text !== composer.history[composer.historyIndex]) composer.historyIndex = -1
+                            if (composer.slashDismissed && text.indexOf("/") !== 0) composer.slashDismissed = false
+                        }
                         Keys.onPressed: function (event) {
                             var enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                            if (composer.slashActive && !field.preeditText.length) {
+                                // [instant] the slash menu has the arrows, Return, Tab and Escape while it is open
+                                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                                    slashMenu.move(event.key === Qt.Key_Up ? -1 : 1); event.accepted = true; return
+                                }
+                                if (enter && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier)) && slashMenu.current) {
+                                    composer.runSlash(slashMenu.current); event.accepted = true; return
+                                }
+                                // Right at the end of the text completes the highlighted command (Tab moves the focus: the
+                                // window takes it before the field sees it)
+                                if ((event.key === Qt.Key_Tab || (event.key === Qt.Key_Right && field.cursorPosition === field.length))
+                                        && slashMenu.current && field.text.indexOf(" ") < 0) {
+                                    field.text = "/" + slashMenu.current.name + " " + (composer.slashParts ? composer.slashParts.arg : "")
+                                    field.cursorPosition = field.length; event.accepted = true; return
+                                }
+                                if (event.key === Qt.Key_Escape) { composer.slashDismissed = true; event.accepted = true; return }
+                            }
                             if (enter && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
                                 if (field.preeditText.length) return        // input method composing: let it finish
                                 composer.send()
@@ -287,9 +357,24 @@ Rectangle {
             Layout.fillWidth: true
             role: "meta"
             visible: field.activeFocus && field.length > 0
-            text: "Return to send  ·  Shift+Return for a new line" + (composer.busy ? "  ·  Cmd+. to stop" : "")
+            text: composer.slashActive ? (slashMenu.current ? "Return runs /" + slashMenu.current.name + " here, without the assistant" : "Return sends this as a message")
+                  : "Return to send  ·  Shift+Return for a new line  ·  / for commands" + (composer.busy ? "  ·  Cmd+. to stop" : "")
             elide: Text.ElideRight
         }
+    }
+
+    // [instant] the slash menu, above the field (it never takes the keyboard from it)
+    SlashMenu {
+        id: slashMenu
+        visible: composer.slashActive
+        commands: composer.commands
+        query: composer.slashParts ? composer.slashParts.query : ""
+        arg: composer.slashParts ? composer.slashParts.arg : ""
+        x: Theme.margin
+        width: composer.width - 2 * Theme.margin
+        y: -height - Theme.space2
+        z: 10
+        onPointerChosen: (cmd) => { composer.runSlash(cmd); field.forceActiveFocus() }
     }
 
     FileDialog {

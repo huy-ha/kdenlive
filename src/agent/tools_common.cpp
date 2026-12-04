@@ -189,6 +189,19 @@ bool clipLoading(const std::shared_ptr<ProjectClip> &clip)
     return !clip->statusReady() || pCore->taskManager.hasPendingJob(ObjectId(KdenliveObjectType::BinClip, clip->clipId().toInt(), QUuid()), AbstractTask::LOADJOB);
 }
 
+void syncTimelineLocked(const QUuid &uuid)
+{
+    auto t = pCore->currentDoc() ? pCore->currentDoc()->getTimeline(uuid, true) : nullptr;
+    Mlt::Tractor *tractor = t ? t->tractor() : nullptr;
+    if (tractor) {
+        tractor->lock(); // mlt_service_lock: the consumer's get_frame takes the same (recursive) lock
+    }
+    pCore->projectManager()->syncTimeline(uuid, true);
+    if (tractor) {
+        tractor->unlock();
+    }
+}
+
 std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid)
 {
     if (!pCore || !pCore->projectItemModel()) {

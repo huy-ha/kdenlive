@@ -233,6 +233,9 @@ file(GLOB_RECURSE AGENT_QML_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOU
     ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.qml ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*.js ${CMAKE_CURRENT_SOURCE_DIR}/agent/qml/*qmldir)
 list(FILTER AGENT_QML_FILES EXCLUDE REGEX "^agent/qml/dev/") # gallery, fixtures and test benches stay out of the app
 qt_add_resources(kdenlive "agentqml" PREFIX "/agent" BASE "agent/qml" FILES ${AGENT_QML_FILES})
+# the two agents' system prompts (src/agent/prompts) under qrc:/agent/prompts/: a bundled build uses these; in development
+# the source folder (or KDL_PROMPT_DIR) wins, so the prompts can be tuned without a rebuild
+qt_add_resources(kdenlive "agentprompts" PREFIX "/agent/prompts" BASE "agent/prompts" FILES agent/prompts/chat_system.md agent/prompts/editor_system.md)
 # the grade preview's fragment shader (GradedFrame.qml loads qrc:/agent/shaders/lut3d.frag.qsb)
 find_package(Qt${QT_MAJOR_VERSION} REQUIRED COMPONENTS ShaderTools)
 qt_add_shaders(kdenlive "agentshaders" GLSL "300es,330" PREFIX "/agent" BASE agent FILES agent/shaders/lut3d.frag)

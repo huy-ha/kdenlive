@@ -6,6 +6,7 @@
 #include "agentruntime.h"
 #include "tracerecorder.h"
 #include "agentprocess.h"
+#include "agentroles.h"
 #include "agentprompt.h"
 #include "automationserver.h"
 #include "chatcontroller.h"
@@ -13,6 +14,15 @@
 #include "ingestmanager.h"
 #include "tools_common.h"
 #include "toolregistry.h"
+#include "agenttargets.h"
+#include "agentinstant.h"
+
+#include "core.h"
+#include "doc/kdenlivedoc.h"
+#include "project/projectmanager.h"
+#include "timeline2/model/timelineitemmodel.hpp"
+
+#include <algorithm>
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -29,6 +39,7 @@
 
 #include <unistd.h>
 #include <QTimer>
+#include <QDebug>
 
 #ifndef AGENTIC_SOURCE_DIR
 #define AGENTIC_SOURCE_DIR ""
@@ -144,6 +155,128 @@ QString AgenticPaths::bundledTool(const QString &name)
     return QFileInfo(p).isExecutable() ? p : QString();
 }
 
+namespace {
+qint64 nowMs()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+KConfigGroup agentic()
+{
+    return KSharedConfig::openConfig()->group(QStringLiteral("agentic"));
+}
+
+/** tests only (agent.reset on the developer socket): models, the editor's program, injected tool failures */
+QJsonObject &testOverrides()
+{
+    static QJsonObject o;
+    return o;
+}
+
+QString chatModel()
+{
+    if (!testOverrides().value(QLatin1String("chatModel")).toString().isEmpty()) {
+        return testOverrides().value(QLatin1String("chatModel")).toString();
+    }
+    return setting("chatModel", "KDL_CHAT_MODEL", QStringLiteral("claude-sonnet-5-5"));
+}
+
+QString editorModel()
+{
+    if (!testOverrides().value(QLatin1String("editorModel")).toString().isEmpty()) {
+        return testOverrides().value(QLatin1String("editorModel")).toString();
+    }
+    // the older single-agent key "model" maps to the editor agent
+    return setting("editorModel", "KDL_EDITOR_MODEL", setting("model", "KDL_AGENT_MODEL", QStringLiteral("claude-opus-5-5")));
+}
+
+/** the prompt files live next to the sources in development (tuned without a rebuild), else in the bundle */
+QString loadPrompt(const QString &name)
+{
+    QStringList dirs;
+    if (!qEnvironmentVariableIsEmpty("KDL_PROMPT_DIR")) {
+        dirs << qEnvironmentVariable("KDL_PROMPT_DIR");
+    }
+    // [two-tier] review: the prompts are compiled in (qrc:/agent/prompts), so a bundled build never falls back silently
+    dirs << QStringLiteral(AGENTIC_SOURCE_DIR) + QStringLiteral("/src/agent/prompts") << QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/agent-prompts")
+         << QStringLiteral(":/agent/prompts");
+    for (const QString &d : std::as_const(dirs)) {
+        QFile f(d + QLatin1Char('/') + name);
+        if (!(d.startsWith(QLatin1Char('/')) || d.startsWith(QLatin1Char(':'))) || !f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+        return QString::fromUtf8(f.readAll());
+    }
+    qWarning() << "agent: prompt" << name << "was not found (source folder, bundle, resources); a minimal built-in prompt is used";
+    return QString();
+}
+
+/** at most @p n sentences (the editor agent's summary: three; README 9.2) */
+QString sentences(const QString &text, int n)
+{
+    const QString t = text.simplified();
+    int count = 0;
+    for (int i = 0; i < t.size(); ++i) {
+        const QChar c = t.at(i);
+        if ((c == QLatin1Char('.') || c == QLatin1Char('!') || c == QLatin1Char('?')) && (i + 1 == t.size() || t.at(i + 1).isSpace())) {
+            // "1.5 s", "e.g." are not ends: a sentence ends before a space and a capital or the end
+            if (i + 2 < t.size() && !t.at(i + 2).isUpper() && !t.at(i + 2).isDigit() && t.at(i + 2) != QLatin1Char('"') && t.at(i + 2) != QChar(0x201C)) {
+                continue;
+            }
+            if (++count == n) {
+                return t.left(i + 1);
+            }
+        }
+    }
+    return t;
+}
+
+/** a failure of a Claude Code process, in one plain sentence with what the artist can do (README 9.8) */
+QString plainFailure(const QString &raw, const QString &model, bool chat)
+{
+    const QString who = chat ? QStringLiteral("The chat agent") : QStringLiteral("The editor agent");
+    const QString low = raw.toLower();
+    if (low.contains(QLatin1String("not installed")) || low.contains(QLatin1String("not found")) && low.contains(QLatin1String("program"))) {
+        return raw;
+    }
+    if (low.contains(QLatin1String("not logged in")) || low.contains(QLatin1String("log in")) || low.contains(QLatin1String("login")) || low.contains(QLatin1String("api key"))
+        || low.contains(QLatin1String("authenticat"))) {
+        return QStringLiteral("%1 cannot run because Claude Code is not logged in: open Terminal, run \"claude\" once and log in, then try again.").arg(who);
+    }
+    if (low.contains(QLatin1String("model")) && (low.contains(QLatin1String("not found")) || low.contains(QLatin1String("invalid")) || low.contains(QLatin1String("not exist"))
+                                                 || low.contains(QLatin1String("not available")) || low.contains(QLatin1String("404")) || low.contains(QLatin1String("unknown")))) {
+        return QStringLiteral("%1 cannot use the model ‘%2’ (it is unknown or not available to this account); choose another one in the agent settings.").arg(who, model);
+    }
+    if (low.contains(QLatin1String("rate limit")) || low.contains(QLatin1String("rate_limit")) || low.contains(QLatin1String("429")) || low.contains(QLatin1String("overloaded"))
+        || low.contains(QLatin1String("529"))) {
+        return QStringLiteral("%1 is rate-limited or the service is overloaded right now; try again in a minute.").arg(who);
+    }
+    if (low.contains(QLatin1String("usage limit")) || low.contains(QLatin1String("spend")) || low.contains(QLatin1String("credit")) || low.contains(QLatin1String("billing"))
+        || low.contains(QLatin1String("quota"))) {
+        return QStringLiteral("%1 cannot run: the account's usage or spending limit is reached; raise it or try again later.").arg(who);
+    }
+    if (low.contains(QLatin1String("cost limit"))) {
+        return QStringLiteral("%1 reached its spending limit for this task; raise it in the agent settings to allow more.").arg(who);
+    }
+    if (low.contains(QLatin1String("step limit"))) {
+        return QStringLiteral("%1 reached its step limit before finishing; ask again with a narrower request, or raise the limit in the settings.").arg(who);
+    }
+    if (low.contains(QLatin1String("took longer"))) {
+        return QStringLiteral("%1 took too long and was stopped.").arg(who);
+    }
+    QString r = raw.simplified();
+    if (r.size() > 160) {
+        r = r.left(159) + QChar(0x2026);
+    }
+    return QStringLiteral("%1 stopped: %2").arg(who, r.isEmpty() ? QStringLiteral("for an unknown reason") : r);
+}
+
+QString b36(qint64 v)
+{
+    return QString::number(v, 36);
+}
+} // namespace
+
 AgentRuntime *AgentRuntime::self()
 {
     if (!s_self) {
@@ -155,13 +288,44 @@ AgentRuntime *AgentRuntime::self()
 AgentRuntime::AgentRuntime(QObject *parent)
     : QObject(parent)
 {
+    m_clock.start();
+    m_watchdog.setInterval(1000);
+    connect(&m_watchdog, &QTimer::timeout, this, [this]() {
+        // a message the chat agent never answers: treat the process as dead (its messages are re-sent or handed on)
+        const qint64 limit = setting("chatTimeoutMs", "KDL_CHAT_TIMEOUT_MS", QStringLiteral("45000")).toLongLong();
+        for (const Pending &p : std::as_const(m_pending)) {
+            if (!p.complete && m_clock.elapsed() - p.t0 > limit * (p.resent + 1) && !p.toolRan) {
+                chatDied(QStringLiteral("it did not answer within %1 seconds").arg(limit / 1000));
+                return;
+            }
+        }
+    });
+    m_watchdog.start();
+    m_liveness.setInterval(1000);
+    connect(&m_liveness, &QTimer::timeout, this, [this]() {
+        // LIVENESS: a task never stays "running" after its process is gone
+        Task *t = running();
+        if (t && !t->finishing && !t->unfinishedMarked) {
+            markVersion(ToolRegistry::taskProposal(t->id), t->id);
+            t->unfinishedMarked = !ToolRegistry::taskProposal(t->id).isEmpty();
+        }
+        if (!t || t->finishing || nowMs() - t->startedAt < 3000) {
+            return;
+        }
+        if (!m_editor) {
+            finishTask(t->id, false, QStringLiteral("the editor agent's process is gone"));
+        } else if (m_editor->state() == AgentProcess::State::Finished) {
+            finishTask(t->id, false, QStringLiteral("the editor agent stopped unexpectedly"));
+        }
+    });
+    m_liveness.start();
 }
 
 void AgentRuntime::init()
 {
     AgentRuntime *rt = self();
     // the artist's taste digest from recent sessions (agentic/tracetools/summarize.py), made in the background at start;
-    // the agent's system prompt includes it (bounded) once it exists
+    // the editor agent's system prompt includes it (bounded) once it exists
     {
         const QString script = QFileInfo(AgenticPaths::autoeditDir() + QStringLiteral("/../tracetools/summarize.py")).absoluteFilePath();
         const QString root = TraceRecorder::self()->rootPath();
@@ -177,17 +341,16 @@ void AgentRuntime::init()
         }
     }
     // task folders left behind by a crash (they hold the bridge's token file and picture log): remove those older
-    // than a day, with what Claude Code keeps for them (other instances may be running: never touch recent ones)
+    // than a day (our own temporary folders only; nothing under ~/.claude is touched; other instances may be running: never touch recent ones)
     {
         const QFileInfoList stale = QDir(QDir::tempPath()).entryInfoList({QStringLiteral("kdenlive-agent-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QFileInfo &fi : stale) {
-            if (fi.lastModified().secsTo(QDateTime::currentDateTime()) > 86400 && fi.ownerId() == ::getuid()) {
-                AgentProcess::removeClaudeProjectState(fi.absoluteFilePath());
+            if (fi.fileName() != QLatin1String("kdenlive-agent-cwd") && fi.lastModified().secsTo(QDateTime::currentDateTime()) > 86400
+                && fi.ownerId() == ::getuid()) {
                 QDir(fi.absoluteFilePath()).removeRecursively();
             }
         }
     }
-    // the grade preview service (agentic/autoedit/service.py), shared by the grade-options and colour cards
     GradeService *gs = GradeService::instance();
     if (qEnvironmentVariableIsEmpty("KDL_GRADE_PYTHON")) {
         gs->setPython(AgenticPaths::python());
@@ -199,14 +362,12 @@ void AgentRuntime::init()
         gs->setCacheDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/grade"));
     }
     ToolRegistry::allowAgentRoot(AgenticPaths::libraryRoot());
-    // the pictures the editor made for the agent (monitor.frame / contact_sheet) may be referenced in its cards
     ToolRegistry::allowAgentRoot(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/frames"));
     if (gs->allowedRoots().isEmpty()) {
         gs->setAllowedRoots({AgenticPaths::libraryRoot(), QStandardPaths::writableLocation(QStandardPaths::CacheLocation), QDir::tempPath()});
     }
 
     ChatController *chat = ChatController::self();
-    // the open library's folder holds the frames the grade service measures and the LUTs it writes
     auto roots = [gs]() {
         QStringList r = gs->allowedRoots();
         const QString root = ChatController::self()->library().value(QStringLiteral("root")).toString();
@@ -214,46 +375,1742 @@ void AgentRuntime::init()
             r << root;
             gs->setAllowedRoots(r);
         }
+        // the open library's own folder is the agent's too (its other document can be opened wherever it lives)
+        if (!root.isEmpty() && QFileInfo(root).isDir()) {
+            ToolRegistry::allowAgentRoot(root);
+        }
     };
     connect(chat, &ChatController::libraryChanged, rt, roots);
     roots();
-    // libraries ingested before shoots were titled keep date-and-facts names: offer the same follow-up once per library
     connect(chat, &ChatController::libraryChanged, rt, [rt]() { QTimer::singleShot(1500, rt, [rt]() { rt->maybeRetitleShoots(); }); });
     connect(chat, &ChatController::messageSent, rt, &AgentRuntime::onMessageSent);
     connect(IngestManager::self(), &IngestManager::ingestFinished, rt, &AgentRuntime::onIngestFinished);
     connect(chat, &ChatController::taskCancelRequested, rt, [rt](const QString &taskId) {
-        if (rt->m_running && rt->m_task.id == taskId) {
-            rt->m_task.cancelled = true;
-            if (rt->m_process) {
-                rt->m_process->cancel();
-            } else {
-                rt->finishTask(false, QStringLiteral("Cancelled."));
+        QString id = taskId;
+        if (id.isEmpty() || !rt->task(id)) {
+            id = rt->m_runningId;
+        }
+        rt->cancelTask(id);
+    });
+    connect(chat, &ChatController::retryRequested, rt, [rt](const QString &taskId) {
+        // the artist asks again (Try again on a failed task card): a new task with the same words
+        Task *t = rt->task(taskId);
+        if (t && (t->state == QLatin1String("failed") || t->state == QLatin1String("cancelled"))) {
+            rt->startTask(t->brief, t->sequence, t->mode, t->words, t->messageId);
+        }
+    });
+    connect(chat, &ChatController::reconnectRequested, rt, [rt]() {
+        for (QPointer<AgentProcess> *p : {&rt->m_chat, &rt->m_spare, &rt->m_editorSpare}) {
+            if (*p) {
+                (*p)->disconnect(rt);
+                (*p)->stop();
+                (*p)->deleteLater();
+                *p = nullptr;
             }
+        }
+        rt->m_chatDisabled = false;
+        rt->m_chatFailures = 0;
+        rt->m_toldDisabled = false;
+        rt->checkAvailability();
+        rt->ensureChat();
+    });
+    connect(chat, &ChatController::picturesAllowedChanged, rt, [rt]() {
+        // the bridge reads the setting from its environment: the next editor process starts fresh
+        if (rt->m_editorSpare) {
+            rt->m_editorSpare->disconnect(rt);
+            rt->m_editorSpare->stop();
+            rt->m_editorSpare->deleteLater();
+            rt->m_editorSpare = nullptr;
+        }
+    });
+    // what is on screen, per artist message (the regression suite reads it with agent.metrics)
+    connect(chat->model(), &QAbstractItemModel::rowsInserted, rt, [rt](const QModelIndex &, int first, int last) {
+        for (int row = first; row <= last; ++row) {
+            const QJsonObject m = ChatController::self()->model()->get(row);
+            if (m.value(QLatin1String("kind")).toString() != QLatin1String("card")) {
+                continue;
+            }
+            int idx = rt->currentPending();
+            QString msg = idx >= 0 ? rt->m_pending.at(idx).msgId : (rt->m_metricOrder.isEmpty() ? QString() : rt->m_metricOrder.constLast());
+            if (msg.isEmpty() || !rt->m_metrics.contains(msg)) {
+                continue;
+            }
+            QJsonObject &mm = rt->m_metrics[msg];
+            QJsonArray cards = mm.value(QLatin1String("cards")).toArray();
+            cards.append(QJsonObject{{QStringLiteral("card"), m.value(QLatin1String("card"))},
+                                     {QStringLiteral("id"), m.value(QLatin1String("id"))},
+                                     {QStringLiteral("t"), double(rt->m_clock.elapsed() - mm.value(QLatin1String("t0")).toDouble())}});
+            mm.insert(QStringLiteral("cards"), cards);
+            if (m.value(QLatin1String("card")).toString() != QLatin1String("task") && !mm.contains(QLatin1String("card"))) {
+                mm.insert(QStringLiteral("card"), double(rt->m_clock.elapsed() - mm.value(QLatin1String("t0")).toDouble()));
+            }
+        }
+    });
+    rt->registerTools();
+    Instant::Layer::init(); // [instant] launchers, slash commands, the local recogniser (README 10)
+    rt->checkAvailability();
+    // the chat agent is started before the first message (and a spare beside it)
+    QTimer::singleShot(1500, rt, [rt]() {
+        if (ChatController::self()->agentConnected()) {
+            rt->ensureChat();
+        }
+    });
+}
+
+// =====================================================================================================================
+// the chat agent
+// =====================================================================================================================
+
+AgentProcess *AgentRuntime::newChatProcess()
+{
+    AgentConfig c;
+    c.program = setting("chatProgram", "KDL_CHAT_PROGRAM", agentic().readEntry("claude", QString()));
+    c.socketPath = AutomationServer::socketPath();
+    c.socketToken = AutomationServer::chatToken();
+    c.taskId = QStringLiteral("chat-%1").arg(b36(nowMs()));
+    c.model = chatModel();
+    c.effort = setting("chatEffort", "KDL_CHAT_EFFORT", QStringLiteral("low"));
+    c.fallbackModel = testOverrides().contains(QLatin1String("chatFallbackModel")) ? testOverrides().value(QLatin1String("chatFallbackModel")).toString()
+                                                                                    : setting("chatFallbackModel", "KDL_CHAT_FALLBACK_MODEL", QStringLiteral("claude-haiku-5-5"));
+    if (c.fallbackModel == c.model || c.fallbackModel == QLatin1String("none")) {
+        c.fallbackModel.clear(); // the program refuses a fallback equal to the model
+    }
+    c.maxTurns = setting("chatMaxTurns", "KDL_CHAT_MAX_TURNS", QStringLiteral("8")).toInt();
+    c.maxBudgetUsd = setting("chatMaxBudgetUsd", "KDL_CHAT_MAX_BUDGET_USD", QStringLiteral("3")).toDouble();
+    c.wallClockMs = 0; // the runtime's watchdog
+    c.persistSession = false;
+    c.chatMode = true;
+    c.systemPrompt = loadPrompt(QStringLiteral("chat_system.md"));
+    if (c.systemPrompt.isEmpty()) {
+        c.systemPrompt = QStringLiteral("You are the chat of a video editor. Answer in one short sentence. Open hands-on cards with ui_open_panel, do trivial "
+                                        "actions yourself, and start every change or creative request as a task with task_start (mode options for looks).");
+    }
+    c.extraEnv.insert(QStringLiteral("KDL_AGENT_NO_PICTURES"), QStringLiteral("1"));
+    // the chat agent answers at once: no extended thinking before its sentence (setting chatThinking=true turns it back on)
+    if (setting("chatThinking", "KDL_CHAT_THINKING", QStringLiteral("false")) != QLatin1String("true")) {
+        c.extraEnv.insert(QStringLiteral("MAX_THINKING_TOKENS"), QStringLiteral("0"));
+    }
+    auto *p = new AgentProcess(c, this);
+    p->setProperty("kdlStartedAt", nowMs());
+    return p;
+}
+
+void AgentRuntime::ensureChat()
+{
+    if (m_chatDisabled || m_chat || !ChatController::self()->agentConnected()) {
+        return;
+    }
+    if (m_spare && m_spare->state() != AgentProcess::State::Finished) {
+        promoteSpare();
+        return;
+    }
+    m_chat = newChatProcess();
+    connectChat(m_chat);
+    m_artistMessages = 0;
+    m_chat->warmUp();
+    QTimer::singleShot(400, this, &AgentRuntime::ensureSpare);
+}
+
+void AgentRuntime::ensureSpare()
+{
+    if (m_chatDisabled || m_spare || !ChatController::self()->agentConnected()) {
+        return;
+    }
+    AgentProcess *p = newChatProcess();
+    m_spare = p;
+    connect(p, &AgentProcess::failed, this, [this, p](const QString &) {
+        if (p == m_spare) {
+            m_spare = nullptr;
+            p->disconnect(this);
+            p->deleteLater();
+        }
+    });
+    p->warmUp();
+}
+
+void AgentRuntime::promoteSpare()
+{
+    if (m_chat) {
+        AgentProcess *old = m_chat;
+        m_chat = nullptr;
+        old->disconnect(this);
+        old->stop();
+        old->deleteLater();
+    }
+    if (m_spare && m_spare->state() != AgentProcess::State::Finished) {
+        m_chat = m_spare;
+        m_spare = nullptr;
+        m_chat->disconnect(this);
+    } else {
+        m_chat = newChatProcess();
+    }
+    connectChat(m_chat);
+    m_chat->warmUp();
+    m_artistMessages = 0;
+    m_chatCostSeen = m_chat->usage().costUsd;
+    QTimer::singleShot(400, this, &AgentRuntime::ensureSpare);
+}
+
+int AgentRuntime::currentPending() const
+{
+    // the stream belongs to the newest message the model has taken; before any echo, to the oldest one
+    int taken = -1;
+    for (int i = 0; i < m_pending.size(); ++i) {
+        if (!m_pending.at(i).complete && m_pending.at(i).taken) {
+            taken = i;
+        }
+    }
+    if (taken >= 0) {
+        return taken;
+    }
+    for (int i = 0; i < m_pending.size(); ++i) {
+        if (!m_pending.at(i).complete) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int AgentRuntime::pendingIndexFor(const QString &toolUseId) const
+{
+    const QString msg = m_toolMsg.value(toolUseId);
+    for (int i = 0; i < m_pending.size(); ++i) {
+        if (m_pending.at(i).msgId == msg) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void AgentRuntime::metric(const QString &msgId, const char *key, const QJsonValue &v)
+{
+    if (!m_metrics.contains(msgId)) {
+        return;
+    }
+    QJsonObject &m = m_metrics[msgId];
+    const QString k = QLatin1String(key);
+    if (v.isUndefined() || v.isNull()) {
+        if (!m.contains(k)) {
+            m.insert(k, double(m_clock.elapsed() - m.value(QLatin1String("t0")).toDouble()));
+        }
+    } else {
+        m.insert(k, v);
+    }
+}
+
+void AgentRuntime::connectChat(AgentProcess *p)
+{
+    connect(p, &AgentProcess::userEchoed, this, [this, p]() {
+        if (p != m_chat) {
             return;
         }
-        for (int i = 0; i < rt->m_queue.size(); ++i) {
-            if (rt->m_queue.at(i).id == taskId) {
-                Task t = rt->m_queue.takeAt(i);
-                ChatController::self()->updateCard(t.cardId, {{QStringLiteral("outcome"), QStringLiteral("Cancelled before it started.")}}, QStringLiteral("error"));
+        for (Pending &x : m_pending) {
+            if (!x.taken && !x.complete) {
+                x.taken = true;
+                metric(x.msgId, "taken");
                 return;
             }
         }
     });
-    connect(chat, &ChatController::reconnectRequested, rt, [rt]() {
-        if (rt->m_process) {
-            rt->m_process->stop();
-            rt->m_process->deleteLater();
+    connect(p, &AgentProcess::textDelta, this, [this, p](const QString &text) {
+        const int i = currentPending();
+        if (p != m_chat || i < 0) {
+            return;
         }
-        rt->checkAvailability();
-    });
-    connect(chat, &ChatController::picturesAllowedChanged, rt, [rt]() {
-        // the bridge reads the setting from its environment: start a fresh process (the session resumes)
-        if (rt->m_process && !rt->m_running) {
-            rt->m_process->stop();
-            rt->m_process->deleteLater();
+        Pending &x = m_pending[i];
+        if (x.quiet && !x.blockOpen && !x.toolFailed) {
+            // the sentence came first and the action landed: a recap after it is not shown (README 9.4)
+            x.dropped += text.size();
+            metric(x.msgId, "dropped_chars", x.dropped);
+            return;
+        }
+        if (x.replyId.isEmpty()) {
+            x.replyId = ChatController::self()->postMessage(QStringLiteral("agent"), QString(), {{QStringLiteral("state"), QStringLiteral("streaming")}});
+        }
+        if (x.autoSentence) {
+            // the model's own sentence replaces the one the runtime wrote for it
+            x.autoSentence = false;
+            ChatController::self()->setText(x.replyId, QString());
+        }
+        x.blockOpen = true;
+        ChatController::self()->appendText(x.replyId, text);
+        if (!x.hasText && !text.trimmed().isEmpty()) {
+            x.hasText = true;
+            metric(x.msgId, "first_text");
+        }
+        if (x.toolFailed) {
+            x.textAfterFail = true;
         }
     });
-    rt->checkAvailability();
+    connect(p, &AgentProcess::textBlock, this, [this, p](const QString &block) {
+        const int i = currentPending();
+        if (p != m_chat || i < 0) {
+            return;
+        }
+        Pending &x = m_pending[i];
+        const bool shown = x.blockOpen;
+        x.blockOpen = false;
+        if (x.landed && x.hasText) {
+            x.quiet = true;
+        }
+        if (block.trimmed().isEmpty() || !shown) {
+            return;
+        }
+        TraceRecorder::self()->record(QStringLiteral("chat.agent_message"),
+                                      QJsonObject{{QStringLiteral("role"), QStringLiteral("chat")}, {QStringLiteral("message"), m_pending.at(i).replyId}, {QStringLiteral("text"), block}},
+                                      QStringLiteral("agent"));
+        // two blocks in one turn are two sentences of one reply
+        if (!m_pending.at(i).replyId.isEmpty()) {
+            ChatController::self()->appendText(m_pending.at(i).replyId, QStringLiteral(" "));
+        }
+    });
+    connect(p, &AgentProcess::toolStarted, this, [this, p](const QString &id, const QString &name, const QString &, const QJsonObject &input) {
+        const int i = currentPending();
+        if (p != m_chat || i < 0) {
+            return;
+        }
+        Pending &x = m_pending[i];
+        x.toolRan = true;
+        if (name == QLatin1String("task.start") && !x.hasText) {
+            // [two-tier] review (README 9.4): the first sign never waits on model text; the runtime says what starts
+            QString brief = input.value(QLatin1String("brief")).toString().simplified();
+            if (brief.size() > 90) {
+                brief = brief.left(89) + QChar(0x2026);
+            }
+            const bool options = input.value(QLatin1String("mode")).toString() == QLatin1String("options");
+            const QString sentence = brief.isEmpty() ? QStringLiteral("Starting on it.")
+                                                     : (options ? QStringLiteral("Preparing options: %1") : QStringLiteral("Starting: %1")).arg(brief);
+            if (x.replyId.isEmpty()) {
+                x.replyId = ChatController::self()->postMessage(QStringLiteral("agent"), QString(), {{QStringLiteral("state"), QStringLiteral("streaming")}});
+            }
+            ChatController::self()->setText(x.replyId, sentence);
+            x.hasText = true;
+            x.autoSentence = true;
+            metric(x.msgId, "first_text");
+            metric(x.msgId, "auto_sentence", true);
+        }
+        m_toolMsg.insert(id, x.msgId);
+        m_toolName.insert(id, name);
+        QJsonObject &m = m_metrics[x.msgId];
+        QJsonArray tools = m.value(QLatin1String("tools")).toArray();
+        tools.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("tool"), name}, {QStringLiteral("args"), input},
+                                 {QStringLiteral("t"), double(m_clock.elapsed() - x.t0)}});
+        m.insert(QStringLiteral("tools"), tools);
+    });
+    connect(p, &AgentProcess::toolFinished, this, [this, p](const QString &id, bool ok, const QString &summary) {
+        if (p != m_chat) {
+            return;
+        }
+        const int i = pendingIndexFor(id);
+        const QString name = m_toolName.value(id);
+        const QString msg = m_toolMsg.value(id);
+        if (m_metrics.contains(msg)) {
+            QJsonObject &m = m_metrics[msg];
+            QJsonArray tools = m.value(QLatin1String("tools")).toArray();
+            for (int k = 0; k < tools.size(); ++k) {
+                QJsonObject o = tools.at(k).toObject();
+                if (o.value(QLatin1String("id")).toString() == id) {
+                    o.insert(QStringLiteral("ok"), ok);
+                    o.insert(QStringLiteral("result"), summary.left(300));
+                    o.insert(QStringLiteral("tDone"), double(m_clock.elapsed() - m.value(QLatin1String("t0")).toDouble()));
+                    tools[k] = o;
+                }
+            }
+            m.insert(QStringLiteral("tools"), tools);
+        }
+        if (i < 0) {
+            return;
+        }
+        Pending &x = m_pending[i];
+        if (!ok && x.autoSentence && name == QLatin1String("task.start")) {
+            // the runtime's "Starting: ..." must not stand when nothing started: the correction replaces it
+            x.autoSentence = false;
+            x.hasText = false;
+            ChatController::self()->setText(x.replyId, QString());
+        }
+        if (!ok) {
+            x.toolFailed = true;
+            x.textAfterFail = false;
+            x.failText = summary;
+        } else if (!name.startsWith(QLatin1String("sequence.get")) && name != QLatin1String("project.info") && name != QLatin1String("sequence.list")
+                   && name != QLatin1String("library.get") && name != QLatin1String("library.list") && name != QLatin1String("proposal.list")) {
+            markLanded(x, name);
+        }
+    });
+    connect(p, &AgentProcess::turnFinished, this, [this, p](bool ok, const QString &, const QString &error) {
+        if (p != m_chat) {
+            return;
+        }
+        // the cost of this turn (Claude Code reports a running total per process)
+        const double cost = qMax(0.0, p->usage().costUsd - m_chatCostSeen);
+        m_chatCostSeen = p->usage().costUsd;
+        QStringList done;
+        for (const Pending &x : std::as_const(m_pending)) {
+            if (x.taken && !x.complete) {
+                done << x.msgId;
+            }
+        }
+        if (done.isEmpty() && !m_pending.isEmpty()) {
+            done << m_pending.first().msgId;
+        }
+        for (int k = 0; k < done.size(); ++k) {
+            metric(done.at(k), "cost_usd", m_metrics.value(done.at(k)).value(QLatin1String("cost_usd")).toDouble() + cost / done.size());
+            metric(done.at(k), "context_tokens", double(p->lastContextTokens()));
+        }
+        // a model other than the one asked for answered: say so, never silently (README 9.8)
+        const QStringList models = p->lastModels();
+        const QString asked = p->model();
+        if (ok && !models.isEmpty() && !asked.isEmpty() && std::none_of(models.cbegin(), models.cend(), [&asked](const QString &m) { return m.startsWith(asked); })) {
+            const QString key = asked + QLatin1Char('>') + models.join(QLatin1Char(','));
+            if (!m_modelNoticeGiven.contains(key) && !done.isEmpty()) {
+                m_modelNoticeGiven.insert(key);
+                for (Pending &x : m_pending) {
+                    if (x.msgId == done.constLast()) {
+                        say(x.replyId, QStringLiteral("(Answered by %1 because %2 was not available.)").arg(models.join(QStringLiteral(", ")), asked));
+                    }
+                }
+                TraceRecorder::self()->record(QStringLiteral("agent.model_switch"), QJsonObject{{QStringLiteral("role"), QStringLiteral("chat")}, {QStringLiteral("asked"), asked},
+                                                                                          {QStringLiteral("answered"), QJsonArray::fromStringList(models)}},
+                                              QStringLiteral("agent"));
+            }
+        }
+        if (ok) {
+            m_chatFailures = 0;
+        }
+        const bool cancelled = error == QLatin1String("Cancelled.");
+        if (!ok && !cancelled) {
+            ++m_chatFailures;
+        }
+        bool resend = false;
+        for (const QString &id : std::as_const(done)) {
+            for (int k = 0; k < m_pending.size(); ++k) {
+                if (m_pending.at(k).msgId == id) {
+                    completePending(k, ok || cancelled, error, &resend);
+                    break;
+                }
+            }
+        }
+        if (resend) {
+            // [two-tier] review: several messages of one failed turn go to ONE fresh process, in the order they were sent
+            // (and so do messages written to the dead process that it never took); the spare is promoted once
+            promoteSpare();
+            for (int k = 0; k < m_pending.size(); ++k) {
+                if (!m_pending.at(k).complete && !m_pending.at(k).taken) {
+                    sendToChat(m_pending[k]);
+                }
+            }
+        }
+        // bounded context: after N artist messages, switch to the spare between turns (the next message gets a recap)
+        const int every = setting("chatSwapEvery", "KDL_CHAT_SWAP_EVERY", QStringLiteral("12")).toInt();
+        if (m_pending.isEmpty() && every > 0 && m_artistMessages >= every && m_chat == p) {
+            promoteSpare();
+            m_recapNext = true;
+        }
+    });
+    connect(p, &AgentProcess::failed, this, [this, p](const QString &message) {
+        if (p == m_chat) {
+            chatDied(message);
+        }
+    });
+}
+
+void AgentRuntime::markLanded(Pending &p, const QString &what)
+{
+    // the reply counts as complete for the interface once its action landed; the model's turn runs to its end
+    if (!p.replyId.isEmpty() && p.hasText) {
+        ChatController::self()->setState(p.replyId, QString());
+    }
+    p.landed = true;
+    if (p.hasText && !p.blockOpen) {
+        p.quiet = true;
+    }
+    metric(p.msgId, "landed");
+    if (m_metrics.contains(p.msgId) && !m_metrics.value(p.msgId).contains(QLatin1String("landed_tool"))) {
+        metric(p.msgId, "landed_tool", what);
+    }
+}
+
+void AgentRuntime::say(const QString &replyId, const QString &sentence)
+{
+    if (replyId.isEmpty()) {
+        ChatController::self()->postMessage(QStringLiteral("agent"), sentence);
+        return;
+    }
+    const QString old = ChatController::self()->message(replyId).value(QLatin1String("text")).toString();
+    ChatController::self()->setText(replyId, old.trimmed().isEmpty() ? sentence : old.trimmed() + QLatin1Char(' ') + sentence);
+}
+
+void AgentRuntime::markVersion(const QString &proposalId, const QString &value)
+{
+    if (proposalId.isEmpty() || !pCore || !pCore->currentDoc()) {
+        return;
+    }
+    pCore->currentDoc()->setDocumentProperty(QStringLiteral("agentic.unfinished.") + proposalId, value);
+}
+
+QString AgentRuntime::firstSentences(const QString &text, int n)
+{
+    QString body = text.trimmed();
+    QString notice;
+    static const QRegularExpression tail(QStringLiteral("\\s*\\(Answered by [^)]*\\)\\s*$"));
+    const QRegularExpressionMatch tm = tail.match(body);
+    if (tm.hasMatch()) {
+        notice = tm.captured(0).trimmed();
+        body = body.left(tm.capturedStart()).trimmed();
+    }
+    // a sentence ends at . ! ? followed by space and a capital, digit or quote (as the regression suite counts them)
+    static const QRegularExpression end(QStringLiteral("(?<=[.!?])\\s+(?=[A-Z0-9\"\u201c])"));
+    QRegularExpressionMatchIterator it = end.globalMatch(body);
+    int count = 0;
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        if (++count == n) {
+            body = body.left(m.capturedStart());
+            break;
+        }
+    }
+    return notice.isEmpty() ? body : body + QLatin1Char(' ') + notice;
+}
+
+void AgentRuntime::completePending(int index, bool ok, const QString &error, bool *resendLater)
+{
+    if (index < 0 || index >= m_pending.size() || m_pending.at(index).complete) {
+        return;
+    }
+    Pending x = m_pending.at(index);
+    if (!x.replyId.isEmpty()) {
+        // [two-tier] review: the chat agent says at most two short sentences; the runtime holds it to that (a model-switch
+        // notice in parentheses and a correction added below come on top)
+        const QString text = ChatController::self()->message(x.replyId).value(QLatin1String("text")).toString();
+        const QString cut = firstSentences(text, 2);
+        if (cut != text.trimmed()) {
+            ChatController::self()->setText(x.replyId, cut);
+            metric(x.msgId, "cut_sentences", true);
+        }
+    }
+    if (!ok) {
+        const QString sentence = plainFailure(error, chatModel(), true);
+        if (!x.toolRan && m_chatFailures >= 2) {
+            // the chat agent failed twice: this message goes straight to an editor agent, as before
+            m_pending.removeAt(index);
+            m_chatDisabled = true;
+            m_chatDisabledWhy = sentence;
+            fallbackToEditor(x.msgId, x.text, sentence, x.replyId);
+            return;
+        }
+        if (!x.toolRan && x.resent == 0) {
+            // once more on a fresh process (the spare), without a word: nothing has happened yet
+            m_pending[index].resent = 1;
+            m_pending[index].taken = false;
+            if (resendLater) {
+                *resendLater = true; // the caller promotes the spare once and re-sends every such message in order
+                return;
+            }
+            promoteSpare();
+            sendToChat(m_pending[index]);
+            return;
+        }
+        say(x.replyId, sentence);
+    } else if (x.toolFailed && !x.textAfterFail) {
+        // a reply must never keep claiming something that did not happen
+        QString why = x.failText.simplified();
+        if (why.size() > 160) {
+            why = why.left(159) + QChar(0x2026);
+        }
+        say(x.replyId, QStringLiteral("That did not work: %1").arg(why.isEmpty() ? QStringLiteral("the editor refused it.") : why));
+    }
+    if (!x.replyId.isEmpty()) {
+        QString text = ChatController::self()->message(x.replyId).value(QLatin1String("text")).toString();
+        if (text.trimmed().isEmpty()) {
+            ChatController::self()->remove(x.replyId); // a card or a task card says it all
+        } else {
+            ChatController::self()->setState(x.replyId, QString());
+            metric(x.msgId, "reply_text", text.simplified());
+        }
+    }
+    metric(x.msgId, "landed");
+    metric(x.msgId, "reply_complete");
+    m_pending.removeAt(index);
+    traceRouted(x.msgId);
+}
+
+void AgentRuntime::chatDied(const QString &why)
+{
+    AgentProcess *dead = m_chat;
+    m_chat = nullptr;
+    if (dead) {
+        dead->disconnect(this);
+        dead->kill();
+        dead->deleteLater();
+    }
+    ++m_chatFailures;
+    TraceRecorder::self()->record(QStringLiteral("agent.failure"), QJsonObject{{QStringLiteral("role"), QStringLiteral("chat")}, {QStringLiteral("why"), why},
+                                                                              {QStringLiteral("failures"), m_chatFailures}},
+                                  QStringLiteral("agent"));
+    const QString sentence = plainFailure(why, chatModel(), true);
+    // recovery runs from the event loop: never re-entered from inside a failing start
+    QTimer::singleShot(0, this, [this, sentence]() {
+        if (m_chatFailures >= 2) {
+            m_chatDisabled = true;
+            m_chatDisabledWhy = sentence;
+        } else {
+            ensureChat();
+            if (!m_chat) {
+                m_chatDisabled = true;
+                m_chatDisabledWhy = sentence;
+            }
+        }
+        const QList<Pending> all = m_pending;
+        for (const Pending &x : all) {
+            int idx = -1;
+            for (int k = 0; k < m_pending.size(); ++k) {
+                if (m_pending.at(k).msgId == x.msgId) {
+                    idx = k;
+                }
+            }
+            if (idx < 0 || x.complete) {
+                continue;
+            }
+            if (x.toolRan) {
+                say(x.replyId, QStringLiteral("The chat agent stopped while doing this; please check what was done."));
+                metric(x.msgId, "reply_complete");
+                if (!x.replyId.isEmpty()) {
+                    ChatController::self()->setState(x.replyId, QString());
+                }
+                m_pending.removeAt(idx);
+            } else if (m_chatDisabled) {
+                m_pending.removeAt(idx);
+                fallbackToEditor(x.msgId, x.text, sentence, x.replyId);
+            } else {
+                m_pending[idx].taken = false;
+                m_pending[idx].resent++;
+                sendToChat(m_pending[idx]);
+            }
+        }
+    });
+}
+
+void AgentRuntime::fallbackToEditor(const QString &msgId, const QString &text, const QString &why, const QString &replyId)
+{
+    metric(msgId, "route", QStringLiteral("fallback"));
+    if (!m_toldDisabled) {
+        m_toldDisabled = true;
+        const QString s = QStringLiteral("%1 So the editor agent takes your messages directly for now.").arg(why);
+        metric(msgId, "reply_text", s);
+        if (!replyId.isEmpty()) {
+            ChatController::self()->setText(replyId, s);
+            ChatController::self()->setState(replyId, QString());
+        } else {
+            ChatController::self()->postMessage(QStringLiteral("agent"), s);
+        }
+        metric(msgId, "first_text");
+    } else if (!replyId.isEmpty()) {
+        ChatController::self()->remove(replyId);
+    }
+    const QJsonObject r = startTask(text, QString(), QStringLiteral("edit"), {text}, msgId);
+    metric(msgId, "reply_complete");
+    Q_UNUSED(r)
+    traceRouted(msgId);
+}
+
+void AgentRuntime::onMessageSent(const QString &id, const QString &text, const QVariantList &attachments)
+{
+    Q_UNUSED(attachments)
+    // a revision asked from a proposal card belongs to exactly this message (proposal.revise sets it right before)
+    const QString revision = ToolRegistry::takePendingRevision();
+    ChatController *chat = ChatController::self();
+    // [instant] the fastest reply is no model call: an unambiguous single command is done here (README 10)
+    QString localWhyNot;
+    qint64 recogniseUs = 0;
+    if (revision.isEmpty() && Instant::Layer::self()->handleTyped(id, text, attachments, &localWhyNot, &recogniseUs)) {
+        return;
+    }
+    if (!chat->agentConnected()) {
+        return; // the controller already said why
+    }
+    QJsonObject m{{QStringLiteral("t0"), double(m_clock.elapsed())}, {QStringLiteral("text"), text}, {QStringLiteral("message"), id},
+                  {QStringLiteral("sentAt"), double(nowMs())}};
+    m.insert(QStringLiteral("route"), QStringLiteral("chat"));
+    m.insert(QStringLiteral("local_why_not"), localWhyNot);
+    m.insert(QStringLiteral("recognise_ms"), double(recogniseUs) / 1000.);
+    m_metrics.insert(id, m);
+    m_metricOrder << id;
+    while (m_metricOrder.size() > 400) {
+        m_metrics.remove(m_metricOrder.takeFirst());
+    }
+    if (!revision.isEmpty()) {
+        metric(id, "route", QStringLiteral("revision"));
+        startTask(text, QString(), QStringLiteral("edit"), {text}, id, QString(), revision);
+        metric(id, "reply_complete");
+        return;
+    }
+    // on screen within one frame, before any process answers: the reply, streaming (a quiet caret)
+    Pending p;
+    p.msgId = id;
+    p.text = text;
+    p.t0 = qint64(m.value(QLatin1String("t0")).toDouble());
+    p.replyId = chat->postMessage(QStringLiteral("agent"), QString(), {{QStringLiteral("state"), QStringLiteral("streaming")}});
+    metric(id, "indicator");
+    if (m_chatDisabled) {
+        fallbackToEditor(id, text, m_chatDisabledWhy, p.replyId);
+        return;
+    }
+    ensureChat();
+    if (!m_chat) {
+        fallbackToEditor(id, text, m_chatDisabledWhy.isEmpty() ? QStringLiteral("The chat agent could not be started.") : m_chatDisabledWhy, p.replyId);
+        return;
+    }
+    metric(id, "cold", nowMs() - m_chat->property("kdlStartedAt").toLongLong() < 3000);
+    m_pending.append(p);
+    ++m_artistMessages;
+    sendToChat(m_pending.last());
+}
+
+void AgentRuntime::sendToChat(Pending &p)
+{
+    if (!m_chat) {
+        return;
+    }
+    QString state = compactState();
+    if (m_recapNext) {
+        m_recapNext = false;
+        state = recap() + QLatin1Char('\n') + state;
+    }
+    metric(p.msgId, "state_chars", double(state.size()));
+    metric(p.msgId, "state", state);
+    const QString msgId = p.msgId;
+    if (!m_chat->sendMessage(p.text, {}, state)) {
+        // failed() was emitted: chatDied() re-sends or hands on
+        Q_UNUSED(msgId)
+    }
+}
+
+QString AgentRuntime::recap() const
+{
+    // the last four exchanges, the cards they produced and the task outcomes: what a fresh chat process needs
+    const QList<ChatMessage> &all = ChatController::self()->model()->messages();
+    QStringList lines;
+    int users = 0;
+    for (int i = all.size() - 1; i >= 0 && users < 4; --i) {
+        const ChatMessage &m = all.at(i);
+        QString t = m.text.simplified();
+        if (t.size() > 300) {
+            t = t.left(299) + QChar(0x2026);
+        }
+        if (m.kind == QLatin1String("user")) {
+            if (i == all.size() - 1 || t.isEmpty()) {
+                continue; // the message being sent now is already in the model's input
+            }
+            ++users;
+            lines.prepend(QStringLiteral("artist: ") + t);
+        } else if (m.kind == QLatin1String("agent") && !t.isEmpty()) {
+            lines.prepend(QStringLiteral("you: ") + t);
+        } else if (m.kind == QLatin1String("card")) {
+            QString what = QStringLiteral("[card %1").arg(m.card);
+            const QString pid = m.payload.value(QStringLiteral("proposalId")).toString();
+            if (!pid.isEmpty()) {
+                what += QStringLiteral(" proposal ") + pid;
+            }
+            if (m.card == QLatin1String("task")) {
+                what += QStringLiteral(" ") + m.taskId + QStringLiteral(" ") + m.state;
+            }
+            if (!m.ui.value(QStringLiteral("chosen")).toString().isEmpty()) {
+                what += QStringLiteral(" chosen ") + m.ui.value(QStringLiteral("chosen")).toString();
+            }
+            lines.prepend(what + QLatin1Char(']'));
+        }
+    }
+    if (lines.isEmpty()) {
+        return QString();
+    }
+    return QStringLiteral("<recap>\n(You were restarted to keep your context small; this is the recent conversation.)\n%1\n</recap>").arg(lines.join(QLatin1Char('\n')));
+}
+
+QString AgentRuntime::compactState() const
+{
+    // README 9.1: the same facts as the editor agent's state block, about a third of the size; clip numbers as the
+    // symbolic targets use them
+    QStringList L;
+    L << QStringLiteral("<editor_state>");
+    const QVariantMap lib = ChatController::self()->library();
+    if (!lib.value(QStringLiteral("name")).toString().isEmpty()) {
+        L << QStringLiteral("Library \"%1\".").arg(lib.value(QStringLiteral("name")).toString());
+    }
+    ToolContext ctx;
+    ctx.actor = QStringLiteral("system");
+    QString error;
+    std::shared_ptr<TimelineItemModel> t;
+    if (pCore && pCore->currentDoc()) {
+        t = AgentTools::resolveTimeline(QJsonObject(), ctx, &error);
+    }
+    if (!t) {
+        L << QStringLiteral("No document is open.");
+    } else {
+        const double fps = AgentTools::fps();
+        // every sequence of the document (a string-out per shoot): name, clips, length; versions are listed below
+        QStringList seqs;
+        int shoots = 0;
+        for (const QUuid &u : pCore->currentDoc()->getTimelinesUuids()) {
+            const QJsonObject sum = AgentTools::sequenceSummary(u);
+            if (sum.contains(QLatin1String("proposal"))) {
+                continue;
+            }
+            const QString name = sum.value(QLatin1String("name")).toString();
+            shoots += name.startsWith(QLatin1String("String-out")) ? 1 : 0;
+            QString line = QStringLiteral("\"%1\"").arg(name);
+            QString err;
+            const auto tl = AgentTools::loadTimeline(u, &err);
+            if (tl) {
+                line += QStringLiteral(" (%1 clips, %2 s)").arg(AgentTargets::mainClips(tl).size())
+                            .arg(sum.value(QLatin1String("duration")).toDouble() / qMax(1.0, AgentTools::fps()), 0, 'f', 1);
+            }
+            seqs << line + (u == t->uuid() ? QStringLiteral(" [active]") : QString());
+        }
+        L << QStringLiteral("Sequences (%1 shoot string-outs): %2.").arg(shoots).arg(seqs.join(QStringLiteral("; ")));
+        const QList<int> clips = AgentTargets::mainClips(t);
+        int total = 0;
+        for (int id : clips) {
+            total = qMax(total, t->getClipPosition(id) + t->getClipPlaytime(id));
+        }
+        L << QStringLiteral("Active sequence: \"%1\", %2 fps, %3 frames = %4 s. Clips (n. id/audio id, start+frames, name):")
+                 .arg(AgentTools::sequenceName(t->uuid()))
+                 .arg(fps, 0, 'f', 3)
+                 .arg(total)
+                 .arg(total / qMax(1.0, fps), 0, 'f', 1);
+        for (int i = 0; i < clips.size(); ++i) {
+            const QJsonObject f = AgentTools::clipFacts(t, clips.at(i), true);
+            QString name = f.value(QLatin1String("name")).toString();
+            if (name.size() > 70) {
+                name = name.left(69) + QChar(0x2026);
+            }
+            L << QStringLiteral("%1. %2/%3 %4+%5 %6%7")
+                     .arg(i + 1)
+                     .arg(clips.at(i))
+                     .arg(f.value(QLatin1String("partner")).toInt(-1))
+                     .arg(f.value(QLatin1String("position")).toInt())
+                     .arg(f.value(QLatin1String("duration")).toInt())
+                     .arg(name, f.contains(QLatin1String("effects")) ? QStringLiteral(" [%1]").arg(f.value(QLatin1String("effects")).toString()) : QString());
+        }
+        const int music = AgentTargets::musicClip(t);
+        if (music > -1) {
+            const QJsonObject f = AgentTools::clipFacts(t, music, true);
+            L << QStringLiteral("Music: id %1 on %2, %3 frames [%4].")
+                     .arg(music)
+                     .arg(f.value(QLatin1String("track")).toString())
+                     .arg(f.value(QLatin1String("duration")).toInt())
+                     .arg(f.value(QLatin1String("effects")).toString());
+        }
+        QStringList sel;
+        for (int id : t->getCurrentSelection()) {
+            if (!t->isClip(id)) {
+                continue;
+            }
+            int v = id;
+            if (t->isAudioTrack(t->getClipTrackId(id)) && t->getClipSplitPartner(id) > -1) {
+                v = t->getClipSplitPartner(id);
+            }
+            const int n = clips.indexOf(v) + 1;
+            const QString s = n > 0 ? QStringLiteral("clip %1 (id %2)").arg(n).arg(v) : QStringLiteral("id %1").arg(id);
+            if (!sel.contains(s)) {
+                sel << s;
+            }
+        }
+        L << QStringLiteral("Selected: %1.").arg(sel.isEmpty() ? QStringLiteral("nothing") : sel.join(QStringLiteral(", ")));
+        const int ph = AgentTargets::playhead();
+        QString phLine = QStringLiteral("Playhead: frame %1").arg(ph);
+        for (int i = 0; i < clips.size(); ++i) {
+            const int s = t->getClipPosition(clips.at(i)), e = s + t->getClipPlaytime(clips.at(i));
+            if (ph >= s && ph < e) {
+                phLine += QStringLiteral(", inside clip %1; previous cut at %2%3, next cut at %4%5")
+                              .arg(i + 1)
+                              .arg(s)
+                              .arg(i > 0 ? QStringLiteral(" (cut:%1)").arg(i) : QStringLiteral(" (start)"))
+                              .arg(e)
+                              .arg(i + 1 < clips.size() ? QStringLiteral(" (cut:%1)").arg(i + 1) : QStringLiteral(" (end)"));
+            }
+        }
+        L << phLine + QLatin1Char('.');
+        QStringList open;
+        for (const AgentTools::Proposal &p : AgentTools::proposals()) {
+            if (p.state == QLatin1String("open")) {
+                const QString mark = pCore->currentDoc()->getDocumentProperty(QStringLiteral("agentic.unfinished.") + p.id);
+                const bool live = !m_runningId.isEmpty() && ToolRegistry::taskProposal(m_runningId) == p.id;
+                open << QStringLiteral("\"%1\" (for: %2)%3").arg(AgentTools::sequenceName(p.copy), p.request.left(80),
+                                                              (!mark.isEmpty() && !live) ? QStringLiteral(" [stopped before it was finished]") : QString());
+            }
+        }
+        L << QStringLiteral("Open versions (proposals): %1.").arg(open.isEmpty() ? QStringLiteral("none") : open.join(QStringLiteral("; ")));
+    }
+    QStringList recent = TraceRecorder::self()->recentUserEdits(30);
+    for (const QString &h : m_hiddenHistory) {
+        recent.removeOne(h); // tests: "an empty history" (agent.reset hideHistory)
+    }
+    recent = recent.mid(qMax(0, int(recent.size()) - 5));
+    L << QStringLiteral("Artist's recent manual actions (oldest first): %1.").arg(recent.isEmpty() ? QStringLiteral("none") : recent.join(QStringLiteral(" | ")));
+    bool anyRunning = false;
+    QStringList queued, finished;
+    for (const Task &x : m_tasks) {
+        if (x.state == QLatin1String("running")) {
+            anyRunning = true;
+            QStringList last = x.progress.mid(qMax(0, int(x.progress.size()) - 4));
+            L << QStringLiteral("Running task %1 (%2, %3 s): \"%4\". Progress: %5.%6")
+                     .arg(x.id, x.mode)
+                     .arg((nowMs() - x.startedAt) / 1000)
+                     .arg((x.words.isEmpty() ? x.brief : x.words.join(QStringLiteral(" / "))).left(200),
+                          last.isEmpty() ? QStringLiteral("starting") : last.join(QStringLiteral(" > ")),
+                          x.steers.isEmpty() ? QString() : QStringLiteral(" Adjusted with: %1.").arg(x.steers.join(QStringLiteral(" / "))));
+        } else if (x.state == QLatin1String("queued")) {
+            queued << QStringLiteral("%1 \"%2\"").arg(x.id, (x.words.isEmpty() ? x.brief : x.words.join(QStringLiteral(" / "))).left(120));
+        } else {
+            finished << QStringLiteral("%1 %2: %3").arg(x.id, x.state, (x.summary.isEmpty() ? x.error : x.summary).left(160));
+        }
+    }
+    if (!anyRunning) {
+        L << QStringLiteral("Running task: none.");
+    }
+    if (!queued.isEmpty()) {
+        L << QStringLiteral("Queued tasks: %1.").arg(queued.join(QStringLiteral("; ")));
+    }
+    if (!finished.isEmpty()) {
+        L << QStringLiteral("Last finished tasks: %1").arg(finished.mid(qMax(0, int(finished.size()) - 3)).join(QStringLiteral(" | ")));
+    }
+    for (const QString &e : m_eventsForChat) {
+        L << e;
+    }
+    // [instant] what the editor did itself for the artist (launchers, slash commands, recognised messages), oldest first
+    if (!m_localNotes.isEmpty()) {
+        L << QStringLiteral("Done by the editor without you (you did not see these messages): %1").arg(m_localNotes.join(QStringLiteral(" | ")));
+    }
+    const_cast<AgentRuntime *>(this)->m_eventsForChat.clear();
+    L << QStringLiteral("</editor_state>");
+    return L.join(QLatin1Char('\n'));
+}
+
+// =====================================================================================================================
+// the task table and the editor agents
+// =====================================================================================================================
+
+AgentRuntime::Task *AgentRuntime::task(const QString &id)
+{
+    for (Task &t : m_tasks) {
+        if (t.id == id) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
+AgentRuntime::Task *AgentRuntime::running()
+{
+    return m_runningId.isEmpty() ? nullptr : task(m_runningId);
+}
+
+QJsonObject AgentRuntime::taskJson(const Task &t) const
+{
+    QJsonObject o{{QStringLiteral("id"), t.id},
+                  {QStringLiteral("state"), t.state},
+                  {QStringLiteral("mode"), t.mode},
+                  {QStringLiteral("brief"), t.brief},
+                  {QStringLiteral("words"), QJsonArray::fromStringList(t.words)},
+                  {QStringLiteral("progress"), QJsonArray::fromStringList(t.progress)},
+                  {QStringLiteral("steers"), QJsonArray::fromStringList(t.steers)},
+                  {QStringLiteral("cost"), t.cost},
+                  {QStringLiteral("models"), QJsonArray::fromStringList(t.models)}};
+    QJsonArray tools;
+    for (const QJsonValue &v : t.steps) {
+        const QJsonObject st = v.toObject();
+        if (!st.value(QLatin1String("tool")).toString().isEmpty()) {
+            tools.append(QJsonObject{{QStringLiteral("tool"), st.value(QLatin1String("tool"))}, {QStringLiteral("state"), st.value(QLatin1String("state"))}});
+        }
+    }
+    o.insert(QStringLiteral("tools"), tools);
+    if (!t.sequence.isEmpty()) {
+        o.insert(QStringLiteral("sequence"), t.sequence);
+    }
+    if (!t.proposalId.isEmpty()) {
+        o.insert(QStringLiteral("proposalId"), t.proposalId);
+    }
+    if (!t.summary.isEmpty()) {
+        o.insert(QStringLiteral("summary"), t.summary);
+    }
+    if (!t.error.isEmpty()) {
+        o.insert(QStringLiteral("error"), t.error);
+    }
+    if (t.startedAt) {
+        o.insert(QStringLiteral("elapsedS"), double(((t.finishedAt ? t.finishedAt : nowMs()) - t.startedAt) / 1000));
+    }
+    if (!t.messageId.isEmpty()) {
+        o.insert(QStringLiteral("messageId"), t.messageId);
+    }
+    return o;
+}
+
+void AgentRuntime::updateCard(const Task &t, const QVariantMap &patch, const QString &state)
+{
+    if (!t.cardId.isEmpty()) {
+        ChatController::self()->updateCard(t.cardId, patch, state);
+    }
+}
+
+QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequence, const QString &modeIn, const QStringList &words, const QString &messageId,
+                                    const QString &kind, const QString &revisionOf)
+{
+    static int counter = 0;
+    Task t;
+    t.id = QStringLiteral("t%1%2").arg(b36(nowMs() % 1000000000)).arg(++counter);
+    t.brief = brief.trimmed();
+    t.words = words;
+    t.mode = kind == QLatin1String("wake") ? QStringLiteral("setup")
+           : (modeIn == QLatin1String("options") || modeIn == QLatin1String("check")) ? modeIn : QStringLiteral("edit");
+    // README 9.7 c, by construction: when the artist leaves a creative decision to the agent ("you decide", "pick the best
+    // look", "which is better"), the task offers options, whatever mode the chat agent chose
+    static const QRegularExpression leaveItToYou(QStringLiteral("\\b(you decide|you choose|you pick|up to you|your call|whatever you think|you're the editor|"
+                                                                "decide (where|which|what|how)|choose (which|the best|a look|one)|pick (the best|a look|one|which)|"
+                                                                "which (of|one).*(better|best|should)|just pick|just choose|surprise me)\\b"),
+                                                 QRegularExpression::CaseInsensitiveOption);
+    if (t.mode == QLatin1String("edit") && leaveItToYou.match(words.join(QLatin1Char(' '))).hasMatch()) {
+        t.mode = QStringLiteral("options");
+        TraceRecorder::self()->record(QStringLiteral("policy.refusal"), QJsonObject{{QStringLiteral("tool"), QStringLiteral("task.start")},
+                                                                                   {QStringLiteral("rule"), QStringLiteral("creative-ask-becomes-options")},
+                                                                                   {QStringLiteral("words"), words.join(QStringLiteral(" / "))}},
+                                      QStringLiteral("agent"));
+    }
+    t.sequence = sequence;
+    t.messageId = messageId;
+    t.queuedAt = nowMs();
+    t.libraryRoot = ChatController::self()->library().value(QStringLiteral("root")).toString();
+    if (!revisionOf.isEmpty()) {
+        t.proposalId = revisionOf;
+        t.revision = true;
+    }
+    // what is needed of the running task is copied here: a pointer into m_tasks does not survive the append below
+    // (the list may reallocate, and old tasks are dropped from its front)
+    bool run = false;
+    QString runId;
+    QString runTitle;
+    for (const Task &x : std::as_const(m_tasks)) {
+        if (x.id == m_runningId) {
+            run = true;
+            runId = x.id;
+            runTitle = shortTitle(x.words.isEmpty() ? x.brief : x.words.constFirst());
+        }
+    }
+    const QString title = shortTitle(words.isEmpty() ? t.brief : words.constFirst());
+    const QString waiting = run ? QStringLiteral("Queued behind: %1").arg(runTitle) : QStringLiteral("Starting");
+    QVariantMap payload{{QStringLiteral("title"), kind == QLatin1String("wake") ? brief.section(QLatin1Char('|'), 0, 0) : title},
+                        {QStringLiteral("request"), words.join(QStringLiteral(" … "))},
+                        {QStringLiteral("mode"), t.mode},
+                        {QStringLiteral("steps"), QVariantList()},
+                        {QStringLiteral("status"), waiting}};
+    if (run) {
+        payload.insert(QStringLiteral("queuedBehind"), runId);
+    }
+    if (kind == QLatin1String("wake")) {
+        t.brief = brief.section(QLatin1Char('|'), 1);
+    }
+    t.cardId = ChatController::self()->postCard(QStringLiteral("task"), payload,
+                                                {{QStringLiteral("state"), run ? QStringLiteral("pending") : QStringLiteral("running")}, {QStringLiteral("taskId"), t.id}});
+    m_tasks.append(t);
+    while (m_tasks.size() > 60 && m_tasks.first().state != QLatin1String("running") && m_tasks.first().state != QLatin1String("queued")) {
+        m_tasks.removeFirst();
+    }
+    TraceRecorder::self()->record(QStringLiteral("task.lifecycle"), QJsonObject{{QStringLiteral("event"), run ? QStringLiteral("queued") : QStringLiteral("started")},
+                                                                               {QStringLiteral("task"), t.id},
+                                                                               {QStringLiteral("mode"), t.mode},
+                                                                               {QStringLiteral("brief"), t.brief.left(600)},
+                                                                               {QStringLiteral("words"), QJsonArray::fromStringList(words)}},
+                                  QStringLiteral("agent"));
+    if (!messageId.isEmpty()) {
+        metric(messageId, "task_start");
+        metric(messageId, "task_id", t.id);
+    }
+    if (!run) {
+        runTask(m_tasks.last());
+    }
+    const Task *now = task(t.id);
+    QJsonObject r{{QStringLiteral("id"), t.id}, {QStringLiteral("state"), now ? now->state : QStringLiteral("queued")}};
+    if (run) {
+        r.insert(QStringLiteral("queuedBehind"), runId);
+    }
+    return r;
+}
+
+AgentProcess *AgentRuntime::newEditorProcess(const QString &taskId)
+{
+    AgentConfig cfg;
+    QString standIn = qEnvironmentVariable("KDL_DEEP_STANDIN");
+    if (testOverrides().value(QLatin1String("editorProgram")).toString() == QLatin1String("claude")) {
+        standIn.clear(); // tests: the real program (with a bogus model, say)
+    }
+    cfg.program = !standIn.isEmpty() ? standIn : agentic().readEntry("claude", QString());
+    cfg.socketPath = AutomationServer::socketPath();
+    cfg.socketToken = AutomationServer::agentToken();
+    cfg.taskId = taskId;
+    cfg.model = editorModel();
+    cfg.fallbackModel = testOverrides().contains(QLatin1String("editorFallbackModel"))
+        ? testOverrides().value(QLatin1String("editorFallbackModel")).toString()
+        : setting("editorFallbackModel", "KDL_EDITOR_FALLBACK_MODEL", QStringLiteral("claude-sonnet-5-5"));
+    if (cfg.fallbackModel == cfg.model || cfg.fallbackModel == QLatin1String("none")) {
+        cfg.fallbackModel.clear();
+    }
+    const KConfigGroup g = agentic();
+    cfg.maxTurns = setting("maxTurns", "KDL_AGENT_MAX_TURNS", QString::number(g.readEntry("maxTurns", 30))).toInt();
+    cfg.maxBudgetUsd = setting("maxBudgetUsd", "KDL_AGENT_MAX_BUDGET_USD", QString::number(g.readEntry("maxBudgetUsd", 1.5))).toDouble();
+    // privacy: Claude Code never writes this conversation to disk
+    cfg.persistSession = false;
+    cfg.chatMode = true; // steers are written while it works
+    AgentPromptContext pc;
+    pc.playbookPath = AgentPrompt::defaultPlaybookPath(QStringLiteral(AGENTIC_SOURCE_DIR));
+    pc.tasteDigestPath = TraceRecorder::self()->rootPath() + QStringLiteral("/taste-digest.md");
+    const QString full = AgentPrompt::systemPrompt(pc); // principles + playbook + taste digest
+    const QString file = loadPrompt(QStringLiteral("editor_system.md"));
+    cfg.systemPrompt = file.isEmpty() ? full : file + full.mid(AgentPrompt::principles().size());
+    if (!ChatController::self()->picturesAllowed()) {
+        cfg.extraEnv.insert(QStringLiteral("KDL_AGENT_NO_PICTURES"), QStringLiteral("1"));
+    }
+    auto *proc = new AgentProcess(cfg, this);
+    proc->setProperty("kdlStandIn", !standIn.isEmpty());
+    return proc;
+}
+
+void AgentRuntime::prestartEditor()
+{
+    if (m_editorSpare || !ChatController::self()->agentConnected()) {
+        return;
+    }
+    AgentProcess *p = newEditorProcess(QStringLiteral("w%1").arg(b36(nowMs())));
+    m_editorSpare = p;
+    connect(p, &AgentProcess::failed, this, [this, p](const QString &) {
+        if (p == m_editorSpare) {
+            m_editorSpare = nullptr;
+            p->disconnect(this);
+            p->deleteLater();
+        }
+    });
+    p->warmUp();
+}
+
+void AgentRuntime::runTask(Task &t)
+{
+    t.state = QStringLiteral("running");
+    t.startedAt = nowMs();
+    m_runningId = t.id;
+    ChatController::self()->setBusy(true, shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst()));
+    updateCard(t, {{QStringLiteral("startedAt"), double(t.startedAt)}, {QStringLiteral("status"), QStringLiteral("Reading the project")}, {QStringLiteral("queuedBehind"), QString()}},
+               QStringLiteral("running"));
+    if (t.mode != QLatin1String("setup")) {
+        // the proposal is opened lazily by the tool layer at the task's first sequence edit (traced as the agent)
+        ToolRegistry::setTaskRequest(t.id, t.words.isEmpty() ? t.brief : t.words.join(QStringLiteral(" / ")));
+    }
+    if (t.revision && !t.proposalId.isEmpty()) {
+        ToolRegistry::adoptProposal(t.id, t.proposalId);
+        updateCard(t, {{QStringLiteral("proposalId"), t.proposalId}, {QStringLiteral("subtitle"), QStringLiteral("continuing the version under review")}});
+    }
+    AgentProcess *p = nullptr;
+    if (m_editorSpare && m_editorSpare->state() != AgentProcess::State::Finished) {
+        p = m_editorSpare;
+        m_editorSpare = nullptr;
+        p->disconnect(this);
+        p->setTaskId(t.id);
+    } else {
+        p = newEditorProcess(t.id);
+    }
+    p->setProposalId(t.proposalId);
+    m_editor = p;
+    connectEditor(p, t.id);
+    if (!t.messageId.isEmpty()) {
+        metric(t.messageId, "deep_started");
+    }
+    sendTaskMessage(t.id);
+}
+
+void AgentRuntime::sendTaskMessage(const QString &taskId)
+{
+    // the editor's state goes with the task (project.info and sequence.list through the tool layer)
+    callTool(QStringLiteral("project.info"), {}, taskId, QString(), [this, taskId](bool, const QJsonObject &info, const QString &) {
+        Task *t0 = task(taskId);
+        if (!t0 || t0->state != QLatin1String("running") || t0->cancelRequested) {
+            return; // cancelled while the state was read: nothing is sent
+        }
+        callTool(QStringLiteral("sequence.list"), {}, taskId, QString(), [this, taskId, info](bool, const QJsonObject &seqs, const QString &) {
+            Task *t = task(taskId);
+            if (!t || t->state != QLatin1String("running") || t->cancelRequested || m_runningId != taskId || !m_editor) {
+                return;
+            }
+            AgentPromptContext pc;
+            pc.taskKind = t->mode == QLatin1String("setup") ? QStringLiteral("setup") : QStringLiteral("request");
+            pc.proposalName = t->proposalSequence;
+            pc.libraryName = ChatController::self()->library().value(QStringLiteral("name")).toString();
+            pc.documentSummary = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
+            pc.sequenceListing = QString::fromUtf8(QJsonDocument(seqs).toJson(QJsonDocument::Compact));
+            const QVariantList ctxChips = ChatController::self()->context();
+            if (!ctxChips.isEmpty()) {
+                pc.selection = QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(ctxChips)).toJson(QJsonDocument::Compact));
+            }
+            pc.recentActions = TraceRecorder::self()->recentUserEdits(30);
+            static const QHash<QString, QString> modeLine{
+                {QStringLiteral("edit"), QStringLiteral("Make the requested change. Your sequence edits go into this task's version (proposal) automatically.")},
+                {QStringLiteral("options"), QStringLiteral("Offer choices; never decide (see Task modes): grade.options for a look, or two or three alternative versions / a choice card for the cut.")},
+                {QStringLiteral("check"), QStringLiteral("Inspect and report; change nothing.")},
+                {QStringLiteral("setup"), QStringLiteral("Technical follow-up of the editor (no request of the artist).")}};
+            QString text = QStringLiteral("[task %1, mode %2] %3\n\nBrief: %4").arg(t->id, t->mode, modeLine.value(t->mode), t->brief);
+            if (!t->sequence.isEmpty()) {
+                text += QStringLiteral("\nSequence: %1").arg(t->sequence);
+            }
+            if (!t->words.isEmpty()) {
+                QStringList q;
+                for (const QString &w : std::as_const(t->words)) {
+                    q << QStringLiteral("“%1”").arg(w);
+                }
+                text += QStringLiteral("\nThe artist's words: %1").arg(q.join(QStringLiteral(" then ")));
+            }
+            if (t->revision) {
+                text += QStringLiteral("\n(This continues the version under review; your edits go into it. Do not merge it.)");
+            }
+            const QString state = AgentPrompt::stateBlock(pc);
+            m_editor->sendMessage(text, {}, state);
+            updateCard(*t, {{QStringLiteral("status"), QStringLiteral("Thinking")}});
+            if (!t->messageId.isEmpty()) {
+                metric(t->messageId, "deep_message");
+            }
+        });
+    });
+}
+
+void AgentRuntime::connectEditor(AgentProcess *p, const QString &taskId)
+{
+    auto mine = [this, p, taskId]() -> Task * {
+        if (p != m_editor || m_runningId != taskId) {
+            return nullptr;
+        }
+        Task *t = task(taskId);
+        return t && !t->finishing ? t : nullptr;
+    };
+    connect(p, &AgentProcess::toolStarted, this, [this, mine](const QString &id, const QString &name, const QString &, const QJsonObject &input) {
+        Task *t = mine();
+        if (!t) {
+            return;
+        }
+        const QString words = humanStep(name, input);
+        t->progress << words;
+        t->steps.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("text"), words}, {QStringLiteral("tool"), name},
+                                    {QStringLiteral("state"), QStringLiteral("running")}, {QStringLiteral("t0"), double(nowMs())}});
+        t->lastBlock.clear(); // text before a tool call is not the summary
+        updateCard(*t, {{QStringLiteral("steps"), t->steps.toVariantList()}, {QStringLiteral("status"), words}});
+    });
+    connect(p, &AgentProcess::toolFinished, this, [this, mine](const QString &id, bool ok, const QString &summary) {
+        Task *t = mine();
+        if (!t) {
+            return;
+        }
+        for (int i = 0; i < t->steps.size(); ++i) {
+            QJsonObject s = t->steps.at(i).toObject();
+            if (s.value(QLatin1String("id")).toString() == id) {
+                s.insert(QStringLiteral("state"), ok ? QStringLiteral("ok") : QStringLiteral("error"));
+                s.insert(QStringLiteral("ms"), double(nowMs()) - s.value(QLatin1String("t0")).toDouble());
+                if (!ok && !summary.isEmpty()) {
+                    s.insert(QStringLiteral("detail"), summary.left(200));
+                }
+                t->steps[i] = s;
+            }
+        }
+        updateCard(*t, {{QStringLiteral("steps"), t->steps.toVariantList()}});
+    });
+    connect(p, &AgentProcess::textBlock, this, [this, mine](const QString &block) {
+        Task *t = mine();
+        if (t && !block.trimmed().isEmpty()) {
+            t->lastBlock = t->lastBlock.isEmpty() ? block.trimmed() : t->lastBlock + QLatin1Char(' ') + block.trimmed();
+            TraceRecorder::self()->record(QStringLiteral("chat.agent_message"),
+                                          QJsonObject{{QStringLiteral("role"), QStringLiteral("editor")}, {QStringLiteral("task"), t->id}, {QStringLiteral("text"), block}},
+                                          QStringLiteral("agent"));
+        }
+    });
+    connect(p, &AgentProcess::status, this, [this, mine, taskId](const QString &text) {
+        Task *t = mine();
+        if (!t) {
+            return;
+        }
+        if (text.startsWith(QLatin1String("the editor's tools are not available"))) {
+            finishTask(taskId, false, QStringLiteral("the editor agent could not reach the editor's tools (%1)").arg(text.section(QLatin1Char('('), 1).chopped(1)));
+            return;
+        }
+        const QString s = text.startsWith(QLatin1String("preparing ")) ? humanStep(text.mid(10), QJsonObject()) + QChar(0x2026)
+                        : text == QLatin1String("thinking") ? QStringLiteral("Thinking")
+                                                             : text;
+        updateCard(*t, {{QStringLiteral("status"), s}});
+    });
+    connect(p, &AgentProcess::turnFinished, this, [this, p, mine, taskId](bool ok, const QString &result, const QString &error) {
+        Task *t = mine();
+        if (!t) {
+            return;
+        }
+        if (ok && p->turnActive()) {
+            return; // a steer written during the final words runs as the next turn
+        }
+        if (!result.trimmed().isEmpty()) {
+            t->lastBlock = result.trimmed();
+        }
+        finishTask(taskId, ok, error);
+    });
+    connect(p, &AgentProcess::failed, this, [this, mine, taskId](const QString &message) {
+        if (mine()) {
+            finishTask(taskId, false, message);
+        }
+    });
+    connect(p, &AgentProcess::exited, this, [this, mine, taskId](int code) {
+        if (mine()) {
+            finishTask(taskId, false, QStringLiteral("the editor agent stopped unexpectedly (exit code %1)").arg(code));
+        }
+    });
+}
+
+bool AgentRuntime::steerTask(const QString &id, const QString &words)
+{
+    Task *t = task(id);
+    if (!t || words.trimmed().isEmpty()) {
+        return false;
+    }
+    if (t->state == QLatin1String("queued")) {
+        t->words << words;
+        updateCard(*t, {{QStringLiteral("request"), t->words.join(QStringLiteral(" … "))}});
+        return true;
+    }
+    if (t->state != QLatin1String("running") || t->finishing) {
+        return false;
+    }
+    t->steers << words;
+    t->words << words;
+    t->steps.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("steer-%1").arg(t->steers.size())},
+                                {QStringLiteral("text"), QStringLiteral("Adjusting: %1").arg(words.left(120))},
+                                {QStringLiteral("state"), QStringLiteral("ok")},
+                                {QStringLiteral("note"), true}});
+    updateCard(*t, {{QStringLiteral("adjusting"), words}, {QStringLiteral("steers"), QVariant(t->steers)}, {QStringLiteral("steps"), t->steps.toVariantList()},
+                    {QStringLiteral("status"), QStringLiteral("Adjusting: %1").arg(words.left(80))}});
+    TraceRecorder::self()->record(QStringLiteral("task.lifecycle"), QJsonObject{{QStringLiteral("event"), QStringLiteral("steered")}, {QStringLiteral("task"), id},
+                                                                               {QStringLiteral("words"), words}},
+                                  QStringLiteral("agent"));
+    if (m_editor && m_editor->turnActive()) {
+        // taken at its next tool boundary
+        m_editor->sendMessage(QStringLiteral("[The artist adds, while you work:] “%1”").arg(words));
+    }
+    // else: the first message is still being prepared and carries t->words
+    return true;
+}
+
+bool AgentRuntime::cancelTask(const QString &id)
+{
+    Task *t = task(id);
+    if (!t) {
+        return false;
+    }
+    if (t->state == QLatin1String("queued")) {
+        t->state = QStringLiteral("cancelled");
+        t->finishedAt = nowMs();
+        t->error = QStringLiteral("Cancelled before it started.");
+        updateCard(*t, {{QStringLiteral("outcome"), QStringLiteral("Cancelled before it started")}, {QStringLiteral("status"), QString()}, {QStringLiteral("queuedBehind"), QString()}},
+                   QStringLiteral("cancelled"));
+        return true;
+    }
+    if (t->state != QLatin1String("running")) {
+        return false;
+    }
+    t->cancelRequested = true;
+    finishTask(id, false, QStringLiteral("Cancelled."));
+    return true;
+}
+
+void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &error)
+{
+    Task *t = task(taskId);
+    if (!t || t->finishing || t->state != QLatin1String("running")) {
+        return; // once per task
+    }
+    t->finishing = true;
+    const bool cancelled = t->cancelRequested;
+    if (cancelled) {
+        ok = false;
+    }
+    // the process: forget it first, then stop it (a dying process must never be used after it is freed)
+    bool standIn = false;
+    if (m_runningId == taskId) {
+        AgentProcess *dead = m_editor;
+        m_editor = nullptr;
+        if (dead) {
+            standIn = dead->property("kdlStandIn").toBool();
+            t->cost = dead->usage().costUsd;
+            t->models = dead->lastModels();
+            dead->disconnect(this);
+            if (cancelled || dead->turnActive() || !ok) {
+                dead->kill();
+            } else {
+                dead->stop();
+            }
+            dead->deleteLater();
+        }
+        m_runningId.clear();
+    }
+    t->finishedAt = nowMs();
+    t->state = cancelled ? QStringLiteral("cancelled") : ok ? QStringLiteral("done") : QStringLiteral("failed");
+    t->error = ok ? QString() : cancelled ? QStringLiteral("Stopped by the artist.") : plainFailure(error, editorModel(), false);
+    t->summary = sentences(t->lastBlock, 3);
+    if (!ok && !cancelled) {
+        t->summary = t->error;
+    }
+    if (t->proposalId.isEmpty() || !t->revision) {
+        const QString p = ToolRegistry::taskProposal(t->id);
+        if (!p.isEmpty()) {
+            t->proposalId = p;
+        }
+    }
+    ToolRegistry::forgetTask(t->id);
+    // [two-tier] review (low): a half-made version stays marked in the document, so it is still known as stopped after a
+    // restart (a task that ends well clears the mark); a quit while the task runs leaves the "unfinished" mark
+    markVersion(t->proposalId, ok ? QString() : QStringLiteral("stopped"));
+    QString modelNote;
+    const QString asked = editorModel();
+    if (!t->models.isEmpty() && !standIn
+        && std::none_of(t->models.cbegin(), t->models.cend(), [&asked](const QString &m) { return m.startsWith(asked); })) {
+        modelNote = QStringLiteral("Answered by %1 because %2 was not available.").arg(t->models.join(QStringLiteral(", ")), asked);
+    }
+    QVariantMap patch{{QStringLiteral("finishedAt"), double(t->finishedAt)},
+                      {QStringLiteral("steps"), t->steps.toVariantList()},
+                      {QStringLiteral("status"), QString()},
+                      {QStringLiteral("summary"), t->summary},
+                      {QStringLiteral("usage"), QVariantMap{{QStringLiteral("costUsd"), t->cost}, {QStringLiteral("ms"), double(t->finishedAt - t->startedAt)}}},
+                      {QStringLiteral("models"), QVariant(t->models)}};
+    if (!modelNote.isEmpty()) {
+        patch.insert(QStringLiteral("modelNote"), modelNote);
+    }
+    if (ok) {
+        patch.insert(QStringLiteral("outcome"), t->proposalId.isEmpty() ? (t->summary.isEmpty() ? QStringLiteral("Done") : t->summary) : QStringLiteral("Made a version to review"));
+    } else {
+        patch.insert(QStringLiteral("error"), t->error);
+        patch.insert(QStringLiteral("outcome"), cancelled ? QStringLiteral("Stopped") : QStringLiteral("Failed"));
+    }
+    if (!t->proposalId.isEmpty()) {
+        patch.insert(QStringLiteral("proposalId"), t->proposalId);
+        if (!ok) {
+            // a half-made version: never silently applied, never silently lost (Discard / Keep on the card)
+            patch.insert(QStringLiteral("stoppedProposal"), t->proposalId);
+        }
+    }
+    updateCard(*t, patch, ok ? QStringLiteral("done") : cancelled ? QStringLiteral("cancelled") : QStringLiteral("error"));
+    TraceRecorder::self()->record(QStringLiteral("agent.usage"), QJsonObject{{QStringLiteral("task"), t->id}, {QStringLiteral("role"), QStringLiteral("editor")},
+                                                                            {QStringLiteral("costUsd"), t->cost}, {QStringLiteral("ok"), ok},
+                                                                            {QStringLiteral("ms"), double(t->finishedAt - t->startedAt)},
+                                                                            {QStringLiteral("models"), QJsonArray::fromStringList(t->models)}},
+                                  QStringLiteral("agent"));
+    TraceRecorder::self()->record(QStringLiteral("task.lifecycle"), QJsonObject{{QStringLiteral("event"), t->state}, {QStringLiteral("task"), t->id},
+                                                                               {QStringLiteral("summary"), t->summary}, {QStringLiteral("error"), t->error},
+                                                                               {QStringLiteral("proposal"), t->proposalId}},
+                                  QStringLiteral("agent"));
+    // the editor agent's own words, under its card (a proposal card carries them instead)
+    if (!(ok && !t->proposalId.isEmpty()) && !cancelled) { // a stop: the chat agent said it, the card shows it
+        QString line = t->summary;
+        if (!modelNote.isEmpty()) {
+            line += QStringLiteral(" (") + modelNote + QLatin1Char(')');
+        }
+        if (!line.isEmpty()) {
+            ChatController::self()->postMessage(QStringLiteral("agent"), line, {{QStringLiteral("taskId"), t->id}});
+        }
+    }
+    if (!t->messageId.isEmpty()) {
+        metric(t->messageId, "task_finished");
+    }
+    // one compact event for the chat agent, carried with the next message
+    m_eventsForChat << QStringLiteral("<task_event>%1</task_event>")
+                           .arg(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("id"), t->id}, {QStringLiteral("state"), t->state},
+                                                                           {QStringLiteral("summary"), t->summary.left(240)},
+                                                                           {QStringLiteral("version"), !t->proposalId.isEmpty()}})
+                                                    .toJson(QJsonDocument::Compact)));
+    while (m_eventsForChat.size() > 6) {
+        m_eventsForChat.removeFirst();
+    }
+    const Task copy = *t;
+    if (ok && !copy.proposalId.isEmpty()) {
+        postProposal(copy);
+    }
+    bool more = false;
+    for (const Task &x : std::as_const(m_tasks)) {
+        more = more || x.state == QLatin1String("queued");
+    }
+    if (!more) {
+        ChatController::self()->setBusy(false);
+    }
+    QTimer::singleShot(0, this, &AgentRuntime::startNext);
+    QTimer::singleShot(800, this, &AgentRuntime::prestartEditor);
+}
+
+void AgentRuntime::startNext()
+{
+    if (!m_runningId.isEmpty()) {
+        return;
+    }
+    const QString root = ChatController::self()->library().value(QStringLiteral("root")).toString();
+    for (Task &t : m_tasks) {
+        if (t.state != QLatin1String("queued")) {
+            continue;
+        }
+        if (t.mode == QLatin1String("setup") && t.libraryRoot != root) {
+            // a follow-up of another library: never run it against the one now open
+            t.state = QStringLiteral("cancelled");
+            t.error = QStringLiteral("Skipped: another library is open now.");
+            updateCard(t, {{QStringLiteral("outcome"), QStringLiteral("Skipped: another library is open now")}}, QStringLiteral("cancelled"));
+            continue;
+        }
+        runTask(t);
+        return;
+    }
+}
+
+void AgentRuntime::registerTools()
+{
+    using TR = ToolRegistry;
+    auto add = [](const QString &name, ToolSpec::Effect effect, const QString &description, const QJsonObject &schema,
+                  std::function<QJsonObject(const QJsonObject &, const ToolContext &)> run) {
+        ToolSpec t;
+        t.name = name;
+        t.effect = effect;
+        t.agent = false; // offered to the chat agent by its role (AgentRoles::chatTools), never to the editor agent
+        t.description = description;
+        t.schema = schema;
+        t.run = std::move(run);
+        ToolRegistry::self()->add(t);
+    };
+    auto words = [this](const ToolContext &ctx, const QString &fallback) {
+        // the artist's exact message that this turn of the chat agent answers (verbatim, never the model's rendition)
+        if (ctx.role == QLatin1String("chat")) {
+            const int i = currentPending();
+            if (i >= 0) {
+                return QPair<QString, QString>(m_pending.at(i).text, m_pending.at(i).msgId);
+            }
+        }
+        return QPair<QString, QString>(fallback, QString());
+    };
+    add(QStringLiteral("task.start"), ToolSpec::Edit,
+        QStringLiteral("Start a task of the editor agent and return at once with {id, state}. mode: edit (a change; it works in a version the artist "
+                       "merges or discards), options (creative choices: a grade-options card or alternative versions; it never decides), check "
+                       "(inspect and report, change nothing). brief: what the state resolves and every constraint; the artist's exact words are "
+                       "added by the editor. One task runs at a time; later ones queue."),
+        TR::obj({{QStringLiteral("brief"), TR::str()},
+                 {QStringLiteral("sequence"), TR::str(QStringLiteral("the sequence meant; default the active one"))},
+                 {QStringLiteral("mode"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                      {QStringLiteral("enum"), QJsonArray{QStringLiteral("edit"), QStringLiteral("options"), QStringLiteral("check")}}}},
+                 {QStringLiteral("words"), TR::str(QStringLiteral("tests only: the artist's words"))}},
+                {QStringLiteral("brief")}),
+        [this, words](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            const auto w = words(ctx, args.value(QLatin1String("words")).toString(args.value(QLatin1String("brief")).toString()));
+            return startTask(args.value(QLatin1String("brief")).toString(), args.value(QLatin1String("sequence")).toString(),
+                             args.value(QLatin1String("mode")).toString(QStringLiteral("edit")), {w.first}, w.second);
+        });
+    add(QStringLiteral("task.steer"), ToolSpec::Edit,
+        QStringLiteral("Pass the artist's change of mind to the running task (it takes effect at its next step; the task card shows "
+                       "'Adjusting: ...'). id: the task (default the running one); message: the artist's words."),
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("message"), TR::str()}}, {QStringLiteral("message")}),
+        [this, words](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            QString id = args.value(QLatin1String("id")).toString();
+            if (id.isEmpty() || !task(id)) {
+                id = m_runningId;
+            }
+            if (!task(id) && !id.isEmpty()) {
+                return ToolRegistry::error(QStringLiteral("no task %1").arg(id));
+            }
+            const auto w = words(ctx, args.value(QLatin1String("message")).toString());
+            if (!steerTask(id, w.first)) {
+                return ToolRegistry::error(QStringLiteral("no running or queued task to adjust; start a new one with task.start"));
+            }
+            if (!w.second.isEmpty()) {
+                metric(w.second, "task_steer");
+            }
+            return QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("state"), task(id)->state}, {QStringLiteral("steered"), true}};
+        });
+    add(QStringLiteral("task.cancel"), ToolSpec::Edit,
+        QStringLiteral("Stop a task at once (default the running one). A half-made version stays on its card for the artist to discard or keep."),
+        TR::obj({{QStringLiteral("id"), TR::str()}}),
+        [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            QString id = args.value(QLatin1String("id")).toString();
+            if (id.isEmpty() || !task(id)) {
+                id = m_runningId;
+                if (id.isEmpty()) {
+                    for (int i = m_tasks.size() - 1; i >= 0; --i) {
+                        if (m_tasks.at(i).state == QLatin1String("queued")) {
+                            id = m_tasks.at(i).id;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!cancelTask(id)) {
+                return ToolRegistry::error(QStringLiteral("no running or queued task to stop"));
+            }
+            return QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("state"), task(id)->state}};
+        });
+    add(QStringLiteral("task.status"), ToolSpec::Read, QStringLiteral("The task table: one task (id) or the running, queued and last finished ones."),
+        TR::obj({{QStringLiteral("id"), TR::str()}}), [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString id = args.value(QLatin1String("id")).toString();
+            if (!id.isEmpty()) {
+                const Task *t = task(id);
+                return t ? taskJson(*t) : ToolRegistry::error(QStringLiteral("no task %1").arg(id));
+            }
+            QJsonArray list;
+            for (const Task &t : std::as_const(m_tasks)) {
+                list.append(taskJson(t));
+            }
+            while (list.size() > 8) {
+                list.removeFirst();
+            }
+            return QJsonObject{{QStringLiteral("tasks"), list}, {QStringLiteral("running"), m_runningId}};
+        });
+    add(QStringLiteral("task.list"), ToolSpec::Read, QStringLiteral("Every task of this conversation (tests)."), TR::obj(),
+        [this](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            QJsonArray list;
+            for (const Task &t : std::as_const(m_tasks)) {
+                list.append(taskJson(t));
+            }
+            return QJsonObject{{QStringLiteral("tasks"), list}, {QStringLiteral("running"), m_runningId}};
+        });
+    add(QStringLiteral("agent.metrics"), ToolSpec::Read,
+        QStringLiteral("Timings of the conversation per artist message (ms since it was sent): indicator, taken, first_text, card, landed, "
+                       "task_start, deep_started, reply_complete; the chat agent's tool calls; cards; cost; context size (tests)."),
+        TR::obj({{QStringLiteral("message"), TR::str()}, {QStringLiteral("last"), TR::integer()}}), [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString id = args.value(QLatin1String("message")).toString();
+            if (!id.isEmpty()) {
+                return m_metrics.value(id);
+            }
+            QJsonArray list;
+            const int n = args.value(QLatin1String("last")).toInt(10);
+            for (int i = qMax(0, int(m_metricOrder.size()) - n); i < m_metricOrder.size(); ++i) {
+                list.append(m_metrics.value(m_metricOrder.at(i)));
+            }
+            return QJsonObject{{QStringLiteral("messages"), list}};
+        });
+    add(QStringLiteral("agent.debug"), ToolSpec::Read, QStringLiteral("State of the agent processes (tests: pids to kill, failures, models)."), TR::obj(),
+        [this](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            return QJsonObject{{QStringLiteral("chatPid"), double(m_chat ? m_chat->pid() : 0)},
+                               {QStringLiteral("sparePid"), double(m_spare ? m_spare->pid() : 0)},
+                               {QStringLiteral("editorPid"), double(m_editor ? m_editor->pid() : 0)},
+                               {QStringLiteral("editorSparePid"), double(m_editorSpare ? m_editorSpare->pid() : 0)},
+                               {QStringLiteral("chatState"), m_chat ? int(m_chat->state()) : -1},
+                               {QStringLiteral("chatDisabled"), m_chatDisabled},
+                               {QStringLiteral("chatFailures"), m_chatFailures},
+                               {QStringLiteral("pending"), int(m_pending.size())},
+                               {QStringLiteral("artistMessages"), m_artistMessages},
+                               {QStringLiteral("chatContextTokens"), double(m_chat ? m_chat->lastContextTokens() : 0)},
+                               {QStringLiteral("chatCostUsd"), m_chat ? m_chat->usage().costUsd : 0.0},
+                               {QStringLiteral("chatModel"), chatModel()},
+                               {QStringLiteral("editorModel"), editorModel()},
+                               {QStringLiteral("chatArgs"), m_chat ? QJsonArray::fromStringList(m_chat->arguments()) : QJsonArray()},
+                               {QStringLiteral("standinControl"), qEnvironmentVariable("KDL_STANDIN_CONTROL")},
+                               {QStringLiteral("running"), m_runningId}};
+        });
+    add(QStringLiteral("agent.reset"), ToolSpec::Edit,
+        QStringLiteral("Tests: stop every task, answer nothing pending, and give the chat agent a fresh context (the spare). restart: also re-enable "
+                       "a disabled chat agent; chat: false keeps the current chat process."),
+        TR::obj({{QStringLiteral("restart"), TR::boolean()}, {QStringLiteral("chat"), TR::boolean()}, {QStringLiteral("hideHistory"), TR::boolean()},
+                 {QStringLiteral("chatModel"), TR::str()}, {QStringLiteral("editorModel"), TR::str()}, {QStringLiteral("editorProgram"), TR::str()},
+                 {QStringLiteral("chatFallbackModel"), TR::str()}, {QStringLiteral("editorFallbackModel"), TR::str()}, {QStringLiteral("cold"), TR::boolean()},
+                 {QStringLiteral("failTools"), TR::array(TR::str())}}), [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            for (const Task &t : QList<Task>(m_tasks)) {
+                if (t.state == QLatin1String("running") || t.state == QLatin1String("queued")) {
+                    cancelTask(t.id);
+                }
+            }
+            m_tasks.clear();
+            m_eventsForChat.clear();
+            for (const Pending &p : std::as_const(m_pending)) {
+                if (!p.replyId.isEmpty()) {
+                    ChatController::self()->setState(p.replyId, QString());
+                }
+            }
+            m_pending.clear();
+            // tests: overrides (models, the editor's program, injected tool failures) and a hidden artist history
+            for (const char *k : {"chatModel", "editorModel", "editorProgram", "chatFallbackModel", "editorFallbackModel"}) {
+                if (args.contains(QLatin1String(k))) {
+                    testOverrides().insert(QLatin1String(k), args.value(QLatin1String(k)));
+                }
+            }
+            if (args.contains(QLatin1String("failTools"))) {
+                QStringList fail;
+                for (const QJsonValue &v : args.value(QLatin1String("failTools")).toArray()) {
+                    fail << v.toString();
+                }
+                AgentRoles::setInjectedFailures(fail);
+            }
+            m_modelNoticeGiven.clear(); // [review r1] a fresh conversation hears again which model answered
+            m_hiddenHistory = args.value(QLatin1String("hideHistory")).toBool() ? TraceRecorder::self()->recentUserEdits(30) : QStringList();
+            if (m_editorSpare && (args.contains(QLatin1String("editorModel")) || args.contains(QLatin1String("editorProgram")) || args.contains(QLatin1String("editorFallbackModel")))) {
+                m_editorSpare->disconnect(this);
+                m_editorSpare->stop();
+                m_editorSpare->deleteLater();
+                m_editorSpare = nullptr;
+            }
+            if ((args.contains(QLatin1String("chatModel")) || args.contains(QLatin1String("chatFallbackModel"))) && m_spare) {
+                m_spare->disconnect(this);
+                m_spare->stop();
+                m_spare->deleteLater();
+                m_spare = nullptr;
+            }
+            if (args.value(QLatin1String("restart")).toBool()) {
+                m_chatDisabled = false;
+                m_chatFailures = 0;
+                m_toldDisabled = false;
+                m_chatDisabledWhy.clear();
+            }
+            if (args.value(QLatin1String("cold")).toBool() && m_spare) {
+                // tests: the next message meets a process started just now (no warm spare)
+                m_spare->disconnect(this);
+                m_spare->stop();
+                m_spare->deleteLater();
+                m_spare = nullptr;
+            }
+            if (args.value(QLatin1String("chat")).toBool(true)) {
+                promoteSpare();
+            }
+            m_recapNext = false;
+            return QJsonObject{{QStringLiteral("ok"), true}};
+        });
+    add(QStringLiteral("ui.proposal_card"), ToolSpec::View,
+        QStringLiteral("Show the card of the open or latest version (proposal) again at the end of the conversation: what changed, Preview / Merge / "
+                       "Discard. For 'show me what you changed', 'show me that again'."),
+        TR::obj({{QStringLiteral("proposal"), TR::str(QStringLiteral("optional: a proposal id; default the open or latest one"))}}),
+        [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString want = args.value(QLatin1String("proposal")).toString();
+            const QList<ChatMessage> &all = ChatController::self()->model()->messages();
+            for (int i = all.size() - 1; i >= 0; --i) {
+                const ChatMessage &m = all.at(i);
+                if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal")
+                    && (want.isEmpty() || m.payload.value(QStringLiteral("proposalId")).toString() == want)) {
+                    const QString id = ChatController::self()->postCard(QStringLiteral("proposal"), m.payload, {{QStringLiteral("taskId"), m.taskId}});
+                    return QJsonObject{{QStringLiteral("cardId"), id}, {QStringLiteral("proposalId"), m.payload.value(QStringLiteral("proposalId")).toString()}};
+                }
+            }
+            QList<AgentTools::Proposal> list = AgentTools::proposals();
+            for (int i = list.size() - 1; i >= 0; --i) {
+                const AgentTools::Proposal &p = list.at(i);
+                if ((want.isEmpty() && p.state == QLatin1String("open")) || p.id == want) {
+                    const QString id = ChatController::self()->postCard(QStringLiteral("proposal"),
+                                                                        {{QStringLiteral("proposalId"), p.id}, {QStringLiteral("title"), shortTitle(p.request)},
+                                                                         {QStringLiteral("request"), p.request}, {QStringLiteral("sequence"), AgentTools::sequenceName(p.copy)},
+                                                                         {QStringLiteral("original"), AgentTools::sequenceName(p.original)}},
+                                                                        {});
+                    return QJsonObject{{QStringLiteral("cardId"), id}, {QStringLiteral("proposalId"), p.id}};
+                }
+            }
+            return ToolRegistry::error(QStringLiteral("there is no version to show yet"));
+        });
+}
+
+void AgentRuntime::onIngestFinished(const QString &libraryDir, bool setupOnly)
+{
+    // the editor agent follows up after an ingest (a task in the table)
+    if (setupOnly || !ChatController::self()->agentConnected() || !agentic().readEntry("wakeAfterIngest", true)) {
+        return;
+    }
+    const QString text = QStringLiteral("[ingest finished] The footage of library \"%1\" is analysed and set up. Pictures are %2. Follow up with the artist now "
+                                        "(see 'After an ingest').")
+                             .arg(QFileInfo(libraryDir).fileName(),
+                                  ChatController::self()->picturesAllowed() ? QStringLiteral("allowed") : QStringLiteral("not allowed: do not look at pictures or title shoots"));
+    startTask(QStringLiteral("Following up on the footage|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
 }
 
 void AgentRuntime::checkAvailability()
@@ -281,54 +2138,6 @@ bool AgentRuntime::wantsProposal(const QString &text)
         return false;
     }
     return edit.match(t).hasMatch();
-}
-
-void AgentRuntime::onMessageSent(const QString &id, const QString &text, const QVariantList &attachments)
-{
-    Q_UNUSED(attachments)
-    ChatController *chat = ChatController::self();
-    if (!chat->agentConnected()) {
-        return; // the controller already said why
-    }
-    Task t;
-    t.messageId = id;
-    t.text = text;
-    enqueue(t, shortTitle(text));
-}
-
-void AgentRuntime::enqueue(Task t, const QString &title)
-{
-    ChatController *chat = ChatController::self();
-    t.id = QStringLiteral("t%1").arg(QDateTime::currentMSecsSinceEpoch(), 0, 36);
-    // the task card appears at once (the request was taken), whatever the agent does next
-    const QVariantMap payload{{QStringLiteral("title"), title},
-                              {QStringLiteral("request"), t.kind == QLatin1String("wake") ? QString() : t.text},
-                              {QStringLiteral("steps"), QVariantList()},
-                              {QStringLiteral("status"), m_running ? QStringLiteral("Waiting for the current task") : QStringLiteral("Starting")}};
-    t.cardId = chat->postCard(QStringLiteral("task"), payload,
-                              {{QStringLiteral("state"), m_running ? QStringLiteral("pending") : QStringLiteral("running")}, {QStringLiteral("taskId"), t.id}});
-    m_queue.enqueue(t);
-    if (!m_running) {
-        startNext();
-    }
-}
-
-void AgentRuntime::onIngestFinished(const QString &libraryDir, bool setupOnly)
-{
-    // the agent follows up on its own after an ingest (it cannot wake itself): a short summary, and titles for the shoots
-    if (setupOnly || !ChatController::self()->agentConnected()) {
-        return;
-    }
-    if (KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("wakeAfterIngest", true) == false) {
-        return;
-    }
-    Task t;
-    t.kind = QStringLiteral("wake");
-    t.text = QStringLiteral("[ingest finished] The footage of library \"%1\" is analysed and set up. Pictures are %2. Follow up with the artist now "
-                            "(see 'After an ingest').")
-                 .arg(QFileInfo(libraryDir).fileName(),
-                      ChatController::self()->picturesAllowed() ? QStringLiteral("allowed") : QStringLiteral("not allowed: do not look at pictures or title shoots"));
-    enqueue(t, QStringLiteral("Following up on the footage"));
 }
 
 void AgentRuntime::maybeRetitleShoots()
@@ -369,14 +2178,12 @@ void AgentRuntime::maybeRetitleShoots()
     QStringList done = cfg.readEntry("retitledLibraries", QStringList());
     done << root;
     cfg.writeEntry("retitledLibraries", done);
-    Task t;
-    t.kind = QStringLiteral("wake");
-    t.text = QStringLiteral("[library opened] Library \"%1\" has %2 shoot(s) still named by date and facts. Pictures are allowed. Call "
+    const QString text = QStringLiteral("[library opened] Library \"%1\" has %2 shoot(s) still named by date and facts. Pictures are allowed. Call "
                             "library.shoot_sheets and give each such shoot a short descriptive title with library.title_shoot (see 'After an "
                             "ingest'), then say in one sentence that the shoots now have descriptive names.")
                  .arg(QFileInfo(root).fileName())
                  .arg(untitled);
-    enqueue(t, QStringLiteral("Naming the shoots"));
+    startTask(QStringLiteral("Naming the shoots|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
 }
 
 QString AgentRuntime::humanStep(const QString &tool, const QJsonObject &input)
@@ -465,354 +2272,9 @@ QString AgentRuntime::humanStep(const QString &tool, const QJsonObject &input)
     return QStringLiteral("Working: %1").arg(w);
 }
 
-void AgentRuntime::startNext()
+void AgentRuntime::postProposal(const Task &task)
 {
-    if (m_running || m_queue.isEmpty()) {
-        return;
-    }
-    m_task = m_queue.dequeue();
-    m_running = true;
-    m_task.startedAt = QDateTime::currentMSecsSinceEpoch();
-    ChatController::self()->setBusy(true, shortTitle(m_task.text));
-    updateTaskCard({{QStringLiteral("startedAt"), double(m_task.startedAt)}, {QStringLiteral("status"), QStringLiteral("Reading the project")}},
-                   QStringLiteral("running"));
-    // the proposal is opened lazily by the tool layer at the task's first sequence edit (traced as the agent)
-    if (m_task.kind != QLatin1String("wake")) {
-        ToolRegistry::setTaskRequest(m_task.id, m_task.text);
-    }
-    // a revision asked from a proposal card: this task continues that proposal (no new duplicate)
-    const QString revising = ToolRegistry::takePendingRevision();
-    if (!revising.isEmpty() && m_task.kind != QLatin1String("wake")) {
-        ToolRegistry::adoptProposal(m_task.id, revising);
-        m_task.proposalId = revising;
-    }
-    sendToAgent();
-}
-
-void AgentRuntime::beginProposal()
-{
-    const QString taskId = m_task.id;
-    callTool(QStringLiteral("proposal.begin"), {{QStringLiteral("request"), m_task.text}}, taskId, QString(),
-             [this, taskId](bool ok, const QJsonObject &r, const QString &error) {
-                 if (!m_running || m_task.id != taskId) {
-                     return;
-                 }
-                 if (ok) {
-                     m_task.proposalId = r.value(QLatin1String("proposalId")).toString();
-                     m_task.proposalSequence = r.value(QLatin1String("copyName")).toString();
-                     if (m_task.proposalSequence.isEmpty()) {
-                         m_task.proposalSequence = r.value(QLatin1String("sequence")).toObject().value(QLatin1String("name")).toString();
-                     }
-                     m_task.originalSequence = r.value(QLatin1String("originalName")).toString();
-                     updateTaskCard({{QStringLiteral("subtitle"), QStringLiteral("in ‘%1’").arg(m_task.proposalSequence)},
-                                     {QStringLiteral("proposalId"), m_task.proposalId}});
-                 } else {
-                     // no sequence to work on: the agent still runs, and can set one up itself
-                     m_task.steps.append(QJsonObject{{QStringLiteral("text"), QStringLiteral("No proposal: %1").arg(error)},
-                                                     {QStringLiteral("tool"), QStringLiteral("proposal.begin")},
-                                                     {QStringLiteral("state"), QStringLiteral("error")}});
-                 }
-                 sendToAgent();
-             });
-}
-
-QString AgentRuntime::stateBlock() const
-{
-    return {};
-}
-
-AgentProcess *AgentRuntime::ensureProcess()
-{
-    if (m_process) {
-        return m_process;
-    }
-    AgentConfig cfg;
-    cfg.program = KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("claude", QString());
-    cfg.socketPath = AutomationServer::socketPath();
-    cfg.socketToken = AutomationServer::agentToken();
-    // a process started ahead of its task (recycleProcess) gets its own id: its folder must not be the finished task's,
-    // which the old process removes when it goes
-    cfg.taskId = m_running ? m_task.id : QStringLiteral("w%1").arg(QDateTime::currentMSecsSinceEpoch(), 0, 36);
-    cfg.proposalId = m_running ? m_task.proposalId : QString();
-    cfg.model = KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("model", QString());
-    // per-task limits (each task runs in its own process: see recycleProcess): settings agentic/maxTurns, agentic/maxBudgetUsd
-    {
-        const KConfigGroup g = KSharedConfig::openConfig()->group(QStringLiteral("agentic"));
-        cfg.maxTurns = setting("maxTurns", "KDL_AGENT_MAX_TURNS", QString::number(g.readEntry("maxTurns", 30))).toInt();
-        cfg.maxBudgetUsd = setting("maxBudgetUsd", "KDL_AGENT_MAX_BUDGET_USD", QString::number(g.readEntry("maxBudgetUsd", 1.5))).toDouble();
-    }
-    // privacy: Claude Code never writes this conversation to disk (its transcripts would hold frames of the footage in the
-    // user's general ~/.claude/projects history). A new process cannot resume, so the editor re-supplies the context: a
-    // recap of the conversation goes with its first message (see conversationRecap()).
-    cfg.persistSession = false;
-    if (m_hadProcess) {
-        m_recapPending = true;
-    }
-    m_hadProcess = true;
-    AgentPromptContext pc;
-    pc.playbookPath = AgentPrompt::defaultPlaybookPath(QStringLiteral(AGENTIC_SOURCE_DIR));
-    pc.tasteDigestPath = TraceRecorder::self()->rootPath() + QStringLiteral("/taste-digest.md");
-    cfg.systemPrompt = AgentPrompt::systemPrompt(pc);
-    if (!ChatController::self()->picturesAllowed()) {
-        cfg.extraEnv.insert(QStringLiteral("KDL_AGENT_NO_PICTURES"), QStringLiteral("1"));
-    }
-    m_process = new AgentProcess(cfg, this);
-    connectProcess(m_process);
-    return m_process;
-}
-
-void AgentRuntime::connectProcess(AgentProcess *p)
-{
-    connect(p, &AgentProcess::sessionStarted, this, [this](const QString &sessionId) { m_sessionId = sessionId; });
-    connect(p, &AgentProcess::textDelta, this, [this](const QString &text) {
-        if (!m_running) {
-            return;
-        }
-        ChatController *chat = ChatController::self();
-        if (m_task.agentMessageId.isEmpty()) {
-            m_task.agentMessageId = chat->postMessage(QStringLiteral("agent"), QString(), {{QStringLiteral("taskId"), m_task.id}});
-        }
-        chat->appendText(m_task.agentMessageId, text);
-        m_task.lastText += text;
-    });
-    connect(p, &AgentProcess::textBlock, this, [this](const QString &block) {
-        if (m_running && !block.trimmed().isEmpty()) {
-            // the agent's words go into the trace as their own events (one per text block)
-            TraceRecorder::self()->record(QStringLiteral("chat.agent_message"),
-                                          QJsonObject{{QStringLiteral("task"), m_task.id}, {QStringLiteral("message"), m_task.agentMessageId}, {QStringLiteral("text"), block}},
-                                          QStringLiteral("agent"));
-        }
-        // the next block starts a new paragraph in the same message
-        if (m_running && !m_task.agentMessageId.isEmpty()) {
-            ChatController::self()->appendText(m_task.agentMessageId, QStringLiteral("\n\n"));
-            m_task.lastText += QStringLiteral("\n\n");
-            if (++m_task.textBlocks == 1) {
-                m_task.keptLength = m_task.lastText.length(); // the opening line stays
-            }
-        }
-    });
-    connect(p, &AgentProcess::toolStarted, this, [this](const QString &id, const QString &name, const QString &description, const QJsonObject &input) {
-        if (!m_running) {
-            return;
-        }
-        Q_UNUSED(description)
-        if (m_task.keptLength >= 0 && m_task.lastText.length() > m_task.keptLength && !m_task.agentMessageId.isEmpty()) {
-            // text between the opening line and a tool call is interim narration: it leaves the reply and becomes a
-            // line of the task card, so the conversation holds only the opening line and the final answer
-            const QString interim = m_task.lastText.mid(m_task.keptLength).simplified();
-            m_task.lastText.truncate(m_task.keptLength);
-            ChatController::self()->setText(m_task.agentMessageId, m_task.lastText);
-            if (!interim.isEmpty()) {
-                m_task.steps.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("note-%1").arg(m_task.steps.size())},
-                                                {QStringLiteral("text"), interim.left(140)},
-                                                {QStringLiteral("state"), QStringLiteral("ok")},
-                                                {QStringLiteral("note"), true}});
-            }
-        }
-        const QString words = humanStep(name, input);
-        m_task.steps.append(QJsonObject{{QStringLiteral("id"), id},
-                                        {QStringLiteral("text"), words},
-                                        {QStringLiteral("tool"), name},
-                                        {QStringLiteral("state"), QStringLiteral("running")},
-                                        {QStringLiteral("t0"), double(QDateTime::currentMSecsSinceEpoch())}});
-        updateTaskCard({{QStringLiteral("steps"), m_task.steps.toVariantList()}, {QStringLiteral("status"), words}});
-    });
-    connect(p, &AgentProcess::toolFinished, this, [this](const QString &id, bool ok, const QString &summary) {
-        if (!m_running) {
-            return;
-        }
-        for (int i = 0; i < m_task.steps.size(); ++i) {
-            QJsonObject s = m_task.steps.at(i).toObject();
-            if (s.value(QLatin1String("id")).toString() == id) {
-                s.insert(QStringLiteral("state"), ok ? QStringLiteral("ok") : QStringLiteral("error"));
-                s.insert(QStringLiteral("ms"), double(QDateTime::currentMSecsSinceEpoch()) - s.value(QLatin1String("t0")).toDouble());
-                if (!ok && !summary.isEmpty()) {
-                    s.insert(QStringLiteral("detail"), summary.left(200));
-                }
-                m_task.steps[i] = s;
-            }
-        }
-        updateTaskCard({{QStringLiteral("steps"), m_task.steps.toVariantList()}});
-    });
-    connect(p, &AgentProcess::status, this, [this](const QString &text) {
-        if (m_running) {
-            // "preparing <tool>" while the model writes a call's arguments: say it in words
-            const QString t = text.startsWith(QLatin1String("preparing ")) ? humanStep(text.mid(10), QJsonObject()) + QChar(0x2026)
-                            : text == QLatin1String("thinking") ? QStringLiteral("Thinking")
-                                                                 : text;
-            updateTaskCard({{QStringLiteral("status"), t}});
-        }
-    });
-    connect(p, &AgentProcess::turnFinished, this, [this](bool ok, const QString &, const QString &error) { finishTask(ok, error); });
-    connect(p, &AgentProcess::failed, this, [this](const QString &message) {
-        ChatController::self()->setAgentAvailable(false, message);
-        if (m_process) {
-            m_process->deleteLater();
-        }
-        finishTask(false, message);
-    });
-}
-
-void AgentRuntime::sendToAgent()
-{
-    if (!m_running) {
-        return;
-    }
-    const QString taskId = m_task.id;
-    // the editor's state goes with every message (a warm process would otherwise see a stale one)
-    callTool(QStringLiteral("project.info"), {}, taskId, QString(), [this, taskId](bool, const QJsonObject &info, const QString &) {
-        callTool(QStringLiteral("sequence.list"), {}, taskId, QString(), [this, taskId, info](bool, const QJsonObject &seqs, const QString &) {
-            if (!m_running || m_task.id != taskId) {
-                return;
-            }
-            AgentPromptContext pc;
-            pc.taskKind = m_task.kind == QLatin1String("wake") ? QStringLiteral("setup") : m_task.proposalId.isEmpty() ? QStringLiteral("chat") : QStringLiteral("request");
-            pc.proposalName = m_task.proposalSequence;
-            const QVariantMap lib = ChatController::self()->library();
-            pc.libraryName = lib.value(QStringLiteral("name")).toString();
-            pc.documentSummary = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
-            pc.sequenceListing = QString::fromUtf8(QJsonDocument(seqs).toJson(QJsonDocument::Compact));
-            QVariantList ctxChips = ChatController::self()->context();
-            if (!ctxChips.isEmpty()) {
-                pc.selection = QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(ctxChips)).toJson(QJsonDocument::Compact));
-            }
-            pc.recentActions = TraceRecorder::self()->recentUserEdits(30);
-            AgentProcess *p = ensureProcess();
-            p->setTaskId(m_task.id);
-            p->setProposalId(m_task.proposalId);
-            const AgentUsage u0 = p->usage();
-            m_task.costAtStart = u0.costUsd;
-            m_task.inAtStart = u0.inputTokens;
-            m_task.outAtStart = u0.outputTokens;
-            m_task.cacheReadAtStart = u0.cacheReadTokens;
-            m_task.cacheWriteAtStart = u0.cacheCreationTokens;
-            m_task.turnsAtStart = u0.numTurns;
-            updateTaskCard({{QStringLiteral("status"), QStringLiteral("Thinking")}});
-            QString text = m_task.text;
-            if (!m_task.proposalId.isEmpty()) {
-                text += QStringLiteral("\n\n(Your timeline edits for this request go to proposal %1, '%2'. Do not merge it.)")
-                            .arg(m_task.proposalId, m_task.proposalSequence);
-            }
-            QString state = AgentPrompt::stateBlock(pc);
-            if (m_recapPending) {
-                m_recapPending = false;
-                state = conversationRecap() + QLatin1Char('\n') + state;
-            }
-            if (!p->sendMessage(text, {}, state)) {
-                // failed() has been emitted and handled
-            }
-        });
-    });
-}
-
-QString AgentRuntime::conversationRecap() const
-{
-    // the last messages of the conversation in plain text (no pictures), newest last, bounded
-    const QList<ChatMessage> &all = ChatController::self()->model()->messages();
-    QStringList lines;
-    int budget = 6000;
-    for (int i = all.size() - 1; i >= 0 && budget > 0; --i) {
-        const ChatMessage &m = all.at(i);
-        if (m.kind != QLatin1String("user") && m.kind != QLatin1String("agent")) {
-            continue;
-        }
-        QString t = m.text.simplified();
-        if (t.isEmpty()) {
-            continue;
-        }
-        if (t.size() > 500) {
-            t = t.left(499) + QChar(0x2026);
-        }
-        const QString line = QStringLiteral("%1: %2").arg(m.kind == QLatin1String("user") ? QStringLiteral("artist") : QStringLiteral("you"), t);
-        budget -= line.size();
-        lines.prepend(line);
-    }
-    if (lines.isEmpty()) {
-        return QString();
-    }
-    return QStringLiteral("<conversation_so_far>\n(The editor keeps no transcript of earlier turns; this is the conversation until now. "
-                          "Pictures you looked at before are not repeated: fetch them again if needed.)\n%1\n</conversation_so_far>")
-        .arg(lines.join(QLatin1Char('\n')));
-}
-
-void AgentRuntime::updateTaskCard(const QVariantMap &patch, const QString &state)
-{
-    if (!m_task.cardId.isEmpty()) {
-        ChatController::self()->updateCard(m_task.cardId, patch, state);
-    }
-}
-
-void AgentRuntime::finishTask(bool ok, const QString &error)
-{
-    if (!m_running) {
-        return;
-    }
-    const bool cancelled = m_task.cancelled;
-    QVariantMap patch{{QStringLiteral("finishedAt"), double(QDateTime::currentMSecsSinceEpoch())},
-                      {QStringLiteral("steps"), m_task.steps.toVariantList()},
-                      {QStringLiteral("status"), QString()}};
-    if (m_process) {
-        // what this task cost, from Claude Code's own report: into the trace, and discreetly on the card
-        const AgentUsage u = m_process->usage();
-        const QJsonObject usage{{QStringLiteral("costUsd"), qMax(0.0, u.costUsd - m_task.costAtStart)},
-                                {QStringLiteral("inputTokens"), double(u.inputTokens - m_task.inAtStart)},
-                                {QStringLiteral("outputTokens"), double(u.outputTokens - m_task.outAtStart)},
-                                {QStringLiteral("cacheReadTokens"), double(u.cacheReadTokens - m_task.cacheReadAtStart)},
-                                {QStringLiteral("cacheWriteTokens"), double(u.cacheCreationTokens - m_task.cacheWriteAtStart)},
-                                {QStringLiteral("turns"), u.numTurns - m_task.turnsAtStart},
-                                {QStringLiteral("steps"), int(m_task.steps.size())},
-                                {QStringLiteral("ms"), double(QDateTime::currentMSecsSinceEpoch() - m_task.startedAt)}};
-        patch.insert(QStringLiteral("usage"), usage.toVariantMap());
-        QJsonObject ev = usage;
-        ev.insert(QStringLiteral("task"), m_task.id);
-        ev.insert(QStringLiteral("kind"), m_task.kind);
-        ev.insert(QStringLiteral("ok"), ok);
-        TraceRecorder::self()->record(QStringLiteral("agent.usage"), ev, QStringLiteral("agent"));
-    }
-    if (ok) {
-        patch.insert(QStringLiteral("outcome"), m_task.proposalId.isEmpty() ? QStringLiteral("Done") : QStringLiteral("Made a proposal"));
-    } else {
-        patch.insert(QStringLiteral("error"), cancelled ? QStringLiteral("Cancelled.") : error);
-        patch.insert(QStringLiteral("outcome"), cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Failed"));
-    }
-    if (m_task.proposalId.isEmpty()) {
-        m_task.proposalId = ToolRegistry::taskProposal(m_task.id);
-        if (!m_task.proposalId.isEmpty()) {
-            patch.insert(QStringLiteral("outcome"), QStringLiteral("Made a proposal"));
-            patch.insert(QStringLiteral("proposalId"), m_task.proposalId);
-        }
-    }
-    ToolRegistry::forgetTask(m_task.id);
-    updateTaskCard(patch, ok ? QStringLiteral("done") : (cancelled ? QStringLiteral("cancelled") : QStringLiteral("error")));
-    if (!m_task.proposalId.isEmpty()) {
-        postProposal();
-    } else {
-        m_running = false;
-        ChatController::self()->setBusy(false);
-        recycleProcess();
-        QTimer::singleShot(0, this, &AgentRuntime::startNext);
-    }
-}
-
-void AgentRuntime::recycleProcess()
-{
-    // Each task gets a fresh process (started now, so the next request does not wait for it): the context stays small
-    // (the next task gets a recap of the conversation and the editor's state instead of the whole history), and the
-    // turn and cost limits apply per task. Setting agentic/freshSessionPerTask=false keeps one warm session.
-    if (!m_process || !KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("freshSessionPerTask", true)) {
-        return;
-    }
-    m_process->stop();
-    m_process->deleteLater();
-    m_process = nullptr;
-    if (ChatController::self()->agentConnected()) {
-        ensureProcess()->warmUp();
-    }
-}
-
-void AgentRuntime::postProposal()
-{
-    const Task t = m_task;
+    const Task t = task;
     callTool(QStringLiteral("proposal.diff"), {{QStringLiteral("id"), t.proposalId}}, t.id, QString(), [this, t](bool ok, const QJsonObject &diff, const QString &error) {
         // proposal.diff returns its fields at the top level (older builds wrapped them in "data")
         const QJsonObject data = diff.contains(QLatin1String("data")) ? diff.value(QLatin1String("data")).toObject() : diff;
@@ -831,17 +2293,17 @@ void AgentRuntime::postProposal()
             // nothing was edited: the duplicate is not worth a card
             callTool(QStringLiteral("proposal.discard"), {{QStringLiteral("id"), t.proposalId}}, t.id, QString(), nullptr);
         } else {
-            QVariantMap payload{{QStringLiteral("title"), shortTitle(t.text)},
-                                {QStringLiteral("request"), t.text},
+            QVariantMap payload{{QStringLiteral("title"), shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst())},
+                                {QStringLiteral("request"), t.words.join(QStringLiteral(" … "))},
                                 {QStringLiteral("proposalId"), t.proposalId},
                                 {QStringLiteral("sequence"), t.proposalSequence},
                                 {QStringLiteral("original"), t.originalSequence},
-                                {QStringLiteral("summary"), t.lastText.trimmed().left(600)}};
+                                {QStringLiteral("summary"), t.summary}};
             TraceRecorder::self()->record(QStringLiteral("proposal.lifecycle"),
                                           QJsonObject{{QStringLiteral("event"), QStringLiteral("ready")},
                                                       {QStringLiteral("proposal"), t.proposalId},
                                                       {QStringLiteral("task"), t.id},
-                                                      {QStringLiteral("request"), t.text},
+                                                      {QStringLiteral("request"), t.words.join(QStringLiteral(" / "))},
                                                       {QStringLiteral("changes"), data.value(QLatin1String("changes"))},
                                                       {QStringLiteral("lines"), QJsonArray::fromStringList(data.value(QLatin1String("text")).toString().split(QLatin1Char('\n')).mid(0, 40))}},
                                           QStringLiteral("agent"));
@@ -868,11 +2330,99 @@ void AgentRuntime::postProposal()
                 ChatController::self()->postCard(QStringLiteral("proposal"), payload, {{QStringLiteral("taskId"), t.id}});
             }
         }
-        if (m_task.id == t.id) {
-            m_running = false;
-            ChatController::self()->setBusy(false);
-            recycleProcess();
-            QTimer::singleShot(0, this, &AgentRuntime::startNext);
-        }
     });
+}
+
+// =====================================================================================================================
+// [instant] the local layer's hooks (agentinstant.cpp)
+// =====================================================================================================================
+
+QJsonObject AgentRuntime::taskView() const
+{
+    QJsonObject o;
+    bool recent = false;
+    for (const Task &t : m_tasks) {
+        if (t.state == QLatin1String("running")) {
+            o.insert(QStringLiteral("id"), t.id);
+            o.insert(QStringLiteral("words"), t.words.isEmpty() ? t.brief : t.words.join(QStringLiteral(" / ")));
+            o.insert(QStringLiteral("progress"), QJsonArray::fromStringList(t.progress.mid(qMax(0, int(t.progress.size()) - 4))));
+            o.insert(QStringLiteral("seconds"), int((nowMs() - t.startedAt) / 1000));
+            recent = true;
+        } else if (t.state == QLatin1String("queued") || (t.finishedAt > 0 && nowMs() - t.finishedAt < 120000)) {
+            recent = true;
+        }
+    }
+    o.insert(QStringLiteral("recent"), recent);
+    // [instant, review r1] an earlier message still being answered, or a task waiting: local edits must not overtake it
+    bool pending = false;
+    for (const Pending &p : m_pending) {
+        pending = pending || !p.complete;
+    }
+    for (const Task &t : m_tasks) {
+        pending = pending || t.state == QLatin1String("queued");
+    }
+    o.insert(QStringLiteral("chatPending"), pending);
+    return o;
+}
+
+void AgentRuntime::noteLocal(const QString &line)
+{
+    m_localNotes << line;
+    while (m_localNotes.size() > 4) {
+        m_localNotes.removeFirst();
+    }
+}
+
+void AgentRuntime::instantBegin(const QString &msgId, const QString &text, const QString &intent, double recogniseMs)
+{
+    QJsonObject m{{QStringLiteral("t0"), double(m_clock.elapsed())}, {QStringLiteral("text"), text}, {QStringLiteral("message"), msgId},
+                  {QStringLiteral("sentAt"), double(nowMs())},         {QStringLiteral("route"), QStringLiteral("local")},
+                  {QStringLiteral("local_intent"), intent},           {QStringLiteral("recognise_ms"), recogniseMs},
+                  {QStringLiteral("indicator"), 0.0},                  {QStringLiteral("cold"), false}};
+    m_metrics.insert(msgId, m);
+    m_metricOrder << msgId;
+    while (m_metricOrder.size() > 400) {
+        m_metrics.remove(m_metricOrder.takeFirst());
+    }
+}
+
+void AgentRuntime::instantMetric(const QString &msgId, const QString &key, const QJsonValue &v)
+{
+    metric(msgId, key.toLatin1().constData(), v);
+}
+
+void AgentRuntime::instantTool(const QString &msgId, const QString &tool, const QJsonObject &args, bool ok, const QString &result)
+{
+    if (!m_metrics.contains(msgId)) {
+        return;
+    }
+    QJsonObject &m = m_metrics[msgId];
+    QJsonArray tools = m.value(QLatin1String("tools")).toArray();
+    const double t = double(m_clock.elapsed() - m.value(QLatin1String("t0")).toDouble());
+    tools.append(QJsonObject{{QStringLiteral("tool"), tool}, {QStringLiteral("args"), args}, {QStringLiteral("ok"), ok},
+                             {QStringLiteral("result"), result}, {QStringLiteral("t"), t}, {QStringLiteral("tDone"), t}});
+    m.insert(QStringLiteral("tools"), tools);
+}
+
+void AgentRuntime::traceRouted(const QString &msgId)
+{
+    // [instant] README 10.4: one event per message that went to the chat agent: why it was not local, its route and times
+    if (!m_metrics.contains(msgId)) {
+        return;
+    }
+    const QJsonObject m = m_metrics.value(msgId);
+    QJsonObject e{{QStringLiteral("message"), msgId}, {QStringLiteral("text"), m.value(QLatin1String("text"))}};
+    for (const char *k : {"route", "local_why_not", "recognise_ms", "indicator", "first_text", "card", "landed", "reply_complete", "deep_started", "task_id",
+                          "cost_usd", "cold"}) {
+        const QString key = QLatin1String(k);
+        if (m.contains(key)) {
+            e.insert(key, m.value(key));
+        }
+    }
+    QJsonArray tools;
+    for (const QJsonValue &t : m.value(QLatin1String("tools")).toArray()) {
+        tools.append(t.toObject().value(QLatin1String("tool")));
+    }
+    e.insert(QStringLiteral("tools"), tools);
+    TraceRecorder::self()->record(QStringLiteral("chat.routed"), e, QStringLiteral("user"));
 }

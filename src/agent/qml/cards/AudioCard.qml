@@ -247,6 +247,20 @@ CardFrame {
     // ids go to the tools as integers (timeline clip ids); the card keys rows by the string form
     function toolId(id) { return /^-?\d+$/.test(id) ? Number(id) : id }
 
+    // [two-tier, README 9.6] a gain change PENDING when the card opens (payload.preset {db}): relative, for every clip of
+    // the card; Apply (Return) sets it, Drop (Escape) forgets it. Nothing is applied before.
+    readonly property var preset: payload && payload.preset && payload.preset.db !== undefined ? payload.preset : null
+    readonly property bool pending: preset !== null && !(ui && ui.presetDone)
+    function applyPending() {
+        if (!pending) return
+        for (var i = 0; i < rows.count; ++i) {
+            var g = rows.get(i).gain || 0
+            setGain(i, g + preset.db, g)
+        }
+        saveUi({ presetDone: true })
+    }
+    function dropPending() { if (pending) saveUi({ presetDone: true }) }
+
     // ---------------------------------------------------------------- tool calls
     function setGain(i, db, before) {
         var r = rows.get(i)
@@ -369,6 +383,33 @@ CardFrame {
     readonly property int rowH: 2 * Theme.rowHeight + Theme.space3
 
     ColumnLayout {
+        Rectangle {   // the pending change asked for in the chat
+            objectName: "audioPending"
+            Layout.fillWidth: true
+            visible: card.pending
+            focus: card.pending
+            implicitHeight: pendRow.implicitHeight + 2 * Theme.space3
+            radius: Theme.radiusSmall
+            color: Theme.accentSoft
+            Keys.onReturnPressed: card.applyPending()
+            Keys.onEnterPressed: card.applyPending()
+            Keys.onEscapePressed: card.dropPending()
+            Component.onCompleted: if (card.pending) Qt.callLater(function () { forceActiveFocus() })
+            RowLayout {
+                id: pendRow
+                x: Theme.space4; y: Theme.space3
+                width: parent.width - 2 * Theme.space4
+                spacing: Theme.space3
+                UiText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: card.preset ? "Ready to apply: " + card.fmt(card.preset.db, 1) + " dB on " + (rows.count === 1 ? rows.get(0).name : rows.count + " clips")
+                                        + ".  Return applies, Esc drops it." : ""
+                }
+                Button { small: true; text: "Drop"; tooltip: "Forget this change (Esc)"; onClicked: card.dropPending() }
+                Button { small: true; primary: true; text: "Apply"; tooltip: "Change the gain, one undo step per clip (Return)"; onClicked: card.applyPending() }
+            }
+        }
         width: parent.width
         spacing: Theme.space4
 

@@ -365,7 +365,26 @@ CardFrame {
             if ((side === "out" ? outFrame : inFrame) !== f) exactLater(side)
         }, function () { exactBusy[side] = false })
     }
+    // [two-tier, README 9.6] a change PENDING when the card opens (payload.preset {by | to, edge}): shown as the live,
+    // unapplied gesture; Apply (Return) commits it as one undo step, Drop (Escape) forgets it. Nothing is applied before.
+    readonly property var preset: p.preset || null
+    property bool pending: false
+    property bool presetStarted: false
+    onCanTrimChanged: startPreset()
+    function startPreset() {
+        if (presetStarted || !preset || (ui && ui.presetDone) || !canTrim) return
+        presetStarted = true
+        var d = preset.by !== undefined ? preset.by : (preset.to !== undefined ? preset.to - position0 : 0)
+        if (!d) return
+        modeIndex = preset.edge === "in" ? 2 : 1          // the clip's own edge moves; later clips follow (ripple)
+        live = clampLive(d)
+        pending = true
+        Qt.callLater(function () { pad.forceActiveFocus() })
+    }
+    function applyPending() { if (!pending) return; pending = false; saveUi({ presetDone: true }); commit() }
+    function dropPending() { if (!pending) return; pending = false; saveUi({ presetDone: true }); cancelGesture() }
     Component.onCompleted: {
+        Qt.callLater(startPreset)       // the card's state arrives after creation
         confOut = dOut; confIn = dIn
         if (!outS.frameTemplate) want("out", outFrame)
         if (!inS.frameTemplate) want("in", inFrame)
@@ -389,7 +408,7 @@ CardFrame {
         if (!canTrim || loading) return
         errorText = ""
         live = clampLive(live + n)
-        nudgeCommit.restart()
+        if (!pending) nudgeCommit.restart()   // a pending change waits for Apply, nudged or not
     }
     // A burst of nudges = one call. The idle before committing is long enough for deliberate key presses
     // (three Slow durations, about 0.66 s); focus loss, Return, a mode change, play and navigation commit at once.
@@ -552,7 +571,7 @@ CardFrame {
         width: parent.width
         implicitHeight: col.implicitHeight
         activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus) card.refresh(); else if (card.live !== 0 && !card.dragging) card.commit()
+        onActiveFocusChanged: if (activeFocus) card.refresh(); else if (card.live !== 0 && !card.dragging && !card.pending) card.commit()
         Keys.onPressed: (e) => {
             var big = (e.modifiers & Qt.ShiftModifier) !== 0
             if (e.key === Qt.Key_Comma || e.key === Qt.Key_Less) { card.nudge(big || e.key === Qt.Key_Less ? -5 : -1); e.accepted = true }
@@ -560,6 +579,8 @@ CardFrame {
             else if (e.key === Qt.Key_Space) { card.playAround(); e.accepted = true }
             else if (e.key === Qt.Key_Up) { card.navigate(-1); e.accepted = true }
             else if (e.key === Qt.Key_Down) { card.navigate(1); e.accepted = true }
+            else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && card.pending) { card.applyPending(); e.accepted = true }
+            else if (e.key === Qt.Key_Escape && card.pending) { card.dropPending(); e.accepted = true }
             else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && card.live !== 0) { card.commit(); e.accepted = true }
             else if (e.key === Qt.Key_Escape && (card.dragging || card.live !== 0)) { scrubArea.cancelled = true; card.cancelGesture(); e.accepted = true }
         }
@@ -568,6 +589,30 @@ CardFrame {
             id: col
             width: parent.width
             spacing: Theme.space4
+
+            // ---- a pending change (asked for in the chat): the preview is on screen; nothing is applied yet
+            Rectangle {
+                objectName: "trimPending"
+                Layout.fillWidth: true
+                visible: card.pending
+                implicitHeight: pendRow.implicitHeight + 2 * Theme.space3
+                radius: Theme.radiusSmall
+                color: Theme.accentSoft
+                RowLayout {
+                    id: pendRow
+                    x: Theme.space4; y: Theme.space3
+                    width: parent.width - 2 * Theme.space4
+                    spacing: Theme.space3
+                    UiText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: "Ready to apply: " + (card.modeIndex === 2 ? card.inName + " starts " : card.outName + " ends ")
+                              + card.plural(card.live, "frame") + (card.live < 0 ? " earlier" : " later") + ".  Return applies, Esc drops it."
+                    }
+                    Button { small: true; text: "Drop"; tooltip: "Forget this change (Esc)"; onClicked: card.dropPending() }
+                    Button { small: true; primary: true; text: "Apply"; tooltip: "Make this change, one undo step (Return)"; onClicked: card.applyPending() }
+                }
+            }
 
             // ---- the cut lives in another document of the library: say where, offer to open it
             RowLayout {

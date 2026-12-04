@@ -46,6 +46,10 @@ struct AgentConfig
     QStringList toolFilter;     // optional registry name prefixes exposed to this task (bridge KDL_AGENT_TOOL_FILTER)
     QStringList extraArgs;      // appended verbatim (for experiments)
     QHash<QString, QString> extraEnv;
+    /** chat mode (the warm chat agent): messages written while a turn runs are only written (Claude Code takes them at
+     *  the next tool boundary or as the next turn); --replay-user-messages echoes each one when it is taken
+     *  (userEchoed). A result ends the turn only when no written message is still unanswered. */
+    bool chatMode = false;
 };
 
 struct AgentUsage
@@ -99,9 +103,21 @@ public:
     void setTaskId(const QString &taskId);
 
     State state() const { return m_state; }
+    /** a message was sent and its result has not arrived (chat mode: some written message is still unanswered) */
+    bool turnActive() const { return m_turnActive; }
+    /** Kills the process group at once (Cancel of an editor task: never waits for the model). */
+    void kill();
+    /** Models that answered in the last result (keys of its modelUsage). */
+    QStringList lastModels() const { return m_lastModels; }
+    /** The model asked for on the command line (empty: the program's default). */
+    QString model() const { return m_config.model; }
+    /** Context size of the last model call (input + cache read + cache write tokens of its message_start). */
+    qint64 lastContextTokens() const { return m_lastContext; }
+    /** Process id of the child (0 if none); for tests that kill it. */
+    qint64 pid() const;
     QString sessionId() const { return m_sessionId; }
-    /** @brief Delete what Claude Code keeps under ~/.claude/projects for @p workingDirectory (one of our task folders). */
-    static void removeClaudeProjectState(const QString &workingDirectory);
+    /** @brief The one fixed, empty working directory of every agent process (nothing under ~/.claude is ever deleted). */
+    static QString sharedWorkingDirectory();
     AgentUsage usage() const { return m_usage; }
     QString taskId() const { return m_config.taskId; }
 
@@ -126,6 +142,8 @@ Q_SIGNALS:
     void failed(const QString &message);
     /** The child process is gone (normally after stop()). */
     void exited(int exitCode);
+    /** Chat mode: a user message written by us was taken by the model (echoed with --replay-user-messages). */
+    void userEchoed();
     /** Every stream line, parsed, for tracing / debugging. */
     void rawEvent(const QJsonObject &event);
 
@@ -169,4 +187,8 @@ private:
     QTimer m_killTimer;
     QElapsedTimer m_turnTimer;
     QList<QJsonObject> m_queued; // messages written while the process was starting
+    QStringList m_lastModels;
+    qint64 m_lastContext = 0;
+    int m_outstanding = 0;   // chat mode: messages written and not yet covered by a result
+    int m_echoed = 0;        // chat mode: messages echoed since the last result
 };

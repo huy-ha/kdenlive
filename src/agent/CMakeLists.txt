@@ -20,6 +20,9 @@ set(kdenlive_SRCS
   agent/agentprocess.cpp
   agent/agentprompt.cpp
   agent/agentruntime.cpp
+  agent/agentroles.cpp
+  agent/agenttargets.cpp
+  agent/agentinstant.cpp
   agent/ingestmanager.cpp
   agent/tools_gradecards.cpp
   agent/tools_setup.cpp

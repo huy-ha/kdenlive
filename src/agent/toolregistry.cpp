@@ -4,6 +4,7 @@
 */
 
 #include "toolregistry.h"
+#include "agentroles.h"
 #include "tracerecorder.h"
 
 #include <QUrl>
@@ -29,6 +30,7 @@ struct Frame
     QString tool;
 };
 QList<Frame> s_stack;
+bool s_clientEntry = false; // [two-tier] set while a socket client's call enters the registry
 bool independentTool(const QString &name);
 bool readLaneTool(const QString &name);
 
@@ -83,6 +85,9 @@ ToolContext ToolContext::fromJson(const QJsonObject &json, const QString &defaul
 QJsonObject ToolContext::toJson() const
 {
     QJsonObject o{{QStringLiteral("actor"), actor}};
+    if (!role.isEmpty()) {
+        o.insert(QStringLiteral("role"), role);
+    }
     if (!taskId.isEmpty()) {
         o.insert(QStringLiteral("taskId"), taskId);
     }
@@ -222,7 +227,9 @@ bool editsSequence(const ToolSpec &spec)
         return false;
     }
     static const QStringList exact{QStringLiteral("grade.set"), QStringLiteral("grade.remove"), QStringLiteral("grade.apply_option"),
-                                   QStringLiteral("audio.set_gain"), QStringLiteral("audio.mute")};
+                                   QStringLiteral("audio.set_gain"), QStringLiteral("audio.mute"),
+                                   // [two-tier] review: normalize changed the original when it was a task's first edit
+                                   QStringLiteral("audio.normalize"), QStringLiteral("audio.normalize_document")};
     return spec.name.startsWith(QLatin1String("sequence.")) || spec.name.startsWith(QLatin1String("transform.")) || exact.contains(spec.name);
 }
 }
@@ -458,6 +465,10 @@ QString ToolRegistry::call(const QString &name, const QJsonObject &args, const T
 {
     Queued q{name, args, ctx, done};
     q.ctx.callId = QStringLiteral("c%1").arg(m_nextCall++);
+    // [two-tier] a call made by a tool's handler (the stack is not empty) is nested; a client's call that arrives while a
+    // handler pumps the event loop is not: the server enters through callFromClient(), which clears the flag
+    q.ctx.nested = !s_clientEntry && QThread::currentThread() == thread() && !s_stack.isEmpty();
+    s_clientEntry = false; // calls the handler makes from here on are nested again
     if (QThread::currentThread() != thread()) {
         // tools only run on the GUI thread
         QMetaObject::invokeMethod(this, [this, q]() { execute(q); }, Qt::QueuedConnection);
@@ -465,6 +476,16 @@ QString ToolRegistry::call(const QString &name, const QJsonObject &args, const T
     }
     dispatch(q, 0);
     return q.ctx.callId;
+}
+
+QString ToolRegistry::callFromClient(const QString &name, const QJsonObject &args, const ToolContext &ctx, const ToolReply::Done &done)
+{
+    // [two-tier] entry point of the sockets: never nested, so the role, look and proposal checks always apply
+    const bool was = s_clientEntry;
+    s_clientEntry = true;
+    const QString id = call(name, args, ctx, done);
+    s_clientEntry = was;
+    return id;
 }
 
 void ToolRegistry::dispatch(const Queued &q, int waitedMs)
@@ -498,7 +519,11 @@ bool independentTool(const QString &name)
                                      QStringLiteral("chat.stream"),       QStringLiteral("chat.send"),         QStringLiteral("chat.set_status"),
                                      QStringLiteral("chat.set_busy"),     QStringLiteral("chat.agent_status"), QStringLiteral("chat.export"),
                                      QStringLiteral("ping"),              QStringLiteral("screenshot"),        QStringLiteral("windows"),
-                                     QStringLiteral("tree")};
+                                     QStringLiteral("tree"),
+                                     // [two-tier] the runtime's task table and the proposal card: never wait on the project
+                                     QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"),
+                                     QStringLiteral("task.status"), QStringLiteral("task.list"), QStringLiteral("agent.metrics"),
+                                     QStringLiteral("agent.reset"), QStringLiteral("agent.debug")};
     return names.contains(name);
 }
 
@@ -601,9 +626,23 @@ void ToolRegistry::execute(const Queued &q)
         return;
     }
     const ToolSpec spec = *found; // the registry may change while the tool runs
-    if (q.ctx.actor == QLatin1String("agent") && !q.ctx.taskId.isEmpty() && q.ctx.proposalId.isEmpty() && !q.args.contains(QLatin1String("proposalId"))) {
+    // [two-tier] (README 9.4 a) every change an editor agent makes to a sequence or its clips happens in a proposal:
+    // a call that has no task to open one for is refused (technical set-up by the pipeline, actor system, stays direct)
+    // (only for the agent's own calls, not for calls a tool makes inside its handler: s_stack is empty then)
+    if (q.ctx.actor == QLatin1String("agent") && !q.ctx.nested && q.ctx.role != QLatin1String("chat") && editsSequence(spec) && q.ctx.proposalId.isEmpty()
+        && !q.args.contains(QLatin1String("proposalId")) && (q.ctx.taskId.isEmpty() || (!taskRequests().contains(q.ctx.taskId) && taskProposals().value(q.ctx.taskId).isEmpty()))) {
+        const QString why = QStringLiteral("%1 refused: the assistant changes sequences only inside a version (proposal) of a task, and this call "
+                                           "belongs to no task that can open one").arg(spec.name);
+        AgentRoles::traceRefusal(q.ctx, spec.name, QStringLiteral("proposal-only"), why);
+        if (q.done) {
+            q.done(false, QJsonObject(), why);
+        }
+        return;
+    }
+    if (q.ctx.actor == QLatin1String("agent") && q.ctx.role != QLatin1String("chat") && !q.ctx.taskId.isEmpty() && q.ctx.proposalId.isEmpty()
+        && !q.args.contains(QLatin1String("proposalId"))) {
         const QString open = taskProposals().value(q.ctx.taskId);
-        if (!open.isEmpty() && spec.name != QLatin1String("audio.normalize")) { // technical fixes go to the sequence directly
+        if (!open.isEmpty()) { // [two-tier] audio.normalize too: an agent's gains go into the version (README 9.4 a)
             Queued routed = q;
             routed.ctx.proposalId = open;
             execute(routed);
@@ -648,12 +687,27 @@ void ToolRegistry::execute(const Queued &q)
     }
     QJsonObject args = q.args;
     QString invalid = validate(args, spec.schema.isEmpty() ? obj() : spec.schema);
-    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && q.ctx.origin == QLatin1String("mcp") && !spec.agent) {
+    const bool chatRole = q.ctx.actor == QLatin1String("agent") && q.ctx.role == QLatin1String("chat");
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && !q.ctx.nested) {
+        // [two-tier] role policy (chat / editor) and the creative-decision guard (README 9.4 b), for the agent's own
+        // calls (a tool's nested calls, such as sequence.cut_info inside ui.open_panel, are the tool's business)
+        invalid = AgentRoles::check(q.ctx.role, spec.name, args);
+        if (!invalid.isEmpty()) {
+            AgentRoles::traceRefusal(q.ctx, spec.name, QStringLiteral("role"), invalid);
+        } else if (!chatRole) {
+            invalid = AgentRoles::lookRefusal(spec.name, args);
+            if (!invalid.isEmpty()) {
+                AgentRoles::traceRefusal(q.ctx, spec.name, QStringLiteral("look-is-the-artists"), invalid);
+            }
+        }
+    }
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && q.ctx.origin == QLatin1String("mcp") && !spec.agent
+        && !(chatRole && AgentRoles::chatTools().contains(spec.name))) {
         // a direct call from the assistant (through the bridge) to a tool that is not offered to it: refuse here too,
         // the bridge's own filter is not the only guard (nested calls made by an agent tool keep working)
         invalid = QStringLiteral("%1 is not available to the assistant").arg(spec.name);
     }
-    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent")) {
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && !(chatRole && spec.name == QLatin1String("project.undo_stack"))) {
         invalid = agentPolicy(spec.name, args);
     } else if (invalid.isEmpty() && (spec.name == QLatin1String("chat.drop") || spec.name == QLatin1String("library.ingest") || spec.name == QLatin1String("library.import"))) {
         // folders the artist (or the system on their behalf) brought in become readable for the agent
