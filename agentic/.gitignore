@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 autoedit/vision/build/
+stabilizer/metal/meshwarp

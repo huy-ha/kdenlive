@@ -1,0 +1,22 @@
+{
+ "d1_shake": {
+  "frames": 120,
+  "max_abs_U": 0.12265649043381963,
+  "mean_abs_U": 0.022093545006107287,
+  "mesh_pairs": 119,
+  "raw_path_jitter_px": 7.732825496867683,
+  "required_max": 1.2684602762669586,
+  "scale": 1.2709971968194924,
+  "smooth_path_jitter_px": 0.16162841832652303
+ },
+ "d4_subject": {
+  "frames": 120,
+  "max_abs_U": 0.011288840744425311,
+  "mean_abs_U": 0.001051964125128956,
+  "mesh_pairs": 119,
+  "raw_path_jitter_px": 0.58288714610322,
+  "required_max": 1.0150003100689595,
+  "scale": 1.0170303106890974,
+  "smooth_path_jitter_px": 0.0054621928515753764
+ }
+}
