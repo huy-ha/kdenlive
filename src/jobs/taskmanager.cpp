@@ -123,8 +123,13 @@ void TaskManager::discardJobs(const ObjectId &owner, AbstractTask::JOBTYPE type,
         if (t->cancelJob(softDelete)) {
             // Block until the task is finished
             m_taskList[owner.itemId].erase(std::remove(m_taskList[owner.itemId].begin(), m_taskList[owner.itemId].end(), t), m_taskList[owner.itemId].end());
-            t->m_runMutex.lock();
-            t->m_runMutex.unlock();
+            if (taskType != AbstractTask::LOADJOB) {
+                t->m_runMutex.lock();
+                t->m_runMutex.unlock();
+            }
+            // A clip load task is not waited for: it finishes with blocking calls into the GUI thread (setProducer,
+            // setInvalid), so waiting for its run mutex here, on the GUI thread, dead-locks when the task has already
+            // passed its last cancellation check. It is cancelled, and it deletes itself in taskDone().
             // Do not delete the task here: every task's run() ends in AbstractTaskDone -> taskDone(), which is the one
             // place that calls deleteLater() on a task that has run. Deleting it here as well let the GUI thread
             // destroy the object before the pool thread reached deleteLater() in taskDone() (it waits for the list
@@ -177,9 +182,11 @@ void TaskManager::discardJob(const ObjectId &owner, const QUuid &uuid)
         }
         if (t->cancelJob()) {
             m_taskList[owner.itemId].erase(std::remove(m_taskList[owner.itemId].begin(), m_taskList[owner.itemId].end(), t), m_taskList[owner.itemId].end());
-            // Block until the task is finished
-            t->m_runMutex.lock();
-            t->m_runMutex.unlock();
+            // Block until the task is finished (except clip load tasks, which call back into this thread: see discardJobs)
+            if (taskType != AbstractTask::LOADJOB) {
+                t->m_runMutex.lock();
+                t->m_runMutex.unlock();
+            }
             // taskDone() deletes the task (see discardJobs)
         }
         ix--;
