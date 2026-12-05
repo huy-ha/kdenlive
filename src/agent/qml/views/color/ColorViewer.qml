@@ -7,47 +7,64 @@ import "../.."
 import "../../controls"
 
 // The colour card's viewer: the live graded frame, the before / after wipe and the pick-a-neutral eyedropper.
-//   compare   "graded" | "split" | "original"
+//   compare   "graded" | "split" (after left of the line, before right) | "before" | "log"
+//             before = beforeGrade (the grade as it was when the card opened), log = the recorded log frame (no grade)
+//   boxAspect the sequence's display aspect: the picture is framed as the viewer frames it (color-9); 0 = the frame's own
+//   fill      true: the de-squeezed picture fills the box, the overflow cropped (transform.fill); false: fit with bars
 //   picking   eyedropper mode: click (a small square) or drag a rectangle; picked(rect) gives [x, y, w, h] in 0..1 of
-//             the stored (log) frame. Esc leaves the mode.
+//             the stored (log) frame (the part shown, whatever the framing). Esc leaves the mode.
 // The wipe line is dragged directly (or with Left / Right when the viewer has focus in split mode).
 FocusScope {
     id: v
     property url source
     property var grade: ({})
+    property var beforeGrade: ({})
     property string gradeId: "color"
     property real pixelAspect: 1.0
+    property real boxAspect: 0
+    property bool fill: true
     property string compare: "graded"
     property real split: 0.5
     property bool picking: false
-    property var pickedRect: null           // shown after a pick, in frame coordinates
+    property var pickedRect: null           // shown after a pick, in stored-frame coordinates
     property string badge: ""
     property string label: ""
     property string placeholder: ""
     property bool loading: false
     readonly property bool live: preview.live
     readonly property Item lut: preview.lut
-    readonly property real frameAspect: preview.frameAspect > 0 ? preview.frameAspect : 16 / 9 * pixelAspect
+    readonly property real srcAspect: preview.frameAspect > 0 ? preview.frameAspect : 16 / 9 * pixelAspect
+    readonly property real frameAspect: boxAspect > 0 ? boxAspect : srcAspect
+    // where the stored picture lies in the box, as fractions of the box (beyond 0..1 where it is cropped)
+    readonly property var picRect: {
+        var s = srcAspect, d = frameAspect, pw = 1, ph = 1
+        if (boxAspect > 0 && Math.abs(s - d) > 1e-3) {
+            if (fill === (s > d)) { pw = s / d } else { ph = d / s }
+        }
+        return [(1 - pw) / 2, (1 - ph) / 2, pw, ph]
+    }
+    function toStored(r) {   // box fractions -> stored frame fractions, clamped to the picture
+        var p = picRect, x0 = (r[0] - p[0]) / p[2], y0 = (r[1] - p[1]) / p[3]
+        var x1 = (r[0] + r[2] - p[0]) / p[2], y1 = (r[1] + r[3] - p[1]) / p[3]
+        x0 = Math.max(0, Math.min(1, x0)); x1 = Math.max(0, Math.min(1, x1)); y0 = Math.max(0, Math.min(1, y0)); y1 = Math.max(0, Math.min(1, y1))
+        return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)]
+    }
+    function toBox(r) {
+        var p = picRect
+        return [p[0] + r[0] * p[2], p[1] + r[1] * p[3], r[2] * p[2], r[3] * p[3]]
+    }
     signal picked(var rect)
     signal pickCancelled()
     signal splitMoved(real split)
 
     activeFocusOnTab: true
     implicitHeight: Math.round(width / Math.max(16 / 9, Math.min(frameAspect, 2.4)))
+    readonly property int fillMode: boxAspect > 0 ? (fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit) : Image.PreserveAspectFit
 
     function push(g) { preview.push(g) }
 
     Rectangle { anchors.fill: parent; color: Theme.well; radius: Theme.radiusFrame }
-    GradePreview {
-        id: preview
-        anchors.fill: parent
-        source: v.source
-        grade: v.grade
-        gradeId: v.gradeId
-        pixelAspect: v.pixelAspect
-        wipe: v.compare === "graded" ? 1 : v.compare === "original" ? 0 : v.split
-    }
-    // the picture's rectangle inside the viewer (fit), for the wipe line and the eyedropper
+    // the picture's rectangle inside the viewer (fit at the box aspect), for the pictures, the wipe and the eyedropper
     Item {
         id: pic
         readonly property bool wider: v.frameAspect > v.width / Math.max(1, v.height)
@@ -55,6 +72,35 @@ FocusScope {
         height: wider ? v.width / v.frameAspect : v.height
         anchors.centerIn: parent
 
+        // before (the grade at opening): under the graded picture, seen right of the wipe or alone
+        Loader {
+            anchors.fill: parent
+            active: v.compare === "split" || v.compare === "before"
+            sourceComponent: GradePreview {
+                source: v.source
+                grade: v.beforeGrade
+                gradeId: v.gradeId + ":before"
+                pixelAspect: v.pixelAspect
+                fillMode: v.fillMode
+            }
+        }
+        Item {   // the graded picture, cut at the wipe line
+            id: afterClip
+            width: v.compare === "split" ? Math.round(v.split * pic.width) : pic.width
+            height: pic.height
+            clip: v.compare === "split"
+            visible: v.compare !== "before"
+            GradePreview {
+                id: preview
+                width: pic.width; height: pic.height
+                source: v.source
+                grade: v.grade
+                gradeId: v.gradeId
+                pixelAspect: v.pixelAspect
+                fillMode: v.fillMode
+                wipe: v.compare === "log" ? 0 : 1
+            }
+        }
         Rectangle {   // the wipe line
             visible: v.compare === "split" && preview.ready
             x: Math.round(v.split * parent.width) - width / 2
@@ -97,7 +143,7 @@ FocusScope {
         // ------------------------------------------------------------- eyedropper
         Rectangle {   // the rectangle being dragged, or the one just picked
             id: marquee
-            property var r: drag.active ? drag.rect() : v.pickedRect
+            property var r: drag.active ? drag.rect() : (v.pickedRect ? v.toBox(v.pickedRect) : null)
             visible: r !== null && r !== undefined
             x: visible ? r[0] * pic.width : 0
             y: visible ? r[1] * pic.height : 0
@@ -131,8 +177,8 @@ FocusScope {
                     var s = Theme.space5 / 2
                     r = [Math.max(0, (m.x - s) / pic.width), Math.max(0, (m.y - s) / pic.height), 2 * s / pic.width, 2 * s / pic.height]
                 }
-                v.pickedRect = r
-                v.picked(r)
+                // never assign pickedRect here: it is bound to the card's (which clears it on undo)
+                v.picked(v.toStored(r))
             }
         }
     }

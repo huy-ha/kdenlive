@@ -38,6 +38,12 @@ public:
     void unplantClone(const std::weak_ptr<Mlt::Service> &service) override;
 
     Mlt::Filter &filter() const;
+    /** @brief Replace this effect's MLT filter by a fresh one with the same properties plus @p params, at the same place in
+     *  @p service and in its clones' services; the model object (and so every undo step that refers to it) stays the same.
+     *  Used where setting a property in place is unsafe: an avfilter whose graph failed to initialise (a missing file)
+     *  keeps dangling contexts, and MLT's property listener dereferences them on the next av.* change. */
+    bool rebuildFilter(const std::shared_ptr<Mlt::Service> &service, const std::vector<std::weak_ptr<Mlt::Service>> &children,
+                       const QMap<QString, QString> &params);
 
     void setEffectStackEnabled(bool enabled) override;
     /** @brief Return true if the effect applies only to audio */

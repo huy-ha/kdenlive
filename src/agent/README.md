@@ -508,7 +508,7 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `transform.fill` | scale clips to fill the frame, cropping the overflow (centred, `panX/panY`, extra `scale`): "anamorphic fills 2.39:1", "crop 16:9 to 2.39:1" |
 | `transform.fit` | whole picture inside the frame (removes the fill) |
 | `transform.desqueeze` | set the bin clips' pixel aspect to `squeeze` and fill the frame, one step |
-| `grade.get` | grade dict, LUT path, enabled, `lutMissing` of timeline clips or a bin clip |
+| `grade.get` | grade dict, LUT path, enabled, `lutMissing` (the file is gone) and `lutOutdated` (baked from an older look or engine) of timeline clips or a bin clip; `grade.set` with the same grade re-bakes (the colour card does this itself, once per file, and says so) |
 | `grade.set` | set (or `merge`) a colorsci grade dict: validated, baked to a .cube, attached as the clip's LUT effect; the viewer updates |
 | `grade.remove` | remove the grade, or `enabled:false/true` to bypass |
 | `audio.measure` | EBU R128 (LUFS, true peak, LRA) of clips' source ranges, a file range, or the mixed `programme` |
@@ -590,7 +590,7 @@ length / speed, and the card shows source timecodes (frame × speed). One-sided 
 `out` | `in`, id `out:<clipId>` | `in:<clipId>`, `room` (free frames beyond the edge on the track; -1 = nothing after
 it), and the missing side is `{name: "End of the track" | "Gap" | "Start of the sequence", none: true}`; modes trim_out /
 ripple_out or ripple_in / trim_in. The card's exact frames are background refinements (`CardFrame.backgroundCall`): the
-card is complete once the fast frames and lanes are on screen. `color`: `clipId`, `clip` or `binId`, `name`; `grade` (the current dict). `audio`:
+card is complete once the fast frames and lanes are on screen. `color`: `clipId`, `clip`; `grade` (the current dict); `frames` (`src`, `label`, `where`: middle | start | end, `pixelAspect`, `anamorphic`); `targets`; `frameAspect` (the sequence's display aspect) and `fill` (the clip carries `transform.fill`: the de-squeezed picture fills the frame, cropped) so the card frames the picture exactly as the viewer does. A `binId` without `clipId` opens on the bin clip's first use in the sequence (refused in words when it is not used there). The card's views: Graded, Split, Before (the grade the card opened with, kept in `ui.before`), Log (the recorded log picture). `grade.measure` returns the `neutral` that makes the picked patch neutral AFTER the whole grade (look and balance included; temp / tint at 0, as the pick sets them) and the white balance alone as `neutral_technical`. `audio`:
 `clips` (audio clips' facts plus `gain`). Cards then call `sequence.trim`, `grade.set` (`merge:true` while dragging is
 fine: identical grades are baked once), `audio.set_gain`, `audio.normalize`.
 

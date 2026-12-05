@@ -233,4 +233,5 @@ private:
     QString m_agentProblem;
     QVariantList m_librarySelection;
     QString m_sequenceFingerprint;
+    void repairGradeFiles();
 };

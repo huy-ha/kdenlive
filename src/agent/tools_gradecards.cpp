@@ -278,7 +278,10 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
 {
     QJsonArray out;
     const QString clip = stem(binName);
-    for (double t : {inSec + (outSec - inSec) * 0.5, inSec + 0.5, qMax(inSec, outSec - 0.5)}) {
+    const double times[3] = {inSec + (outSec - inSec) * 0.5, inSec + 0.5, qMax(inSec, outSec - 0.5)};
+    const QString where[3] = {QStringLiteral("middle"), QStringLiteral("start"), QStringLiteral("end")}; // color-14
+    for (int k = 0; k < 3; ++k) {
+        const double t = times[k];
         const QString f = logFrame(clip, t);
         if (f.isEmpty()) {
             continue;
@@ -289,7 +292,8 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
         }
         if (!dup) {
             out.append(QJsonObject{{QStringLiteral("src"), QUrl::fromLocalFile(f).toString()}, {QStringLiteral("clipId"), clipId},
-                                   {QStringLiteral("label"), binName}, {QStringLiteral("pixelAspect"), squeezeOf(clip)}});
+                                   {QStringLiteral("label"), binName}, {QStringLiteral("where"), where[k]}, {QStringLiteral("pixelAspect"), squeezeOf(clip)},
+                                   {QStringLiteral("anamorphic"), squeezeOf(clip) > 1.01}});
         }
     }
     return out;

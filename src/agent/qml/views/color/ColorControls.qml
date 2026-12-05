@@ -37,6 +37,15 @@ ColumnLayout {
     // a positive step is warmer, so it reads as a higher setting, as on a camera's white-balance dial
     readonly property real miredPerStep: 3.9
     function kelvin(t) { var m = 1e6 / baseKelvin - t * miredPerStep; return m > 0 ? 1e6 / m : 1e5 }
+    // the readout stays sensible beyond the range a camera's white balance covers (the engine allows ±50 steps,
+    // which in mireds passes infinity on the warm side): above 20000 K / below 2000 K it says so instead of a number
+    function kelvinText(t) {
+        var m = 1e6 / baseKelvin - t * miredPerStep
+        if (m <= 50) return "above 20000 K"
+        var k = 1e6 / m
+        if (k < 2000) return "below 2000 K"
+        return Math.round(k / 10) * 10 + " K"
+    }
     function tempOf(k) { return (1e6 / baseKelvin - 1e6 / Math.max(1000, k)) / miredPerStep }
     readonly property int changedTone: ["contrast", "pivot", "shadows", "highlights"].filter(function (k) { var d = k === "contrast" ? 1 : k === "pivot" ? 0.18 : 0; return Math.abs(v(k, d) - b(k, d)) > 1e-6 }).length   // color-12
 
@@ -55,7 +64,7 @@ ColumnLayout {
     // ---------------------------------------------------------------- white balance
     SectionHeader {
         text: "White balance"; Layout.fillWidth: true; Layout.topMargin: Theme.space3
-        detail: Math.abs(cc.v("temp", 0)) < 0.05 && Math.abs(cc.v("tint", 0)) < 0.05 ? "" : Math.round(cc.kelvin(cc.v("temp", 0)) / 10) * 10 + " K"
+        detail: Math.abs(cc.v("temp", 0)) < 0.05 && Math.abs(cc.v("tint", 0)) < 0.05 ? "" : cc.kelvinText(cc.v("temp", 0))
         Button {
             small: true; variant: "quiet"
             icon: "eyedropper"
@@ -85,11 +94,11 @@ ColumnLayout {
                 gradient: "temperature"
                 from: -40; to: 40; step: 0.5; decimals: 1
                 defaultValue: cc.b("temp", 0)
-                format: function (t) { return Math.round(cc.kelvin(t) / 10) * 10 + " K" }
+                format: function (t) { return cc.kelvinText(t) }
                 parse: function (s) { var k = parseFloat(String(s).replace(/[^0-9.]/g, "")); return isNaN(k) ? NaN : cc.tempOf(k) }
                 Binding on value { value: cc.v("temp", 0) }
                 onEdited: (x) => cc.edited(cc.one("temp", x))
-                onCommitted: (x) => cc.committed(cc.one("temp", x), "Temperature " + Math.round(cc.kelvin(x) / 10) * 10 + " K")
+                onCommitted: (x) => cc.committed(cc.one("temp", x), "Temperature " + cc.kelvinText(x))
             }
             Slider {
                 Layout.fillWidth: true
@@ -120,7 +129,7 @@ ColumnLayout {
             Binding on tint { value: Math.max(-1, Math.min(1, cc.v("tint", 0) / pad.span)) }
             function patch(t, n) { return { temp: Math.round(t * span * 10) / 10, tint: Math.round(n * span * 10) / 10 } }
             onEdited: (t, n) => cc.edited(patch(t, n))
-            onCommitted: (t, n) => cc.committed(patch(t, n), "White balance " + Math.round(cc.kelvin(t * span) / 10) * 10 + " K, tint " + cc.signedStr(n * span, 1))
+            onCommitted: (t, n) => cc.committed(patch(t, n), "White balance " + cc.kelvinText(t * span) + ", tint " + cc.signedStr(n * span, 1))
         }
     }
 

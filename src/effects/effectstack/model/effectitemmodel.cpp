@@ -332,6 +332,87 @@ void EffectItemModel::unplantClone(const std::weak_ptr<Mlt::Service> &service)
     }
 }
 
+bool EffectItemModel::rebuildFilter(const std::shared_ptr<Mlt::Service> &service, const std::vector<std::weak_ptr<Mlt::Service>> &children,
+                                    const QMap<QString, QString> &params)
+{
+    if (!service || !m_asset || !m_asset->is_valid()) {
+        return false;
+    }
+    Mlt::Filter &old = filter();
+    int index = -1;
+    for (int i = 0; i < service->filter_count(); ++i) {
+        std::unique_ptr<Mlt::Filter> f(service->filter(i));
+        if (f && f->get_filter() == old.get_filter()) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        return false;
+    }
+    std::unique_ptr<Mlt::Properties> fresh = EffectsRepository::get()->getEffect(m_assetId);
+    if (!fresh || !fresh->is_valid()) {
+        return false;
+    }
+    // the same string properties (parameters, kdenlive ids, disable, in / out), none of MLT's private ones
+    for (int i = 0; i < old.count(); ++i) {
+        const char *name = old.get_name(i);
+        const char *value = old.get(i);
+        if (!name || !value || name[0] == '_' || strncmp(name, "mlt_", 4) == 0) {
+            continue;
+        }
+        fresh->set(name, value);
+    }
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        fresh->set(it.key().toUtf8().constData(), it.value().toUtf8().constData());
+    }
+    const int in = old.get_in();
+    const int out = old.get_out();
+    auto *nf = static_cast<Mlt::Filter *>(fresh.get());
+    if (out > in) {
+        nf->set_in_and_out(in, out);
+    }
+    service->lock();
+    service->detach(old);
+    service->attach(*nf);
+    if (index < service->filter_count() - 1) {
+        service->move_filter(service->filter_count() - 1, index);
+    }
+    std::unique_ptr<Mlt::Properties> previous = std::move(m_asset);
+    m_asset = std::move(fresh);
+    service->unlock();
+    // keep the model's own view of the parameters in step (the new filter is attached; its graph is built on the next frame)
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
+        auto p = m_params.find(it.key());
+        if (p != m_params.end()) {
+            p->second.value = it.value();
+        }
+    }
+    // the clones in other services (a bin clip's effect in its timeline uses) are rebuilt from the parameters
+    for (const auto &w : children) {
+        auto ptr = w.lock();
+        if (!ptr || !ptr->property_exists("_childid")) {
+            continue;
+        }
+        const int childId = ptr->get_int("_childid");
+        auto effect = m_childEffects.take(childId);
+        int target = -1;
+        if (effect && effect->isValid()) {
+            for (int i = 0; i < ptr->filter_count(); ++i) {
+                std::unique_ptr<Mlt::Filter> f(ptr->filter(i));
+                if (f && f->get_filter() == effect->filter().get_filter()) {
+                    target = i;
+                    break;
+                }
+            }
+            ptr->detach(effect->filter());
+        }
+        plantClone(w, target);
+    }
+    previous.reset();
+    return true;
+}
+
 Mlt::Filter &EffectItemModel::filter() const
 {
     return *static_cast<Mlt::Filter *>(m_asset.get());

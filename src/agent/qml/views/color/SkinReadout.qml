@@ -18,7 +18,8 @@ ColumnLayout {
     spacing: Theme.space1
     RowLayout {
         spacing: Theme.space3
-        Rectangle {
+        Rectangle {   // the swatch only when there is a skin to show: an empty box reads as an unchecked check box (color-13)
+            visible: sr.shown
             Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
             radius: Theme.radiusSmall
             color: sr.shown && sr.skin.swatch ? sr.skin.swatch : Theme.well

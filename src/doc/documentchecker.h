@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "definitions.h"
 #include "ui_missingclips_ui.h"
 
@@ -45,6 +47,10 @@ public:
      */
     bool hasErrorInProject();
     static QString fixLutFile(const QString &file);
+    /** @brief Optional hook (set by the agentic tools): re-make a missing file a filter needs from what the filter
+     *  itself holds (a baked grade LUT from its grade dict). Gets the missing path and the filter element; true when the
+     *  file exists afterwards, so the document opens without asking. */
+    static std::function<bool(const QString &path, const QDomElement &filter)> remakeAssetFile;
     static QString fixLumaPath(const QString &file);
     static QString searchLuma(const QDir &dir, const QString &file);
 

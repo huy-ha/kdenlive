@@ -48,7 +48,8 @@ CardFrame {
     readonly property var target: targets[Math.max(0, Math.min(targetIndex, targets.length - 1))]
     property int frameIndex: ui && ui.frame !== undefined ? ui.frame : (payload.frame || 0)
     readonly property var frame: frames.length ? frames[Math.max(0, Math.min(frameIndex, frames.length - 1))] : null
-    property string compare: ui && ui.compare ? ui.compare : "graded"
+    // graded | split | before (the grade at opening) | log (the recorded log frame); "original" of older cards = before
+    property string compare: ui && ui.compare ? (ui.compare === "original" ? "before" : ui.compare) : "graded"
     property real split: ui && ui.split !== undefined ? ui.split : 0.5
     property bool wheelsOpen: ui && ui.wheels === true
 
@@ -159,7 +160,70 @@ CardFrame {
             else if (++card.probeTries < 10) probeRetry.start()
         })
     }
-    Component.onCompleted: { committedGrade = copy(grade); probeTools(); if (!payload.scopes) requestScopes() }
+    // the picture before this card's changes: the grade it opened with (kept across restarts in ui.before) (color-7)
+    // (the payload arrives after the card is created, and payload.grade later follows the commits: capture it once)
+    property var _before: null
+    readonly property var openedGrade: ui && ui.before ? ui.before : (_before || initialGrade())
+    function captureBefore() {
+        if (_before || (ui && ui.before) || !payload || !payload.frames) return       // an ungraded clip: the defaults
+        _before = copy(initialGrade())
+        if (interactive) saveUi({ before: _before })
+    }
+    onPayloadChanged: captureBefore()
+    function beforeOf(f) { return perClip ? (payload.grades[clipKey(f)] || refGrade) : openedGrade }
+    Component.onCompleted: {
+        captureBefore()
+        committedGrade = copy(grade)
+        probeTools(); if (!payload.scopes) requestScopes()
+        if (interactive) lutCheck.start()
+    }
+
+    // ---------------------------------------------------------------- the baked picture (color-8)
+    // The viewer shows each clip through its baked LUT file. When grade.get says that file is gone (lutMissing) or was
+    // baked from an older look or engine (lutOutdated), the viewer and this card would disagree: the card asks for
+    // grade.repair, which re-makes the file with the same grade. A repair, not an edit: no undo step (Cmd+Z never puts
+    // the viewer back on log), nothing traced as the artist's grade. Checked at opening and after every outside change,
+    // for every clip the card shows (scene and option cards too). The application also repairs on loading a sequence.
+    property bool repairing: false
+    property string lutNote: ""
+    Timer { id: lutCheck; interval: 300; onTriggered: card.checkLut() }
+    function lutArgs() {
+        var a = {}
+        if (targetClipIds.length) a.clipIds = targetClipIds
+        else if (payload.clip && payload.clip.binId) a.binId = String(payload.clip.binId)
+        else return null
+        if (payload.sequence || target.sequence) a.sequence = String(payload.sequence || target.sequence)
+        return a
+    }
+    function checkLut() {
+        if (!interactive || repairing) return
+        var a = lutArgs()
+        if (!a) return
+        readCall("grade.get", a).then(function (r) { card.lutState(r) }, function () {})
+    }
+    function lutState(r) {
+        if (repairing || !r || !r.grades) return
+        var missing = false, outdated = false
+        for (var i = 0; i < r.grades.length; ++i) {
+            var st = r.grades[i]
+            if (!st || !st.graded || !st.grade) continue
+            if (st.lutMissing) missing = true
+            else if (st.lutOutdated) outdated = true
+        }
+        if (!missing && !outdated) return
+        var a = lutArgs()
+        if (!a) return
+        repairing = true
+        call("grade.repair", a).then(function (res) {
+            card.repairing = false
+            if (!res || !res.repaired || !res.repaired.length) return
+            card.lutNote = missing ? "The grade's picture file was missing, so the viewer showed the log picture. It has been made again."
+                                   : "The grade was baked by an older version of its look. It has been baked again, so the viewer matches this card."
+        }, function (e) {
+            card.repairing = false
+            card.lutNote = "The grade's picture file is " + (missing ? "missing" : "out of date") + " and could not be made again: " + e
+        })
+    }
 
     // ---------------------------------------------------------------- the truth (README 2.9, A)
     // the clips this card shows; their grade is re-read whenever the project changes them (undo, another card, the
@@ -176,6 +240,7 @@ CardFrame {
         readCall("grade.get", a).then(function (r) {
             if (card.dirty || card.committing || card.commitQueue.length) { syncTimer.restart(); return }
             if (!r || !r.grades || !r.grades.length) return
+            card.lutState(r)
             var g = r.grades[0].grade || ({})          // an ungraded clip: the technical defaults
             if (!card.same(g, card.committedGrade)) {
                 card.committedGrade = card.copy(g)
@@ -331,7 +396,7 @@ CardFrame {
         var p = {}
         for (var i = 0; i < gradeKeys.length; ++i) if (base[gradeKeys[i]] !== undefined || grade[gradeKeys[i]] !== undefined)
             p[gradeKeys[i]] = baseOf(gradeKeys[i])
-        commit(p, "Reset to technical", "reset")
+        commit(p, "Reset to the grade at opening", "reset")
     }
     // Undo the card's OWN last action, never someone else's.
     // A true undo (stepping the project's undo stack back) is only safe if nothing was pushed since: the card asks for
@@ -378,6 +443,10 @@ CardFrame {
             .then(function (r) {
                 card.pickBusy = false
                 if (!r || !r.neutral) { card.error = "The picked area could not be measured. Try a larger grey or white area."; return }
+                if (r.no_better) {      // the area is already as neutral as a pick can make it in the viewer's picture
+                    card.lutNote = "The picked area already looks neutral, so nothing was changed."
+                    return
+                }
                 var p = { neutral: r.neutral }
                 var label = "Picked neutral"
                 if (r.temp !== undefined || r.tint !== undefined) {
@@ -540,11 +609,13 @@ CardFrame {
                 }
             }
             Segmented {
-                model: [{ text: "Graded", tooltip: "Show the grade" }, { text: "Split", tooltip: "Before / after wipe: drag the line" },
-                        { text: "Original", tooltip: "Show the frame without this card's changes" }]
-                currentIndex: ["graded", "split", "original"].indexOf(card.compare)
+                model: [{ text: "Graded", tooltip: "Show the grade" },
+                        { text: "Split", tooltip: "After left of the line, before right (as it was when this card opened): drag the line" },
+                        { text: "Before", tooltip: "Show the frame as it was when this card opened, without this card's changes" },
+                        { text: "Log", tooltip: "Show the recorded log picture, with no grade at all" }]
+                currentIndex: ["graded", "split", "before", "log"].indexOf(card.compare)
                 enabled: !card.loading
-                onActivated: (i) => { card.compare = ["graded", "split", "original"][i]; card.saveUi({ compare: card.compare }) }
+                onActivated: (i) => { card.compare = ["graded", "split", "before", "log"][i]; card.saveUi({ compare: card.compare }) }
             }
         }
 
@@ -566,7 +637,10 @@ CardFrame {
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     source: card.frame ? card.resolve(card.frame.src) : ""
-                    grade: card.compare === "original" ? card.base : (card.perClip ? card.frameGrade(card.frame) : card.grade)
+                    grade: card.perClip ? card.frameGrade(card.frame) : card.grade
+                    beforeGrade: card.beforeOf(card.frame)
+                    boxAspect: card.payload.frameAspect || 0
+                    fill: card.payload.fill !== false
                     gradeId: "colorcard-" + card.cardId
                     pixelAspect: card.frame ? (card.frame.pixelAspect || (card.frame.anamorphic ? 1.6 : 1)) : 1
                     compare: card.compare
@@ -574,8 +648,9 @@ CardFrame {
                     picking: card.picking
                     pickedRect: card.pickedRect
                     loading: card.loading
-                    badge: card.frame && card.frame.anamorphic ? "1.6×" : ""
-                    label: card.frame ? (card.frame.label || "") : ""
+                    // the de-squeeze, from the pixel aspect (color-9)
+                    badge: pixelAspect > 1.01 ? (Math.round(pixelAspect * 10) / 10) + "×" : ""
+                    label: card.frame ? (card.frame.label || "") + (card.frame.where ? " · " + card.frame.where : "") : ""
                     placeholder: card.loading ? "Extracting frames" : card.error.length ? "No frame" : ""
                     onPicked: (r) => { card.pickedRect = r; card.pick(r) }
                     onPickCancelled: card.picking = false
@@ -589,6 +664,7 @@ CardFrame {
                     currentIndex: card.frameIndex
                     resolve: card.resolve
                     lut: viewer.lut
+                    frameAspect: card.payload.frameAspect || 0
                     grades: card.frameGrades
                     gradeIdPrefix: "colorcard-" + card.cardId + ":f"
                     onChosen: (i) => { card.frameIndex = i; card.pickedRect = null; card.saveUi({ frame: i }) }
@@ -674,6 +750,15 @@ CardFrame {
             }
             Item { Layout.fillWidth: true }
         }
+        // the baked picture file was re-made (color-8): said once, plainly, under the controls (nothing above them moves while the artist reaches for one)
+        RowLayout {
+            visible: card.interactive && card.lutNote.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.space3
+            Icon { name: "info"; color: Theme.text2; Layout.alignment: Qt.AlignTop }
+            UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2; text: card.lutNote }
+        }
+
         RowLayout {
             visible: card.chatBusy && card.interactive
             Layout.fillWidth: true
@@ -706,7 +791,8 @@ CardFrame {
                      tooltip: "Apply option " + (card.payload.letter || "") + " with these adjustments to the whole sequence (one undo step each)"
                      onClicked: card.applyOption() }
             Button { text: "Reset all"; icon: "reset"; enabled: card.canEdit && !card.atBase; onClicked: card.resetAll()
-                     tooltip: card.saveAvailable ? "Back to the technical grade (one undo step)" : "Back to the technical grade" }
+                     // the grade the card opened with, look included (color-15)
+                     tooltip: "Back to the grade this card opened with" + (card.saveAvailable ? " (one undo step)" : "") }
             Button { text: "Done"; primary: true; enabled: !card.loading; busy: card.pending; onClicked: card.finish() }
         }
     }

@@ -19,7 +19,8 @@ FocusScope {
     readonly property real aspectSum: { var a = 0; for (var i = 0; i < model.length; ++i) a += aspectOf(model[i]); return a }
     readonly property real fitHeight: aspectSum > 0 ? (width - 2 * Theme.selectWidth - Theme.space2 * (model.length - 1)) / aspectSum : 0
     property real thumbHeight: Math.floor(Math.max(Theme.thumbHeight / 3, Math.min(Theme.thumbHeight, fitHeight)))
-    function aspectOf(m) { return m && m.anamorphic ? 2.39 : 16 / 9 }
+    property real frameAspect: 0             // the sequence's display aspect (as the viewer frames it); 0 = from the frame
+    function aspectOf(m) { return frameAspect > 0 ? Math.min(frameAspect, 2.4) : m && m.anamorphic ? 2.39 : 16 / 9 }
     property var resolve: function (u) { return u }
     property Item lut: null                  // the card's live grade: the small frames follow every change
     property var grades: null                // or one grade per frame (an option: each shot keeps its own grade)
@@ -69,7 +70,9 @@ FocusScope {
                 fill: true
                 selected: index === fp.currentIndex
                 // this shot's frames show only their time (they share the shot name); neighbours show the shot
-                label: { var l = modelData.label || ""; var i = l.lastIndexOf(" · ")
+                // frames of one shot say where they are in it (color-14)
+                label: { if (modelData.where) return modelData.where.charAt(0).toUpperCase() + modelData.where.substring(1)
+                         var l = modelData.label || ""; var i = l.lastIndexOf(" · ")
                          return modelData.shot === "this" && i >= 0 ? l.substring(i + 3) : l }
                 hoverable: true
                 lut: fp.grades ? (ownLut.item ? ownLut.item.lutItem : null) : fp.lut

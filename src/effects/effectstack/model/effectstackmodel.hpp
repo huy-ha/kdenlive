@@ -106,6 +106,10 @@ public:
     /** @brief Remove unwanted fade effects, mostly after a cut operation */
     void cleanFadeEffects(bool outEffects, Fun &undo, Fun &redo);
 
+    /** @brief Give an effect of this stack a fresh MLT filter with @p params (see EffectItemModel::rebuildFilter); no undo
+     *  step of its own: the effect object stays the one every undo step refers to. */
+    bool rebuildEffectFilter(const std::shared_ptr<EffectItemModel> &effect, const QMap<QString, QString> &params);
+
     /** @brief Remove all the services associated with this stack and replace them with the given one */
     void resetService(std::weak_ptr<Mlt::Service> service);
 

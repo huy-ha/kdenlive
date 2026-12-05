@@ -102,7 +102,8 @@ def sec_load(chat):
     check('load: trim on the last clip\'s out edge opens that edge (trim-1)', r.get('ok') and (r.get('result') or {}).get('cut') == 'out:%d' % v1[-1]['id'], r)
     bins = chat.tool('library.list', {}) if False else None  # noqa: F841
     r = chat.inst.call_raw('ui.open_panel', {'panel': 'color', 'binId': str(v1[0].get('binId', v1[0].get('bin', '1')))}, ctx={'actor': 'agent'})
-    check('load: a colour card on a bin clip alone is refused, not left spinning (color-4)', not r.get('ok'), r.get('error'))
+    # fix-color: a bin clip opens on its first use in the sequence, with frames (fix-color/colorfix.py bin checks the card)
+    check('load: a colour card on a bin clip opens on its use, not left spinning (color-4)', r.get('ok') and bool((r.get('result') or {}).get('cardId')), r.get('error'))
     # D: payloads without their fields
     for kind, payload, field in (('color', {'title': 'x'}, 'frames'), ('trim', {}, 'cut'), ('proposal', {}, 'proposalId'),
                                  ('grade-options', {'options': 'nope'}, 'options'), ('ingest', {}, 'phase')):

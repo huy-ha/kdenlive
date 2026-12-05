@@ -33,8 +33,23 @@ start)
     # the colour engine for grade.set (tools_grade.cpp bakes LUTs with agentic/autoedit/colorsci.py)
     export KDL_AUTOEDIT_DIR="${KDL_AUTOEDIT_DIR:-$HERE/autoedit}"
     [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$HERE/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$HERE/../../_venv/bin" && pwd)/python"; }
+    # a hidden instance is never activated, so its window would keep a small default size: give it the size of a
+    # maximised window on the built-in display (override with KDL_WINDOW_SIZE=WxH)
+    [ "${KDL_VISIBLE:-0}" = "1" ] || export KDL_WINDOW_SIZE="${KDL_WINDOW_SIZE:-1720x1080}"
     LANG=en_US.UTF-8 KDENLIVE_AUTOMATION_SOCKET="$SOCK" nohup "$APP" --no-welcome --config "$CONFIG" "$@" > "$LOG" 2>&1 < /dev/null &
     echo $! > "$RUN/pid"
+    # Test instances stay out of sight: the filmmaker works on this machine while agents run many instances. Unless
+    # KDL_VISIBLE=1, the application is hidden (as with Cmd+H) as soon as the window server knows it, and again while it
+    # starts up (Qt brings a freshly launched application to the front). In-process screenshots and synthetic input do
+    # not need the window on screen; "front" shows it again.
+    if [ "${KDL_VISIBLE:-0}" != "1" ]; then
+        ( hp="$(cat "$RUN/pid")"; n=0
+          while [ $n -lt 80 ] && kill -0 "$hp" 2>/dev/null; do
+              osascript -e "tell application \"System Events\" to set visible of (first process whose unix id is $hp) to false" > /dev/null 2>&1
+              [ -S "$SOCK" ] && n=$((n + 12))
+              n=$((n + 1)); /bin/sleep 0.3
+          done ) > /dev/null 2>&1 < /dev/null &
+    fi
     # keep the system from idle-sleeping while the app is alive (the display may still sleep)
     ( nohup caffeinate -i -w "$(cat "$RUN/pid")" > /dev/null 2>&1 & )
     for _ in $(seq 1 120); do
