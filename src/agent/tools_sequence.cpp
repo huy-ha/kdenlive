@@ -813,7 +813,7 @@ void registerSequenceTools()
                 }
                 if (!newIds.isEmpty()) {
                     if (auto stack = st->stack.lock(); !st->macro && stack) {
-                        stack->beginMacro(QStringLiteral("Append %1 clips").arg(st->items.size()));
+                        stack->beginMacro(QStringLiteral("Add %1 shots to the cut").arg(st->items.size()));
                         st->macro = true;
                     }
                     push(undo, redo, QStringLiteral("Append"));

@@ -14,11 +14,14 @@
 
 #include "core.h"
 #include "mainwindow.h"
+#include "doc/kdenlivedoc.h"
 
 #include <KActionCollection>
 #include <KLocalizedString>
 
 #include "agentinstant.h"
+#include "dialogguard.h"
+#include "keepsafe.h"
 #include <QAction>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -30,6 +33,14 @@
 #include <QQuickItem>
 #include <QSaveFile>
 #include <QTimer>
+#include <QComboBox>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include "bin/bin.h"
+#include <QTabWidget>
+#include <QToolBar>
+#include <QQuickWidget>
+#include <QQmlContext>
 #include <QVBoxLayout>
 
 #include <kddockwidgets/LayoutSaver.h>
@@ -196,6 +207,18 @@ QWidget *AgentFrontend::createChatWidget(QWidget *parent)
     return s_panel.data();
 }
 
+bool AgentFrontend::chatInFront()
+{
+    if (!s_panel) {
+        return false;
+    }
+    if (s_panel->isVisible()) {
+        return true;
+    }
+    // start-up: the window is not shown yet, and the fork opens in the Chat workspace
+    return pCore && pCore->window() && !pCore->window()->isVisible();
+}
+
 void AgentFrontend::init()
 {
     static bool done = false;
@@ -204,6 +227,124 @@ void AgentFrontend::init()
     }
     done = true;
     ChatController::self();
+    // nothing blocks: the dialog guard (answers the classic editor's questions by policy) and the keeping (no save)
+    DialogGuard::self()->install();
+    KeepSafe::self()->install();
+    // no save in the Chat workspace: the file commands leave the chrome (menu and toolbar) while the chat is in front,
+    // and the title bar's "modified" mark with them; the classic workspaces get them back
+    {
+        auto *chrome = new QTimer(qApp);
+        chrome->setInterval(700);
+        QObject::connect(chrome, &QTimer::timeout, qApp, []() {
+            static int last = -1;
+            const bool chat = chatInFront() && pCore && pCore->window() && pCore->window()->isVisible();
+            if (chat) {
+                // the classic panels around the chat keep film words (opening a film used to bring "Project Bin" back)
+                const QList<QPair<QString, QString>> titles{{QStringLiteral("project_bin"), i18n("Footage")},
+                                                            {QStringLiteral("effect_stack"), i18n("Effects")},
+                                                            {QStringLiteral("timeline"), i18n("Your cut")}};
+                for (const auto &t : titles) {
+                    if (auto *dock = KDDockWidgets::DockRegistry::self()->dockByName(t.first)) {
+                        if (dock->title() != t.second) {
+                            dock->setTitle(t.second);
+                        }
+                    }
+                }
+            }
+            // the scenes' tabs keep their names, but closing a scene and making a new empty one are file structure: no
+            // close buttons and no "+" in the Chat workspace (the timeline re-enables them whenever a tab opens)
+            if (pCore && pCore->window()) {
+                for (QTabWidget *tabs : pCore->window()->findChildren<QTabWidget *>()) {
+                    if (qstrcmp(tabs->metaObject()->className(), "TimelineTabs") != 0) {
+                        continue;
+                    }
+                    if (chat && tabs->tabsClosable()) {
+                        tabs->setTabsClosable(false);
+                    } else if (!chat && int(chat) != last && !tabs->tabsClosable()) {
+                        tabs->setTabsClosable(tabs->count() > 1);
+                    }
+                    if (QWidget *plus = tabs->cornerWidget(Qt::TopRightCorner); plus && plus->isVisibleTo(tabs) == chat) {
+                        plus->setVisible(!chat);
+                    }
+                }
+            }
+            // the title bar says the film's name only in the Chat workspace (no frame size, rate or "modified" mark)
+            if (pCore && pCore->window() && pCore->currentDoc()) {
+                QString want;
+                if (chat) {
+                    const QUrl u = pCore->currentDoc()->url();
+                    want = u.isValid() && !u.isEmpty() ? QFileInfo(u.toLocalFile()).completeBaseName() : i18n("Your film");
+                    // a film saved per frame shape is "<film> - 16x9": the shape is the editor's business
+                    want.remove(QRegularExpression(QStringLiteral(" - \\d+x\\d+$")));
+                } else if (int(chat) != last) {
+                    want = pCore->currentDoc()->description();
+                }
+                if (!want.isEmpty() && pCore->window()->windowTitle() != want) {
+                    pCore->window()->setWindowTitle(want);
+                }
+            }
+            if (int(chat) == last || !pCore || !pCore->window()) {
+                return;
+            }
+            last = int(chat);
+            // the status bar's key hints leave (or come back); the shot count is said again
+            pCore->window()->showKeyBinding();
+            if (pCore->bin()) {
+                QMetaObject::invokeMethod(pCore->bin(), "updateClipsCount"); // a private slot
+            }
+            // the chrome around the chat speaks film (VOCABULARY.md): the status bar counts shots (bin.cpp reads this),
+            // the edit modes are plain verbs, the viewer's resolution menu goes (smooth playback is the assistant's job)
+            qApp->setProperty("kdenliveChatWorkspace", chat);
+            {
+                static QHash<QAction *, QString> classic;
+                static const QHash<QString, QString> film{{i18n("Normal Mode"), i18n("Select")}, {i18n("Overwrite Mode"), i18n("Overwrite")},
+                                                          {i18n("Insert Mode"), i18n("Insert")}, {i18n("Timeline Edit Mode"), i18n("Edit mode")}};
+                for (QAction *a : pCore->window()->findChildren<QAction *>()) {
+                    const QString was = classic.value(a, a->text());
+                    if (film.contains(was)) {
+                        classic.insert(a, was);
+                        a->setText(chat ? film.value(was) : was);
+                    }
+                }
+                for (QToolBar *tb : pCore->window()->findChildren<QToolBar *>()) {
+                    for (QAction *a : tb->actions()) {
+                        auto *c = qobject_cast<QComboBox *>(tb->widgetForAction(a));
+                        if (c && c->count() > 1 && c->itemText(1).trimmed() == i18n("1080p")) {
+                            a->setVisible(!chat);
+                        }
+                    }
+                }
+            }
+            for (const char *name : {"file_save", "file_save_as", "file_new", "file_open", "file_open_recent", "file_revert"}) {
+                if (QAction *a = pCore->window()->actionCollection()->action(QString::fromLatin1(name))) {
+                    a->setVisible(!chat);
+                }
+            }
+            // one "Share" remains (it opens the existing export window for now; a later stage replaces it)
+            static QString renderText;
+            for (const char *name : {"project_render", "project_render_button"}) {
+                if (QAction *a = pCore->window()->actionCollection()->action(QString::fromLatin1(name))) {
+                    if (renderText.isEmpty()) {
+                        renderText = a->text();
+                    }
+                    a->setText(chat ? i18n("Share") : renderText);
+                    a->setIconText(chat ? i18n("Share") : renderText);
+                }
+            }
+            // the timeline's effect-name badges ("Apply LUT", "Transform") leave the shots in the Chat workspace
+            for (QWidget *w : qApp->allWidgets()) {
+                if (auto *q = qobject_cast<QQuickWidget *>(w)) {
+                    q->rootContext()->setContextProperty(QStringLiteral("chatWorkspace"), chat);
+                }
+            }
+            if (chat) {
+                pCore->window()->setWindowModified(false);
+            } else if (pCore->currentDoc()) {
+                pCore->window()->setWindowModified(pCore->currentDoc()->isModified());
+            }
+        });
+        chrome->start();
+    }
     // after the first layout restore, so that the trace starts with the real document
     QTimer::singleShot(0, TraceRecorder::self(), &TraceRecorder::attachToApplication);
 

@@ -12,6 +12,7 @@
 
 #include <KConfigGroup>
 #include <KSharedConfig>
+#include "agentruntime.h"
 #include "toolregistry.h"
 #include "tools_common.h"
 #include "tracerecorder.h"
@@ -534,6 +535,51 @@ QString ChatController::postCard(const QString &card, const QVariantMap &payload
     return addMessage(m);
 }
 
+void ChatController::retitleShootInCards(const QString &shootId, const QString &title)
+{
+    QStringList ids;
+    for (const ChatMessage &m : m_model.messages()) {
+        if (m.card == QLatin1String("ingest")) {
+            for (const QVariant &v : m.payload.value(QStringLiteral("shoots")).toList()) {
+                if (v.toMap().value(QStringLiteral("id")).toString() == shootId) {
+                    ids << m.id;
+                    break;
+                }
+            }
+        }
+    }
+    for (const QString &id : std::as_const(ids)) {
+        m_model.update(
+            id,
+            [&](ChatMessage &m) {
+                QVariantList shoots = m.payload.value(QStringLiteral("shoots")).toList();
+                for (int i = 0; i < shoots.size(); ++i) {
+                    QVariantMap s = shoots.at(i).toMap();
+                    if (s.value(QStringLiteral("id")).toString() == shootId) {
+                        s.insert(QStringLiteral("title"), title);
+                        shoots[i] = s;
+                    }
+                }
+                m.payload.insert(QStringLiteral("shoots"), shoots);
+                // the folded line too: the same sentence the card builds (IngestCard.arrivalSentence)
+                const QString tail = m.payload.value(QStringLiteral("summaryTail")).toString();
+                if (!tail.isEmpty() && !shoots.isEmpty()) {
+                    QStringList t;
+                    for (const QVariant &v : std::as_const(shoots)) {
+                        t << v.toMap().value(QStringLiteral("title")).toString();
+                    }
+                    const QString names = t.size() == 1 ? t.first() : t.mid(0, t.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + t.last();
+                    m.payload.insert(QStringLiteral("summary"), QStringLiteral("Your footage is in: %1 %2: %3. %4")
+                                                                    .arg(t.size()).arg(t.size() == 1 ? QStringLiteral("shoot") : QStringLiteral("shoots"), names, tail));
+                }
+            },
+            {ChatMessageModel::PayloadRole});
+    }
+    if (!ids.isEmpty()) {
+        scheduleSave();
+    }
+}
+
 bool ChatController::updateCard(const QString &id, const QVariantMap &payloadPatch, const QString &state)
 {
     QList<int> roles;
@@ -543,7 +589,7 @@ bool ChatController::updateCard(const QString &id, const QVariantMap &payloadPat
     if (!state.isEmpty()) {
         roles << ChatMessageModel::StateRole;
     }
-    return m_model.update(
+    const bool ok = m_model.update(
         id,
         [&](ChatMessage &m) {
             for (auto it = payloadPatch.constBegin(); it != payloadPatch.constEnd(); ++it) {
@@ -558,6 +604,52 @@ bool ChatController::updateCard(const QString &id, const QVariantMap &payloadPat
             }
         },
         roles);
+    if (ok && state == QLatin1String("done")) {
+        forwardChoice(id, payloadPatch);
+    }
+    return ok;
+}
+
+// [flow-nothing-blocks] no dead ends: the artist's answer to an assistant's choice card always reaches the assistant.
+// The task that asked takes it as a steer while it runs; when it has already ended, the answer becomes the artist's next
+// message to the chat assistant, so it is taken up at once and never goes nowhere. Options with their own action are run
+// by the card itself; cards that no task posted (the guard's questions) carry their own answers.
+void ChatController::forwardChoice(const QString &id, const QVariantMap &patch)
+{
+    const ChatMessage *m = m_model.find(id);
+    const QVariant chosenV = patch.value(QStringLiteral("chosen"));
+    if (!m || m->card != QLatin1String("choice") || m->taskId.isEmpty() || !chosenV.isValid() || chosenV.isNull()
+        || m->payload.value(QStringLiteral("forwarded")).toBool()) {
+        return;
+    }
+    const QString chosen = chosenV.toString();
+    QString label = chosen;
+    const QVariantList options = m->payload.value(QStringLiteral("options")).toList();
+    for (int i = 0; i < options.size(); ++i) {
+        const QVariantMap o = options.at(i).toMap();
+        const QString oid = o.value(QStringLiteral("id")).toString().isEmpty() ? QString::number(i) : o.value(QStringLiteral("id")).toString();
+        if (oid != chosen) {
+            continue;
+        }
+        if (o.value(QStringLiteral("action")).toMap().contains(QStringLiteral("tool"))) {
+            return;
+        }
+        if (!o.value(QStringLiteral("label")).toString().isEmpty()) {
+            label = o.value(QStringLiteral("label")).toString();
+        }
+    }
+    const QString title = m->payload.value(QStringLiteral("title")).toString();
+    const QString words = title.isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, title);
+    const QString taskId = m->taskId;
+    m_model.update(id, [](ChatMessage &x) { x.payload.insert(QStringLiteral("forwarded"), true); }, {ChatMessageModel::PayloadRole});
+    TraceRecorder::self()->record(QStringLiteral("chat.choice_forwarded"), QJsonObject{{QStringLiteral("message"), id}, {QStringLiteral("chosen"), chosen}},
+                                  QStringLiteral("user"));
+    QTimer::singleShot(0, this, [this, taskId, words]() {
+        if (AgentRuntime::self() && AgentRuntime::self()->steerTask(taskId, words)) {
+            return;
+        }
+        send(words);
+    });
 }
 
 QString ChatController::postMessage(const QString &kind, const QString &text, const QVariantMap &options)
@@ -1318,7 +1410,9 @@ void ChatController::registerTools()
                            {QStringLiteral("activity"), self->m_busy ? self->m_busyText : QString()},
                            {QStringLiteral("title"), self->m_library.value(QStringLiteral("title")).toString()},
                            {QStringLiteral("context"), chips},
-                           {QStringLiteral("tabs"), tabs}};
+                           {QStringLiteral("tabs"), tabs},
+                           {QStringLiteral("status"), QJsonObject::fromVariantMap(self->m_status)},
+                           {QStringLiteral("ready"), QJsonObject::fromVariantMap(self->m_library.value(QStringLiteral("ready")).toMap())}};
     };
     r->add(view);
 

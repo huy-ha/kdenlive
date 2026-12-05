@@ -18,6 +18,7 @@
 #include <KNotification>
 #include <KStatefulBrush>
 
+#include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -108,15 +109,25 @@ void StatusBarMessageLabel::mousePressEvent(QMouseEvent *event)
     }
 }
 
+// [flow] the Chat workspace's status bar says no classic messages, file paths or key hints (the assistant speaks in the
+// chat); the shot count (setSelectionMessage / the bin's count) stays. The classic workspaces are unchanged.
+static bool flowChatWorkspace()
+{
+    return qApp && qApp->property("kdenliveChatWorkspace").toBool();
+}
+
 void StatusBarMessageLabel::setKeyMap(const QString &text)
 {
-    m_keyMap->setText(text);
     m_keymapText = text;
+    m_keyMap->setText(flowChatWorkspace() ? QString() : text);
 }
 
 void StatusBarMessageLabel::setTmpKeyMap(const QString &text)
 {
-    if (text.isEmpty()) {
+    if (flowChatWorkspace()) {
+        // only the bin's shot count ("<b>7</b> shots | ", see Bin::showBinInfo) is said here; hover hints are not
+        m_keyMap->setText(text.contains(QLatin1String(" shots")) ? text : QString());
+    } else if (text.isEmpty()) {
         m_keyMap->setText(m_keymapText);
     } else {
         m_keyMap->setText(text);
@@ -145,6 +156,10 @@ void StatusBarMessageLabel::setSelectionMessage(const QString &text)
 
 void StatusBarMessageLabel::setMessage(const QString &text, MessageType type, int timeoutMS)
 {
+    if (flowChatWorkspace() && !text.isEmpty()) {
+        m_label->clear();
+        return;
+    }
     if (type == TooltipMessage) {
         m_tooltipText = text;
         if (m_currentMessage.type == DefaultMessage) {

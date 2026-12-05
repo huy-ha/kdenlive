@@ -123,7 +123,7 @@ def main():
     check(len(video_clips(ed, seq)) == len(items) + 1, "the key press undid nothing (%d video clips)" % len(video_clips(ed, seq)))
     index, texts = undo_texts(ed)
     tail = texts[-4:]
-    check(index == base_index + 4 and tail[0] == "Append %d clips" % len(items) and sorted(t.split()[0] for t in tail[1:]) == ["Audio", "probe", "probe"],
+    check(index == base_index + 4 and tail[0] == "Add %d shots to the cut" % len(items) and sorted(t.split()[0] for t in tail[1:]) == ["Audio", "probe", "probe"],
           "undo stack: one append step, then the three card edits (%s)" % tail)
     ed.ok("project.undo_stack", {"do": "undo"})
     ed.ok("project.undo_stack", {"do": "undo"})
@@ -172,7 +172,7 @@ def main():
           "the artist's reads answered during the append while their own edit waited (%s)" % ", ".join("%s %.2f s" % x for x in read_waits))
     check(all(w < 2.0 for _, w in read_waits), "none of those reads waited for the append (slowest %.2f s)" % max([w for _, w in read_waits] or [0]))
     index, texts = undo_texts(ed)
-    check(index == base_index + 2 and texts[-2] == "Append 20 clips" and texts[-1].split()[0] == "Audio",
+    check(index == base_index + 2 and texts[-2] == "Add 20 shots to the cut" and texts[-1].split()[0] == "Audio",
           "undo stack: the append, then the artist's gain as its own step (%s)" % texts[-2:])
     time.sleep(0.5)  # the trace compares snapshots off the undo signal, a moment later
     lines = ed.ok("trace.tail", {"n": 60}).get("lines", [])
@@ -234,7 +234,7 @@ def main():
     names = [c["name"] for c in info["binClips"]]
     check(not any(n.startswith("copy") for n in names) and "Many" not in str(info.get("folders", "")), "nothing was imported into document B (%s)" % names[:6])
     _, texts = undo_texts(ed, 10)
-    check(not any(t.startswith("Import") for t in texts), "document B's undo history has no import step (%s)" % texts[-3:])
+    check(not any(t.startswith(("Import", "Bring in")) for t in texts), "document B's undo history has no import step (%s)" % texts[-3:])
     check(ed.ok("debug.orphan_models")["orphans"] == 0, "no timeline model of document A is kept alive by a tool")
 
     print("3. another document opened while a chunked append runs")
@@ -254,7 +254,7 @@ def main():
     check(not app2.result.get("ok") and "switched" in (app2.result.get("error") or ""), "the append stopped (%s)" % (app2.result.get("error") or "ok")[:90])
     time.sleep(1.0)
     _, texts = undo_texts(ed, 10)
-    check(not any(t.startswith("Append") for t in texts), "document B's undo history has no append step (%s)" % texts[-3:])
+    check(not any(t.startswith(("Append", "Add ")) for t in texts), "document B's undo history has no append step (%s)" % texts[-3:])
     check(ed.ok("debug.orphan_models")["orphans"] == 0,
           "the append keeps no timeline model of document A alive (it died with its document, not later with the tool)")
 

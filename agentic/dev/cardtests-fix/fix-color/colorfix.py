@@ -40,7 +40,7 @@ KIT = os.environ.get('CARDTESTS_KIT', os.path.join(os.path.dirname(TREE), 'mac-p
 os.environ.setdefault('KDL_BUILD', os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE)))
 sys.path.insert(0, KIT)
 import common.instance as kit_instance  # noqa: E402
-from common.instance import Instance  # noqa: E402
+from common.instance import Instance, scratch_dir  # noqa: E402
 from common.cards import Chat  # noqa: E402
 from common import library, compare  # noqa: E402
 
@@ -68,12 +68,15 @@ def wait_for(fn, timeout=6.0, poll=0.15):
 
 
 def make_instance(name):
-    inst = Instance(name)
+    # one home and one settings file per build: the same test run from another work tree (same name, same shared
+    # scratch folder) used to wipe this run's library mid-test and leave its keep marker in this run's settings
+    build = os.path.basename(os.environ['KDL_BUILD'].rstrip('/'))
+    inst = Instance(name, scratch=os.path.join(os.path.dirname(scratch_dir(name)), '%s-%s' % (name, build), 'inst'))
     inst.instance = name
     inst.name = '%s-%s' % (os.path.basename(inst.build.rstrip('/')), name)
     inst.socket = '/tmp/kdl-%s.sock' % inst.name
     inst.rundir = '/tmp/kdl-%s' % inst.name
-    inst.config = 'kdenlive-fork-%src' % name
+    inst.config = 'kdenlive-fork-%s-%src' % (build, name)
     inst.settings_path = os.path.expanduser('~/Library/Preferences/' + inst.config)
     return inst
 
@@ -234,8 +237,9 @@ def sec_nolut(chat):
         s0 = chat.trace_seq()
         cid = chat.open_panel('color', clipId=clip['id'])
         chat.wait_complete(cid, timeout=30)
-        note = wait_for(lambda: 'made again' in (chat.card_eval(cid, 'card.lutNote') or ''), 10)
-        check('nolut: the card says the picture file was made again', bool(note), chat.card_eval(cid, 'card.lutNote'))
+        # the sentence speaks film since 98986c5f6b ("... The grade is back."; it said "the picture file was made again")
+        note = wait_for(lambda: 'grade is back' in (chat.card_eval(cid, 'card.lutNote') or ''), 10)
+        check('nolut: the card says the grade is back', bool(note), chat.card_eval(cid, 'card.lutNote'))
         calls = gset_calls(chat, s0)
         check('nolut: no grade.set (a repair is not an edit)', len(calls) == 0, [c.get('args', {}).get('label') for c in calls])
         reps = chat.trace(type='tool.call', since_seq=s0, where=lambda e: e.get('tool') == 'grade.repair')
@@ -244,7 +248,7 @@ def sec_nolut(chat):
         check('nolut: the clip now points at an existing LUT file', st.get('lut') and os.path.exists(st['lut']) and not st.get('lutMissing'), st.get('lut'))
         chat.ensure_visible(cid)
         texts = chat.texts(chat.card_items(cid))
-        check('nolut: the note is shown in the card', any('made again' in t for t in texts))
+        check('nolut: the note is shown in the card', any('grade is back' in t for t in texts))
         big = big_frame(chat, cid)
         card = shot_big(chat, cid, os.path.join(SCRATCH, 'nolut-card.png'))['path']
         src = chat.card_eval(cid, 'card.frame.src') or ''

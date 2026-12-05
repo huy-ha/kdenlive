@@ -1600,7 +1600,7 @@ Rectangle {
                     height: effectLabel.height
                     anchors.top: labelRect.bottom
                     anchors.left: labelRect.left
-                    visible: labelRect.visible && clipRoot.effectNames != '' && container.showDetails
+                    visible: labelRect.visible && clipRoot.effectNames != '' && container.showDetails && !(typeof chatWorkspace !== 'undefined' && chatWorkspace) // qmllint disable unqualified
                     Rectangle {
                         // effects toggle button background
                         id: effectsToggle

@@ -12,10 +12,10 @@ import "../../controls"
 // (ClipDrag). The tile owns no state: selection, current item and renaming live in the browser.
 Item {
     id: tile
-    // VoiceOver: "C0076.MP4, 0:23, anamorphic 1.6×, selected"; press opens it in the viewer
+    // VoiceOver: "<caption>, 0:23, widescreen lens, selected"; press opens it in the viewer
     Accessible.role: Accessible.ListItem
     Accessible.name: (tile.clipData.name || "Shot") + (tile.clipData.durationText ? ", " + tile.clipData.durationText : "")
-                     + (tile.clipData.anamorphic ? ", anamorphic" : "") + (tile.clipData.attention ? ", needs attention" : "")
+                     + (tile.clipData.anamorphic ? ", widescreen lens" : "") + (tile.clipData.attention ? ", worth a look" : "")
     Accessible.selected: tile.selected
     Accessible.selectable: true
     Accessible.onPressAction: tile.browser.openClip(tile.clipData)
@@ -56,7 +56,7 @@ Item {
         // factual badges live on the picture (no text band under the grid): squeeze, and the log format when mixed
         badge: {
             var c = tile.clipData, p = []
-            if (c.anamorphic) p.push(c.squeeze ? c.squeeze + "×" : "Anamorphic")
+            if (c.anamorphic) p.push(c.squeeze ? c.squeeze + "×" : "Widescreen lens")
             if (c.log && !tile.browser.lib.uniformLog) p.push(c.log)
             return p.join(" · ")
         }

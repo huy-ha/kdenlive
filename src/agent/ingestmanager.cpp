@@ -8,10 +8,14 @@
 #include "agentruntime.h"
 #include "automationserver.h"
 #include "chatcontroller.h"
+#include "keepsafe.h"
+#include "dialogguard.h"
 #include "toolregistry.h"
 #include "core.h"
 #include "doc/kdenlivedoc.h"
 #include <QTimer>
+#include <QPointer>
+#include <QSet>
 
 #include <QCoreApplication>
 #include <QDate>
@@ -58,8 +62,8 @@ void IngestManager::init()
         const QVariantMap lib = ChatController::self()->library();
         const QString root = lib.value(QStringLiteral("root")).toString();
         if (root.isEmpty() || !QFileInfo::exists(root + QStringLiteral("/documents.json")) || !pCore || !pCore->currentDoc()
-            || !pCore->currentDoc()->url().isEmpty()) {
-            return;
+            || !pCore->currentDoc()->url().isEmpty() || KeepSafe::self()->restorePending()) {
+            return; // after a crash the kept film comes back instead (KeepSafe)
         }
         QString doc = lib.value(QStringLiteral("currentDocument")).toString();
         if (doc.isEmpty()) {
@@ -165,6 +169,15 @@ void IngestManager::registerTools()
             return QJsonObject{{QStringLiteral("running"), false}};
         }
         m_proc->terminate();
+        // say it at once (IL-9); the session stops between two steps and posts what is kept. If it is not gone
+        // within a few seconds it is ended: nothing it was doing is half-applied (every step is one undoable call)
+        ChatController::self()->updateCard(m_cardId, {{QStringLiteral("stopping"), true}});
+        QPointer<QProcess> p = m_proc;
+        QTimer::singleShot(4000, this, [p]() {
+            if (p && p->state() != QProcess::NotRunning) {
+                p->kill();
+            }
+        });
         return QJsonObject{{QStringLiteral("cancelling"), true}};
     };
     TR::self()->add(cancel);
@@ -195,10 +208,13 @@ void IngestManager::registerTools()
 
     ToolSpec open;
     open.name = QStringLiteral("library.open_document");
-    open.description = QStringLiteral("Open another document of the library (for example the 2.39:1 one). The current document is saved first; "
-                                      "the conversation stays.");
+    open.description = QStringLiteral("Open another document of the library (for example the 2.39:1 one). The current document is kept safe first "
+                                      "(saved and snapshotted); the artist's undo history starts fresh in it. Nothing opens by itself: a call that names a "
+                                      "scene of the other document says it isn't open and the chat offers the artist a button to open it. "
+                                      "The conversation stays.");
     open.schema = TR::obj({{QStringLiteral("document"), TR::str(QStringLiteral("document id from library.documents, or its file"))},
-                           {QStringLiteral("save"), TR::boolean(QStringLiteral("save the current document first (default true)"))}},
+                           {QStringLiteral("save"), TR::boolean(QStringLiteral("save the current document first (default true)"))},
+                           {QStringLiteral("scene"), TR::str(QStringLiteral("sequence uuid to show once it is open"))}},
                           {QStringLiteral("document")});
     open.effect = ToolSpec::Edit;
     open.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
@@ -219,21 +235,28 @@ void IngestManager::registerTools()
             reply.fail(QStringLiteral("That scene isn't in this film. Nothing changed."));
             return;
         }
+        // rule 4: an assistant opens another scene only at the artist's pause (never while they play, drag or type)
+        if (ctx.actor == QLatin1String("agent") && !DialogGuard::self()->artistAtPause(3000)) {
+            reply.fail(QStringLiteral("The artist is working in the open scene right now, so I didn't open the other one. Nothing changed; try again at a pause."));
+            return;
+        }
         ToolContext c = ctx;
         const QString docId = args.value(QLatin1String("document")).toString();
-        auto open = [path, c, reply, docId]() {
+        const QString scene = args.value(QLatin1String("scene")).toString();
+        auto open = [path, c, reply, docId, scene]() {
             TR::self()->call(QStringLiteral("project.open"), QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("discard"), true}}, c,
-                             [reply, docId](bool ok, const QJsonObject &r, const QString &e) {
+                             [reply, docId, scene](bool ok, const QJsonObject &r, const QString &e) {
                                  if (ok) {
                                      AgentTools::applyShootTitlesToOpenDocument();
                                      AgentTools::refreshCaptions(true);
                                      ChatController::self()->setLibrary({{QStringLiteral("currentDocument"), docId}});
-                                     // the header's chips follow the document: frame format and rate
-                                     const QJsonObject pr = r.value(QLatin1String("profile")).toObject();
-                                     if (!pr.isEmpty()) {
-                                         ChatController::self()->setStatus(
-                                             {{QStringLiteral("format"), QStringLiteral("%1\u00d7%2").arg(pr.value(QLatin1String("width")).toInt()).arg(pr.value(QLatin1String("height")).toInt())},
-                                              {QStringLiteral("fps"), QStringLiteral("%1p").arg(pr.value(QLatin1String("fps")).toDouble(), 0, 'f', 3)}});
+                                     if (!scene.isEmpty()) {
+                                         ToolContext sys;
+                                         sys.actor = QStringLiteral("system");
+                                         sys.origin = QStringLiteral("open:scene");
+                                         TR::self()->call(QStringLiteral("sequence.activate"), QJsonObject{{QStringLiteral("sequence"), scene}}, sys,
+                                                          [reply, r](bool, const QJsonObject &, const QString &) { reply.ok(r); });
+                                         return;
                                      }
                                      reply.ok(r);
                                  } else {
@@ -243,7 +266,9 @@ void IngestManager::registerTools()
         };
         const bool modified = pCore && pCore->currentDoc() && pCore->currentDoc()->isModified() && !pCore->currentDoc()->url().isEmpty();
         if (modified && args.value(QLatin1String("save")).toBool(true)) {
-            TR::self()->call(QStringLiteral("project.save"), {}, c, [open](bool, const QJsonObject &, const QString &) { open(); });
+            // rule 8: kept safe (a true save and a copy to go back to) before the other shape opens
+            TR::self()->call(QStringLiteral("film.keep_now"), QJsonObject{{QStringLiteral("reason"), QStringLiteral("before switching scenes")}}, c,
+                             [open](bool, const QJsonObject &, const QString &) { open(); });
         } else {
             open();
         }
@@ -285,6 +310,39 @@ QJsonArray toBinIds(const QJsonArray &clipIds, const QHash<QString, QString> &bi
     }
     return out;
 }
+/** rule 2 (no faces): nothing that groups or filters people by their faces reaches a tool's caller (the browser or the
+    assistant), also from a library made before the faces tag was dropped */
+bool isFaceTag(const QString &t)
+{
+    return t == QLatin1String("has-faces") || t.compare(QLatin1String("Has faces"), Qt::CaseInsensitive) == 0 || t.startsWith(QLatin1String("face"))
+        || t.startsWith(QLatin1String("person")) || t.startsWith(QLatin1String("people"));
+}
+
+void withoutFaces(QJsonObject &clip)
+{
+    QJsonObject tags = clip.value(QLatin1String("tags")).toObject();
+    for (const QString &k : tags.keys()) {
+        QJsonArray kept;
+        for (const QJsonValue &t : tags.value(k).toArray()) {
+            if (!isFaceTag(t.toString())) {
+                kept.append(t);
+            }
+        }
+        tags.insert(k, kept);
+    }
+    if (clip.contains(QLatin1String("tags")) && clip.value(QLatin1String("tags")).isObject()) {
+        clip.insert(QStringLiteral("tags"), tags);
+    }
+    QJsonObject an = clip.value(QLatin1String("analysis")).toObject();
+    if (an.contains(QLatin1String("vision"))) {
+        QJsonObject vis = an.value(QLatin1String("vision")).toObject();
+        vis.remove(QStringLiteral("faces_frac"));
+        vis.remove(QStringLiteral("max_face"));
+        vis.remove(QStringLiteral("faces"));
+        an.insert(QStringLiteral("vision"), vis);
+        clip.insert(QStringLiteral("analysis"), an);
+    }
+}
 } // namespace
 
 void IngestManager::registerLibraryBrowserTools()
@@ -307,6 +365,7 @@ void IngestManager::registerLibraryBrowserTools()
             QJsonArray clips = lib.value(QLatin1String("clips")).toArray();
             for (int i = 0; i < clips.size(); ++i) {
                 QJsonObject c = clips.at(i).toObject();
+                withoutFaces(c);
                 const QString b = bins.value(c.value(QLatin1String("id")).toString());
                 if (!b.isEmpty()) {
                     c.insert(QStringLiteral("binId"), b);
@@ -314,6 +373,15 @@ void IngestManager::registerLibraryBrowserTools()
                 clips[i] = c;
             }
             lib.insert(QStringLiteral("clips"), clips);
+            QJsonArray cols;
+            for (const QJsonValue &v : lib.value(QLatin1String("collections")).toArray()) {
+                if (!isFaceTag(v.toObject().value(QLatin1String("tag")).toString())) {
+                    cols.append(v);
+                }
+            }
+            if (lib.contains(QLatin1String("collections"))) {
+                lib.insert(QStringLiteral("collections"), cols);
+            }
             QJsonObject l = lib.value(QLatin1String("library")).toObject();
             l.insert(QStringLiteral("root"), root);
             lib.insert(QStringLiteral("library"), l);
@@ -386,35 +454,59 @@ void IngestManager::registerLibraryBrowserTools()
                 return o;
             });
 
-    ToolSpec reveal;
-    reveal.name = QStringLiteral("library.reveal");
-    reveal.description = QStringLiteral("Show library clips' source files in the Finder.");
-    reveal.schema = TR::obj({{QStringLiteral("clipIds"), TR::array(TR::str())}}, {QStringLiteral("clipIds")});
-    reveal.effect = ToolSpec::View;
-    reveal.agent = false;
-    reveal.run = [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+    // a damaged shot the artist chose to leave out: never looked at again, never counted, never shown (library.json)
+    ToolSpec leaveOut;
+    leaveOut.name = QStringLiteral("library.leave_out");
+    leaveOut.description = QStringLiteral("Leave damaged shots out of the film for good (they are not looked at again). Or bring them back with back:true.");
+    leaveOut.schema = TR::obj({{QStringLiteral("clipIds"), TR::array(TR::str())}, {QStringLiteral("back"), TR::boolean()}}, {QStringLiteral("clipIds")});
+    leaveOut.effect = ToolSpec::Edit;
+    leaveOut.run = [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        if (m_proc) {
+            return TR::error(QStringLiteral("Your footage is still being looked at; try again in a moment. Nothing changed."));
+        }
         const QString root = ChatController::self()->library().value(QStringLiteral("root")).toString();
         QFile f(root + QStringLiteral("/library.json"));
-        if (!f.open(QIODevice::ReadOnly)) {
-            return TR::error(QStringLiteral("no library"));
+        if (root.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+            return TR::error(QStringLiteral("There is no footage here yet. Nothing changed."));
         }
-        QStringList want;
+        QJsonObject lib = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        QSet<QString> want;
         for (const QJsonValue &v : args.value(QLatin1String("clipIds")).toArray()) {
-            want << v.toString();
+            want.insert(v.toString());
         }
-        QStringList paths;
-        for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("clips")).toArray()) {
-            if (want.contains(v.toObject().value(QLatin1String("id")).toString())) {
-                paths << v.toObject().value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString();
+        const bool back = args.value(QLatin1String("back")).toBool();
+        QJsonArray clips = lib.value(QLatin1String("clips")).toArray();
+        int n = 0;
+        for (int i = 0; i < clips.size(); ++i) {
+            QJsonObject c = clips.at(i).toObject();
+            if (want.contains(c.value(QLatin1String("id")).toString())) {
+                if (back) {
+                    c.remove(QStringLiteral("left_out"));
+                } else {
+                    c.insert(QStringLiteral("left_out"), true);
+                }
+                clips[i] = c;
+                ++n;
             }
         }
-        if (paths.isEmpty()) {
-            return TR::error(QStringLiteral("no such clips"));
+        lib.insert(QStringLiteral("clips"), clips);
+        QFile w(root + QStringLiteral("/library.json.part"));
+        if (!w.open(QIODevice::WriteOnly) || w.write(QJsonDocument(lib).toJson(QJsonDocument::Compact)) < 0) {
+            return TR::error(QStringLiteral("That couldn't be kept; nothing changed. Try again"));
         }
-        QProcess::startDetached(QStringLiteral("/usr/bin/open"), QStringList{QStringLiteral("-R")} + paths);
-        return QJsonObject{{QStringLiteral("revealed"), paths.size()}};
+        w.close();
+        QFile::remove(root + QStringLiteral("/library.json"));
+        QFile::rename(root + QStringLiteral("/library.json.part"), root + QStringLiteral("/library.json"));
+        ChatController::self()->setLibrary({{QStringLiteral("revision"), QDateTime::currentMSecsSinceEpoch()}});
+        const QVariantMap needs = ChatController::self()->status().value(QStringLiteral("needs")).toMap();
+        if (!back && needs.value(QStringLiteral("count")).toInt() > 0) {
+            ChatController::self()->setStatus({{QStringLiteral("needs"), QVariantMap{{QStringLiteral("count"), qMax(0, needs.value(QStringLiteral("count")).toInt() - n)},
+                                                                                    {QStringLiteral("card"), needs.value(QStringLiteral("card"))}}}});
+        }
+        return QJsonObject{{QStringLiteral("changed"), n}};
     };
-    TR::self()->add(reveal);
+    TR::self()->add(leaveOut);
 
     ToolSpec select;
     select.name = QStringLiteral("library.select");
@@ -459,7 +551,7 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
     }
     m_startedAt = QDateTime::currentMSecsSinceEpoch();
     m_cardId = chat->postCard(QStringLiteral("ingest"),
-                              {{QStringLiteral("title"), QStringLiteral("Ingest")},
+                              {{QStringLiteral("title"), QStringLiteral("Your footage")},
                                {QStringLiteral("phase"), QStringLiteral("waiting")},
                                {QStringLiteral("base"), lib.value(QStringLiteral("base"))},
                                {QStringLiteral("library"), QVariantMap{{QStringLiteral("name"), libName}, {QStringLiteral("root"), libraryDir}}},
@@ -511,7 +603,11 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
     });
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus status) {
         ChatController *chat = ChatController::self();
-        if (status != QProcess::NormalExit || (code != 0 && code != 4)) {
+        const bool stopping = chat->message(m_cardId).value(QLatin1String("payload")).toObject().value(QLatin1String("stopping")).toBool();
+        if (stopping && code != 0) {
+            // the artist pressed Stop: honest, in one line; what was brought in stays (each step was one undoable call)
+            chat->updateCard(m_cardId, {{QStringLiteral("phase"), QStringLiteral("cancelled")}, {QStringLiteral("stopping"), false}}, QStringLiteral("done"));
+        } else if (status != QProcess::NormalExit || (code != 0 && code != 4)) {
             chat->updateCard(m_cardId,
                              {{QStringLiteral("phase"), QStringLiteral("failed")},
                               {QStringLiteral("message"), QStringLiteral("Getting to know your footage stopped before the end. What was done is kept. Resume to pick up where it left off.")},
@@ -530,6 +626,11 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
             }
         }
         chat->setBusy(false);
+        {
+            QVariantMap a = chat->status().value(QStringLiteral("arrival")).toMap();
+            a.insert(QStringLiteral("running"), false);
+            chat->setStatus({{QStringLiteral("arrival"), a}});
+        }
         p->deleteLater();
         m_proc = nullptr;
         if (status == QProcess::NormalExit && code == 0) {
@@ -581,6 +682,13 @@ void IngestManager::onLine(const QByteArray &line)
             : phase == QLatin1String("cancelled")           ? QStringLiteral("done")
                                                             : QStringLiteral("running");
         chat->updateCard(m_cardId, payload, state);
+        // the top of the chat: "Getting to know your footage · n of m shots", and "1 thing needs you" for damaged shots
+        const QVariantMap arr = payload.value(QStringLiteral("arrival")).toMap();
+        const int damaged = payload.value(QStringLiteral("damaged")).toList().size();
+        chat->setStatus({{QStringLiteral("arrival"), QVariantMap{{QStringLiteral("done"), arr.value(QStringLiteral("done"))},
+                                                                 {QStringLiteral("total"), arr.value(QStringLiteral("total"))},
+                                                                 {QStringLiteral("running"), state == QLatin1String("running")}}},
+                         {QStringLiteral("needs"), QVariantMap{{QStringLiteral("count"), damaged}, {QStringLiteral("card"), m_cardId}}}});
     } else if (type == QLatin1String("library")) {
         chat->setLibrary(o.value(QLatin1String("library")).toObject().toVariantMap());
     } else if (type == QLatin1String("status")) {

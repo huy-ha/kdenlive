@@ -6,6 +6,7 @@
 #include "toolregistry.h"
 #include "agentroles.h"
 #include "tracerecorder.h"
+#include "dialogguard.h"
 #include "core.h"
 #include "doc/docundostack.hpp"
 
@@ -13,6 +14,7 @@
 #include <functional>
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QSet>
 #include <QFileInfo>
@@ -35,6 +37,8 @@ struct Frame
 QList<Frame> s_stack;
 bool s_clientEntry = false; // [two-tier] set while a socket client's call enters the registry
 bool independentTool(const QString &name);
+int modalWaitMs();
+int asyncLimitMs(const QString &name);
 bool readLaneTool(const QString &name);
 
 QString typeOf(const QJsonValue &v)
@@ -293,6 +297,59 @@ void watchUndoStack()
         }
         lastIndex = index;
     });
+}
+
+/** [flow-footage] rule 3 (the artist's undo is the artist's): which calls stay off the artist's undo stack. The arrival
+    of footage and its set-up (actor system) and the assistant's naming of shoots, shots and the film are housekeeping;
+    they are reversed from the line that announced them (a compensating operation), never by Command-Z. */
+bool keepsOffArtistUndo(const ToolSpec &spec, const ToolContext &ctx)
+{
+    if (spec.effect != ToolSpec::Edit || ctx.nested) {
+        return false;
+    }
+    if (ctx.actor == QLatin1String("system")) {
+        return true;
+    }
+    static const QStringList naming{QStringLiteral("library.title_shoot"), QStringLiteral("library.title_film"), QStringLiteral("library.caption_shots")};
+    return ctx.actor == QLatin1String("agent") && naming.contains(spec.name);
+}
+
+QVector<const QUndoCommand *> stackCommands(QUndoStack *st)
+{
+    QVector<const QUndoCommand *> v;
+    for (int i = 0; st && i < st->count(); ++i) {
+        v << st->command(i);
+    }
+    return v;
+}
+
+/** Takes the commands a housekeeping call pushed off the top of the undo stack without reverting them: an obsolete
+    command is deleted by QUndoStack::undo() without its undo() being run. Only commands on top (nothing of the artist's
+    above them) and only outside a macro; returns how many were taken off. */
+int detachFromArtistUndo(QUndoStack *st, const QVector<const QUndoCommand *> &before, const QString &tool)
+{
+    if (!st || st->index() == 0 || !st->canUndo() || st->index() != st->count()) {
+        return 0;
+    }
+    QStringList texts;
+    TraceRecorder::self()->setDetaching(true);
+    while (st->index() > 0 && st->index() == st->count() && st->canUndo()) {
+        auto *top = const_cast<QUndoCommand *>(st->command(st->index() - 1));
+        if (!top || before.contains(top)) {
+            break;
+        }
+        texts << top->text();
+        top->setObsolete(true);
+        st->undo();
+    }
+    TraceRecorder::self()->setDetaching(false);
+    if (!texts.isEmpty()) {
+        TraceRecorder::self()->record(QStringLiteral("undo.detach"),
+                                      QJsonObject{{QStringLiteral("tool"), tool}, {QStringLiteral("commands"), QJsonArray::fromStringList(texts)},
+                                                  {QStringLiteral("index"), st->index()}},
+                                      QStringLiteral("system"));
+    }
+    return texts.size();
 }
 }
 
@@ -565,6 +622,43 @@ QString ToolRegistry::call(const QString &name, const QJsonObject &args, const T
     // handler pumps the event loop is not: the server enters through callFromClient(), which clears the flag
     q.ctx.nested = !s_clientEntry && QThread::currentThread() == thread() && !s_stack.isEmpty();
     s_clientEntry = false; // calls the handler makes from here on are nested again
+    // [flow-nothing-blocks] the artist's own calls are watched: one that waits for more than a few seconds is announced
+    // (slowCall) in film words by the dialog guard, and the line goes away when it ends (slowCallEnded)
+    if (!q.ctx.nested && q.ctx.actor == QLatin1String("user") && QThread::currentThread() == thread()) {
+        const QString id = q.ctx.callId;
+        m_watched.insert(id, Watched{name, QDateTime::currentMSecsSinceEpoch(), false});
+        QPointer<ToolRegistry> self(this);
+        ToolReply::Done inner = q.done;
+        q.done = [self, id, inner](bool ok, const QJsonObject &result, const QString &error) {
+            if (self) {
+                const Watched w = self->m_watched.take(id);
+                if (w.announced) {
+                    Q_EMIT self->slowCallEnded(id, ok);
+                }
+            }
+            if (inner) {
+                inner(ok, result, error);
+            }
+        };
+        if (!m_watchTimer) {
+            m_watchTimer = new QTimer(this);
+            m_watchTimer->setInterval(1000);
+            connect(m_watchTimer, &QTimer::timeout, this, [this]() {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                for (auto it = m_watched.begin(); it != m_watched.end(); ++it) {
+                    if (!it->announced && now - it->since > 4000) {
+                        it->announced = true;
+                        QString holder;
+                        if (!s_stack.isEmpty()) {
+                            holder = s_stack.first().tool;
+                        }
+                        Q_EMIT slowCall(it.key(), it->tool, holder, QApplication::activeModalWidget() != nullptr);
+                    }
+                }
+            });
+            m_watchTimer->start();
+        }
+    }
     if (QThread::currentThread() != thread()) {
         // tools only run on the GUI thread
         QMetaObject::invokeMethod(this, [this, q]() { execute(q); }, Qt::QueuedConnection);
@@ -589,11 +683,36 @@ void ToolRegistry::dispatch(const Queued &q, int waitedMs)
     // Kdenlive's own progress dialog (opening a document: at start-up the library's document is restored) is modal
     // but closes by itself: a call that would touch the project waits for it instead of failing with "a dialog is
     // open" or running inside its nested event loop. At most two minutes; then the call runs and the gates answer.
-    if (auto *progress = qobject_cast<QProgressDialog *>(QApplication::activeModalWidget()); progress && waitedMs < 120000) {
+    // [flow-nothing-blocks] any other modal dialog: the dialog guard answers the ones it knows on a queued call, so a call
+    // waits for it (a few seconds) instead of failing with "close it first"; after that the call runs and the gates say,
+    // in one sentence, that the editor waits for an answer in its own window.
+    if (QWidget *modal = QApplication::activeModalWidget()) {
+        const bool progress = qobject_cast<QProgressDialog *>(modal) != nullptr;
+        const int limit = progress ? 120000 : (DialogGuard::self()->handling() ? 20000 : modalWaitMs());
         const ToolSpec *spec = find(q.name);
         const QString name = spec ? spec->name : q.name;
-        if (!independentTool(name) && !readLaneTool(name)) {
+        if (waitedMs < limit && !independentTool(name) && !readLaneTool(name)) {
+            if (waitedMs == 0) {
+                TraceRecorder::self()->record(QStringLiteral("tool.waits_for_dialog"), QJsonObject{{QStringLiteral("tool"), name}, {QStringLiteral("title"), modal->windowTitle()}},
+                                              q.ctx.actor);
+            }
             QTimer::singleShot(100, this, [this, q, waitedMs]() { dispatch(q, waitedMs + 100); });
+            return;
+        }
+    }
+    // [flow-nothing-blocks] rule 8: a call aimed at a scene in the film's other document switches there by itself
+    // (the work is kept first) and then runs; never for a tool's own nested calls
+    if (m_switchHook && s_stack.isEmpty() && q.args.value(QLatin1String("sequence")).isString()) {
+        const ToolSpec *spec = find(q.name);
+        const QString name = spec ? spec->name : q.name;
+        if (!independentTool(name)
+            && m_switchHook(name, q.args, q.ctx, [this, q](bool ok, const QString &error) {
+                   if (ok) {
+                       dispatch(q, 0);
+                   } else if (q.done) {
+                       q.done(false, QJsonObject(), error);
+                   }
+               })) {
             return;
         }
     }
@@ -623,6 +742,26 @@ void ToolRegistry::dispatch(const Queued &q, int waitedMs)
 }
 
 namespace {
+int asyncLimitMs(const QString &name)
+{
+    // long by nature: footage arriving, many shots going into a cut, a scene opening, an assistant's whole task
+    static const QSet<QString> slow{QStringLiteral("library.import"), QStringLiteral("library.ingest"), QStringLiteral("sequence.append"),
+                                    QStringLiteral("sequence.duplicate"), QStringLiteral("project.open"), QStringLiteral("project.create"),
+                                    QStringLiteral("library.open_document"), QStringLiteral("proposal.begin"), QStringLiteral("proposal.merge"),
+                                    QStringLiteral("task.start"), QStringLiteral("audio.normalize"), QStringLiteral("setup.apply")};
+    const int v = qEnvironmentVariableIntValue("KDL_TOOL_TIMEOUT_MS");
+    if (v > 0) {
+        return v;
+    }
+    return slow.contains(name) ? 15 * 60 * 1000 : 120 * 1000;
+}
+
+int modalWaitMs()
+{
+    const int v = qEnvironmentVariableIntValue("KDL_MODAL_WAIT_MS");
+    return v > 0 ? v : 8000;
+}
+
 /** tools that never touch the project's models: safe at any time, even inside Kdenlive's nested event loops */
 bool independentTool(const QString &name)
 {
@@ -642,7 +781,10 @@ bool independentTool(const QString &name)
                                      // the interface at any time too (tests of what the classic interface does mid-hold)
                                      QStringLiteral("ui.key"), QStringLiteral("ui.click"), QStringLiteral("ui.drag"),
                                      QStringLiteral("ui.type"), QStringLiteral("ui.wheel"), QStringLiteral("debug.open_document"),
-                                     QStringLiteral("debug.pace_chunks")};
+                                     QStringLiteral("debug.pace_chunks"),
+                                     // [flow-nothing-blocks] the guard's own state and the scripted corpus of dialogs
+                                     QStringLiteral("guard.status"), QStringLiteral("guard.policy"), QStringLiteral("debug.dialog"), QStringLiteral("debug.close_dialog"), QStringLiteral("debug.as_artist"), QStringLiteral("debug.keep_thin"),
+                                     QStringLiteral("film.kept")};
     return names.contains(name);
 }
 
@@ -946,12 +1088,23 @@ void ToolRegistry::execute(const Queued &q)
         return;
     }
     const int undoBefore = TraceRecorder::undoIndex();
+    // [flow-footage] rule 3: housekeeping calls leave nothing on the artist's undo stack (see keepsOffArtistUndo)
+    const bool offUndo = keepsOffArtistUndo(spec, q.ctx);
+    QPointer<QUndoStack> stackBefore = offUndo && TraceRecorder::undoIndex() >= 0 ? pCore->undoStack().get() : nullptr;
+    const QVector<const QUndoCommand *> commandsBefore = offUndo ? stackCommands(stackBefore) : QVector<const QUndoCommand *>();
     QElapsedTimer timer;
     timer.start();
     const bool isAsync = bool(spec.runAsync);
     const ToolContext ctx = q.ctx;
     QPointer<ToolRegistry> guard(this);
-    auto finish = [guard, spec, ctx, args, undoBefore, timer, isAsync, grantsRoots, done = q.done](bool ok, const QJsonObject &result, const QString &error) {
+    auto finish = [guard, spec, ctx, args, undoBefore, timer, isAsync, grantsRoots, offUndo, stackBefore, commandsBefore,
+                   done = q.done](bool ok, const QJsonObject &result, const QString &error) {
+        if (offUndo && TraceRecorder::undoIndex() >= 0) {
+            // what this call pushed comes off the top; in a document this call opened or made (opening clears the
+            // stack), everything on it is this call's
+            QUndoStack *now = pCore->undoStack().get();
+            detachFromArtistUndo(now, now == stackBefore.data() ? commandsBefore : QVector<const QUndoCommand *>(), spec.name);
+        }
         if (ok && grantsRoots) {
             for (const QJsonValue &v : args.value(QLatin1String("paths")).toArray()) {
                 allowAgentRoot(v.toString(), false);
@@ -1001,6 +1154,19 @@ void ToolRegistry::execute(const Queued &q)
         ToolReply reply(finish);
         reply.setContext(ctx);
         spec.runAsync(args, ctx, reply);
+        // [flow-nothing-blocks] no silent waits: every deferred reply ends, at the latest after its time limit, in a
+        // sentence (a reply that comes later is ignored: ToolReply answers once)
+        if (!reply.finished()) {
+            const int limit = asyncLimitMs(spec.name);
+            QTimer::singleShot(limit, this, [reply, name = spec.name, limit]() {
+                if (reply.finished()) {
+                    return;
+                }
+                TraceRecorder::self()->record(QStringLiteral("tool.timed_out"), QJsonObject{{QStringLiteral("tool"), name}, {QStringLiteral("limitMs"), limit}},
+                                              reply.context().actor);
+                reply.fail(QStringLiteral("This took longer than %1 s, so I stopped waiting for it. What it had already done stays as it is.").arg(limit / 1000));
+            });
+        }
     } else {
         const QJsonObject result = spec.run ? spec.run(args, ctx) : error(QStringLiteral("tool has no handler"));
         if (result.contains(QLatin1String("__error"))) {

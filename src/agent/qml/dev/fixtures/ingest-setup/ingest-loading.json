@@ -10,7 +10,7 @@
    "state": "running",
    "taskId": "ingest-1",
    "payload": {
-    "title": "Ingest",
+    "title": "Your footage",
     "phase": "running",
     "base": "../dev/fixtures/ingest-setup/",
     "library": {
@@ -21,7 +21,7 @@
     "stages": [
      {
       "id": "probe",
-      "label": "Metadata",
+      "label": "Reading each shot",
       "done": 48,
       "total": 48,
       "first_t": 0.5,
@@ -29,7 +29,7 @@
      },
      {
       "id": "thumbnail",
-      "label": "Thumbnails",
+      "label": "Pictures",
       "done": 25,
       "total": 48,
       "first_t": 1.4,
@@ -45,7 +45,7 @@
      },
      {
       "id": "decode",
-      "label": "Frames and strips",
+      "label": "Frames for skimming",
       "done": 2,
       "total": 48,
       "first_t": 14.2,
@@ -53,7 +53,7 @@
      },
      {
       "id": "audio",
-      "label": "Audio loudness",
+      "label": "Sound levels",
       "done": 2,
       "total": 48,
       "first_t": 14.8,
@@ -69,7 +69,7 @@
      },
      {
       "id": "vision",
-      "label": "Content tags",
+      "label": "What each shot shows",
       "done": 0,
       "total": 1,
       "first_t": null,
@@ -77,7 +77,7 @@
      },
      {
       "id": "grade",
-      "label": "Base grade",
+      "label": "Natural look",
       "done": 0,
       "total": 48,
       "first_t": null,
@@ -85,7 +85,7 @@
      },
      {
       "id": "plan",
-      "label": "Set-up plan",
+      "label": "Setting up",
       "done": 0,
       "total": 1,
       "first_t": null,
@@ -95,7 +95,8 @@
     "clips": [
      {
       "id": "S001",
-      "name": "S001.MP4",
+      "name": "Shot 1",
+      "file": "S001.MP4",
       "thumb": "thumbs/S001.jpg",
       "aspect": 1.7778,
       "duration": 59.576,
@@ -111,7 +112,8 @@
      },
      {
       "id": "S002",
-      "name": "S002.MP4",
+      "name": "Shot 2",
+      "file": "S002.MP4",
       "thumb": "thumbs/S002.jpg",
       "aspect": 1.7778,
       "duration": 53.783,
@@ -127,7 +129,8 @@
      },
      {
       "id": "S003",
-      "name": "S003.MP4",
+      "name": "Shot 3",
+      "file": "S003.MP4",
       "thumb": "thumbs/S003.jpg",
       "aspect": 2.8571,
       "duration": 31.178,
@@ -138,7 +141,8 @@
      },
      {
       "id": "S004",
-      "name": "S004.MP4",
+      "name": "Shot 4",
+      "file": "S004.MP4",
       "thumb": "thumbs/S004.jpg",
       "aspect": 2.8571,
       "duration": 20.347,
@@ -149,7 +153,8 @@
      },
      {
       "id": "S005",
-      "name": "S005.MP4",
+      "name": "Shot 5",
+      "file": "S005.MP4",
       "thumb": "thumbs/S005.jpg",
       "aspect": 1.7778,
       "duration": 37.255,
@@ -160,7 +165,8 @@
      },
      {
       "id": "S006",
-      "name": "S006.MP4",
+      "name": "Shot 6",
+      "file": "S006.MP4",
       "thumb": "thumbs/S006.jpg",
       "aspect": 1.7778,
       "duration": 30.131,
@@ -171,7 +177,8 @@
      },
      {
       "id": "S007",
-      "name": "S007.MP4",
+      "name": "Shot 7",
+      "file": "S007.MP4",
       "thumb": "thumbs/S007.jpg",
       "aspect": 1.7778,
       "duration": 55.515,
@@ -182,7 +189,8 @@
      },
      {
       "id": "S008",
-      "name": "S008.MP4",
+      "name": "Shot 8",
+      "file": "S008.MP4",
       "thumb": "thumbs/S008.jpg",
       "aspect": 1.7778,
       "duration": 23.322,
@@ -193,7 +201,8 @@
      },
      {
       "id": "S009",
-      "name": "S009.MP4",
+      "name": "Shot 9",
+      "file": "S009.MP4",
       "thumb": "thumbs/S009.jpg",
       "aspect": 1.7778,
       "duration": 34.932,
@@ -204,7 +213,8 @@
      },
      {
       "id": "S010",
-      "name": "S010.MP4",
+      "name": "Shot 10",
+      "file": "S010.MP4",
       "thumb": "thumbs/S010.jpg",
       "aspect": 1.7778,
       "duration": 42.087,
@@ -215,7 +225,8 @@
      },
      {
       "id": "S011",
-      "name": "S011.MP4",
+      "name": "Shot 11",
+      "file": "S011.MP4",
       "thumb": "thumbs/S011.jpg",
       "aspect": 1.7778,
       "duration": 63.844,
@@ -226,7 +237,8 @@
      },
      {
       "id": "S012",
-      "name": "S012.MP4",
+      "name": "Shot 12",
+      "file": "S012.MP4",
       "thumb": "thumbs/S012.jpg",
       "aspect": 1.7778,
       "duration": 36.814,
@@ -237,7 +249,8 @@
      },
      {
       "id": "S013",
-      "name": "S013.MP4",
+      "name": "Shot 13",
+      "file": "S013.MP4",
       "thumb": "thumbs/S013.jpg",
       "aspect": 1.7778,
       "duration": 21.883,
@@ -248,7 +261,8 @@
      },
      {
       "id": "S014",
-      "name": "S014.MP4",
+      "name": "Shot 14",
+      "file": "S014.MP4",
       "thumb": "thumbs/S014.jpg",
       "aspect": 1.7778,
       "duration": 53.639,
@@ -259,7 +273,8 @@
      },
      {
       "id": "S015",
-      "name": "S015.MP4",
+      "name": "Shot 15",
+      "file": "S015.MP4",
       "thumb": "thumbs/S015.jpg",
       "aspect": 1.7778,
       "duration": 44.431,
@@ -270,7 +285,8 @@
      },
      {
       "id": "S016",
-      "name": "S016.MP4",
+      "name": "Shot 16",
+      "file": "S016.MP4",
       "thumb": "thumbs/S016.jpg",
       "aspect": 1.7778,
       "duration": 19.784,
@@ -281,7 +297,8 @@
      },
      {
       "id": "S017",
-      "name": "S017.MP4",
+      "name": "Shot 17",
+      "file": "S017.MP4",
       "thumb": "thumbs/S017.jpg",
       "aspect": 1.7778,
       "duration": 63.953,
@@ -292,7 +309,8 @@
      },
      {
       "id": "S018",
-      "name": "S018.MP4",
+      "name": "Shot 18",
+      "file": "S018.MP4",
       "thumb": "thumbs/S018.jpg",
       "aspect": 1.7778,
       "duration": 68.847,
@@ -303,7 +321,8 @@
      },
      {
       "id": "S019",
-      "name": "S019.MP4",
+      "name": "Shot 19",
+      "file": "S019.MP4",
       "thumb": "thumbs/S019.jpg",
       "aspect": 1.7778,
       "duration": 57.285,
@@ -314,7 +333,8 @@
      },
      {
       "id": "S020",
-      "name": "S020.MP4",
+      "name": "Shot 20",
+      "file": "S020.MP4",
       "thumb": "thumbs/S020.jpg",
       "aspect": 1.7778,
       "duration": 63.445,
@@ -325,7 +345,8 @@
      },
      {
       "id": "S021",
-      "name": "S021.MP4",
+      "name": "Shot 21",
+      "file": "S021.MP4",
       "thumb": "thumbs/S021.jpg",
       "aspect": 1.7778,
       "duration": 23.78,
@@ -336,7 +357,8 @@
      },
      {
       "id": "S022",
-      "name": "S022.MP4",
+      "name": "Shot 22",
+      "file": "S022.MP4",
       "thumb": "thumbs/S022.jpg",
       "aspect": 1.7778,
       "duration": 51.899,
@@ -347,7 +369,8 @@
      },
      {
       "id": "S023",
-      "name": "S023.MP4",
+      "name": "Shot 23",
+      "file": "S023.MP4",
       "thumb": "thumbs/S023.jpg",
       "aspect": 1.7778,
       "duration": 63.222,
@@ -358,7 +381,8 @@
      },
      {
       "id": "S024",
-      "name": "S024.MP4",
+      "name": "Shot 24",
+      "file": "S024.MP4",
       "thumb": "thumbs/S024.jpg",
       "aspect": 1.7778,
       "duration": 48.827,
@@ -369,7 +393,8 @@
      },
      {
       "id": "S025",
-      "name": "S025.MP4",
+      "name": "Shot 25",
+      "file": "S025.MP4",
       "thumb": "thumbs/S025.jpg",
       "aspect": 1.7778,
       "duration": 34.634,
@@ -380,7 +405,8 @@
      },
      {
       "id": "S026",
-      "name": "S026.MP4",
+      "name": "Shot 26",
+      "file": "S026.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 9.747,
@@ -391,7 +417,8 @@
      },
      {
       "id": "S027",
-      "name": "S027.MP4",
+      "name": "Shot 27",
+      "file": "S027.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 32.09,
@@ -402,7 +429,8 @@
      },
      {
       "id": "S028",
-      "name": "S028.MP4",
+      "name": "Shot 28",
+      "file": "S028.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 43.929,
@@ -413,7 +441,8 @@
      },
      {
       "id": "S029",
-      "name": "S029.MP4",
+      "name": "Shot 29",
+      "file": "S029.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 64.172,
@@ -424,7 +453,8 @@
      },
      {
       "id": "S030",
-      "name": "S030.MP4",
+      "name": "Shot 30",
+      "file": "S030.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 67.763,
@@ -435,7 +465,8 @@
      },
      {
       "id": "S031",
-      "name": "S031.MP4",
+      "name": "Shot 31",
+      "file": "S031.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 34.96,
@@ -446,7 +477,8 @@
      },
      {
       "id": "S032",
-      "name": "S032.MP4",
+      "name": "Shot 32",
+      "file": "S032.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 60.976,
@@ -457,7 +489,8 @@
      },
      {
       "id": "S033",
-      "name": "S033.MP4",
+      "name": "Shot 33",
+      "file": "S033.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 20.453,
@@ -468,7 +501,8 @@
      },
      {
       "id": "S034",
-      "name": "S034.MP4",
+      "name": "Shot 34",
+      "file": "S034.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 56.937,
@@ -479,7 +513,8 @@
      },
      {
       "id": "S035",
-      "name": "S035.MP4",
+      "name": "Shot 35",
+      "file": "S035.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 39.763,
@@ -490,7 +525,8 @@
      },
      {
       "id": "S036",
-      "name": "S036.MP4",
+      "name": "Shot 36",
+      "file": "S036.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 3.941,
@@ -501,7 +537,8 @@
      },
      {
       "id": "S037",
-      "name": "S037.MP4",
+      "name": "Shot 37",
+      "file": "S037.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 51.22,
@@ -512,7 +549,8 @@
      },
      {
       "id": "S038",
-      "name": "S038.MP4",
+      "name": "Shot 38",
+      "file": "S038.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 29.721,
@@ -523,7 +561,8 @@
      },
      {
       "id": "S039",
-      "name": "S039.MP4",
+      "name": "Shot 39",
+      "file": "S039.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 58.265,
@@ -534,7 +573,8 @@
      },
      {
       "id": "S040",
-      "name": "S040.MP4",
+      "name": "Shot 40",
+      "file": "S040.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 47.766,
@@ -545,7 +585,8 @@
      },
      {
       "id": "S041",
-      "name": "S041.MP4",
+      "name": "Shot 41",
+      "file": "S041.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 3.077,
@@ -556,7 +597,8 @@
      },
      {
       "id": "S042",
-      "name": "S042.MP4",
+      "name": "Shot 42",
+      "file": "S042.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 36.07,
@@ -567,7 +609,8 @@
      },
      {
       "id": "S043",
-      "name": "S043.MP4",
+      "name": "Shot 43",
+      "file": "S043.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 61.129,
@@ -578,7 +621,8 @@
      },
      {
       "id": "S044",
-      "name": "S044.MP4",
+      "name": "Shot 44",
+      "file": "S044.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 19.342,
@@ -589,7 +633,8 @@
      },
      {
       "id": "S045",
-      "name": "S045.MP4",
+      "name": "Shot 45",
+      "file": "S045.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 24.789,
@@ -600,7 +645,8 @@
      },
      {
       "id": "S046",
-      "name": "S046.MP4",
+      "name": "Shot 46",
+      "file": "S046.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 61.322,
@@ -611,7 +657,8 @@
      },
      {
       "id": "S047",
-      "name": "S047.MP4",
+      "name": "Shot 47",
+      "file": "S047.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 15.801,
@@ -622,7 +669,8 @@
      },
      {
       "id": "S048",
-      "name": "S048.MP4",
+      "name": "Shot 48",
+      "file": "S048.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 41.023,
@@ -648,7 +696,7 @@
      "shoots": [
       {
        "id": "shoot-01",
-       "title": "Sun 17 May – exterior, 2 anamorphic",
+       "title": "Sun 17 May – outside",
        "clips": 10,
        "scenes": 1
       },
@@ -660,7 +708,7 @@
       },
       {
        "id": "shoot-03",
-       "title": "Sun 29 Nov – interior",
+       "title": "Sun 29 Nov – inside",
        "clips": 9,
        "scenes": 3
       },
@@ -672,7 +720,7 @@
       },
       {
        "id": "shoot-05",
-       "title": "Sat 5 Dec – low light, anamorphic",
+       "title": "Sat 5 Dec – low light, widescreen lens",
        "clips": 9,
        "scenes": 2
       }
@@ -683,7 +731,44 @@
     "warnings": [],
     "failed": [],
     "missing": [],
-    "cached": 0
+    "cached": 0,
+    "damaged": [],
+    "arrival": {
+     "done": 48,
+     "total": 48
+    },
+    "shoots": [
+     {
+      "id": "shoot-01",
+      "title": "Sun 17 May – outside",
+      "shots": 10,
+      "thumb": "thumbs/S001.jpg"
+     },
+     {
+      "id": "shoot-02",
+      "title": "Sun 29 Nov – low light",
+      "shots": 10,
+      "thumb": "thumbs/S011.jpg"
+     },
+     {
+      "id": "shoot-03",
+      "title": "Sun 29 Nov – inside",
+      "shots": 9,
+      "thumb": "thumbs/S021.jpg"
+     },
+     {
+      "id": "shoot-04",
+      "title": "Mon 30 Nov – low light",
+      "shots": 10,
+      "thumb": ""
+     },
+     {
+      "id": "shoot-05",
+      "title": "Sat 5 Dec – low light, widescreen lens",
+      "shots": 9,
+      "thumb": ""
+     }
+    ]
    },
    "ui": {}
   }

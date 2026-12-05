@@ -1494,6 +1494,8 @@ void KdenliveDoc::backupLastSavedVersion(const QString &path)
     }
     QFile file(path);
     QDir backupFolder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/.backup"));
+    // [flow] the folder may not exist yet in a fresh settings location ("Cannot create backup copy" while footage arrived)
+    backupFolder.mkpath(QStringLiteral("."));
     QString fileName = QFileInfo(path).completeBaseName();
     QFileInfo info(file);
     fileName.append(QLatin1Char('-') + m_documentProperties.value(QStringLiteral("documentid")));
@@ -1504,7 +1506,13 @@ void KdenliveDoc::backupLastSavedVersion(const QString &path)
         // delete previous backup if it was done less than 60 seconds ago
         QFile::remove(backupFile);
         if (!QFile::copy(path, backupFile)) {
-            KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", backupFile));
+            // [flow] a unique name (seconds and process) instead of a dialog: a housekeeping copy never interrupts the artist
+            const QString unique = backupFile.chopped(9) + QStringLiteral("-%1-%2.kdenlive")
+                                                                .arg(QDateTime::currentDateTime().toString(QStringLiteral("ss-zzz")))
+                                                                .arg(QCoreApplication::applicationPid());
+            if (!QFile::copy(path, unique)) {
+                qWarning() << "Cannot create backup copy:" << backupFile;
+            }
         }
         // backup subtitle file in case we have one
         QStringList subFiles = getAllSubtitlesPath(true);
@@ -1521,7 +1529,7 @@ void KdenliveDoc::backupLastSavedVersion(const QString &path)
                         QFile::remove(targetPath);
                     }
                     if (!QFile::copy(s, targetPath)) {
-                        KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", targetPath));
+                        qWarning() << "Cannot create backup copy:" << targetPath; // [flow] housekeeping never interrupts
                     }
                 }
             }

@@ -31,6 +31,8 @@ start)
     cd / || exit 1
     # no wrapper subshell: $! must be the application itself, and nothing may keep our stdout open
     # the colour engine for grade.set (tools_grade.cpp bakes LUTs with agentic/autoedit/colorsci.py)
+    # a named instance keeps its own conversation (a fresh instance never shows lines of another one)
+    [ -n "${KDL_INSTANCE:-}" ] && export KDENLIVE_CHAT_STORE="${KDENLIVE_CHAT_STORE:-$RUN/chat}"
     export KDL_AUTOEDIT_DIR="${KDL_AUTOEDIT_DIR:-$HERE/autoedit}"
     [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$HERE/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$HERE/../../_venv/bin" && pwd)/python"; }
     # a hidden instance is never activated, so its window would keep a small default size: give it the size of a

@@ -4,6 +4,7 @@
 */
 
 #include "automationserver.h"
+#include "keepsafe.h"
 #include "agentroles.h"
 #include "toolregistry.h"
 #include "timelinetrace.h"
@@ -1951,6 +1952,7 @@ QJsonObject AutomationServer::cmdQuit(const QJsonObject &args)
         // a forced quit skips the event loop's shutdown: write the conversation and the trace first (H)
         ChatController::self()->flushStore();
         TraceRecorder::self()->flush();
+        KeepSafe::self()->markCleanExit(); // [flow-nothing-blocks] a deliberate exit is not a crash: nothing to restore
         QTimer::singleShot(50, this, []() { std::_Exit(0); });
         return QJsonObject{{QStringLiteral("forced"), true}};
     }

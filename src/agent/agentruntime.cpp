@@ -1793,6 +1793,12 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
         patch.insert(QStringLiteral("errorDetails"), error.left(2000));
         patch.insert(QStringLiteral("outcome"), cancelled ? QStringLiteral("Stopped") : QStringLiteral("Failed"));
     }
+    if (ok && t->proposalId.isEmpty() && !cancelled && !t->summary.isEmpty()) {
+        // [flow-footage] the reply is said once: it goes under the card as prose (below), so the folded card does not
+        // repeat it word for word
+        patch.insert(QStringLiteral("summary"), QStringLiteral("Done"));
+        patch.insert(QStringLiteral("outcome"), QStringLiteral("Done"));
+    }
     if (!t->proposalId.isEmpty()) {
         patch.insert(QStringLiteral("proposalId"), t->proposalId);
         if (!ok) {

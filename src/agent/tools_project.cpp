@@ -6,6 +6,7 @@
 // project.* and library.*: documents, frame formats, the bin (import, folders, clip facts and properties)
 
 #include "tools_common.h"
+#include "keepsafe.h"
 
 #include "agent/chatcontroller.h"
 #include "bin/bin.h"
@@ -258,7 +259,10 @@ QJsonObject clipBrief(const std::shared_ptr<ProjectClip> &clip)
                     n = t.at(2);
                 }
             }
-            names << n;
+            // rule 2 (no faces): a faces tag from an older library never reaches a caller
+            if (n != QLatin1String("has-faces") && n.compare(QLatin1String("Has faces"), Qt::CaseInsensitive) != 0) {
+                names << n;
+            }
         }
         o.insert(QStringLiteral("tags"), QJsonArray::fromStringList(names));
     }
@@ -428,8 +432,8 @@ void registerProjectTools()
              QStringLiteral("Create a new, empty document with a frame format, replacing the open one, and (with path) save it there. Give a profile name "
                             "(uhd_2160p_2398, atsc_1080p_25) or width + height (or width + aspect \"2.39:1\") + fps (\"24000/1001\", 23.976, 25): a "
                             "custom profile such as 3840x1608 at 24000/1001 is registered when none matches. All sequences of a document share its "
-                            "frame format, so a library keeps one document per format. Fails if the open document has unsaved changes unless "
-                            "discard:true. Not undoable (it replaces the document). Returns the profile and the path."),
+                            "frame format, so a library keeps one document per format. The open document is kept safe first (saved and "
+                            "snapshotted); discard:true only matters if that fails. Not undoable (it replaces the document). Returns the profile and the path."),
              TR::obj({{QStringLiteral("profile"), TR::str(QStringLiteral("MLT profile name or description"))},
                       {QStringLiteral("width"), TR::integer()},
                       {QStringLiteral("height"), TR::integer()},
@@ -438,17 +442,25 @@ void registerProjectTools()
                       {QStringLiteral("path"), TR::path(QStringLiteral("absolute .kdenlive path to save the new document to"))},
                       {QStringLiteral("discard"), TR::boolean(QStringLiteral("drop unsaved changes of the open document"))}}),
              [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+                 // [flow-nothing-blocks] keeping the film first must not save while clips still load (it would wait on a
+                 // loading clip's lock): the call waits for the clip jobs to settle (at most a minute)
+                 KeepSafe::self()->whenSettled([args, reply]() mutable {
                  if (!pCore || !pCore->projectManager()) {
                      reply.fail(QStringLiteral("no project manager"));
                      return;
                  }
                  if (QApplication::activeModalWidget()) {
-                     reply.fail(QStringLiteral("a dialog is open; close it first"));
+                     reply.fail(QStringLiteral("the editor is waiting for an answer in its own window; nothing was changed"));
                      return;
                  }
-                 if (pCore->currentDoc() && pCore->currentDoc()->isModified() && !args.value(QLatin1String("discard")).toBool()) {
-                     reply.fail(QStringLiteral("the open document has unsaved changes: project.save it first, or pass discard:true"));
-                     return;
+                 // rule 8: switching keeps the work first (a true save and a copy to go back to); discard is honoured
+                 // only for a film that has no place on disk yet
+                 if (pCore->currentDoc() && pCore->currentDoc()->isModified()) {
+                     const QJsonObject kept = KeepSafe::self()->keepNow(QStringLiteral("before switching scenes"));
+                     if (kept.contains(QLatin1String("error")) && !args.value(QLatin1String("discard")).toBool()) {
+                         reply.fail(QStringLiteral("the open film could not be kept safe (%1), so it was not closed").arg(kept.value(QLatin1String("error")).toString()));
+                         return;
+                     }
                  }
                  QString error;
                  bool created = false;
@@ -474,22 +486,31 @@ void registerProjectTools()
                      result.insert(QStringLiteral("sequence"), sequenceSummary(pCore->currentTimelineId()));
                      reply.ok(result);
                  });
+                 }); // [flow-nothing-blocks] whenSettled
              },
              {QStringLiteral("project.new"), QStringLiteral("newproject")});
 
     addAsync(QStringLiteral("project.open"), ToolSpec::Edit,
-             QStringLiteral("Open a .kdenlive document (for example another document of the same library, with a different frame format). Fails if "
-                            "the open document has unsaved changes unless discard:true; the chat is kept. Returns the document facts once loaded."),
+             QStringLiteral("Open a .kdenlive document (for example another document of the same library, with a different frame format). The open "
+                            "document is kept safe first (saved and snapshotted); discard:true only matters if that fails; the chat is kept. Returns the document facts once loaded."),
              TR::obj({{QStringLiteral("path"), TR::path()}, {QStringLiteral("discard"), TR::boolean()}}, {QStringLiteral("path")}),
              [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+                 // [flow-nothing-blocks] keeping the film first must not save while clips still load (it would wait on a
+                 // loading clip's lock): the call waits for the clip jobs to settle (at most a minute)
+                 KeepSafe::self()->whenSettled([args, reply]() mutable {
                  const QString path = str(args, "path");
                  if (!QFileInfo::exists(path)) {
                      reply.fail(QStringLiteral("file does not exist: %1").arg(path));
                      return;
                  }
-                 if (pCore->currentDoc() && pCore->currentDoc()->isModified() && !args.value(QLatin1String("discard")).toBool()) {
-                     reply.fail(QStringLiteral("the open document has unsaved changes: project.save it first, or pass discard:true"));
-                     return;
+                 // rule 8: switching keeps the work first (a true save and a copy to go back to); discard is honoured
+                 // only for a film that has no place on disk yet
+                 if (pCore->currentDoc() && pCore->currentDoc()->isModified()) {
+                     const QJsonObject kept = KeepSafe::self()->keepNow(QStringLiteral("before switching scenes"));
+                     if (kept.contains(QLatin1String("error")) && !args.value(QLatin1String("discard")).toBool()) {
+                         reply.fail(QStringLiteral("the open film could not be kept safe (%1), so it was not closed").arg(kept.value(QLatin1String("error")).toString()));
+                         return;
+                     }
                  }
                  ToolRegistry::self()->defer([reply, path]() {
                      if (pCore->currentDoc()) {
@@ -511,6 +532,7 @@ void registerProjectTools()
                                           {QStringLiteral("sequences"), sequences},
                                           {QStringLiteral("binClips"), int(pCore->projectItemModel()->getAllClipIds().size())}});
                  });
+                 }); // [flow-nothing-blocks] whenSettled
              },
              {QStringLiteral("open")});
 
@@ -546,16 +568,44 @@ void registerProjectTools()
              QStringLiteral("Change the frame format of the open document (profile name, or width/height/aspect/fps as in project.create). Same frame "
                             "rate: applied in place. A different frame rate reloads the document (an empty document is recreated). Not undoable; "
                             "prefer choosing the format at project.create. Returns the new profile."),
-             TR::obj({{QStringLiteral("profile"), TR::str()},
+             TR::obj({{QStringLiteral("profile"), TR::any(QStringLiteral("profile name, or {width, height}"))},
                       {QStringLiteral("width"), TR::integer()},
                       {QStringLiteral("height"), TR::integer()},
                       {QStringLiteral("aspect"), TR::str()},
-                      {QStringLiteral("fps"), TR::any()}}),
-             [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+                      {QStringLiteral("fps"), TR::any()},
+                      {QStringLiteral("frame_rate"), TR::str(QStringLiteral("N/D: only the frame rate changes"))},
+                      {QStringLiteral("document"), TR::str(QStringLiteral("ignored: always the open document"))}}),
+             [](const QJsonObject &rawArgs, const ToolContext &, ToolReply reply) {
                  const QString gate = editGate();
                  if (!gate.isEmpty()) {
                      reply.fail(gate);
                      return;
+                 }
+                 // the set-up card's rows change one thing at a time: profile {width, height} keeps the rate,
+                 // frame_rate "N/D" keeps the frame; whatever is not given comes from the open document (IL-1)
+                 QJsonObject args = rawArgs;
+                 if (args.value(QLatin1String("profile")).isObject()) {
+                     const QJsonObject po = args.take(QStringLiteral("profile")).toObject();
+                     for (const QString &k : {QStringLiteral("width"), QStringLiteral("height"), QStringLiteral("fps")}) {
+                         if (po.contains(k) && !args.contains(k)) {
+                             args.insert(k, po.value(k));
+                         }
+                     }
+                 }
+                 if (args.contains(QLatin1String("frame_rate")) && !args.contains(QLatin1String("fps"))) {
+                     args.insert(QStringLiteral("fps"), args.value(QLatin1String("frame_rate")));
+                 }
+                 if (str(args, "profile").isEmpty() && pCore->getCurrentProfile()) {
+                     const auto &cur = pCore->getCurrentProfile();
+                     if (!args.contains(QLatin1String("width"))) {
+                         args.insert(QStringLiteral("width"), cur->width());
+                         if (!args.contains(QLatin1String("height"))) {
+                             args.insert(QStringLiteral("height"), cur->height());
+                         }
+                     }
+                     if (!args.contains(QLatin1String("fps"))) {
+                         args.insert(QStringLiteral("fps"), QStringLiteral("%1/%2").arg(cur->frame_rate_num()).arg(cur->frame_rate_den()));
+                     }
                  }
                  QString error;
                  bool created = false;
@@ -796,7 +846,7 @@ void registerLibraryTools()
                 if (!newIds.isEmpty()) {
                     // the chunk's clips (and, with the first, the folder it made) become part of the one undo step
                     if (auto stack = state->stack.lock(); !state->macro && stack) {
-                        stack->beginMacro(QStringLiteral("Import %1 clips").arg(state->files.size()));
+                        stack->beginMacro(QStringLiteral("Bring in %1 shots").arg(state->files.size()));
                         state->macro = true;
                     }
                     push(state->undo, state->redo, QStringLiteral("Import"));

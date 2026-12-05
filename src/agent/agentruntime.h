@@ -50,6 +50,7 @@ QString bundledTool(const QString &name);
 class AgentRuntime : public QObject
 {
     Q_OBJECT
+    friend class ChatController; // [flow-nothing-blocks] a choice card's answer steers the task that asked
 public:
     static AgentRuntime *self();
     /** Wire everything (grade service, agent availability, chat signals, task.* tools). Call once after the GUI exists. */

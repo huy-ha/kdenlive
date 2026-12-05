@@ -210,7 +210,7 @@ FocusScope {
     function run(tool, args, okText, failText, fallbacks) {
         if (!caller) return null
         return tryCall([{ tool: tool, args: args }].concat(fallbacks || [])).then(function (r) { if (okText) root.say(okText, "ok"); return r },
-                                       function (e) { root.say(failText + ": " + e, "danger"); throw e })
+                                       function (e) { root.say(failText, "danger"); throw e })
     }
     function patchClips(ids, fn) {     // optimistic local update; the next library.get brings the truth
         for (var i = 0; i < ids.length; ++i) {
@@ -271,16 +271,11 @@ FocusScope {
             x.tags = x.tags.filter(function (t) { return remove.indexOf(t) < 0 })
             x.userTags = x.userTags.filter(function (t) { return remove.indexOf(t) < 0 })
         })
-        tagPop.rev++
         var words = add.length ? "Tagged " : "Removed the tag "
         run("library.tag_clips", { clipIds: ids, add: add, remove: remove },
             words + (ids.length === 1 ? clips[0].name : ids.length + " shots") + " “" + add.concat(remove).join(", ") + "”", "Couldn't change that; nothing changed",
             clips.every(function (c) { return !!c.binId })
                 ? [{ tool: "library.set_clip", args: { binIds: clips.map(function (c) { return c.binId }), addTags: add, removeTags: remove } }] : [])
-    }
-    function reveal(clips) {
-        if (!clips.length) return
-        run("library.reveal", { clipIds: clips.map(function (c) { return c.id }) }, "", "Couldn't show them in the Finder")
     }
     function addSelection() { var c = current(); act("append", selCount ? selectedClips() : (c ? [c] : visibleClips.map(function (x) { return lib.byId[x.id] || x }))) }
     function addToTimeline(clips) {
@@ -309,12 +304,9 @@ FocusScope {
             { text: "Add to the cut", shortcut: "E", act: "append" },
             { separator: true },
             { text: "Name this shot", shortcut: "Return", act: "rename", enabled: one && editable },
-            { text: "Tag…", shortcut: "T", act: "tag", enabled: editable },
             { text: "Favourite", shortcut: "F", act: "fav", checked: one && r > 0, enabled: editable },
             { text: "Not using", shortcut: "⌫", act: "reject", checked: one && r < 0, enabled: editable },
-            { text: "Clear rating", shortcut: "U", act: "unrate", enabled: editable },
-            { separator: true },
-            { text: "Reveal in Finder", shortcut: "⇧⌘R", act: "reveal" }
+            { text: "Clear rating", shortcut: "U", act: "unrate", enabled: editable }
         ]
         clipMenu.popup(Math.min(p.x, root.width - clipMenu.width), Math.min(p.y, root.height - Theme.rowHeight * 4))
     }
@@ -324,26 +316,11 @@ FocusScope {
         else if (a === "play") openClip(clips[0], true)
         else if (a === "append") addToTimeline(clips)
         else if (a === "rename") startRename(clips[0])
-        else if (a === "tag") openTagger(clips)
         else if (a === "fav") rate(clips, clips.length === 1 && clips[0].rating > 0 ? 0 : 1)
         else if (a === "reject") rate(clips, -1)
         else if (a === "unrate") rate(clips, 0)
-        else if (a === "reveal") reveal(clips)
-    }
-    function openTagger(clips) {
-        if (!editable) return
-        tagPop.clips = clips
-        var tags = lib.collections.filter(function (c) { return !/^(camera|log|iso|wb|lens|length):/.test(c.tag) && c.tag !== "needs-attention" })
-                                  .map(function (c) { return { tag: c.tag, title: c.title } })
-        tagPop.tags = tags
-        var it = viewMode === "grid" ? grid.currentItem : listView.currentItem
-        var p = it ? it.mapToItem(root, 0, it.height) : Qt.point(Theme.margin, Theme.margin)
-        tagPop.x = Math.max(0, Math.min(p.x, root.width - tagPop.width))
-        tagPop.y = Math.max(0, Math.min(p.y, root.height - Theme.rowHeight * 6))
-        tagPop.open()
     }
     Menu { id: clipMenu; onTriggered: (i, item) => root.act(item.act, root.menuClips) }
-    TagEditor { id: tagPop; browser: root; onApply: (add, remove) => root.tag(tagPop.clips, add, remove); onClosed: root.takeFocus() }
 
     // ---- keyboard (shared by grid and list)
     function handleKey(e) {
@@ -366,8 +343,6 @@ FocusScope {
         case Qt.Key_F: if (!cmd) act("fav", selCount ? selectedClips() : (c ? [c] : [])); else { search.forceActiveFocus() } break
         case Qt.Key_U: act("unrate", selCount ? selectedClips() : (c ? [c] : [])); break
         case Qt.Key_Backspace: case Qt.Key_Delete: act("reject", selCount ? selectedClips() : (c ? [c] : [])); break
-        case Qt.Key_T: act("tag", selCount ? selectedClips() : (c ? [c] : [])); break
-        case Qt.Key_R: if (cmd && shift) act("reveal", selCount ? selectedClips() : (c ? [c] : [])); else return; break
         case Qt.Key_Comma: if (c) keySkim = Math.max(0, (keySkim < 0 ? 0.33 : keySkim) - 1 / Math.max(2, c.stripCount)); break
         case Qt.Key_Period: if (c) keySkim = Math.min(0.999, (keySkim < 0 ? 0.33 : keySkim) + 1 / Math.max(2, c.stripCount)); break
         case Qt.Key_Escape: if (keySkim >= 0) keySkim = -1; else setSelection([]); break

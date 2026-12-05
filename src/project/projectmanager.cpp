@@ -4,6 +4,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "projectmanager.h"
+#include "agent/chatdock.h" // agentic fork: AgentFrontend::chatInFront
+#include "agent/keepsafe.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -435,6 +437,15 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
     // Disable autosave
     m_autoSaveTimer.stop();
     m_autoSaveChangeCount = 0;
+    // [flow] no save question in the Chat workspace, ever: the film is kept (a true save and a copy to go back to) before
+    // the classic close path looks at it, whoever closes (Command-Q, closing the window, opening or making another film)
+    if (m_project != nullptr && m_project->isModified() && saveChanges && !m_project->loading && !m_project->url().isEmpty()
+        && AgentFrontend::chatInFront()) {
+        const QJsonObject kept = KeepSafe::self()->keepNow(quit ? QStringLiteral("when you closed the editor") : QStringLiteral("before another film opened"), true);
+        if (kept.contains(QLatin1String("error"))) {
+            qWarning() << "[flow] keeping before close failed:" << kept.value(QLatin1String("error")).toString();
+        }
+    }
     if ((m_project != nullptr) && m_project->isModified() && saveChanges && !m_project->loading) {
         QString message;
         if (m_project->url().isEmpty()) {
@@ -814,6 +825,13 @@ bool ProjectManager::checkForBackupFile(const QUrl &url, bool newFile)
     }
     if (orphanedFile) {
         Q_EMIT pCore->GUISetupDone();
+        // [flow] no recovery question in the fork: the autosave is newer than the film (that is how it was found), so the
+        // newest state is taken by itself; the film's own kept copies still hold the state before (see agent/keepsafe.cpp)
+        if (qApp->property("flowNoRecoveryQuestion").toBool()) {
+            qApp->setProperty("flowRecovered", url.toLocalFile());
+            doOpenFile(url, orphanedFile);
+            return true;
+        }
         if (KMessageBox::questionTwoActions(nullptr, i18n("Auto-saved file exists. Do you want to recover now?"), i18n("File Recovery"),
                                             KGuiItem(i18n("Recover")), KGuiItem(i18n("Do not recover"))) == KMessageBox::PrimaryAction) {
             doOpenFile(url, orphanedFile);

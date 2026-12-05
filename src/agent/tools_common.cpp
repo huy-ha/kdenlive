@@ -4,6 +4,10 @@
 */
 
 #include "tools_common.h"
+#include "keepsafe.h"
+#include "dialogguard.h"
+#include "chatcontroller.h"
+#include "tracerecorder.h"
 
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -21,6 +25,9 @@
 #include "timeline2/model/trackmodel.hpp"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QHash>
+#include <QSet>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -34,6 +41,8 @@ QJsonObject agenticLibraryClips();
 QString agenticLibraryRoot();
 
 namespace AgentTools {
+
+void installDocumentSwitching();
 
 void registerAll()
 {
@@ -55,6 +64,194 @@ void registerAll()
     registerShootTools();
     registerGradeCardTools();
     registerSetupTools();
+    registerKeepAndGuardTools();
+    installDocumentSwitching();
+}
+
+/** The document of the open film's folder that holds sequence @p uuid, if it is not the open one (rule 8). */
+static QString documentHolding(const QUuid &uuid)
+{
+    const QString root = ChatController::self() ? ChatController::self()->library().value(QStringLiteral("root")).toString() : QString();
+    QFile f(root + QStringLiteral("/documents.json"));
+    if (root.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    const QString cur = pCore->currentDoc() ? QFileInfo(pCore->currentDoc()->url().toLocalFile()).canonicalFilePath() : QString();
+    const QByteArray needle = uuid.toString().toUtf8();
+    for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("documents")).toArray()) {
+        const QString path = v.toObject().value(QLatin1String("path")).toString();
+        if (path.isEmpty() || QFileInfo(path).canonicalFilePath() == cur) {
+            continue;
+        }
+        QFile d(path);
+        if (d.open(QIODevice::ReadOnly) && d.readAll().contains(needle)) {
+            return path;
+        }
+    }
+    return QString();
+}
+
+/** The name of scene @p uuid as the film's documents.json lists it (a scene of the other frame shape is not loaded). */
+static QString listedSceneName(const QUuid &uuid)
+{
+    const QString root = ChatController::self() ? ChatController::self()->library().value(QStringLiteral("root")).toString() : QString();
+    QFile f(root + QStringLiteral("/documents.json"));
+    if (root.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    for (const QJsonValue &d : QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("documents")).toArray()) {
+        for (const QJsonValue &q : d.toObject().value(QLatin1String("sequences")).toArray()) {
+            if (QUuid(q.toObject().value(QLatin1String("uuid")).toString()) == uuid) {
+                return q.toObject().value(QLatin1String("name")).toString();
+            }
+        }
+    }
+    return QString();
+}
+
+/** Rule 4: a scene of the other frame shape is never opened under the artist's hands. Instead one line in the chat offers
+    to open it (one button, the artist's click). The first time the artist has steps to undo, the offer says once, before,
+    that Undo starts fresh in the other scene (the editor keeps one undo history per open film). */
+static bool s_undoNoteSaid = false;
+static void offerToOpen(const QUuid &uuid, const QString &path)
+{
+    ChatController *chat = ChatController::self();
+    if (!chat) {
+        return;
+    }
+    static QHash<QString, qint64> offered;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool hasUndo = pCore->undoStack() && pCore->undoStack()->index() > 0;
+    if (now - offered.value(uuid.toString()) < 60000 && !(hasUndo && !s_undoNoteSaid)) {
+        return; // one offer per scene a minute, however many calls name it
+    }
+    offered.insert(uuid.toString(), now);
+    QString name = cutLabel(listedSceneName(uuid));
+    if (name.isEmpty()) {
+        name = QStringLiteral("That scene");
+    }
+    QString question = QStringLiteral("%1 isn't open right now. Open it?").arg(name);
+    if (hasUndo && !s_undoNoteSaid) {
+        s_undoNoteSaid = true;
+        question += QStringLiteral(" Your work here is kept safe first; Undo starts fresh in %1.").arg(name == QLatin1String("That scene") ? QStringLiteral("it") : name);
+    }
+    const QVariantList options{QVariantMap{{QStringLiteral("id"), QStringLiteral("0")},
+                                           {QStringLiteral("label"), QStringLiteral("Open %1").arg(name == QLatin1String("That scene") ? QStringLiteral("it") : name)},
+                                           {QStringLiteral("action"), QVariantMap{{QStringLiteral("tool"), QStringLiteral("library.open_document")},
+                                                                                   {QStringLiteral("args"), QVariantMap{{QStringLiteral("document"), path},
+                                                                                                                        {QStringLiteral("scene"), uuid.toString()}}}}}}};
+    const QString card = chat->postCard(QStringLiteral("choice"), {{QStringLiteral("title"), QStringLiteral("Open a scene")},
+                                                                  {QStringLiteral("question"), question},
+                                                                  {QStringLiteral("options"), options},
+                                                                  {QStringLiteral("allowOther"), false},
+                                                                  {QStringLiteral("default"), QString()}});
+    // once that scene is open (by this button or any other way), the offer is used: no live button is left behind
+    if (!card.isEmpty()) {
+        auto *watch = new QTimer(chat);
+        watch->setInterval(1000);
+        const qint64 until = now + 30 * 60 * 1000;
+        QObject::connect(watch, &QTimer::timeout, chat, [watch, card, uuid, until]() {
+            const bool open = pCore && pCore->currentDoc() && pCore->currentTimelineId() == uuid;
+            if (open && ChatController::self()) {
+                ChatController::self()->updateCard(card, {{QStringLiteral("chosen"), QStringLiteral("0")}}, QStringLiteral("done"));
+            }
+            if (open || QDateTime::currentMSecsSinceEpoch() > until) {
+                watch->stop();
+                watch->deleteLater();
+            }
+        });
+        watch->start();
+    }
+    TraceRecorder::self()->record(QStringLiteral("film.switch_offered"), QJsonObject{{QStringLiteral("to"), uuid.toString()}, {QStringLiteral("card"), card}},
+                                  QStringLiteral("system"));
+}
+
+void installDocumentSwitching()
+{
+    ToolRegistry::self()->setSwitchHook([](const QString &tool, const QJsonObject &args, const ToolContext &ctx, std::function<void(bool, const QString &)> done) -> bool {
+        static const QSet<QString> own{QStringLiteral("library.open_document"), QStringLiteral("project.open"), QStringLiteral("project.create"),
+                                       QStringLiteral("library.documents"), QStringLiteral("film.go_back"), QStringLiteral("film.keep_now")};
+        if (own.contains(tool) || !pCore || !pCore->currentDoc() || !pCore->projectItemModel()) {
+            return false;
+        }
+        // background housekeeping (the pipeline, repairs after a document opened) works on the open document only: it
+        // never moves the artist to another scene
+        if (ctx.actor == QLatin1String("system")) {
+            return false;
+        }
+        const QString ref = args.value(QLatin1String("sequence")).toString().trimmed();
+        const QUuid uuid(ref);
+        if (uuid.isNull() || pCore->projectItemModel()->getAllSequenceClips().contains(uuid)) {
+            return false; // names are not unique across documents: only an exact reference crosses
+        }
+        static const QSet<QString> opens{QStringLiteral("monitor.seek"), QStringLiteral("monitor.play_range"), QStringLiteral("monitor.play_clip"),
+                                         QStringLiteral("monitor.open"), QStringLiteral("sequence.open"), QStringLiteral("sequence.activate"), QStringLiteral("proposal.preview")};
+        const ToolSpec *spec = ToolRegistry::self()->find(tool);
+        const bool edits = spec && spec->effect == ToolSpec::Edit;
+        const bool artist = ctx.actor == QLatin1String("user");
+        // a card that only fetches pictures of a scene in the other shape (a restored conversation scrolling by) does
+        // nothing at all: no switch and no offer
+        if (artist && !edits && !opens.contains(tool)) {
+            return false;
+        }
+        // never a loop: a reference whose switch did not bring the scene is not switched for again for a few seconds
+        static QHash<QString, qint64> missed;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - missed.value(uuid.toString()) < 8000) {
+            return false;
+        }
+        const QString path = documentHolding(uuid);
+        if (path.isEmpty()) {
+            return false;
+        }
+        // rule 4: the film switches only for the artist's own click (a card of that scene) and only at a pause; an
+        // assistant's call, a read included, never switches: the call answers that the scene isn't open, and the chat
+        // offers to open it. The artist's undo history cannot follow into the other film: the first time they have steps
+        // to undo, they are told before (the offer), not after.
+        const bool hasUndo = pCore->undoStack() && pCore->undoStack()->index() > 0;
+        if (!artist || !DialogGuard::self()->artistAtPause(0) || (hasUndo && !s_undoNoteSaid)) {
+            TraceRecorder::self()->record(QStringLiteral("film.switch_held"), QJsonObject{{QStringLiteral("tool"), tool}, {QStringLiteral("sequence"), ref}},
+                                          ctx.actor);
+            offerToOpen(uuid, path);
+            return false;
+        }
+        missed.insert(uuid.toString(), now); // until the switch has brought it
+        // [review] the place that is kept is named only when it is a scene the artist knows by name (never a working name)
+        QString from = cutLabel(sequenceName(pCore->currentTimelineId()));
+        static const QRegularExpression workingName(QStringLiteral("\\d{5,}|^scratch\\b|^Sequence\\b|\\{[0-9a-f-]{8,}"), QRegularExpression::CaseInsensitiveOption);
+        if (from.contains(workingName)) {
+            from.clear();
+        }
+        TraceRecorder::self()->record(QStringLiteral("film.switching"), QJsonObject{{QStringLiteral("tool"), tool}, {QStringLiteral("sequence"), ref}},
+                                      ctx.actor);
+        // the switch itself is housekeeping of the film (rule 8), done for the artist's click: it runs as the system
+        ToolContext sys = ctx;
+        sys.actor = QStringLiteral("system");
+        sys.role.clear();
+        sys.origin = QStringLiteral("switch:") + ctx.actor;
+        ToolRegistry::self()->call(QStringLiteral("library.open_document"), QJsonObject{{QStringLiteral("document"), path}}, sys,
+                                   [done, uuid, from, ctx](bool ok, const QJsonObject &, const QString &error) {
+                                       if (!ok) {
+                                           // [review] film words only; the raw cause goes to the trace (the Details of the trace view)
+                                           TraceRecorder::self()->record(QStringLiteral("film.switch_failed"), QJsonObject{{QStringLiteral("to"), uuid.toString()}, {QStringLiteral("cause"), error}},
+                                                                         ctx.actor);
+                                           done(false, QStringLiteral("That scene couldn't be opened just now; the film is unchanged. Try again in a moment."));
+                                           return;
+                                       }
+                                       if (pCore->projectItemModel() && pCore->projectItemModel()->getAllSequenceClips().contains(uuid)) {
+                                           missed.remove(uuid.toString());
+                                       }
+                                       const QString to = cutLabel(sequenceName(uuid));
+                                       if (ChatController *chat = ChatController::self(); chat && !to.isEmpty()) {
+                                           chat->postMessage(QStringLiteral("agent"),
+                                                             from.isEmpty() ? QStringLiteral("Opened %1.").arg(to)
+                                                                            : QStringLiteral("Opened %1. Your place in %2 is kept.").arg(to, from));
+                                       }
+                                       TraceRecorder::self()->record(QStringLiteral("film.switched"), QJsonObject{{QStringLiteral("to"), uuid.toString()}}, ctx.actor);
+                                       done(true, QString());
+                                   });
+        return true;
+    });
 }
 
 QJsonObject fail(const QString &message)
@@ -208,7 +405,9 @@ QString editGate()
         return QStringLiteral("the project is closing");
     }
     if (QWidget *modal = QApplication::activeModalWidget()) {
-        return QStringLiteral("a dialog is open (%1); close it first").arg(modal->windowTitle());
+        // the dialog guard answers known dialogs on its own (the registry waits for that before a call runs); what is
+        // left is a question the editor asks in its own window that the guard does not handle
+        return QStringLiteral("the editor is waiting for an answer in its own window (%1); nothing was changed").arg(modal->windowTitle());
     }
     return QString();
 }
@@ -406,6 +605,12 @@ QUuid sequenceUuid(const QJsonValue &ref, QString *error)
         if (clip && clip->clipName() == s) {
             return it.key();
         }
+    }
+    // [review] a scene that lives in the film's other frame shape: say so plainly; the chat offers to open it (one button,
+    // see offerToOpen) and nothing opens by itself (rule 4)
+    if (!asUuid.isNull() && !documentHolding(asUuid).isEmpty()) {
+        *error = QStringLiteral("That scene isn't open right now. Nothing changed; its pictures show once it's open.");
+        return QUuid();
     }
     QStringList names;
     for (auto it = all.constBegin(); it != all.constEnd(); ++it) {

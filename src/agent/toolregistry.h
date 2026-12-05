@@ -95,6 +95,8 @@ struct ToolSpec
     long operations such as clip import), new calls are queued and run when it has finished, unless a modal dialog is open
     or the tool is one of the few that may run alongside (canRunNow()). All handlers run on the GUI thread.
  */
+class QTimer;
+
 class ToolRegistry : public QObject
 {
     Q_OBJECT
@@ -112,6 +114,12 @@ public:
     QString call(const QString &name, const QJsonObject &args, const ToolContext &ctx, const ToolReply::Done &done);
     /** [two-tier] as call(), for a socket client's request: never treated as nested, whatever the handler stack */
     QString callFromClient(const QString &name, const QJsonObject &args, const ToolContext &ctx, const ToolReply::Done &done);
+
+    /** [flow-nothing-blocks] rule 8: a call whose "sequence" lives in the film's other document. The hook returns true
+        when it started switching (keeping the work first) and calls @p done when the other document is open; the
+        registry then runs the call there. Set by the tool families (tools_common.cpp). */
+    using SwitchHook = std::function<bool(const QString &tool, const QJsonObject &args, const ToolContext &ctx, std::function<void(bool, const QString &)> done)>;
+    void setSwitchHook(SwitchHook hook) { m_switchHook = std::move(hook); }
 
     /** @brief Tool list with schemas. @p agentOnly drops tools hidden from the agent; @p prefix filters by name. */
     QJsonArray describe(bool agentOnly = false, const QString &prefix = QString()) const;
@@ -230,6 +238,10 @@ Q_SIGNALS:
     void lanesOpen();
     /** @brief Emitted after every finished call (also failures); used by the trace recorder and the UI. */
     void callFinished(const QString &callId, const QString &tool, bool ok);
+    /** [flow-nothing-blocks] an artist's call has waited for more than a few seconds: @p holder is the tool that holds
+        the editor (empty if none), @p dialog true if a dialog is open */
+    void slowCall(const QString &callId, const QString &tool, const QString &holder, bool dialog);
+    void slowCallEnded(const QString &callId, bool ok);
 
 private:
     explicit ToolRegistry(QObject *parent = nullptr);
@@ -249,6 +261,15 @@ private:
     QList<ToolSpec> m_tools;
     QList<Queued> m_queue;
     int m_busy{0};
+    SwitchHook m_switchHook;
+    struct Watched
+    {
+        QString tool;
+        qint64 since{0};
+        bool announced{false};
+    };
+    QHash<QString, Watched> m_watched;
+    QTimer *m_watchTimer{nullptr};
     int m_holds{0};
     int m_nextHold{1};
     QHash<int, QSet<QString>> m_heldIds;

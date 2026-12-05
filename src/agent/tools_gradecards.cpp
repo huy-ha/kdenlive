@@ -424,7 +424,10 @@ void registerGradeCardTools()
                     base.insert(id, g);
                     const int secs = int(mid);
                     clips.append(QJsonObject{{QStringLiteral("id"), id},
-                                             {QStringLiteral("name"), c.value(QLatin1String("name")).toString()},
+                                             // the shot as the artist sees it (its caption), never a camera file name (rule 7)
+                                             {QStringLiteral("name"), !c.value(QLatin1String("caption")).toString().isEmpty()
+                                                  ? c.value(QLatin1String("caption")).toString()
+                                                  : QFileInfo(c.value(QLatin1String("name")).toString()).completeBaseName()},
                                              {QStringLiteral("frame"), frame.isEmpty() ? QString() : QUrl::fromLocalFile(frame).toString()},
                                              {QStringLiteral("pixelAspect"), squeezeOf(id)},
                                              {QStringLiteral("tc"), QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))},

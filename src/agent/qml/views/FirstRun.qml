@@ -5,12 +5,14 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtCore
 import ".."
 import "../controls"
 
 // The first-run empty state of the conversation: "Drop footage here to start", and what will happen, split into what
 // the agent does on its own (technical) and what stays with the artist (creative). "Choose footage" opens a folder
-// dialog and hands the folder to chat.drop, exactly like a drop.
+// chooser and hands what was chosen to chat.drop, exactly like a drop. Asked once, here and in plain words: may the
+// assistant look at the shots (pictures go to its online model). The answer can be changed later in Settings.
 Item {
     id: fr
     objectName: "firstRun"
@@ -71,18 +73,40 @@ Item {
             text: "Which shots, their order, pacing and the look stay yours: the assistant offers options and makes changes only when you ask, as new versions you keep or let go."
         }
         Button {
+            objectName: "addFootage"
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: Theme.space2
-            text: "Choose footage…"
-            icon: "folder"
-            tooltip: "Choose footage to add"
-            onClicked: folderDialog.open()
+            text: "Add footage…"
+            icon: "film"
+            onClicked: footageDialog.open()
+        }
+        // the one question of the first run (rule 9): asked once, then it lives in Settings
+        ColumnLayout {
+            objectName: "picturesQuestion"
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.space5
+            visible: typeof chat !== "undefined" && chat.picturesAllowed !== undefined && !asked.picturesAsked
+            spacing: Theme.space3
+            UiText {
+                Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
+                color: Theme.text2
+                text: "May the assistant look at your shots? The pictures it looks at go to its online model; nothing else leaves this Mac. Without them it works from its own notes."
+            }
+            Row {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Theme.space3
+                Button { small: true; text: "Yes, let it look"; onClicked: { chat.picturesAllowed = true; asked.picturesAsked = true } }
+                Button { small: true; variant: "quiet"; text: "Not now"; onClicked: { chat.picturesAllowed = false; asked.picturesAsked = true } }
+            }
         }
     }
 
-    FolderDialog {
-        id: folderDialog
-        title: "Choose footage"
-        onAccepted: if (typeof chat !== "undefined") chat.drop([selectedFolder])
+    Settings { id: asked; category: "agentFirstRun"; property bool picturesAsked: false }
+
+    FileDialog {
+        id: footageDialog
+        title: "Add footage"
+        fileMode: FileDialog.OpenFiles
+        onAccepted: if (typeof chat !== "undefined") chat.drop(selectedFiles)
     }
 }

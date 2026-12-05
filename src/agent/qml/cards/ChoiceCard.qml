@@ -36,7 +36,7 @@ CardFrame {
     function optId(o, i) { return o && o.id !== undefined ? o.id : String(i) }
 
     title: "Choice · " + (p.title || "choose one")
-    subtitle: p.subtitle || (open ? options.length + " options" : "")
+    subtitle: p.subtitle || (open && options.length > 1 ? options.length + " options" : "")
     summary: chosenIndex >= 0 ? "Chose " + letter(chosenIndex) + " · " + (options[chosenIndex].label || "")
            : (p.reason || "").length ? "None of these: " + p.reason : ""
 
@@ -182,7 +182,7 @@ CardFrame {
             UiText {
                 Layout.fillWidth: true
                 role: "meta"
-                text: card.highlight < 0 ? (card.hasImages ? "Click a picture" : "Click an option") + ", or press 1–" + card.options.length : "Return or double-click to use it"
+                text: card.highlight < 0 ? (card.hasImages ? "Click a picture" : "Click an option") + (card.options.length > 1 ? ", or press 1–" + card.options.length : ", or press 1") : "Return or double-click to use it"
             }
             Button {
                 primary: true

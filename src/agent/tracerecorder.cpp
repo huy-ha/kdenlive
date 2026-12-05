@@ -675,7 +675,9 @@ void TraceRecorder::onUndoIndexChanged(int index)
     const bool isNew = top && (index - 1 >= m_known.size() || m_known.at(index - 1) != top);
     const bool gui = QThread::currentThread() == qApp->thread();
     const QJsonObject actor = gui ? currentActor() : QJsonObject{{QStringLiteral("kind"), QStringLiteral("system")}};
-    if (count == 0 && m_lastCount > 0) {
+    if (m_detaching) {
+        // [flow-footage] housekeeping taken off the stack: nothing was undone (the caller records undo.detach)
+    } else if (count == 0 && m_lastCount > 0) {
         m_timelineTrace->reset();
         record(QStringLiteral("undo.clear"), QJsonObject{{QStringLiteral("discarded"), m_lastCount}});
         Q_EMIT stackMoved(QStringLiteral("clear"), index);

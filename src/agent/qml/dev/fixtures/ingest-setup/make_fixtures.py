@@ -131,15 +131,90 @@ def fold(events, upto_t=None, base="", name="Library"):
     for a in p["attention"]:
         a["name"] = names.get(a["clip"], {}).get("name", a["clip"])
         a["thumb"] = names.get(a["clip"], {}).get("thumb", "")
-    if p["phase"] == "done":
-        f = p["facts"]
+    # damaged shots: one line per shot (failed and per-stage errors merged by shot, IL-10), plain words on the card,
+    # the raw cause without paths in Details; never a tile, never counted as footage (IL-8)
+    probed = set(clips)
+    damaged, seen = [], set()
+    for x in p["failed"]:
+        cid = x.get("clip")
+        if cid in seen:
+            continue
+        seen.add(cid)
+        damaged.append({"clip": cid, "file": os.path.basename(x.get("file") or x.get("name") or cid or ""),
+                        "words": _damage_words(x.get("reason", "")), "details": _no_paths(x.get("reason", ""))})
+    for x in p["errors"]:
+        cid = x.get("clip")
+        if cid and cid not in probed and x.get("stage") == "probe" and cid not in seen and p["phase"] in ("done", "cancelled"):
+            seen.add(cid)
+            damaged.append({"clip": cid, "file": cid, "words": _damage_words(x.get("details", "")), "details": _no_paths(x.get("details", ""))})
+    p["damaged"] = damaged
+    p["errors"] = [dict(x, details=_no_paths(x.get("details") or "")) for x in p["errors"] if x.get("clip") not in seen]
+    p["failed"] = []
+    probe_done = st["probe"]["done"]
+    p["arrival"] = {"done": min(probe_done, p["files"] or probe_done), "total": max(0, (p["files"] or 0) - len(damaged)) if p["phase"] == "done" else (p["files"] or 0)}
+    # the shoots as pictures: each shoot's first picture and its title
+    thumbs = {}
+    for c in p["clips"]:
+        if c.get("shoot") and c.get("thumb") and c["shoot"] not in thumbs:
+            thumbs[c["shoot"]] = c["thumb"]
+    p["shoots"] = [{"id": s["id"], "title": s["title"], "shots": s["clips"], "thumb": thumbs.get(s["id"], "")} for s in p["facts"].get("shoots", [])]
+    if p["phase"] in ("done", "cancelled"):
+        p["files"] = len(p["clips"])
+    if p["phase"] == "cancelled":
         n = len(p["clips"])
-        if n == 0 and p["failed"]:
-            p["summary"] = "That footage couldn't be played, so nothing was brought in; your film is unchanged. Try another copy of it"
+        p["summary"] = "Stopped. %s in; the rest wait until you resume." % ("One shot is" if n == 1 else "%d shots are" % n)
+    if p["phase"] == "done":
+        n = len(p["clips"])
+        # count and time the same shots: the ones that arrived now (facts.duration_s is the whole shoot's running time once
+        # the summary has come, so "2 shots, 14 seconds" after a second arrival was untrue)
+        secs = sum(c.get("duration") or 0 for c in p["clips"])
+        if n == 0 and damaged:
+            p["summary"] = ("That footage couldn't be read, so nothing was brought in; your film is unchanged. "
+                            "Try again, or bring in another copy of it")
         else:
-            p["summary"] = "%d shots in %d shoots, %s%s" % (n, len(f.get("shoots", [])), _dur(f.get("duration_s", 0)),
-                                                            (" · %d need attention" % len(p["attention"])) if p["attention"] else "")
+            titles = [s["title"] for s in p["shoots"]]
+            shoots = ("%d shoot: %s" % (len(titles), titles[0])) if len(titles) == 1 else \
+                     ("%d shoots: %s" % (len(titles), _and(titles))) if titles else ""
+            p["summary"] = "Your footage is in%s. %d shot%s, %s." % (": " + shoots if shoots else "", n, "" if n == 1 else "s",
+                                                                     _about(secs))
+            # the card builds its sentence from the shoots' current titles and this tail (a shoot retitled later is
+            # named by its new title); summary stays as the sentence at arrival time
+            p["summaryTail"] = "%d shot%s, %s." % (n, "" if n == 1 else "s", _about(secs))
+            if damaged:
+                tail = " %s set aside." % ("One damaged shot is" if len(damaged) == 1 else "%d damaged shots are" % len(damaged))
+                p["summary"] += tail
+                p["summaryTail"] += tail
     return p
+
+
+def _and(words):
+    words = list(words)
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _about(seconds):
+    s = int(round(seconds or 0))
+    if s < 60:
+        return "%d seconds" % s
+    m = int(round(s / 60.0))
+    return "about %d minute%s" % (m, "" if m == 1 else "s") if m < 90 else "about %.1f hours" % (s / 3600.0)
+
+
+def _no_paths(text):
+    """A raw cause for Details: camera file names may stay, folders never (no paths of the artist on screen)."""
+    import re
+    return re.sub(r"(/[^\s:/]+)+/([^\s:/]+)", r"\2", str(text or ""))[:300]
+
+
+def _damage_words(reason):
+    r = str(reason or "").lower()
+    if "permission" in r or "not permitted" in r:
+        return "the Mac won't let me read it"
+    if "moov atom" in r or "invalid data" in r or "end of file" in r or "truncat" in r:
+        return "the file is incomplete or damaged"
+    if "no such file" in r or "not found" in r:
+        return "it is no longer where it was"
+    return "it can't be played"
 
 
 def _dur(s):
@@ -152,129 +227,175 @@ FLAG_WORDS = {"very-short": "very short", "shaky": "shaky", "silent-audio": "no 
               "underexposed": "underexposed", "possibly-soft": "soft"}
 
 
-def setup_payload(setup, library):
-    """Group the plan into the set-up card's rows. Every row: what was decided, why, and how to override."""
-    lib_clips = {c["id"]: c for c in library.get("clips", [])}
-    docs = setup["documents"]
+def _is_scope(pr):
+    return pr["width"] / float(pr["height"]) > 2
+
+
+def _shape(pr):
+    return "widescreen 2.39" if _is_scope(pr) else "16:9"
+
+
+def _has_log(pipeline):
+    p = str(pipeline or "").lower()
+    return "log" in p and "unknown" not in p.split(">")[0]
+
+
+def _even(x):
+    return int(round(x / 2.0)) * 2
+
+
+def _applied_from_plan(setup):
+    """Fixtures only: what a set-up of this plan applies (bin ids stand in as the shot ids)."""
+    a = {"lens": [], "look": [], "levels": [], "cuts": [], "left_out": 0, "frames": []}
+    for d in setup["documents"]:
+        for cid, c in d["clips"].items():
+            if c["placement"].get("desqueeze", 1) != 1:
+                a["lens"].append({"document": d["id"], "bin": cid, "squeeze": c["placement"]["desqueeze"]})
+            a["look"].append({"document": d["id"], "clip": cid, "n": 1})
+            if abs(c.get("audio_gain_db", 0)) > 0.05:
+                a["levels"].append({"document": d["id"], "bin": cid, "db": c["audio_gain_db"]})
+        for sq in d["sequences"]:
+            a["cuts"].append({"document": d["id"], "shoot": sq["shoot"], "made": True, "added": len(sq["items"])})
+            a["left_out"] += len(sq.get("excluded", []))
+    return a
+
+
+def setup_payload(setup, library, docs=None, applied=None, notes=None):
+    """The set-up card: one sentence and the list of what was taken care of ("Took care of N things"), each line with
+    its own undo by a compensating operation on what it touched (rule 3); "Adjust set-up" holds the override rows in
+    film words; Details holds pixels, rates, the colour pipeline and counts. Every claim is built from what was
+    actually applied (`applied`, from ingest_session.apply_setup), never from the plan alone (IL-6)."""
+    plan_docs = {d["id"]: d for d in setup["documents"]}
+    docs = docs or [dict(d, path=d["file"]) for d in setup["documents"]]
+    applied = applied if applied is not None else _applied_from_plan(setup)
+    shape_of = {d["id"]: d["profile"] for d in docs}
     many = len(docs) > 1
 
-    def short(d):  # the document's short name, used as the row label when there are several documents
-        pr = d["profile"]
-        return ("Widescreen" if pr["width"] / pr["height"] > 2 else "16:9") + ("" if all(
-            x["profile"]["fps"] == pr["fps"] for x in docs) else " %sp" % pr["fps"])
+    def where(did):
+        return (" (%s scenes)" % ("widescreen" if _is_scope(shape_of[did]) else "16:9")) if many and did in shape_of else ""
+
+    def label(did, kind):
+        return ("Widescreen" if _is_scope(shape_of[did]) else "16:9") if many else kind
+    items = []
+    # the frame
+    scope = [d for d in docs if _is_scope(d["profile"])]
+    if scope:
+        items.append({"id": "frame", "text": "Set the frame for your widescreen lens" + (", and 16:9 for the rest" if len(scope) < len(docs) else ""),
+                      "why": "the frame is kept as it is; change it under Adjust set-up"})
+    elif docs:
+        items.append({"id": "frame", "text": "Set the frame to 16:9 for your camera"})
+    # set up for the lens, per document (a line acts on the scenes that are open; the others say so)
+    by_doc = {}
+    for x in applied.get("lens", []):
+        by_doc.setdefault(x["document"], []).append(x)
+    for did, xs in by_doc.items():
+        items.append({"id": "lens:" + did, "kind": "lens", "document": did,
+                      "text": "Set up %d shot%s for your widescreen lens%s" % (len(xs), "" if len(xs) == 1 else "s", where(did)),
+                      "bins": [x["bin"] for x in xs],
+                      "undo": {"tool": "setup.steps", "args": {"label": "Lens set-up undone", "steps": [
+                          {"tool": "library.set_desqueeze", "args": {"clip": x["bin"], "squeeze": 1, "mode": "fit"}} for x in xs]}},
+                      "redo": {"tool": "setup.steps", "args": {"label": "Lens set-up", "steps": [
+                          {"tool": "library.set_desqueeze", "args": {"clip": x["bin"], "squeeze": x["squeeze"],
+                                                                     "mode": "fill" if _is_scope(shape_of.get(did, {"width": 16, "height": 9})) else "fit"}}
+                          for x in xs]}}})
+    # the natural look
+    look_docs = {}
+    for x in applied.get("look", []):
+        look_docs[x["document"]] = look_docs.get(x["document"], 0) + 1
+    for did, n in look_docs.items():
+        log = _has_log((plan_docs.get(did) or {}).get("colour_pipeline"))
+        items.append({"id": "look:" + did, "kind": "look", "document": did,
+                      "text": ("Brought the log footage to a natural look" if log else "Gave the shots a natural base look") + where(did),
+                      "undo": {"tool": "grade.remove_base", "args": {}}, "redo": {"tool": "grade.apply_base", "args": {}}})
+    # levels
+    lv = {}
+    for x in applied.get("levels", []):
+        if x.get("bin"):
+            lv.setdefault(x["document"], {})[x["bin"]] = x["db"]
+    for did, gains in lv.items():
+        items.append({"id": "levels:" + did, "kind": "levels", "document": did,
+                      "text": "Evened the levels of %d shot%s%s" % (len(gains), "" if len(gains) == 1 else "s", where(did)),
+                      "undo": {"tool": "audio.set_gain_by_shot", "args": {"label": "Levels undone", "gains": {b: 0 for b in gains}, "expect": gains}},
+                      "redo": {"tool": "audio.set_gain_by_shot", "args": {"label": "Levels evened", "gains": gains, "expect": {b: 0 for b in gains}}}})
+    # the cuts in order (nothing is deleted to tidy up: no undo here, rule 5)
+    made = [c for c in applied.get("cuts", []) if c.get("made")]
+    grown = [c for c in applied.get("cuts", []) if not c.get("made") and c.get("added")]
+    if made:
+        items.append({"id": "cuts", "text": "Laid out %s in order" % ("one shoot" if len(made) == 1 else "%d shoots" % len(made))})
+    if grown:
+        n = sum(c["added"] for c in grown)
+        items.append({"id": "cuts-added", "text": "Added %d new shot%s to the shoots you already had, in order" % (n, "" if n == 1 else "s")})
+    if applied.get("left_out"):
+        n = applied["left_out"]
+        items.append({"id": "left-out", "text": "Left %s out of the in-order cuts" % ("one very short shot" if n == 1 else "%d very short shots" % n)})
+
+    # the sentence: only what is true
+    did = []
+    if scope:
+        did.append("set the frame for your widescreen lens")
+    if any(_has_log((plan_docs.get(d) or {}).get("colour_pipeline")) for d in look_docs):
+        did.append("brought the log footage to a natural look")
+    elif look_docs:
+        did.append("gave the shots a natural base look")
+    if lv:
+        did.append("evened the levels")
+    sentence = "Ready to cut." + (" I " + _and(did) + "." if did else "")
+    ready_line = "Ready to cut. Picture and sound are set up for your camera" + (" and lens." if by_doc or scope else ".")
+
+    # Adjust set-up: the override rows, in film words (pixels and rates only as option values)
     groups = []
-    # documents and frame format
     rows = []
     for d in docs:
         pr = d["profile"]
-        shoots = [b["name"] for b in d["bins"]]
-        rows.append({"id": "format:" + d["id"], "label": short(d) if many else "Frame format", "document": d["id"],
-                     "value": "widescreen 2.39" if pr["width"] / pr["height"] > 2 else "16:9",
-                     "detail": d["file"],
-                     "why": ("%d shoot%s, mostly through the widescreen lens: widescreen 2.39" if pr["width"] / pr["height"] > 2 else "%d shoot%s in 16:9")
-                     % (len(shoots), "" if len(shoots) == 1 else "s"),
-                     "by": "agent",
-                     "control": {"type": "menu", "tool": "project.set_profile", "arg": "profile",
-                                 "args": {"document": d["id"]}, "current": "%dx%d" % (pr["width"], pr["height"]),
-                                 "options": [{"text": "UHD 16:9  3840×2160", "value": {"width": 3840, "height": 2160}},
-                                             {"text": "HD 16:9  1920×1080", "value": {"width": 1920, "height": 1080}},
-                                             {"text": "Scope 2.39:1  3840×1606", "value": {"width": 3840, "height": 1606}},
-                                             {"text": "Scope 2.39:1  1920×804", "value": {"width": 1920, "height": 804}},
-                                             {"text": "DCI 4K  4096×2160", "value": {"width": 4096, "height": 2160}}]}})
+        w = pr["width"]
+        rows.append({"id": "format:" + d["id"], "label": label(d["id"], "Frame shape"), "document": d["id"], "value": _shape(pr), "by": "agent",
+                     "control": {"type": "menu", "tool": "project.set_profile", "arg": "profile", "args": {"document": d["id"]},
+                                 "current": "%dx%d" % (pr["width"], pr["height"]),
+                                 "options": [{"text": "16:9", "value": {"width": w, "height": _even(w * 9 / 16.0)}},
+                                             {"text": "Widescreen 2.39", "value": {"width": w, "height": _even(w / 2.39)}}]}})
     groups.append({"id": "documents", "title": "Frame shape", "rows": rows})
-    # frame rate
     rows = []
     for d in docs:
         pr = d["profile"]
-        rows.append({"id": "fps:" + d["id"], "label": short(d) if many else "Frame rate", "document": d["id"], "value": "%sp" % pr["fps"],
-                     "detail": d["file"], "why": "every shot recorded at this rate", "by": "agent",
+        rows.append({"id": "fps:" + d["id"], "label": label(d["id"], "Speed of motion"), "document": d["id"], "by": "agent",
+                     "value": {23.976: "film, as shot (23.98)", 24.0: "cinema (24)", 25.0: "Europe (25)", 29.97: "America (30)",
+                               50.0: "smooth (50)", 59.94: "smooth (60)"}.get(round(pr["fps"], 3), "as shot"),
                      "control": {"type": "menu", "tool": "project.set_profile", "arg": "frame_rate", "args": {"document": d["id"]},
                                  "current": "%d/%d" % (pr["frame_rate_num"], pr["frame_rate_den"]),
-                                 "options": [{"text": "23.976p", "value": "24000/1001"}, {"text": "24p", "value": "24/1"},
-                                             {"text": "25p", "value": "25/1"}, {"text": "29.97p", "value": "30000/1001"},
-                                             {"text": "50p", "value": "50/1"}, {"text": "59.94p", "value": "60000/1001"}]}})
-    groups.append({"id": "rate", "title": "Frame rate", "rows": rows})
-    # colour pipeline
+                                 "options": [{"text": "Film, as shot (23.98)", "value": "24000/1001"}, {"text": "Cinema (24)", "value": "24/1"},
+                                             {"text": "Europe (25)", "value": "25/1"}, {"text": "America (30)", "value": "30000/1001"},
+                                             {"text": "Smooth (50)", "value": "50/1"}, {"text": "Smooth (60)", "value": "60000/1001"}]}})
+    groups.append({"id": "rate", "title": "Speed of motion", "rows": rows})
     rows = []
     for d in docs:
-        n = len(d["clips"])
-        rows.append({"id": "pipeline:" + d["id"], "label": short(d) if many else "Colour", "document": d["id"], "value": "the natural look" if d["colour_pipeline"] != "none" else "as recorded",
-                     "detail": d["file"], "why": "all %d shots, as the camera recorded them" % n, "by": "agent",
-                     "control": {"type": "menu", "tool": "grade.set_pipeline", "arg": "pipeline", "args": {"document": d["id"]},
-                                 "current": d["colour_pipeline"],
-                                 "options": [{"text": "S-Log3 > Rec.709", "value": "S-Log3 > Rec.709"},
-                                             {"text": "S-Log3 > Rec.709 (ACES)", "value": "S-Log3 > Rec.709 ACES"},
-                                             {"text": "None: as recorded", "value": "none"}]}})
-    groups.append({"id": "pipeline", "title": "Colour from the camera", "rows": rows})
-    # anamorphic, per clip
-    rows = []
-    for d in docs:
-        for cid, c in d["clips"].items():
-            pl = c["placement"]
-            an = ((lib_clips.get(cid) or {}).get("analysis") or {}).get("anamorphic") or {}
-            if pl.get("desqueeze", 1) == 1 and not an.get("is_anamorphic"):
-                continue
-            conf = an.get("confidence")
-            rows.append({"id": "desqueeze:" + cid, "clip": cid, "label": (lib_clips.get(cid) or {}).get("caption") or "A widescreen-lens shot", "file": cid, "value": "%g×  %s" % (pl["desqueeze"], pl["mode"]),
-                         "thumb": (lib_clips.get(cid) or {}).get("thumbnail", {}).get("path", ""),
-                         "why": ("the lens reports no aperture: a widescreen lens" if conf and conf >= 0.8 else "uncertain: check the picture"),
-                         "confidence": conf, "by": "agent",
-                         "control": {"type": "squeeze", "tool": "library.set_desqueeze", "args": {"clip": cid},
-                                     "enabled": pl["desqueeze"] != 1, "factor": pl["desqueeze"] if pl["desqueeze"] != 1 else 1.6,
-                                     "mode": pl["mode"]}})
-    groups.append({"id": "anamorphic", "title": "Widescreen-lens shots", "rows": rows,
-                   "detail": "%d shots" % len(rows), "collapsedRows": 4})
-    # bins and string-outs
-    rows = []
-    for d in docs:
-        for s in d["sequences"]:
-            ex = s.get("excluded", [])
-            trimmed = sum(1 for it in s["items"] if it.get("trimmed"))
-            secs = sum(it["out_s"] - it["in_s"] for it in s["items"])
-            tot = len(s["items"]) + len(ex)
-            why = ("%d shots, %s" % (tot, _dur(secs)) if not ex else
-                   "%d of %d shots, %s; %d left out (%s)" % (len(s["items"]), tot, _dur(secs), len(ex),
-                                                          "%d too short" % sum(1 for x in ex if "s:" in x["reason"]) if all("s:" in x["reason"] for x in ex) else "too short or unreadable"))
-            if trimmed:
-                why += "; shaky starts left out on %d" % trimmed
-            rows.append({"id": "seq:" + d["id"] + ":" + s["shoot"], "label": short(d) if many else "In order", "document": d["id"],
-                         "value": s["name"].replace("String-out – ", "").replace("String-out \u2013 ", ""), "why": why, "by": "agent",
-                         "control": {"type": "check", "checked": True,
-                                     "on": {"tool": "sequence.create_string_out", "args": {"document": d["id"], "shoot": s["shoot"]}},
-                                     "off": {"tool": "sequence.remove", "args": {"document": d["id"], "shoot": s["shoot"]}},
-                                     "open": {"tool": "sequence.open", "args": {"document": d["id"], "shoot": s["shoot"]}}}})
-    groups.append({"id": "sequences", "title": "Everything in order", "rows": rows,
-                   "detail": "%d shoots, %d cuts" % (sum(len(d["bins"]) for d in docs), len(rows))})
-    # base grade
-    rows = []
-    for d in docs:
-        rows.append({"id": "grade:" + d["id"], "label": short(d) if many else "Natural look", "document": d["id"],
-                     "value": "per shot", "detail": d["file"],
-                     "why": "exposure and balance matched within each shoot (%d shots)" % len(d["clips"]), "by": "agent",
-                     "control": {"type": "check", "checked": True,
-                                 "on": {"tool": "grade.apply_base", "args": {"document": d["id"]}},
+        if d["id"] not in look_docs:
+            continue
+        rows.append({"id": "grade:" + d["id"], "label": label(d["id"], "Natural base look"), "document": d["id"], "value": "on", "by": "agent",
+                     "control": {"type": "check", "checked": True, "on": {"tool": "grade.apply_base", "args": {"document": d["id"]}},
                                  "off": {"tool": "grade.remove_base", "args": {"document": d["id"]}}}})
-    groups.append({"id": "grade", "title": "Natural look", "rows": rows})
-    # audio
-    gains = [c["audio_gain_db"] for d in docs for c in d["clips"].values()]
-    changed = [g for g in gains if abs(g) > 0.05]
-    rows = [{"id": "loudness", "label": "Levels", "value": "−16 LUFS", "by": "agent",
-             "why": "evened out %d of %d shots (%+.1f to %+.1f dB); silent ones left"
-             % (len(changed), len(gains), min(changed or [0]), max(changed or [0])),
-             "control": {"type": "loudness", "tool": "audio.normalize", "args": {"scope": "library"}, "target": -16,
-                         "presets": [{"text": "−14", "value": -14}, {"text": "−16", "value": -16}, {"text": "−23", "value": -23},
-                                     {"text": "−24", "value": -24}]}}]
-    groups.append({"id": "audio", "title": "Levels", "rows": rows})
-    details = []
+    if rows:
+        groups.append({"id": "grade", "title": "Natural base look", "rows": rows})
+    groups.append({"id": "audio", "title": "Levels", "rows": [{
+        "id": "loudness", "label": "Even the levels for", "value": "phones and the web", "by": "agent",
+        "control": {"type": "loudness", "tool": "audio.normalize", "args": {"scope": "library"}, "target": -16,
+                    "presets": [{"text": "Phones and the web", "value": -16}, {"text": "Louder, for the web", "value": -14},
+                                {"text": "Television", "value": -23}]}}]})
+
+    # Details: the technical truth, in one place
+    det = []
     for d in docs:
         pr = d["profile"]
-        details += [{"key": "film", "value": d["file"]},
-                    {"key": "  frame", "value": "%d×%d  %s  %sp (%d/%d)" % (pr["width"], pr["height"], pr["display_aspect"], pr["fps"],
-                                                                         pr["frame_rate_num"], pr["frame_rate_den"])},
-                    {"key": "  colour", "value": "%s  (%d shots)" % (d["colour_pipeline"], len(d["clips"]))}]
-    return {"title": "Set up for your footage", "details": details, "subtitle": "%s · done; change any row" % ("%d frame shapes" % len(docs) if len(docs) != 1 else "one frame shape"),
-            "summary": "Set up %s, everything in order for %d shoots, a natural look and even levels" % ("%d frame shapes" % len(docs) if len(docs) != 1 else "one frame shape", sum(len(d["sequences"]) for d in docs)),
-            "groups": groups}
+        n_lens = len(by_doc.get(d["id"], []))
+        g = lv.get(d["id"], {})
+        det += ["%s" % (d.get("file") or d["id"]),
+                "  picture  %d × %d  %s fps (%d/%d)" % (pr["width"], pr["height"], pr["fps"], pr["frame_rate_num"], pr["frame_rate_den"]),
+                "  colour   %s  (base grade on %d shots)" % ((plan_docs.get(d["id"]) or {}).get("colour_pipeline") or "as recorded", look_docs.get(d["id"], 0)),
+                "  lens     %s" % ("de-squeeze %g× on %d shots" % (by_doc[d["id"]][0]["squeeze"], n_lens) if n_lens else "no de-squeeze"),
+                "  levels   target −16 LUFS; %s" % ("gain on %d shots (%+.1f to %+.1f dB)" % (len(g), min(g.values()), max(g.values())) if g else "no gain applied")]
+    for n in (notes or [])[:20]:
+        det.append("note: " + _no_paths(n))
+    return {"title": "Ready to cut", "kind": "took-care", "sentence": sentence, "summary": sentence, "readyLine": ready_line,
+            "items": items, "groups": groups, "detailsText": "\n".join(det), "documents": [d["id"] for d in docs]}
 
 
 # ------------------------------------------------------------------------------------------ synthetic material
@@ -328,8 +449,8 @@ def synthetic_events(n=48, seed=0, errors=False):
                    "w": 480, "h": 168 if a else 270})
     ev.append({"event": "stage", "t": 7.4, "stage": "probe", "state": "done"})
     ev.append({"event": "groups", "t": 7.5, "shoots": [
-        {"id": "shoot-%02d" % (s + 1), "title": ["Sun 17 May – exterior, 2 anamorphic", "Sun 29 Nov – low light", "Sun 29 Nov – interior",
-                                                 "Mon 30 Nov – low light", "Sat 5 Dec – low light, anamorphic"][s],
+        {"id": "shoot-%02d" % (s + 1), "title": ["Sun 17 May – outside", "Sun 29 Nov – low light", "Sun 29 Nov – inside",
+                                                 "Mon 30 Nov – low light", "Sat 5 Dec – low light, widescreen lens"][s],
          "clips": ["S%03d" % (i + 1) for i in shoots[s]], "scenes": [{}] * (1 + s % 3)} for s in range(5)]})
     for i in range(n):
         t = 14.2 + i * 1.23
@@ -362,8 +483,8 @@ def synthetic_events(n=48, seed=0, errors=False):
 def synthetic_setup(n=48, ana=()):
     prof = lambda w, h: {"width": w, "height": h, "frame_rate_num": 24000, "frame_rate_den": 1001, "fps": 23.976,
                          "display_aspect": "16:9" if h == 2160 else "3840:1606", "name": ""}
-    titles = ["Sun 17 May – exterior, 2 anamorphic", "Sun 29 Nov – low light", "Sun 29 Nov – interior", "Mon 30 Nov – low light",
-              "Sat 5 Dec – low light, anamorphic"]
+    titles = ["Sun 17 May – outside", "Sun 29 Nov – low light", "Sun 29 Nov – inside", "Mon 30 Nov – low light",
+              "Sat 5 Dec – low light, widescreen lens"]
     shoots = [[i for i in range(n) if i * 5 // n == s] for s in range(5)]
     def doc(did, file, p, ss):
         clips = {}
@@ -372,7 +493,7 @@ def synthetic_setup(n=48, ana=()):
                 a = i in ana
                 clips["S%03d" % (i + 1)] = {"placement": {"desqueeze": 1.6 if a else 1, "mode": "fill" if did == "doc-scope" else "fit"},
                                             "audio_gain_db": round(((i * 37) % 23 - 6) * 0.9, 1) if i % 5 else 0.0}
-        seqs = [{"name": "String-out – " + titles[s], "shoot": "shoot-%02d" % (s + 1),
+        seqs = [{"name": titles[s] + " · everything in order", "shoot": "shoot-%02d" % (s + 1),
                  "items": [{"in_s": 0, "out_s": 10 + (i * 7) % 50, "trimmed": ["shaky-end"] if i % 3 == 0 else []} for i in shoots[s] if i != 7],
                  "excluded": [{"clip": "S008", "reason": "1.0 s: probably an accidental recording"}] if 7 in shoots[s] else []} for s in ss]
         return {"id": did, "file": file, "profile": p, "colour_pipeline": "S-Log3 > Rec.709", "bins": [{"name": titles[s]} for s in ss],
@@ -425,7 +546,9 @@ def write_all(out, events, setup, lib, base, name, ana_tag="", dense=None, error
     if errors_events:
         e2 = fold(errors_events, None, base, name)
         e2["warnings"] = [{"path": "notes.txt", "reason": "not a video file"}, {"path": "C0200.MP4", "reason": "source has gone"}]
-        e2["failed"] = [{"clip": "S900", "name": "S900.MP4", "reason": "moov atom not found"}]
+        e2["damaged"] = [{"clip": "S900", "file": "S900.MP4", "words": _damage_words("moov atom not found"),
+                          "details": "moov atom not found"}]
+        e2["summary"] += " One damaged shot is set aside."
         w("ingest-errors.json", fixture("ingest", e2, state="done", ui={"expanded": True}))
     if dense:
         w("ingest-dense.json", fixture("ingest", fold(dense, None, base, name), state="done", ui={"expanded": True}))

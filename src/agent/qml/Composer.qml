@@ -201,7 +201,7 @@ Rectangle {
                     text: modelData.name || modelData.label || modelData.path || String(modelData)
                     icon: modelData.kind === "folder" ? "folder" : modelData.kind === "frame" ? "film" : "attach"
                     removable: true
-                    tooltip: "Remove attachment"
+                    tooltip: "Not about this"
                     onRemoveClicked: {
                         var list = composer.attachments.slice()
                         list.splice(index, 1)
@@ -326,8 +326,9 @@ Rectangle {
                     spacing: Theme.space2
                     IconButton {
                         implicitHeight: Theme.controlHeightLarge
+                        objectName: "composerAddFootage"
                         icon: "attach"
-                        tooltip: "Add a reference (a picture or a song)"
+                        tooltip: "Add footage"
                         onClicked: fileDialog.open()
                     }
                     Button {
@@ -379,13 +380,9 @@ Rectangle {
 
     FileDialog {
         id: fileDialog
-        title: "Add a reference (a picture or a song)"
+        // the way in for footage, exactly like a drop on the column (one chooser; nothing about folders or files)
+        title: "Add footage"
         fileMode: FileDialog.OpenFiles
-        onAccepted: {
-            for (var i = 0; i < selectedFiles.length; ++i) {
-                var u = String(selectedFiles[i])
-                composer.attach({ name: decodeURIComponent(u.substring(u.lastIndexOf("/") + 1)), url: u, kind: "file" })
-            }
-        }
+        onAccepted: if (typeof chat !== "undefined" && selectedFiles.length) chat.drop(selectedFiles)
     }
 }

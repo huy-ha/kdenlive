@@ -37,6 +37,8 @@ class TraceRecorder : public QObject
     Q_OBJECT
 public:
     static TraceRecorder *self();
+    /** @brief [flow-footage] While true, a falling undo index is housekeeping taken off the stack (not an undo). */
+    void setDetaching(bool on) { m_detaching = on; }
     /** @brief Start observing the application (undo stack, actions, selection, monitors). Safe to call more than once. */
     void attachToApplication();
 
@@ -116,6 +118,7 @@ private:
     int m_lastIndex{0};
     int m_lastCount{0};
     QVector<const QUndoCommand *> m_known;
+    bool m_detaching{false};
     // actions
     QList<QPointer<KActionCollection>> m_collections;
     // selection (coalesced)

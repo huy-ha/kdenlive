@@ -1089,3 +1089,129 @@ Every string the artist can see follows `VOCABULARY.md`; `DESIGN.md` section 14 
   `AgentTools::artistSafe` (C++) and `Tools.artistSafe` (QML) decide whether a refusal may be shown as it is.
 - `controls/Details.qml` is the one Details disclosure; the agent's tool lines live inside it.
 - `agentic/dev/tooltests/words.py` is the words test (static sources; `--socket` adds the live strings).
+
+## 12. Nothing blocks (flow-nothing-blocks)
+
+Every interruption ends in one of five places, in this order: prevented, answered, deferred, told in one line, asked at
+a pause (`_notes/flow/design-zero.md`; the policy per dialog comes from `_notes/flow/dialogs.md`).
+
+- **The guard** (`dialogguard.*`). An application-wide event filter sees every modal dialog when it is shown, while the
+  Chat workspace is in front or a tool or the chat is busy (`DialogGuard::active`; `KDL_GUARD_OFF=1` turns it off). It
+  reads the dialog's text (labels, tags stripped) and looks it up in the policy table (41 rows: id, upstream source,
+  pattern on the English source string or `class:<Dialog>`, mode answer / drop / tell / ask, the button, why that button
+  is always safe, the one line). A known dialog is made transparent at once and answered on a queued call inside its own
+  event loop (the classic code continues down the chosen branch). Every answer is a trace event `dialog.answered`; tell
+  rows post their line (raw text in Details); ask rows take the safe branch at once and put one choice card (at most
+  three answers; ignoring it keeps the safe branch) in the chat when the artist pauses. An unknown dialog is shown as it
+  is, noted in the chat (when it looks like a message box or something is working) and traced as `dialog.unknown`.
+  Prevention at start: the reachable "do not ask again" keys are seeded (`confirm_removable_device`,
+  `showReplaceConfirmation`, `warnOnRenderExit`), GPU processing is off; the backup copy creates its folder and falls back
+  to a unique name instead of a message box (`kdenlivedoc.cpp`).
+- **Waiting instead of refusing.** `ToolRegistry::dispatch` holds a call while a modal dialog is up: up to 20 s while the
+  guard is answering, `KDL_MODAL_WAIT_MS` (8 s) for a dialog it does not know; then the call runs and `editGate()` says
+  "the editor is waiting for an answer in its own window (...); nothing was changed".
+- **No silent waits.** Every asynchronous tool reply ends: after 120 s (15 min for footage, appends, opening a scene,
+  versions, tasks; `KDL_TOOL_TIMEOUT_MS`) the reply fails with one sentence (`tool.timed_out`). An artist's call that waits
+  more than 4 s puts one status line in the chat ("Waiting for your footage to finish arriving, then your change to the
+  cut."), removed when the call ends (`ToolRegistry::slowCall` / `slowCallEnded`).
+- **The artist's pauses** (`DialogGuard::artistAtPause`): nothing plays, no mouse button is held, no key, click or wheel
+  for some seconds, no dialog. Questions and keeping wait for it (rule 4). `guard.status` shows it.
+- **Keeping (no save)** (`keepsafe.*`). At a pause (at most every `KDL_KEEP_INTERVAL_MS`, 60 s; idle `KDL_KEEP_IDLE_MS`,
+  3 s; never while a tool holds the editor) and before switching scenes, before an automatic "save changes?" answer and
+  at quit, the open document is truly saved and copied to `<film folder>/.kept/<document>/<time>.kdenlive` with an index
+  `kept.json`; at most `KDL_KEEP_MAX` (30) per document, the oldest go first. Labels in film words ("This morning",
+  "Before switching scenes, a moment ago"). Tools: `film.kept`, `film.keep_now`, `film.go_back` (the present is kept
+  first, then the copy opens). Cost: `keep.saved {saveMs, copyMs}` in the trace. In the Chat workspace the file commands
+  (new, open, save, save as, revert, recent) leave the menus and toolbar and the title bar shows no modified mark.
+- **Switching scenes** (rules 4 and 8). A call whose `sequence` is the uuid of a scene in the film's other document (found
+  through `documents.json` of the open film's folder) switches only for the artist's own click (actor user: an edit or a
+  call that opens or shows a scene) and only at a pause; the switch keeps the work, opens that document as the system
+  (`library.open_document`, which keeps the film safe first), says one line ("Opened Night walk. Your place in Picnic is
+  kept.") and then runs. An assistant's call, a read included, never switches: it answers "That scene isn't open right
+  now" and the chat offers one button ("Open Night walk", a choice card whose action is `library.open_document` with
+  `scene`; `film.switch_offered`, `film.switch_held`). The editor keeps one undo history per open film, so the first time
+  the artist has steps to undo the switch is held and the offer says once, before: "Undo starts fresh in Night walk".
+  An assistant's own `library.open_document` waits for the artist's pause. Background work (actor system) and a card
+  that only fetches pictures never switch and post nothing.
+- **After the first review.** What the dialog IS decides, not who caused it: only a creative choice the artist asked
+  for (`artistChoice` in the table: replacing shots, the other cuts' timing after a shorter scene) is shown as it is when
+  the artist's own action raised it (no tool or assistant at work, no tool call in the last 1.5 s, the artist's own input
+  in the last 3 s), traced as `dialog.shown_to_artist`; every housekeeping question (save, recover, missing or moved
+  footage, frame shape, smooth-playback copies, cache, "don't ask again") is answered by the table whoever caused it. In
+  the Chat workspace `ProjectManager::closeCurrentDocument` keeps the film (a true save and a copy) before it would ask
+  "Save changes?", so Command-Q, closing the window or opening another film never asks (`debug.as_artist` marks the next
+  dialog as the artist's for tests). A shorter scene never resizes the other cuts
+  (rule 1: "Don't Resize", told in one line). The GPU-effects question became a notice. Keeping is in two tiers: a
+  crash-safe true save about `KDL_KEEP_QUICK_MS` (4 s) after a change, at a pause, with no copy (`keep.quick`), and a
+  copy to go back to at most every `KDL_KEEP_INTERVAL_MS`; a gesture driven by editing tools is not a pause. Copies are
+  thinned by age (`KeepSafe::thin`): every one of the last hour (at most `KDL_KEEP_MAX`), one per hour for today, one
+  per day for 30 days; copies made at a named moment are pinned (newest `KDL_KEEP_MAX`). The film and scene in use are
+  remembered (`[FlowKeepSafe]` in the settings); after a crash the next start opens them again by itself and says one
+  line (`KDL_KEEP_NO_RESTORE=1` turns that off), but only into the untouched start-up state: once a film was opened or
+  made, footage is arriving or anything was done, the restore is dropped (`keep.restore_skipped`; a stale restore had
+  swapped the film out in the middle of an arrival). `KDL_KEEP_RESTORE_DELAY_MS` holds it back for tests. The classic recovery question is gone at its source
+  (`ProjectManager::checkForBackupFile` takes the newer autosave by itself when `flowNoRecoveryQuestion` is set).
+  A choice card posted by an assistant's task always reaches the assistant: the task takes it as a steer while it runs,
+  otherwise it becomes the artist's next message (`ChatController::forwardChoice`, `chat.choice_forwarded`). Levelling
+  a cut says honestly when some shots could not be changed ("3 of 11 shots levelled; ...") instead of undoing all.
+  A failed switch and a picture of a scene in the other shape answer in one plain sentence (raw cause in the trace).
+- Tests: `agentic/dev/tooltests/dialogguard.py` (the scripted corpus: every scriptable policy opened as the classic
+  editor opens it, the branch taken, the trace, the lines, the wait, an unknown dialog, keeping, the words, dialogs the
+  artist opened, the thinning of kept copies), `filmswitch.py` (every scene of a two-shape film reachable without the
+  switcher), `keepcost.py` (cost for 30 and 300 shots; no keep during playback or a held button), `crashkeep.py` (starts
+  its own instance: a change, kill -9, the next start brings back the film, the scene and the change with one line; a
+  clean quit asks nothing).
+
+## 13. Your footage: the top of the chat, arrival, set-up (flow-footage)
+
+- **Header** (`views/ChatHeader.qml`): the film's title (click to rename: `library.title_film`, actor user), the line
+  "Version N · length · N shoots" (from the active cut via `sequence.list`), "All taken care of" or "N things need you"
+  (a click reveals the card it concerns: `chat.status.needs {count, card}`), one readiness line
+  (`chat.library.ready {line, details}`, written by the arrival) with its Details, and while footage arrives
+  "Getting to know your footage · n of m shots" with a thin bar (`chat.status.arrival {done, total, running}`, set by
+  `IngestManager::onLine` from the card's fold). No format chips, no document switcher, no pictures toggle (that is
+  asked once in `views/FirstRun.qml`, then lives in Settings).
+- **Arrival** (`cards/IngestCard.qml`, fold in `make_fixtures.py:fold()`): one line, pictures filling in, then one
+  sentence and the shoots as pictures. A file that cannot be probed is retried once (`ingest.py:_twice`), then marked
+  `damaged` in library.json: never a tile (`LibraryData.js` skips it), never counted, listed once with Try again
+  (`library.ingest {resume}`) / Leave it out (`library.leave_out {clipIds, back?}`, sets `left_out`; never probed
+  again). Stop answers at once (`stopping` on the card); the session stops between two set-up steps, and the
+  application ends it after 4 s.
+- **Set-up** (`ingest_session.py:apply_setup`): the open film is worked on in place and last (never reopened with
+  discard: the artist's undo and the shot ids survive); a frame shape with nothing new is not opened at all; a shoot
+  with an "everything in order" cut gets only its new shots appended (documents.json keeps `clipIds` per cut); a
+  smaller frame grows to larger footage at the same rate, otherwise the real frame is recorded. It returns what was
+  applied; `setup_payload()` builds the sentence and the items only from that.
+- **Took care of N things** (`controls/TookCareOf.qml`): generic list, one folded line; each item `{id, text, undo,
+  redo, compare?, listen?}`; its state comes from the film (`setup.state`: frame, lens bins, natural look on/off,
+  shots with an evened level), re-read after every change, so lines follow undo and redo. Undo is a compensating
+  operation run as the artist's action: `setup.steps {label, steps}` (several calls, one undo step),
+  `grade.remove_base` / `grade.apply_base`, `audio.set_gain_by_shot {gains, expect}` (by bin id, so it survives a
+  reopen; uses whose gain the artist changed are left alone).
+- **Gone from the chat**: the frame-shape switcher and document nodes of the footage tree, Reveal in Finder (the tool
+  `library.reveal` is removed), the tag editor (`library.tag_clips` stays for the assistant), People / face
+  collections (dropped in `LibraryData.js`, rule 2), the composer's attach dialog (it is "Add footage" and calls
+  `chat.drop`), the first run's folder dialog, Render in the Chat workspace is "Share", and the timeline's
+  effect-name badges are hidden there (`chatWorkspace` context property).
+- **Rule 3, the artist's undo is the artist's** (`toolregistry.cpp: keepsOffArtistUndo / detachFromArtistUndo`): an
+  edit call of actor `system` (the arrival and its set-up) and the assistant's naming (`library.title_shoot`,
+  `library.title_film`, `library.caption_shots` by actor agent) leave nothing on the undo stack: when the call ends,
+  the commands it pushed are taken off the top without being reverted (marked obsolete, then `QUndoStack::undo()`
+  deletes them; traced as `undo.detach`). Only commands on top and outside a macro: if the artist pushed something
+  above them meanwhile they stay (rare; traced). Such changes are reversed from their "Took care of" line or by
+  retitling, never by Command-Z. The artist's own calls (actor user, the lines' Undo included) stay undoable.
+- **The arrival sentence follows the shoots**: the fold writes `summaryTail` ("48 shots, about 39 minutes.");
+  `IngestCard.arrivalSentence` names the shoots by their current titles, and `library.title_shoot` patches every
+  arrival card's `shoots` and folded `summary` (`ChatController::retitleShootInCards`). A shoot without a date is
+  titled by what is known ("Outside, daylight") or "Your footage", never "Undated".
+- **One count of what needs the artist**: the header's "N things need you"; the footage strip no longer shows
+  "N need attention" (shots worth a look stay a filter in the browser).
+- **Rule 2 in the data**: ingest writes no `has-faces` tag or collection; `library.get` and the bin's clip briefs drop
+  faces tags and face measures from older libraries.
+- **IL-5**: a widescreen-lens shot whose file already declares its pixel shape gets that shape set explicitly, so the
+  set-up lists it with its own line and undo (the picture does not change).
+- **Chrome in the Chat workspace**: the timeline is titled "Your cut" (also its empty sequence label), edit modes read
+  Select / Overwrite / Insert, the viewer's resolution menu is hidden, the status bar counts shots
+  (`qApp` property `kdenliveChatWorkspace`, read by bin.cpp), the fork's own undo texts are "Bring in N shots" and
+  "Add N shots to the cut". A task whose reply is posted as prose folds to "Done" instead of repeating the reply.
+- Test: `agentic/dev/tooltests/footagearrival.py --socket S --out DIR` (synthetic media).

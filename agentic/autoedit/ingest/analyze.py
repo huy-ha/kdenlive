@@ -349,8 +349,8 @@ def tags(c, device_doubt=False):
         # keyframe sampling quantises the median to whole pixels of a 128 px frame (0.78 %): 0 means no motion
         t.append('motion:steady' if mo['jitter_pct'] < 0.5 else 'motion:handheld')
     vis = c.get('analysis', {}).get('vision') or {}
-    if vis.get('faces_frac', 0) >= 0.15:
-        t.append('has-faces')
+    # rule 2 (no faces): nothing groups or filters people by their faces unless the artist asks for it, so there is
+    # no 'has-faces' tag; the measurement stays in analysis.vision for the colour tools' skin reference only
     if vis.get('animals_frac', 0) >= 0.15:
         t.append('has-animals')
     if any(f['severity'] != 'low' for f in c.get('flags', [])):

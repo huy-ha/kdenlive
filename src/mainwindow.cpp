@@ -1463,7 +1463,8 @@ void MainWindow::slotUpdateZoneDuration()
 void MainWindow::slotUpdateDocumentState(bool modified)
 {
     m_timelineTabs->updateWindowTitle();
-    setWindowModified(modified);
+    // [flow] no save in the Chat workspace: the film is kept safe by itself, so the title bar shows no "modified" mark
+    setWindowModified(modified && !AgentFrontend::chatInFront());
     m_saveAction->setEnabled(modified);
 }
 
@@ -1501,7 +1502,7 @@ void MainWindow::connectDocument()
 
     m_commandStack->setActiveStack(project->commandStack().get());
     m_timelineTabs->updateWindowTitle();
-    setWindowModified(project->isModified());
+    setWindowModified(project->isModified() && !AgentFrontend::chatInFront());
     m_saveAction->setEnabled(project->isModified());
     m_normalEditTool->setChecked(true);
     connect(m_projectMonitor, &Monitor::durationChanged, this, &MainWindow::slotUpdateProjectDuration);

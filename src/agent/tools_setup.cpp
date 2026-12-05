@@ -15,6 +15,9 @@
 #include "core.h"
 #include "doc/docundostack.hpp"
 #include "doc/kdenlivedoc.h"
+#include "effects/effectstack/model/effectitemmodel.hpp"
+#include "effects/effectstack/model/effectstackmodel.hpp"
+#include "profiles/profilemodel.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QJsonArray>
@@ -196,6 +199,161 @@ void registerSetupTools()
                      }
                  }
                  runAsOneStep(QStringLiteral("De-squeeze %1: %2x %3").arg(clip->clipName()).arg(squeeze).arg(mode), steps, ctx, reply);
+             });
+
+    // "Took care of N things": what the set-up (or a later hygiene pass) really left in the open film, read from the film
+    // itself so that the lines follow undo, redo and outside changes (IL-7): frame, lens set-up, natural look, levels
+    add(QStringLiteral("setup.state"), ToolSpec::Read,
+        QStringLiteral("What is set up in the open film right now: frame (width, height, rate), shots set up for the widescreen lens "
+                       "(bin ids and squeeze), how many shots carry the natural base look and whether it is on, how many shots have "
+                       "their level evened (gain not 0)."),
+        TR::obj({}),
+        [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            QJsonObject out;
+            if (!pCore || !pCore->currentDoc() || !pCore->projectItemModel()) {
+                return out;
+            }
+            if (const auto &p = pCore->getCurrentProfile()) {
+                out.insert(QStringLiteral("frame"), QJsonObject{{QStringLiteral("width"), p->width()},
+                                                                {QStringLiteral("height"), p->height()},
+                                                                {QStringLiteral("fpsNum"), p->frame_rate_num()},
+                                                                {QStringLiteral("fpsDen"), p->frame_rate_den()}});
+            }
+            QJsonArray lens;
+            for (const QString &id : pCore->projectItemModel()->getAllClipIds()) {
+                auto c = binClip(id);
+                if (!c) {
+                    continue;
+                }
+                const QString par = c->getProducerProperty(QStringLiteral("force_aspect_ratio"));
+                if (!par.isEmpty() && qAbs(par.toDouble() - 1.0) > 1e-3 && par.toDouble() > 0) {
+                    lens.append(QJsonObject{{QStringLiteral("bin"), id}, {QStringLiteral("shot"), shotStem(c)}, {QStringLiteral("squeeze"), par.toDouble()}});
+                }
+            }
+            out.insert(QStringLiteral("lens"), lens);
+            int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0;
+            const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+            for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+                QString error;
+                auto t = loadTimeline(it.key(), &error);
+                if (!t) {
+                    continue;
+                }
+                for (const QJsonValue &v : listClips(t, false)) {
+                    const int id = v.toObject().value(QLatin1String("id")).toInt();
+                    auto stack = t->getClipEffectStackModel(id);
+                    if (!stack) {
+                        continue;
+                    }
+                    if (t->isAudioTrack(t->getClipTrackId(id))) {
+                        ++audio;
+                        auto e = findEffect(stack, QStringLiteral("volume"), QStringLiteral("gain"));
+                        if (e && e->isAssetEnabled() && filterProperty(e, QStringLiteral("kdenlive:agentic")) != QLatin1String("mute")
+                            && qAbs(animatedValue(filterProperty(e, QStringLiteral("level"))).toDouble()) > 0.05) {
+                            ++gained;
+                        }
+                    } else {
+                        ++video;
+                        auto e = findEffect(stack, QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
+                        if (e) {
+                            (e->isAssetEnabled() ? lookOn : lookOff)++;
+                        }
+                    }
+                }
+            }
+            out.insert(QStringLiteral("look"), QJsonObject{{QStringLiteral("on"), lookOn}, {QStringLiteral("off"), lookOff}, {QStringLiteral("shots"), video}});
+            out.insert(QStringLiteral("levels"), QJsonObject{{QStringLiteral("evened"), gained}, {QStringLiteral("shots"), audio}});
+            return out;
+        });
+
+    // levels by shot (bin id), in every cut of the open film: the compensation of "evened the levels" survives a reopen
+    // (timeline ids are renumbered on load, bin ids are not); a clip whose gain is no longer what the set-up left
+    // (expect) was changed by the artist and is left alone (rule 3)
+    addAsync(QStringLiteral("audio.set_gain_by_shot"), ToolSpec::Edit,
+             QStringLiteral("Set the gain (dB) of every use of the given shots (bin ids) in every cut of the open film, one undo step. "
+                            "expect: {binId: dB} skips uses whose gain is not that value."),
+             TR::obj({{QStringLiteral("gains"), TR::any(QStringLiteral("{binId: dB}"))}, {QStringLiteral("expect"), TR::any(QStringLiteral("{binId: dB}"))},
+                      {QStringLiteral("label"), TR::str()}},
+                     {QStringLiteral("gains")}),
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 const QString gate = editGate();
+                 if (!gate.isEmpty()) {
+                     reply.fail(gate);
+                     return;
+                 }
+                 const QJsonObject gains = args.value(QLatin1String("gains")).toObject();
+                 const QJsonObject expect = args.value(QLatin1String("expect")).toObject();
+                 QList<Step> steps;
+                 int skipped = 0;
+                 const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+                 for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+                     QString error;
+                     auto t = loadTimeline(it.key(), &error);
+                     if (!t) {
+                         continue;
+                     }
+                     for (const QJsonValue &v : listClips(t, false)) {
+                         const int id = v.toObject().value(QLatin1String("id")).toInt();
+                         if (!t->isAudioTrack(t->getClipTrackId(id))) {
+                             continue;
+                         }
+                         const QString bin = t->getClipBinId(id);
+                         if (!gains.contains(bin)) {
+                             continue;
+                         }
+                         if (expect.contains(bin)) {
+                             auto stack = t->getClipEffectStackModel(id);
+                             auto e = stack ? findEffect(stack, QStringLiteral("volume"), QStringLiteral("gain")) : nullptr;
+                             const double now = e && e->isAssetEnabled() ? animatedValue(filterProperty(e, QStringLiteral("level"))).toDouble() : 0.;
+                             if (qAbs(now - expect.value(bin).toDouble()) > 0.06) {
+                                 ++skipped;
+                                 continue;
+                             }
+                         }
+                         steps.append({QStringLiteral("audio.set_gain"), QJsonObject{{QStringLiteral("sequence"), it.key().toString()},
+                                                                                     {QStringLiteral("clipId"), id},
+                                                                                     {QStringLiteral("db"), gains.value(bin).toDouble()}}});
+                     }
+                 }
+                 if (steps.isEmpty()) {
+                     reply.ok(QJsonObject{{QStringLiteral("changed"), 0}, {QStringLiteral("skipped"), skipped}});
+                     return;
+                 }
+                 runAsOneStep(str(args, "label", QStringLiteral("Levels")), steps, ctx,
+                              ToolReply([reply, skipped, n = int(steps.size())](bool ok, const QJsonObject &r, const QString &e) {
+                                  if (!ok) {
+                                      reply.fail(e);
+                                      return;
+                                  }
+                                  QJsonObject o = r;
+                                  o.insert(QStringLiteral("changed"), n - r.value(QLatin1String("failed")).toInt());
+                                  o.insert(QStringLiteral("skipped"), skipped);
+                                  reply.ok(o);
+                              }));
+             });
+
+    // several compensating steps as ONE step of the artist's undo (an undo from a "Took care of" line, rule 3)
+    addAsync(QStringLiteral("setup.steps"), ToolSpec::Edit,
+             QStringLiteral("Run several tool calls as one undo step named label (used by the 'Took care of' lines to undo or redo one thing)."),
+             TR::obj({{QStringLiteral("label"), TR::str()}, {QStringLiteral("steps"), TR::array(TR::any())}}, {QStringLiteral("steps")}),
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 const QString gate = editGate();
+                 if (!gate.isEmpty()) {
+                     reply.fail(gate);
+                     return;
+                 }
+                 QList<Step> steps;
+                 for (const QJsonValue &v : args.value(QLatin1String("steps")).toArray()) {
+                     const QJsonObject o = v.toObject();
+                     if (!o.value(QLatin1String("tool")).toString().isEmpty() && o.value(QLatin1String("tool")).toString() != QLatin1String("setup.steps")) {
+                         steps.append({o.value(QLatin1String("tool")).toString(), o.value(QLatin1String("args")).toObject()});
+                     }
+                 }
+                 if (steps.isEmpty()) {
+                     reply.ok(QJsonObject{{QStringLiteral("steps"), QJsonArray()}, {QStringLiteral("failed"), 0}});
+                     return;
+                 }
+                 runAsOneStep(str(args, "label", QStringLiteral("Set-up")), steps, ctx, reply);
              });
 
     addAsync(QStringLiteral("audio.normalize_document"), ToolSpec::Edit,

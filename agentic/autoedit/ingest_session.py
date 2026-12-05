@@ -131,30 +131,93 @@ def frames(seconds, fps):
     return int(round(seconds * fps))
 
 
+class Stopped(Exception):
+    """The artist pressed Stop during the set-up: what was applied stays (each step is one undoable call)."""
+
+
+STOP = {'requested': False}
+
+
+def _check_stop():
+    if STOP['requested']:
+        raise Stopped()
+
+
+def _same_file(a, b):
+    try:
+        return bool(a) and bool(b) and os.path.realpath(a) == os.path.realpath(b)
+    except OSError:
+        return False
+
+
+def _previous_documents(lib_dir):
+    try:
+        with open(os.path.join(lib_dir, 'documents.json')) as f:
+            return {d['id']: d for d in json.load(f).get('documents', [])}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 def apply_setup(ed, lib_dir, setup, library, emit):
-    """Execute the plan. Returns the documents (for documents.json) and notes (what failed)."""
+    """Execute the plan. Returns the documents (for documents.json), notes (what failed) and what was applied.
+
+    The open film is worked on in place (IL-4): it is never reopened with its changes thrown away, so the artist's undo
+    history and the ids of open cards survive. A shoot that already has its "everything in order" cut gets only its new
+    shots appended (IL-3). The plan is checked against what the film really is (IL-2): a document keeps its real frame
+    unless the new footage is larger at the same rate, and documents.json records the real frame."""
     clips = {c['id']: c for c in library.get('clips', [])}
+    prev_docs = _previous_documents(lib_dir)
     docs_out, notes = [], []
+    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': []}
     for di, d in enumerate(setup['documents']):
-        pr = d['profile']
-        fps = pr['frame_rate_num'] / pr['frame_rate_den']
+        _check_stop()
+        pr = dict(d['profile'])
         path = os.path.join(lib_dir, d['file'])
-        emit('Setting up %s' % d['file'])
-        if os.path.exists(path):
-            # already set up by an earlier run: open it; string-outs that exist are kept as they are (the artist may
-            # have worked in them), only missing ones are made
-            ed.call('project.open', path=path, discard=True)
-            have = {q.get('name'): q.get('uuid') for q in ed.call('sequence.list').get('sequences', [])}
-            if all(s['name'] in have for s in d['sequences']):
-                _drop_default_sequence(ed, {have[s['name']] for s in d['sequences']}, have[d['sequences'][0]['name']] if d['sequences'] else None)
-                ed.call('project.save')
-                docs_out.append({'id': d['id'], 'path': path, 'file': d['file'], 'profile': pr, 'colour_pipeline': d.get('colour_pipeline'),
-                                 'sequences': [{'name': s['name'], 'shoot': s['shoot'], 'uuid': have[s['name']]} for s in d['sequences']],
-                                 'bins': [b['name'] for b in d['bins']]})
+        emit('Getting your footage ready')
+        try:
+            info = ed.call('project.info')
+        except Exception:  # noqa: BLE001
+            info = {}
+        is_open = _same_file(info.get('url'), path)
+        old_doc = prev_docs.get(d['id'])
+        if not is_open and old_doc and os.path.exists(path):
+            placed = {s.get('shoot'): set(s.get('clipIds') or []) for s in old_doc.get('sequences', [])}
+            if all(s['shoot'] in placed and {i['clip'] for i in s['items']} <= placed[s['shoot']] for s in d['sequences']):
+                # nothing new for this frame shape: it is not opened at all (opening it would close the artist's film)
+                docs_out.append(old_doc)
                 continue
-        else:
-            ed.call('project.create', width=pr['width'], height=pr['height'], fps='%d/%d' % (pr['frame_rate_num'], pr['frame_rate_den']),
-                    path=path, discard=True)
+        if not is_open:
+            # the film that is open is kept safe first (a true save and a copy to go back to), never thrown away
+            if info.get('url'):
+                try:
+                    ed.call('film.keep_now', reason='before getting new footage ready')
+                except Exception as e:  # noqa: BLE001
+                    log('keep_now:', e)
+            if os.path.exists(path):
+                ed.call('project.open', path=path, discard=True)
+            else:
+                ed.call('project.create', width=pr['width'], height=pr['height'], fps='%d/%d' % (pr['frame_rate_num'], pr['frame_rate_den']),
+                        path=path, discard=True)
+        # the frame the film really has (IL-2): larger footage at the same rate enlarges it; otherwise it stays
+        try:
+            real = (ed.call('project.info').get('profile') or {})
+        except Exception:  # noqa: BLE001
+            real = {}
+        rw, rh = real.get('width'), real.get('height')
+        if rw and rh and (rw, rh) != (pr['width'], pr['height']):
+            same_rate = abs((real.get('fps') or 0) - pr['fps']) < 0.01
+            if same_rate and rw * rh < pr['width'] * pr['height'] and abs(rw / rh - pr['width'] / pr['height']) < 0.02:
+                try:
+                    ed.call('project.set_profile', width=pr['width'], height=pr['height'],
+                            fps='%d/%d' % (pr['frame_rate_num'], pr['frame_rate_den']))
+                    applied['frames'].append({'document': d['id'], 'from': [rw, rh], 'to': [pr['width'], pr['height']]})
+                except Exception as e:  # noqa: BLE001
+                    notes.append('frame kept at %dx%d: %s' % (rw, rh, e))
+                    pr['width'], pr['height'] = rw, rh
+            else:
+                pr['width'], pr['height'] = rw, rh
+                pr['display_aspect'] = '%d:%d' % (rw, rh)
+        _check_stop()
         existing = {}
         try:
             for c in ed.call('library.list', limit=10000).get('clips', []):
@@ -165,13 +228,14 @@ def apply_setup(ed, lib_dir, setup, library, emit):
             log('library.list:', e)
         bin_of = {}
         for b in d['bins']:
+            _check_stop()
             try:
                 fr = ed.call('library.folders', op='create', name=b['name'])
                 folder = str(fr.get('id') or fr.get('folderId') or b['name'])
             except Exception as e:  # noqa: BLE001
                 log('folder', b['name'], e)
                 folder = b['name']
-            todo = [d['clips'][c]['source'] for c in b['clips'] if os.path.basename(d['clips'][c]['source']) not in existing]
+            todo = [d['clips'][c]['source'] for c in b['clips'] if c in d['clips'] and os.path.basename(d['clips'][c]['source']) not in existing]
             if todo:
                 r = ed.call('library.import', paths=todo, folder=folder, timeoutMs=600000)
                 for it in r.get('clips', []) + r.get('existing', []):
@@ -179,20 +243,24 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                 for pid in r.get('pending', []):
                     notes.append('clip %s still loading' % pid)
             for c in b['clips']:
-                bin_of[c] = existing.get(os.path.basename(d['clips'][c]['source']))
-        # facts the application can show and search: tags, rating for flagged clips, de-squeeze
+                if c in d['clips']:
+                    bin_of[c] = existing.get(os.path.basename(d['clips'][c]['source']))
+        _check_stop()
+        # set up for the lens: the pixel aspect of every widescreen-lens shot (one call per factor)
         by_squeeze = {}
         for cid, c in d['clips'].items():
             b = bin_of.get(cid)
             if not b:
-                notes.append('%s was not imported' % cid)
+                notes.append('%s was not brought in' % cid)
                 continue
             sq = c['placement'].get('desqueeze', 1.0)
+            am = ((clips.get(cid) or {}).get('analysis') or {}).get('anamorphic') or {}
+            if abs(sq - 1.0) <= 1e-3 and am.get('is_anamorphic') and abs((am.get('squeeze') or 1.0) - 1.0) > 1e-3:
+                # IL-5: a widescreen-lens shot whose file already declares its pixel shape: the shape is set on the shot
+                # explicitly too (the picture does not change: playback de-squeezes it either way), so that the set-up
+                # says so and its line can undo it like any other lens set-up
+                sq = round(float(am['squeeze']), 3)
             by_squeeze.setdefault(sq, []).append(b)
-            # The analysis tags stay in the library (the chat's browser, its collections and search), not as the
-            # editor's colour tags: the timeline paints a tagged clip's body in its first tag's colour, so a long clip
-            # tagged 'needs-attention' (red) showed a red block between its in and out thumbnails. Colour tags are the
-            # artist's own marks. KDL_INGEST_BIN_TAGS=1 brings the old behaviour back.
             tags = [t for t in (clips.get(cid, {}).get('tags', {}).get('auto') or []) if ':' not in t]
             if clips.get(cid, {}).get('flags'):
                 tags.append('needs-attention')
@@ -204,19 +272,37 @@ def apply_setup(ed, lib_dir, setup, library, emit):
         for sq, ids in by_squeeze.items():
             if sq and abs(sq - 1.0) > 1e-3:
                 ed.call('library.set_clip', binIds=ids, pixelAspect=sq)
-        # string-outs
+                for b in ids:
+                    applied['lens'].append({'document': d['id'], 'bin': b, 'squeeze': sq})
+        # everything in order, per shoot: made once; later footage of that shoot is appended to it (IL-3)
+        try:
+            have = {q.get('uuid'): q for q in ed.call('sequence.list').get('sequences', [])}
+        except Exception:  # noqa: BLE001
+            have = {}
+        before = {s.get('shoot'): s for s in (prev_docs.get(d['id']) or {}).get('sequences', [])}
         seqs = []
         for s in d['sequences']:
+            _check_stop()
             emit('Putting %s in order' % s['name'].split(' \u00b7 ')[0])
-            sr = ed.call('sequence.create', name=s['name'], activate=True)
-            seq = sr.get('uuid') or sr.get('sequence', {}).get('uuid') or s['name']
-            items = [{'binId': bin_of[i['clip']], 'in': i['in_frame'], 'out': i['out_frame']} for i in s['items'] if bin_of.get(i['clip'])]
-            ar = ed.call('sequence.append', sequence=seq, items=items)
-            ids = [int(x) for x in ar.get('clipIds', [])]
+            old = before.get(s['shoot'])
+            placed = set((old or {}).get('clipIds') or [])
+            if old and old.get('uuid') in have:
+                seq = old['uuid']
+                todo_items = [i for i in s['items'] if i['clip'] not in placed]
+                made = False
+            else:
+                sr = ed.call('sequence.create', name=s['name'], activate=True)
+                seq = sr.get('uuid') or sr.get('sequence', {}).get('uuid') or s['name']
+                todo_items = list(s['items'])
+                made = True
+            items = [{'binId': bin_of[i['clip']], 'in': i['in_frame'], 'out': i['out_frame']} for i in todo_items if bin_of.get(i['clip'])]
+            ids = []
+            if items:
+                ar = ed.call('sequence.append', sequence=seq, items=items)
+                ids = [int(x) for x in ar.get('clipIds', [])]
             by_clip = {}
-            for it, cid in zip([i for i in s['items'] if bin_of.get(i['clip'])], ids):
+            for it, cid in zip([i for i in todo_items if bin_of.get(i['clip'])], ids):
                 by_clip.setdefault(it['clip'], []).append(cid)
-            # fill the frame with de-squeezed pictures
             fill = {}
             for cid, tl in by_clip.items():
                 pl = d['clips'][cid]['placement']
@@ -224,32 +310,39 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                     fill.setdefault(pl['desqueeze'], []).extend(tl)
             for sq, tl in fill.items():
                 ed.call('transform.desqueeze', sequence=seq, clipIds=tl, squeeze=sq)
-            # base grade: one tool call per clip (identical grades are baked once)
+            # the natural look: one call per shot (identical grades are baked once)
             for cid, tl in by_clip.items():
+                _check_stop()
                 g = (clips.get(cid, {}).get('grade') or {}).get('params')
                 if not g:
                     continue
                 grade = {k: g[k] for k in ('exposure', 'neutral', 'black', 'contrast', 'saturation', 'shadows') if k in g}
                 try:
                     ed.call('grade.set', sequence=seq, clipIds=tl, grade=grade)
+                    applied['look'].append({'document': d['id'], 'clip': cid, 'n': len(tl)})
                 except Exception as e:  # noqa: BLE001
                     notes.append('base grade on %s: %s' % (cid, e))
-            # audio gains from the measured loudness
+            # levels from the measured loudness
             for cid, tl in by_clip.items():
                 gain = d['clips'][cid].get('audio_gain_db', 0.0)
                 if abs(gain) > 0.05:
                     for t in tl:
                         try:
                             ed.call('audio.set_gain', sequence=seq, clipId=t, db=round(gain, 1))
+                            applied['levels'].append({'document': d['id'], 'bin': bin_of.get(cid), 'db': round(gain, 1)})
                         except Exception as e:  # noqa: BLE001
                             notes.append('gain on %s: %s' % (cid, e))
                             break
-            seqs.append({'name': s['name'], 'shoot': s['shoot'], 'uuid': seq, 'clips': len(ids)})
+            applied['left_out'] += len(s.get('excluded', []))
+            done_ids = sorted(placed | {i['clip'] for i in todo_items if bin_of.get(i['clip'])})
+            seqs.append({'name': s['name'], 'shoot': s['shoot'], 'uuid': seq, 'clips': len(done_ids), 'clipIds': done_ids})
+            if made or items:
+                applied['cuts'].append({'document': d['id'], 'shoot': s['shoot'], 'made': made, 'added': len(items)})
         _drop_default_sequence(ed, {q['uuid'] for q in seqs}, seqs[0]['uuid'] if seqs else None)
         ed.call('project.save')
         docs_out.append({'id': d['id'], 'path': path, 'file': d['file'], 'profile': pr, 'colour_pipeline': d.get('colour_pipeline'),
                          'sequences': seqs, 'bins': [b['name'] for b in d['bins']]})
-    return docs_out, notes
+    return docs_out, notes, applied
 
 
 def _drop_default_sequence(ed, keep, first):
@@ -313,7 +406,13 @@ def main():
     with open(os.path.join(lib_dir, 'setup.json')) as f:
         setup = json.load(f)
     t_analysed = time.time() - t0
-    out({'type': 'busy', 'text': 'Setting up the projects'})
+    out({'type': 'busy', 'text': 'Getting your footage ready'})
+
+    # Stop during the set-up: finish the step in hand, then stop (IL-9); the application ends us if a step hangs
+    def stop(_signum, _frame):
+        STOP['requested'] = True
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
 
     def emit(text):
         if events:
@@ -323,50 +422,71 @@ def main():
             out({'type': 'card', 'payload': p})
         out({'type': 'busy', 'text': text})
     ed = Editor(args.socket)
+    # the film the artist has open is worked on last and in place: it is never closed and reopened (IL-4), so no
+    # switch back is needed at the end; with nothing open, the main frame shape is the one left open
     try:
-        docs, notes = apply_setup(ed, lib_dir, setup, library, emit)
+        open_url = ed.call('project.info').get('url') or ''
+    except Exception:  # noqa: BLE001
+        open_url = ''
+    plan_order = [d['id'] for d in setup['documents']]
+    keep = next((d['id'] for d in setup['documents'] if _same_file(open_url, os.path.join(lib_dir, d['file']))), None)
+    keep = keep or (plan_order[0] if plan_order else None)
+    ordered = dict(setup)
+    ordered['documents'] = [d for d in setup['documents'] if d['id'] != keep] + [d for d in setup['documents'] if d['id'] == keep]
+    try:
+        docs, notes, applied = apply_setup(ed, lib_dir, ordered, library, emit)
+    except Stopped:
+        p = cards.fold(events, name=name) if events else {'title': 'Your footage'}
+        p['phase'] = 'cancelled'
+        p['stopping'] = False
+        out({'type': 'card', 'payload': p})
+        return 4
     except Exception as e:  # noqa: BLE001
         log('set-up failed:', e)
         if events:
             p = cards.fold(events, name=name)
             out({'type': 'card', 'payload': p})
-        out({'type': 'post', 'card': 'notice', 'payload': {'level': 'error', 'title': 'Set-up stopped',
-                                                            'text': 'The footage is analysed, but setting up the projects stopped: %s' % e}})
+        out({'type': 'post', 'card': 'notice', 'payload': {
+            'level': 'error', 'title': 'Not ready yet',
+            'text': "Your footage is in, but I couldn't finish getting it ready to cut. Nothing you made has changed. Try again",
+            'details': str(e)[:600]}})
         return 1
+    docs.sort(key=lambda d: plan_order.index(d['id']) if d['id'] in plan_order else 99)
+    # the sequences of a shoot set up earlier stay known even when this run did not touch that document
+    prev = _previous_documents(lib_dir)
+    for did, d in prev.items():
+        if did not in {x['id'] for x in docs}:
+            docs.append(d)
     with open(os.path.join(lib_dir, 'documents.json'), 'w') as f:
         json.dump({'documents': docs}, f, indent=1)
-    # the first document (the main frame format) is the one left open
-    if len(docs) > 1:
-        try:
-            ed.call('project.open', path=docs[0]['path'], discard=True)
-            if docs[0]['sequences']:
-                ed.call('sequence.activate', sequence=docs[0]['sequences'][0]['uuid'])
-        except Exception as e:  # noqa: BLE001
-            log('reopen:', e)
+    try:
+        cur = next((d for d in docs if d['id'] == keep), None)
+        if cur and cur['sequences']:
+            ed.call('sequence.activate', sequence=cur['sequences'][0]['uuid'])
+    except Exception as e:  # noqa: BLE001
+        log('activate:', e)
     if events:
         p = cards.fold(events, name=name)
         out({'type': 'card', 'payload': p})
-    pr = docs[0]['profile'] if docs else {}
-    out({'type': 'status', 'status': {'format': '%d×%d' % (pr.get('width', 0), pr.get('height', 0)) if pr else None,
-                                      'fps': ('%sp' % pr.get('fps')) if pr else None,
-                                      'pipeline': docs[0].get('colour_pipeline') if docs else None}})
-    # the header counts the shots that are in the film (in a shoot), not every file that was looked at
+    # the header counts the shots that are in the film: probed, not damaged, not left out
     shoots = library.get('groups', {}).get('shoots', [])
     in_film = {c for s in shoots for c in (s.get('clips') or s.get('clip_ids') or [])}
-    used = [c for c in library.get('clips', []) if not in_film or c.get('id') in in_film] if shoots else []
-    n_att = sum(1 for c in library.get('clips', []) if c.get('flags'))
+    usable = [c for c in library.get('clips', []) if 'facts' in c and not c.get('missing') and not c.get('left_out')]
+    used = [c for c in usable if not in_film or c.get('id') in in_film] if shoots else []
+    damaged = [c for c in library.get('clips', []) if 'facts' not in c and not c.get('missing') and not c.get('left_out')]
+    n_att = sum(1 for c in used if c.get('flags'))
     dur = sum((c.get('facts') or {}).get('duration_s', 0) for c in used)
+    sp = cards.setup_payload(setup, library, docs=docs, applied=applied, notes=notes)
     out({'type': 'library', 'library': {'id': name, 'name': name, 'root': lib_dir, 'documents': docs,
-                                        'summary': {'clips': len(used),
-                                                    'shoots': len(library.get('groups', {}).get('shoots', [])),
-                                                    'duration': '%d:%02d' % (dur // 60, dur % 60), 'attention': n_att}}})
-    sp = cards.setup_payload(setup, library)
-    if notes:
-        sp['notes'] = notes[:20]
+                                        'summary': {'clips': len(used), 'shoots': len(shoots),
+                                                    'duration': '%d:%02d' % (dur // 60, dur % 60), 'seconds': round(dur, 1),
+                                                    'attention': n_att, 'damaged': len(damaged)},
+                                        'ready': {'state': 'ready', 'line': sp.get('readyLine', ''), 'details': sp.get('detailsText', '')}}})
     if any(d.get('sequences') for d in docs):
         out({'type': 'post', 'card': 'setup', 'payload': sp, 'options': {'state': 'done'}})
-    # nothing arrived that could be set up: no set-up card (it would claim "set up 0 frame shapes"); the arrival card
-    # already says what could not be brought in
+    out({'type': 'library', 'library': {'currentDocument': keep}})
+    # nothing arrived that could be set up: no set-up card (it would claim things that did not happen); the arrival
+    # card already says what could not be brought in
     out({'type': 'timing', 'what': 'usable_project_s', 'value': round(time.time() - t0, 1), 'analysed_s': round(t_analysed, 1),
          'tool_calls': ed.calls})
     return 0

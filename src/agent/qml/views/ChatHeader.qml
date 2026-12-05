@@ -6,9 +6,17 @@ import QtQuick
 import QtQuick.Layouts
 import ".."
 import "../controls"
+import "../controls/Tools.js" as Tools
 
-// The column header: library name, the agent's activity on the right, and status chips (frame format, frame rate,
-// colour pipeline ...: every key of chat.status except "activity"). Wraps chips to a second line when narrow.
+// The top of the chat: the film and nothing else (design-wall "Header", the lead's decision (a)).
+//   line 1  the film's title (click to rename it) ............................ the assistant at work / resting
+//   line 2  Version 3 · 4 min 12 s · 5 shoots ............................ All taken care of | 1 thing needs you
+//   line 3  one readiness line: "Ready to cut. Picture and sound are set up for your camera and lens."  Details
+//           while footage arrives: "Getting to know your footage · 31 of 48 shots · you can start cutting" + thin bar
+// No frame format, rate or colour words here, no document switcher, no privacy toggle (Settings, and asked once at the
+// first run): pixels, rates and the colour pipeline live in the Details of the readiness line.
+// Sources: chat.library {title, summary {shoots, attention, damaged}, ready {line, details}};
+//          chat.status {arrival {done, total, running}, needs {count, card}}; the active cut from sequence.list.
 Rectangle {
     id: header
     objectName: "chatHeader"
@@ -17,15 +25,59 @@ Rectangle {
     property bool busy: typeof chat !== "undefined" && chat.busy
     property string busyText: typeof chat !== "undefined" ? (chat.busyText || "") : ""
     property bool agentConnected: typeof chat === "undefined" || chat.agentConnected
-    // chips in a stable order: known keys first, then the rest as they come
-    readonly property var chipKeys: {
-        var order = ["format", "fps", "pipeline", "aspect", "audio"]
-        var keys = Object.keys(status).filter(function (k) { return k !== "activity" && status[k] !== "" && status[k] !== null })
-        keys.sort(function (a, b) {
-            var ia = order.indexOf(a), ib = order.indexOf(b)
-            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
-        })
-        return keys
+    signal revealRequested(string cardId)
+
+    readonly property var summary: library.summary || null
+    readonly property var arrival: status.arrival || null
+    readonly property bool arriving: !!(arrival && arrival.running && arrival.total > 0)
+    readonly property var needs: status.needs || null
+    readonly property int needsCount: needs && needs.count ? needs.count : 0
+    readonly property var ready: library.ready || null
+
+    // ---- the cut that is open: its version and its length (a read after changes settle; never on scroll or hover)
+    property var cut: null
+    function refreshCut() {
+        if (typeof chat === "undefined" || !chat) return
+        Tools.call(chat, "sequence.list", {}, { origin: "qml:header" }).then(function (r) {
+            var list = (r && r.sequences) || [], c = null
+            for (var i = 0; i < list.length; ++i) if (list[i].active) c = list[i]
+            header.cut = c
+        }, function () {})
+    }
+    property real fps: 24000 / 1001
+    Timer { id: cutTimer; interval: 600; onTriggered: header.refreshCut() }
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        ignoreUnknownSignals: true
+        function onProjectChanged(change) { cutTimer.restart() }
+        function onLibraryChanged() { cutTimer.restart() }
+    }
+    Component.onCompleted: cutTimer.restart()
+
+    function lengthWords(frames) {
+        var s = Math.round((frames || 0) / fps)
+        if (s <= 0) return ""
+        var m = Math.floor(s / 60), r = s % 60
+        return m ? m + " min" + (r ? " " + r + " s" : "") : r + " s"
+    }
+    readonly property string versionWord: {
+        if (!cut || !cut.name) return ""
+        var m = /version\s+(\d+)\s*$/i.exec(String(cut.name))
+        return m ? "Version " + m[1] : ""
+    }
+    readonly property string filmLine: {
+        var p = []
+        if (versionWord.length) p.push(versionWord)
+        var len = cut ? lengthWords(cut.duration) : ""
+        if (len.length) p.push(len)
+        if (summary && summary.shoots) p.push(summary.shoots + (summary.shoots === 1 ? " shoot" : " shoots"))
+        return p.join(" · ")
+    }
+    readonly property string readyLine: {
+        if (arriving) return "Getting to know your footage · " + arrival.done + " of " + arrival.total + " shots"
+                             + (arrival.done > 0 ? " · you can start cutting" : "")
+        if (ready && ready.line) return ready.line
+        return ""
     }
 
     color: Theme.bar
@@ -38,21 +90,64 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: Theme.margin
         anchors.rightMargin: Theme.margin
-        spacing: Theme.space3
+        spacing: Theme.space2
 
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space4
             Icon { name: "film"; color: Theme.text2; Layout.alignment: Qt.AlignVCenter }
-            UiText {
+            Item {   // the title; a click renames the film (its working title: library.title_film, actor user)
                 Layout.fillWidth: true
-                role: "title"
-                font.pixelSize: Theme.fontSizeHeader
-                text: header.library.title ? header.library.title : "Untitled film"
-                color: header.library.name ? Theme.textPrimary : Theme.text2
-                elide: Text.ElideRight
+                implicitHeight: titleText.implicitHeight
+                UiText {
+                    id: titleText
+                    objectName: "filmTitle"
+                    anchors.left: parent.left
+                    width: Math.min(implicitWidth, parent.width)
+                    visible: !titleEdit.visible
+                    role: "title"
+                    font.pixelSize: Theme.fontSizeHeader
+                    text: header.library.title ? header.library.title : "Untitled film"
+                    color: header.library.title ? Theme.textPrimary : Theme.text2
+                    elide: Text.ElideRight
+                    MouseArea {
+                        id: titleArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: typeof chat !== "undefined" && !!header.library.root
+                        cursorShape: enabled ? Qt.IBeamCursor : Qt.ArrowCursor
+                        onClicked: { titleEdit.text = titleText.text; titleEdit.visible = true; titleEdit.forceActiveFocus(); titleEdit.selectAll() }
+                        Tooltip { text: "Rename the film"; shown: titleArea.containsMouse && titleArea.enabled }
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Film title: " + text + ". Rename"
+                }
+                TextInput {
+                    id: titleEdit
+                    objectName: "filmTitleEdit"
+                    readonly property bool takesKeys: true
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    visible: false
+                    color: Theme.textPrimary
+                    selectionColor: Theme.accent
+                    font.pixelSize: Theme.fontSizeHeader
+                    font.weight: Font.DemiBold
+                    maximumLength: 80
+                    clip: true
+                    function commit() {
+                        var t = text.trim()
+                        visible = false
+                        if (!t.length || t === titleText.text) return
+                        Tools.call(chat, "library.title_film", { title: t }, { origin: "qml:header" }).then(function () {}, function () {})
+                    }
+                    Keys.onReturnPressed: commit()
+                    Keys.onEnterPressed: commit()
+                    Keys.onEscapePressed: visible = false
+                    onActiveFocusChanged: if (!activeFocus && visible) commit()
+                }
             }
-            // agent activity: dots + what it does; "Agent offline" when no runtime is attached
+            // the assistant at work, or resting (editing works either way)
             Row {
                 spacing: Theme.space3
                 Layout.alignment: Qt.AlignVCenter
@@ -65,7 +160,6 @@ Rectangle {
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, header.width * 0.4)
                 }
-                // offline is actionable: reconnect when the runtime offers it (chat.reconnect), otherwise say what to do
                 Button {
                     objectName: "headerReconnect"
                     visible: !header.busy && !header.agentConnected && can
@@ -79,43 +173,74 @@ Rectangle {
                 }
             }
         }
-        // "Let the assistant see pictures": the built-in agent runs through the artist's Claude Code login, so frames it
-        // is shown leave this machine under that account's terms; off = it gets captions and numbers only
+
+        // Version 3 · 4 min 12 s · 5 shoots ...................... All taken care of / 1 thing needs you
         RowLayout {
             Layout.fillWidth: true
-            visible: typeof chat !== "undefined" && chat.picturesAllowed !== undefined
-            spacing: Theme.space3
+            visible: header.filmLine.length > 0 || header.needsCount > 0 || !!header.summary
+            spacing: Theme.space4
             UiText {
+                objectName: "filmLine"
                 Layout.fillWidth: true
-                role: "meta"
-                color: Theme.text3
+                role: "value"
+                color: Theme.text2
+                text: header.filmLine
                 elide: Text.ElideRight
-                text: typeof chat !== "undefined" && !chat.agentConnected && chat.agentProblem ? "The assistant is not available right now; editing works as usual." : ""
             }
-            Button {
-                objectName: "picturesToggle"
-                small: true
-                variant: "quiet"
-                checkable: true
-                checked: typeof chat !== "undefined" && chat.picturesAllowed === true
-                text: checked ? "Assistant sees shots" : "Assistant: no pictures"
-                tooltip: "Let the assistant look at your shots. Pictures it looks at go to the assistant's online model; "
-                         + "nothing else leaves this Mac. Off: it works from captions and numbers only."
-                onClicked: chat.picturesAllowed = checked
+            Item {
+                objectName: "careState"
+                implicitWidth: careRow.implicitWidth
+                implicitHeight: careRow.implicitHeight
+                visible: header.needsCount > 0 || (!!header.summary && !header.arriving)
+                Row {
+                    id: careRow
+                    spacing: Theme.space2
+                    Rectangle { width: Theme.space3; height: width; radius: width / 2; anchors.verticalCenter: parent.verticalCenter
+                                color: header.needsCount > 0 ? Theme.warn : Theme.ok }
+                    UiText {
+                        id: careText
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: header.needsCount > 0 ? Theme.warn : Theme.text2
+                        font.underline: header.needsCount > 0 && careArea.containsMouse
+                        text: header.needsCount > 0 ? (header.needsCount === 1 ? "1 thing needs you" : header.needsCount + " things need you")
+                                                    : "All taken care of"
+                    }
+                }
+                MouseArea {
+                    id: careArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: header.needsCount > 0 && !!(header.needs && header.needs.card)
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: header.revealRequested(header.needs.card)
+                }
+                Accessible.role: header.needsCount > 0 ? Accessible.Button : Accessible.StaticText
+                Accessible.name: careText.text
             }
         }
-        Flow {
+
+        // one readiness line, with its Details (the only place for pixels, rates and colour words)
+        UiText {
+            objectName: "readyLine"
             Layout.fillWidth: true
-            spacing: Theme.space2
-            visible: header.chipKeys.length > 0
-            Repeater {
-                model: header.chipKeys
-                Chip {
-                    kind: "status"
-                    text: String(header.status[modelData])
-                    tooltip: ({ format: "Frame shape", fps: "Frame rate", pipeline: "The natural look", aspect: "Frame shape" })[modelData] || modelData
-                }
-            }
+            visible: header.readyLine.length > 0
+            color: Theme.text2
+            text: header.readyLine
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+        ProgressBar {
+            Layout.fillWidth: true
+            visible: header.arriving
+            implicitHeight: 2
+            tone: "agent"
+            value: header.arriving ? header.arrival.done / Math.max(1, header.arrival.total) : 0
+        }
+        Details {
+            Layout.fillWidth: true
+            visible: !header.arriving && !!(header.ready && header.ready.details)
+            text: header.ready && header.ready.details ? header.ready.details : ""
         }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.edge }

@@ -7091,6 +7091,15 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
 void Bin::updateClipsCount()
 {
     int count = m_itemModel->clipsCount();
+    if (qApp->property("kdenliveChatWorkspace").toBool()) {
+        // [flow] shots only, the way the footage strip counts them (a scene is not a shot)
+        count = 0;
+        for (const QString &id : m_itemModel->getAllClipIds()) {
+            if (auto clip = m_itemModel->getClipByBinID(id); clip && clip->clipType() != ClipType::Timeline) {
+                ++count;
+            }
+        }
+    }
     if (count < 2) {
         m_clipsCountMessage = QString();
     } else if (m_proxyModel) {
@@ -7105,9 +7114,11 @@ void Bin::updateClipsCount()
             }
         }
         if (selected == 0) {
-            m_clipsCountMessage = i18n("<b>%1</b> clips | ", count);
+            // [flow] the Chat workspace counts shots (VOCABULARY.md); the classic workspaces keep their words
+            m_clipsCountMessage = qApp->property("kdenliveChatWorkspace").toBool() ? i18n("<b>%1</b> shots | ", count) : i18n("<b>%1</b> clips | ", count);
         } else {
-            m_clipsCountMessage = i18n("<b>%1</b> clips (%2 selected) | ", count, selected);
+            m_clipsCountMessage = qApp->property("kdenliveChatWorkspace").toBool() ? i18n("<b>%1</b> shots (%2 selected) | ", count, selected)
+                                                                                  : i18n("<b>%1</b> clips (%2 selected) | ", count, selected);
         }
     }
     showBinInfo();
@@ -7123,7 +7134,9 @@ void Bin::updateKeyBinding(const QString &bindingMessage)
 
 void Bin::showBinInfo()
 {
-    pCore->window()->showKeyBinding(QStringLiteral("%1%2").arg(m_clipsCountMessage, m_keyBindingMessage));
+    // [flow] the Chat workspace's status bar keeps the shot count only, no key hints
+    pCore->window()->showKeyBinding(qApp->property("kdenliveChatWorkspace").toBool() ? m_clipsCountMessage
+                                                                                    : QStringLiteral("%1%2").arg(m_clipsCountMessage, m_keyBindingMessage));
 }
 
 bool Bin::containsId(const QString &clipId) const

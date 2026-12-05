@@ -49,8 +49,8 @@ Rectangle {
             if (panel.phase === "ready") libBrowser.say("Couldn't refresh your footage; what you see is unchanged. Try again", "danger")
         })
     }
-    Component.onCompleted: { fetch(); fetchDocuments() }
-    Connections { target: chat; function onLibraryChanged() { refetch.restart(); panel.fetchDocuments() } }
+    Component.onCompleted: fetch()
+    Connections { target: chat; function onLibraryChanged() { refetch.restart() } }
     Timer { id: refetch; interval: 250; onTriggered: panel.fetch() }
     Timer { interval: 3000; repeat: true; running: panel.lib.state === "running" && panel.visible; onTriggered: panel.fetch() }
 
@@ -60,38 +60,8 @@ Rectangle {
         property string state: "{}"
     }
 
-    // the library's documents (one per frame format): the switcher. Click to open that document.
-    property var documents: []
-    function fetchDocuments() {
-        Tools.call(chat, "library.documents", {}).then(function (r) { panel.documents = r && r.documents ? r.documents : [] }, function () {})
-    }
-    function docLabel(d) {
-        var p = d.profile || {}
-        var r = p.width && p.height ? p.width / p.height : 0
-        var shape = Math.abs(r - 16 / 9) < 0.01 ? "16:9" : r ? r.toFixed(2) + ":1" : (p.display_aspect || "")
-        return shape + " · " + (d.sequences ? d.sequences.length : 0) + ((d.sequences && d.sequences.length === 1) ? " shoot" : " shoots")
-    }
-    RowLayout {
-        id: docBar
-        objectName: "libraryDocuments"
-        visible: panel.documents.length > 1
-        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Theme.space4; rightMargin: Theme.space4 }
-        height: visible ? Theme.controlHeight + Theme.space2 : 0
-        spacing: Theme.space3
-        UiText { role: "meta"; text: "Frame shape" }
-        Segmented {
-            id: docSeg
-            Accessible.name: "Frame shapes"
-            model: panel.documents.map(function (d) { return { text: panel.docLabel(d) } })
-            currentIndex: { for (var i = 0; i < panel.documents.length; ++i) if (panel.documents[i].current) return i; return -1 }
-            onActivated: (i) => {
-                var d = panel.documents[i]
-                Tools.call(chat, "library.open_document", { document: d.id }).then(function () { panel.fetchDocuments() },
-                    function (e) { libBrowser.say("That didn't open; nothing changed. Try again", "danger"); panel.fetchDocuments() })
-            }
-        }
-        Item { Layout.fillWidth: true }
-    }
+    // no frame-shape switcher here (rule 8): a scene that lives in the other shape opens by itself when it is asked for
+    Item { id: docBar; anchors { left: parent.left; right: parent.right; top: parent.top } height: 0 }
 
     LibraryBrowser {
         id: libBrowser

@@ -207,7 +207,7 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        ChatHeader { Layout.fillWidth: true }
+        ChatHeader { Layout.fillWidth: true; onRevealRequested: function (id) { root.revealCard(id) } }
 
         LibrarySection {
             id: librarySection

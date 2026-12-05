@@ -404,6 +404,7 @@ void registerShootTools()
             QVariantMap l = ChatController::self()->library();
             l.insert(QStringLiteral("revision"), QDateTime::currentMSecsSinceEpoch());
             ChatController::self()->setLibrary(l);
+            ChatController::self()->retitleShootInCards(id, title);
             QJsonObject out{{QStringLiteral("shoot"), id}, {QStringLiteral("title"), title}, {QStringLiteral("was"), oldTitle},
                             {QStringLiteral("dateTitle"), dateTitle}, {QStringLiteral("renamedInDocument"), renamed}};
             if (!ambiguous.isEmpty()) {

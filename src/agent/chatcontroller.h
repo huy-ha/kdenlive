@@ -126,6 +126,8 @@ public:
     Q_INVOKABLE QString call(const QString &tool, const QVariantMap &args = QVariantMap(), const QVariantMap &options = QVariantMap());
     Q_INVOKABLE QString postCard(const QString &card, const QVariantMap &payload, const QVariantMap &options = QVariantMap());
     Q_INVOKABLE bool updateCard(const QString &id, const QVariantMap &payloadPatch, const QString &state = QString());
+    /** [flow-footage] a shoot's new title reaches every arrival card that shows it (its sentence names the shoots) */
+    void retitleShootInCards(const QString &shootId, const QString &title);
     Q_INVOKABLE QString postMessage(const QString &kind, const QString &text, const QVariantMap &options = QVariantMap());
     Q_INVOKABLE bool appendText(const QString &id, const QString &chunk);
     bool setText(const QString &id, const QString &text);
@@ -197,6 +199,7 @@ Q_SIGNALS:
 
 private:
     void adoptFilmTitle();
+    void forwardChoice(const QString &id, const QVariantMap &patch);
     bool m_keyboardFocus{false};
     QMimeData *clipMime(const QStringList &binIds, const QStringList &paths) const;
     bool syntheticDragEvent(QEvent *e);

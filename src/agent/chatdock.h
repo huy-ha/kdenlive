@@ -30,4 +30,6 @@ namespace AgentFrontend {
 QWidget *createChatWidget(QWidget *parent);
 /** @brief Called once after the GUI is up: trace hooks, chat actions, chat and workspace tools. */
 void init();
+/** @brief True while the chat panel is on screen (the Chat workspace is in front), or before the window is first shown. */
+bool chatInFront();
 } // namespace AgentFrontend

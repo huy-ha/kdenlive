@@ -138,18 +138,20 @@ def describe(members, doubt_devices=()):
     head = day + (', ' + tod if tod else '')
     parts = []
     if ext is True:
-        parts.append('exterior')
+        parts.append('outside')
     elif low:
         parts.append('low light')      # 'night' would repeat the time of day (or claim one the clock cannot back)
     elif ext is False:
-        parts.append('interior')
+        parts.append('inside')
     if light:
-        parts.append({'warm': 'warm light', 'cool': 'cool light', 'daylight': 'daylight balance'}[light])
+        parts.append({'warm': 'warm light', 'cool': 'cool light', 'daylight': 'daylight'}[light])
     anam = sum(1 for c in members if (c.get('analysis', {}).get('anamorphic') or {}).get('is_anamorphic'))
     if anam == len(members):
-        parts.append('anamorphic')
-    elif anam:
-        parts.append('%d anamorphic' % anam)
+        parts.append('widescreen lens')     # the artist's words (VOCABULARY.md): never the lens's technical name
     facts = {'local_date': lt.date().isoformat() if lt else None, 'time_of_day': tod, 'exterior': ext, 'light': light,
              'low_light': low, 'clock_doubt': doubt, 'local_start': lt.strftime('%H:%M') if lt else None, 'parts': parts}
+    if not lt:
+        # no date to go by: a placeholder in plain words, never a computer word such as 'Undated' (VOCABULARY.md)
+        what = ', '.join(parts)
+        return ((what[0].upper() + what[1:]) if what else 'Your footage') + (', ' + tod if tod else ''), facts
     return head + (' – ' + ', '.join(parts) if parts else ''), facts

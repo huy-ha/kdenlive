@@ -42,8 +42,11 @@ WORDS = ["file", "files", "folder", "folders", "path", "paths", "document", "doc
          "merged", "merging", "discard", "discarded", "discarding", "saved", "saving", "imported", "importing", "import",
          "analysed", "analysing", "analyzed", "analyzing", "ingesting", "proxied", "clipname",
          # the Finder is file management (allowed only where ALLOW says why)
-         "Finder"]
-PATTERNS = [r"\.kdenlive\b", r"\.mp4\b", r"\.mov\b", r"\bexit code\b", r"\bLUFS\b", r"\bclaude-[a-z]", r"\b(haiku|sonnet|opus)-\d"]  # model names live in Details
+         "Finder",
+         # [flow-footage] VOCABULARY.md: placeholders and lens / colour / levels words that never reach a sentence
+         "Undated", "anamorphic", "desqueeze", "de-squeeze", "desqueezed", "de-squeezed", "normalise", "normalised", "normalize",
+         "normalized"]
+PATTERNS = [r"\.kdenlive\b", r"\.mp4\b", r"\.mov\b", r"\bexit code\b", r"\bLUFS\b", r"\bclaude-[a-z]", r"\b(haiku|sonnet|opus)-\d", r"\bRec\.?\s?709\b", r"\bneeds? attention\b"]  # model names live in Details
 # camera file names and pixel sizes are case-sensitive patterns (so "u2018" or "x2" are not taken for them)
 CASED = [r"\b[A-Z]\d{4}\b", r"\bA\d{3}_", r"\b\d{3,4}\s*[x×]\s*\d{3,4}\b"]
 _NEVER = re.compile(r"(?<![\w.-])(" + "|".join(re.escape(w) for w in WORDS) + r")(?![\w-])|" + "|".join(PATTERNS), re.IGNORECASE)

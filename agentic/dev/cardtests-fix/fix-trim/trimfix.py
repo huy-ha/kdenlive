@@ -37,7 +37,7 @@ TREE = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 KIT = os.environ.get('CARDTESTS_KIT', os.path.join(os.path.dirname(TREE), 'mac-perf', 'agentic', 'dev', 'cardtests'))
 os.environ.setdefault('KDL_BUILD', os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE)))
 sys.path.insert(0, KIT)
-from common.instance import Instance  # noqa: E402
+from common.instance import Instance, scratch_dir  # noqa: E402
 from common.cards import Chat  # noqa: E402
 from common import library  # noqa: E402
 
@@ -67,12 +67,15 @@ def wait_for(fn, timeout=6.0, poll=0.15):
 
 
 def make_instance(name):
-    inst = Instance(name)
+    # one home and one settings file per build: the same test run from another work tree (same name, same shared
+    # scratch folder) used to wipe this run's library mid-test and leave its keep marker in this run's settings
+    build = os.path.basename(os.environ['KDL_BUILD'].rstrip('/'))
+    inst = Instance(name, scratch=os.path.join(os.path.dirname(scratch_dir(name)), '%s-%s' % (name, build), 'inst'))
     inst.instance = name
     inst.name = '%s-%s' % (os.path.basename(inst.build.rstrip('/')), name)
     inst.socket = '/tmp/kdl-%s.sock' % inst.name
     inst.rundir = '/tmp/kdl-%s' % inst.name
-    inst.config = 'kdenlive-fork-%src' % name
+    inst.config = 'kdenlive-fork-%s-%src' % (build, name)
     inst.settings_path = os.path.expanduser('~/Library/Preferences/' + inst.config)
     return inst
 

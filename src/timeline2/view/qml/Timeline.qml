@@ -1280,7 +1280,7 @@ function getTrackColor(audio, header) {
                         font: K.UiUtils.smallestReadableFont
                         elide: Text.ElideRight
                         elideWidth: root.headerWidth * 0.8
-                        text: root.addedSequenceName.length == 0 ? KI18n.i18n("Sequence") : root.addedSequenceName
+                        text: root.addedSequenceName.length == 0 ? ((typeof chatWorkspace !== 'undefined' && chatWorkspace) ? KI18n.i18n("Your cut") : KI18n.i18n("Sequence")) : root.addedSequenceName // qmllint disable unqualified
                     }
                     onClicked: {
                         root.timeline.showMasterEffects()

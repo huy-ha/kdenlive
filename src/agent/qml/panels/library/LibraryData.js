@@ -50,7 +50,15 @@ var FLAG_WORDS = {
 function flagWord(f) { f = String(f); return FLAG_WORDS[f] || (f.charAt(0).toUpperCase() + f.slice(1).replace(/-/g, " ")) }
 
 // Tags worth showing as filter chips first (the rest follow by size).
-var CHIP_ORDER = ["needs-attention", "has-faces", "anamorphic", "has-animals", "night", "low-light", "interior-or-night", "exterior"]
+var CHIP_ORDER = ["needs-attention", "anamorphic", "has-animals", "night", "low-light", "interior-or-night", "exterior"]
+
+// Rule 2 (no faces): nothing groups or filters the footage by people unless the artist asks; these collections are dropped.
+function isPeopleTag(t) { return /(^|[-:_ ])(faces?|people|persons?|portraits?)($|[-:_ ])/i.test(String(t)) }
+// The words a collection carries on screen (VOCABULARY.md), whatever title the analysis gave it.
+var TAG_TITLES = { "needs-attention": "Needs a look", "anamorphic": "Widescreen-lens shots", "has-animals": "Animals",
+                   "night": "Night", "low-light": "Low light", "interior-or-night": "Inside or at night", "exterior": "Outside",
+                   "interior": "Inside", "rejected": "Not using", "favourite": "Favourites" }
+function tagTitle(tag, fallback) { return TAG_TITLES[tag] || fallback || flagWord(tag) }
 
 // root: absolute library folder or a URL; base: resolver for relative roots (Qt.resolvedUrl of the caller).
 function normalise(lib, resolve) {
@@ -79,6 +87,9 @@ function normalise(lib, resolve) {
 
     for (var i = 0; i < lib.clips.length; ++i) {
         var c = lib.clips[i]
+        // a damaged shot is not footage (it is set aside on the arrival card with Try again / Leave it out), and a
+        // shot the artist left out is gone from the browser: neither is a tile, neither is counted (IL-8)
+        if (c.left_out || c.damaged || (!c.facts && c.errors && c.errors.probe)) continue
         var facts = c.facts || {}, video = facts.video || {}, an = (c.analysis || {}).anamorphic || {}
         var disp = c.display || {}, strip = c.strip || null
         var tags = ((c.tags && c.tags.auto) || []).concat((c.tags && c.tags.model) || [], (c.tags && c.tags.user) || [])
@@ -101,7 +112,7 @@ function normalise(lib, resolve) {
         if (serious) out.attention++
         var name = c.caption || c.displayName || c.name || c.id
         var clip = {
-            index: i,
+            index: out.clips.length,
             id: c.id,
             name: name,
             shot: c.shot || 0,
@@ -157,6 +168,8 @@ function normalise(lib, resolve) {
     }
     var shootById = ({})
     for (s = 0; s < shoots.length; ++s) shootById[shoots[s].id] = shoots[s]
+    // shoots and scenes only: the frame shapes the film is kept in are not shown (rule 8; the tree has no documents)
+    docs = []
     for (var d = 0; d < docs.length; ++d) {
         var doc = docs[d], kids = [], ids = []
         var bins = doc.bins || []
@@ -183,11 +196,11 @@ function normalise(lib, resolve) {
 
     // ---- tag collections, attention first
     // "Needs attention" is always derived from the clips' own flags, so the chip, the tree and the amber marks agree
-    var cols = (lib.collections || []).filter(function (c) { return c.tag !== "needs-attention" })
+    var cols = (lib.collections || []).filter(function (c) { return c.tag !== "needs-attention" && !isPeopleTag(c.tag || c.id) })
     if (out.attention) {
         var att = []
         for (i = 0; i < out.clips.length; ++i) if (out.clips[i].attention) att.push(out.clips[i].id)
-        cols.unshift({ id: "tag:needs-attention", title: "Needs attention", tag: "needs-attention", clips: att })
+        cols.unshift({ id: "tag:needs-attention", title: "Needs a look", tag: "needs-attention", clips: att })
     }
     var t
     cols.sort(function (a, b) {
@@ -197,7 +210,7 @@ function normalise(lib, resolve) {
     })
     for (t = 0; t < cols.length; ++t) {
         var tg = cols[t].tag || String(cols[t].id).replace(/^tag:/, "")
-        out.collections.push({ id: "tag:" + tg, tag: tg, kind: "tag", title: cols[t].title || tg, clips: cols[t].clips || [], children: [] })
+        out.collections.push({ id: "tag:" + tg, tag: tg, kind: "tag", title: tagTitle(tg, cols[t].title), clips: cols[t].clips || [], children: [] })
         // the tag itself becomes searchable on its clips (collections from a model are not in clip.tags)
         for (var m = 0; m < (cols[t].clips || []).length; ++m) {
             var cl = out.byId[cols[t].clips[m]]

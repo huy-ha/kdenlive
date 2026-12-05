@@ -8,7 +8,7 @@ import ".."
 import "../controls"
 
 // The library between header and conversation. Folded, it is one line (DESIGN.md 5.7):
-//   > Library  48 clips · 5 shoots · 20 min · 3 need attention
+//   > Footage  48 shots · 5 shoots · 20 min
 // Unfolded, it hosts panels/LibraryPanel.qml (the browser, built by another team) at most maxFraction of the column.
 // The fold state is remembered by the caller (expanded). Hidden while there is no library and no conversation.
 Rectangle {
@@ -58,11 +58,8 @@ Rectangle {
                 text: sec.partsOf(sec.summary).join("  ·  ")
                 visible: text.length > 0
             }
-            UiText {
-                role: "value"; color: Theme.warn; anchors.verticalCenter: parent.verticalCenter
-                visible: sec.attention > 0
-                text: "·  " + sec.attention + " need" + (sec.attention === 1 ? "s" : "") + " attention"
-            }
+            // [flow-footage] no "N need attention" here: what needs the artist is counted in one place, the header's
+            // "1 thing needs you"; shots worth a look are a filter in the footage browser ("Needs a look")
             UiText {
                 visible: !sec.summary; color: Theme.text3; anchors.verticalCenter: parent.verticalCenter
                 text: "Empty: drop footage to start"

@@ -10,7 +10,7 @@
    "state": "running",
    "taskId": "ingest-1",
    "payload": {
-    "title": "Ingest",
+    "title": "Your footage",
     "phase": "running",
     "base": "../dev/fixtures/ingest-setup/",
     "library": {
@@ -21,7 +21,7 @@
     "stages": [
      {
       "id": "probe",
-      "label": "Metadata",
+      "label": "Reading each shot",
       "done": 7,
       "total": 48,
       "first_t": 0.5,
@@ -29,7 +29,7 @@
      },
      {
       "id": "thumbnail",
-      "label": "Thumbnails",
+      "label": "Pictures",
       "done": 1,
       "total": 48,
       "first_t": 1.4,
@@ -45,7 +45,7 @@
      },
      {
       "id": "decode",
-      "label": "Frames and strips",
+      "label": "Frames for skimming",
       "done": 0,
       "total": 48,
       "first_t": null,
@@ -53,7 +53,7 @@
      },
      {
       "id": "audio",
-      "label": "Audio loudness",
+      "label": "Sound levels",
       "done": 0,
       "total": 48,
       "first_t": null,
@@ -69,7 +69,7 @@
      },
      {
       "id": "vision",
-      "label": "Content tags",
+      "label": "What each shot shows",
       "done": 0,
       "total": 1,
       "first_t": null,
@@ -77,7 +77,7 @@
      },
      {
       "id": "grade",
-      "label": "Base grade",
+      "label": "Natural look",
       "done": 0,
       "total": 48,
       "first_t": null,
@@ -85,7 +85,7 @@
      },
      {
       "id": "plan",
-      "label": "Set-up plan",
+      "label": "Setting up",
       "done": 0,
       "total": 1,
       "first_t": null,
@@ -95,7 +95,8 @@
     "clips": [
      {
       "id": "S001",
-      "name": "S001.MP4",
+      "name": "Shot 1",
+      "file": "S001.MP4",
       "thumb": "thumbs/S001.jpg",
       "aspect": 1.7778,
       "duration": 59.576,
@@ -105,7 +106,8 @@
      },
      {
       "id": "S002",
-      "name": "S002.MP4",
+      "name": "Shot 2",
+      "file": "S002.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 53.783,
@@ -115,7 +117,8 @@
      },
      {
       "id": "S003",
-      "name": "S003.MP4",
+      "name": "Shot 3",
+      "file": "S003.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 31.178,
@@ -125,7 +128,8 @@
      },
      {
       "id": "S004",
-      "name": "S004.MP4",
+      "name": "Shot 4",
+      "file": "S004.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 20.347,
@@ -135,7 +139,8 @@
      },
      {
       "id": "S005",
-      "name": "S005.MP4",
+      "name": "Shot 5",
+      "file": "S005.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 37.255,
@@ -145,7 +150,8 @@
      },
      {
       "id": "S006",
-      "name": "S006.MP4",
+      "name": "Shot 6",
+      "file": "S006.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 30.131,
@@ -155,7 +161,8 @@
      },
      {
       "id": "S007",
-      "name": "S007.MP4",
+      "name": "Shot 7",
+      "file": "S007.MP4",
       "thumb": "",
       "aspect": 1.7777777777777777,
       "duration": 55.515,
@@ -184,7 +191,13 @@
     "warnings": [],
     "failed": [],
     "missing": [],
-    "cached": 0
+    "cached": 0,
+    "damaged": [],
+    "arrival": {
+     "done": 7,
+     "total": 48
+    },
+    "shoots": []
    },
    "ui": {}
   }

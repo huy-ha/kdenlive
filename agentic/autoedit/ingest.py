@@ -22,7 +22,7 @@ Stages (ordered so that something useful appears within seconds):
   e audio      EBU R128 loudness, true peak, speech / ambience estimate, suggested gain
   f quality    short clips, exposure, softness, shaky start / end
   h grade      per-clip measurement (in the pool) and the per-shoot solve, one LUT per clip
-  g tags       factual tags (+ has-faces / has-animals from on-device Apple Vision when the helper exists)
+  g tags       factual tags (+ has-animals from on-device Apple Vision when the helper exists; never a faces tag: rule 2)
   i plan       documents per frame format, bins, string-out sequences, LUTs, gains -> setup.json
 """
 import argparse
@@ -46,6 +46,17 @@ from ingest import SCHEMA_VERSION, analyze, colour, group, media, plan, probe, p
 VIDEO_EXT = ('.mp4', '.mov', '.mxf', '.m4v', '.mts', '.avi', '.mkv')
 STAGES = ['probe', 'thumbnail', 'groups', 'decode', 'audio', 'quality', 'vision', 'grade', 'tags', 'plan']
 
+
+
+def _twice(fn, pause=0.5):
+    """A shot that cannot be read is tried once more by itself (a card still settling, a file still being copied)."""
+    try:
+        return fn()
+    except proc.Cancelled:
+        raise
+    except Exception:            # noqa: BLE001
+        time.sleep(pause)
+        return fn()
 
 class Fatal(Exception):
     """The run cannot start or continue: reported as a 'failed' event, exit status 1."""
@@ -281,15 +292,19 @@ class Ingest:
         return stage in c.get('done', []) and all(f and os.path.exists(os.path.join(self.root, f)) for f in files)
 
     # stage a + b(thumbnail) + d
-    def job_probe_thumb(self, c):
+    def job_probe_thumb(self, c):  # noqa: C901
         if not self.is_done(c, 'probe'):
-            f = self.unit('probe', c, lambda: probe.facts(self.ffprobe, self.ffmpeg, c['source']['path']))
+            f = self.unit('probe', c, lambda: _twice(lambda: probe.facts(self.ffprobe, self.ffmpeg, c['source']['path'])))
+            if f is None:
+                with self.lock:
+                    c['damaged'] = True      # tried twice: a damaged shot (set aside; never counted as footage)
             if f is None:
                 return
             with self.lock:
                 c['facts'] = f
                 c.setdefault('analysis', {})['anamorphic'] = analyze.anamorphic(f, self.a.squeeze, not self.a.manual_lens_spherical)
                 c.pop('errors', None)
+                c.pop('damaged', None)
             self.done(c, 'probe')
         f = c['facts']
         am = c['analysis']['anamorphic']
@@ -425,12 +440,26 @@ class Ingest:
         self.lib['clocks'] = group.clock_verdicts(clips, self.lib.get('clocks'))
         self.doubt = group.doubtful_clocks(clips, self.lib['clocks'])
         before = {cid: s.get('title') for s in (self.lib.get('groups') or {}).get('shoots', []) for cid in s['clips']}
+        # a title the artist or the assistant gave a shoot (library.title_shoot writes it into the summary and keeps the
+        # first name as dateTitle) survives more footage arriving: matched by clip membership, like the notice below.
+        # Without this the second arrival rebuilt the summary from the date-and-light names and the cards said
+        # "Your footage" again (footage review 2)
+        old_members = {s['id']: s['clips'] for s in (self.lib.get('groups') or {}).get('shoots', [])}
+        given = {}
+        for ss in (self.lib.get('summary') or {}).get('shoots', []):
+            if ss.get('dateTitle') and ss.get('title'):
+                for cid in old_members.get(ss['id'], []):
+                    given[cid] = (ss['title'], ss['dateTitle'])
+                    before[cid] = ss['title']
         for c in self.lib['clips']:
             if c['id'] not in assign:
                 c.pop('shoot', None)
                 c.pop('scene', None)
         for s in shoots:
             s['title'], s['facts'] = group.describe([byid[i] for i in s['clips']], self.doubt)
+            named = [given[c] for c in s['clips'] if c in given]
+            if named:
+                s['title'], s['dateTitle'] = max(set(named), key=named.count)
             for sc in s['scenes']:
                 _, fx = group.describe([byid[i] for i in sc['clips']], self.doubt)
                 sc['title'] = ' · '.join(x for x in [fx['local_start'], ', '.join(fx['parts'])] if x) or sc['id'].split('/')[-1]
@@ -463,8 +492,10 @@ class Ingest:
         cols = {}
         for c in clips:
             for t in c['tags']['auto']:
+                if t == 'has-faces':      # rule 2: never a collection of people (a library made before this change)
+                    continue
                 cols.setdefault(t, []).append(c['id'])
-        order = ['needs-attention', 'anamorphic', 'has-faces', 'has-animals', 'exterior', 'interior-or-night', 'low-light']
+        order = ['needs-attention', 'anamorphic', 'has-animals', 'exterior', 'interior-or-night', 'low-light']
         titles = {'needs-attention': 'Needs attention', 'anamorphic': 'Anamorphic', 'has-faces': 'Has faces', 'has-animals': 'Has animals',
                   'exterior': 'Exterior', 'interior-or-night': 'Interior or night', 'low-light': 'Low light', 'spherical': 'Spherical lens'}
         def title(t):
@@ -498,7 +529,7 @@ class Ingest:
             if res and c['id'] in res:
                 c['analysis']['vision'] = res[c['id']]
                 self.done(c, 'vision')
-        self.emit('vision', clips=len(todo), faces=sum(1 for c in todo if (c['analysis'].get('vision') or {}).get('faces_frac', 0) >= 0.15),
+        self.emit('vision', clips=len(todo),
                   animals=sum(1 for c in todo if (c['analysis'].get('vision') or {}).get('animals_frac', 0) >= 0.15))
 
     def run_grade(self, shoots):
@@ -549,12 +580,13 @@ class Ingest:
                 if c['analysis']['anamorphic'].get('is_anamorphic')]
         att = [{'clip': c['id'], 'flags': [f['flag'] for f in c['flags']]} for c in clips if c.get('flags')]
         s = {'clips': len(clips), 'duration_s': round(sum(c['facts']['duration_s'] for c in clips), 1),
-             'shoots': [{'id': x['id'], 'title': x['title'], 'clips': len(x['clips']), 'scenes': len(x['scenes'])} for x in shoots],
+             'shoots': [dict({'id': x['id'], 'title': x['title'], 'clips': len(x['clips']), 'scenes': len(x['scenes'])},
+                             **({'dateTitle': x['dateTitle']} if x.get('dateTitle') else {})) for x in shoots],
              'cameras': cams, 'log_formats': logs, 'anamorphic': anam, 'needs_attention': att,
              'errors': [{'clip': c['id'], 'errors': c['errors']} for c in self.lib['clips'] if c.get('errors')],
              # failed: no facts at all (not even probed): nothing else is known about these clips
              'failed': [{'clip': c['id'], 'name': c['name'], 'reason': '; '.join((c.get('errors') or {}).values()) or 'not analysed'}
-                        for c in self.lib['clips'] if 'facts' not in c and not c.get('missing')],
+                        for c in self.lib['clips'] if 'facts' not in c and not c.get('missing') and not c.get('left_out')],
              'missing': [c['id'] for c in self.lib['clips'] if c.get('missing')]}
         self.lib['summary'] = s
         return s
@@ -600,7 +632,8 @@ class Ingest:
         self.tex = cf.ThreadPoolExecutor(max_workers=max(2, self.a.jobs // 2))
         try:
             # a + d, each probe followed at once by its thumbnail (b) in the thumbnail pool
-            futs = [ex.submit(self.guard(lambda c=c: self.job_probe_thumb(c), c, 'probe')) for c in clips]
+            # a shot the artist chose to leave out is not looked at again
+            futs = [ex.submit(self.guard(lambda c=c: self.job_probe_thumb(c), c, 'probe')) for c in clips if not c.get('left_out')]
             cf.wait(futs)
             if not self.cancelled():
                 self.emit('stage', stage='probe', state='done', clips=len(clips))

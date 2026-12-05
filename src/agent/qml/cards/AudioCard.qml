@@ -363,8 +363,8 @@ CardFrame {
             var reached = res && typeof res.target === "number" ? res.target : t.lufs
             var done = function (list, fromResult) {
                 normalising = false
-                var n = applyLevels(list, "Not normalised")
-                if (!fromResult) applyLevels(res && res.clips || [], "Not normalised")   // the result's skip reasons
+                var n = applyLevels(list, "Not evened")
+                if (!fromResult) applyLevels(res && res.clips || [], "Not evened")   // the result's skip reasons
                 saveAllEdits()
                 gainRevision++
                 measuredProgramme = res && res.programme ? res.programme : null
@@ -372,7 +372,7 @@ CardFrame {
                 undoIndex = res && res.undoIndex !== undefined && res.undoIndex !== null ? res.undoIndex : -1
                 revision++
                 // the tool says what was actually reached (peak-limited clips stay below the target); never claim the target
-                lastNote = res && res.text ? res.text : "Normalised " + n + " shot" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
+                lastNote = res && res.text ? res.text : "Evened " + n + " shot" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
                 saveNormalised()
                 card.emitEvent("normalized", { preset: t.id, target_lufs: reached, clips: n })
                 if (!measuredProgramme) measureProgramme()
@@ -515,7 +515,7 @@ CardFrame {
                 }
                 Item { Layout.fillWidth: true; visible: card.narrow }
                 Button {
-                    text: "Normalise all"
+                    text: "Even all levels"
                     variant: "primary"
                     enabled: card.interactive && rows.count > 0 && !card.measuring
                     busy: card.normalising

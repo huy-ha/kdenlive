@@ -1129,6 +1129,7 @@ void registerGradeTools()
                              QJsonArray out;
                              int nLimited = 0;
                              int nDone = 0;
+                             int nFailed = 0; // [flow-nothing-blocks] an honest partial outcome instead of all-or-nothing
                              double lo = 1e9;
                              double hi = -1e9;
                              for (const Target &y : std::as_const(list)) {
@@ -1146,9 +1147,11 @@ void registerGradeTools()
                                  if (!tl->isClip(y.clipId) ||
                                      !upsertEffect(y.stack, QStringLiteral("volume"), QStringLiteral("gain"), {{QStringLiteral("level"), QStringLiteral("0=%1").arg(gain, 0, 'f', 2)}},
                                                    undo, redo, &err)) {
-                                     undo();
-                                     reply.fail(QStringLiteral("clip %1: %2").arg(y.clipId).arg(err.isEmpty() ? QStringLiteral("gone") : err));
-                                     return;
+                                     // the other shots still get their level; this one is named in the result
+                                     o.insert(QStringLiteral("failed"), err.isEmpty() ? QStringLiteral("gone") : err);
+                                     out.append(o);
+                                     ++nFailed;
+                                     continue;
                                  }
                                  o.insert(QStringLiteral("lufs"), qRound(m.lufs * 10.) / 10.);
                                  o.insert(QStringLiteral("truePeak"), qRound(m.truePeak * 10.) / 10.);
@@ -1166,7 +1169,11 @@ void registerGradeTools()
                              push(undo, redo, QStringLiteral("Normalise audio to %1 LUFS").arg(target, 0, 'f', 0));
                              // say what was reached, never only the target: without a limiter the -1 dBTP ceiling caps loud-peaked clips
                              QString text;
-                             if (nDone == 0) {
+                             if (nFailed > 0) {
+                                 text = nDone == 0 ? QStringLiteral("None of the %1 shots could be levelled; the cut is unchanged").arg(nFailed)
+                                                   : QStringLiteral("%1 of %2 shots levelled; %3 could not be changed and kept their level")
+                                                         .arg(nDone).arg(nDone + nFailed).arg(nFailed);
+                             } else if (nDone == 0) {
                                  text = QStringLiteral("No clip with sound to normalise");
                              } else if (nLimited == 0) {
                                  text = QStringLiteral("Normalised %1 clip%2 to %3 LUFS").arg(nDone).arg(nDone == 1 ? QString() : QStringLiteral("s")).arg(target, 0, 'f', 0);
@@ -1175,7 +1182,7 @@ void registerGradeTools()
                                             .arg(nDone - nLimited).arg(nDone).arg(target, 0, 'f', 0).arg(nLimited).arg(lo, 0, 'f', 1).arg(hi, 0, 'f', 1).arg(ceiling, 0, 'f', 0);
                              }
                              reply.ok(QJsonObject{{QStringLiteral("target"), target}, {QStringLiteral("peak"), ceiling}, {QStringLiteral("clips"), out},
-                                                  {QStringLiteral("limited"), nLimited}, {QStringLiteral("text"), text},
+                                                  {QStringLiteral("limited"), nLimited}, {QStringLiteral("failed"), nFailed}, {QStringLiteral("text"), text},
                                                   {QStringLiteral("reachedMin"), nDone ? lo : 0.}, {QStringLiteral("reachedMax"), nDone ? hi : 0.}});
                          });
                      });

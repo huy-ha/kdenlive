@@ -6,31 +6,25 @@ import QtQuick
 import QtQuick.Layouts
 import ".."
 import "../controls"
+import "../controls/Tools.js" as Tools
 
-// The set-up card: what the agent set up on its own for technical correctness, as a checklist grouped by kind; every
-// row says what was decided and why, and can be overridden in place. Overriding calls the row's tool and shows the
-// row re-applying; the outcome is kept in ui.rows (persisted) and reported to the agent (emitEvent "override").
+// The set-up card: ONE sentence ("Ready to cut. I set the frame for your widescreen lens, brought the log footage to a
+// natural look and evened the levels.") and the list of what was taken care of (controls/TookCareOf.qml: one folded
+// line, one sentence per item, its own Undo by a compensating operation, rule 3). "Adjust set-up" opens the override
+// rows in film words (frame shape, speed of motion, the natural base look, levels); Details holds pixels, rates, the
+// colour pipeline and counts. Every line follows the film itself (setup.state, re-read after every change, undo and
+// redo included: IL-7), so what the card claims stays true.
 // Payload (reference builder: src/agent/qml/dev/fixtures/ingest-setup/make_fixtures.py:setup_payload()):
-//   title, subtitle, summary, base (URL prefix for thumbnails)
-//   groups[{id, title, detail?, collapsedRows?, rows[row]}]
-//   row {id, label, value, why, detail?, by: "agent"|"user", thumb?, confidence?, clip?, control}
+//   title, sentence, items[TookCareOf item + {kind: lens|look|levels, document, bins?}], groups[...], detailsText, documents[]
+//   groups[{id, title, rows[row]}], row {id, label, value, why?, document?, by, control}
 //   control (one of)
 //     {type: "menu",     tool, arg, args, current, options[{text, value}]}        -> tool(args + {arg: value})
-//     {type: "squeeze",  tool, args, enabled, factor, mode}                         -> tool(args + {squeeze, mode})
-//     {type: "check",    on{tool, args}, off{tool, args}, checked, open?{tool, args}} -> on.tool(on.args) / off.tool(off.args)
-//                        (older shape tool / offTool / args is still read: on = {tool, args}, off = {offTool, args})
+//     {type: "check",    on{tool, args}, off{tool, args}, checked}                 -> on.tool(on.args) / off.tool(off.args)
 //     {type: "loudness", tool, args, target, presets[{text, value}]}               -> tool(args + {target_lufs})
-//     absent: a fact, not overridable
-// ui.rows[rowId] = {state: "applying"|"applied"|"failed", by, value, text, enabled, factor, checked, error}
-// ui.open[groupId] = true when a long group is expanded.
-//   tools[]  optional, on the payload: the tool names registered when the card was posted (the poster fills it from the
-//            registry). A row whose tool is missing shows no control, and the card says how many rows cannot be
-//            changed here yet. Without the list, a tool that answers "unknown tool" is remembered (ui.missingTools).
-//   row.clip + thumb: the thumbnail is drawn at the de-squeezed width and opens the clip in the viewer
-//            (monitor.open {clip, squeeze}; without that tool: a library card with the clip).
+// ui.rows[rowId] = {state: "applying"|"applied"|"failed", by, value, text, checked, error}; ui.careOpen, ui.adjustOpen
 CardFrame {
     id: card
-    title: payload.title || "Set-up"
+    title: payload.title || "Ready to cut"
     agentBusy: typeof chat !== "undefined" && chat ? chat.busy : false
     readonly property var groups: payload.groups || []
     // overlay of row states: the persisted ui.rows plus changes made since this delegate was created
@@ -45,7 +39,70 @@ CardFrame {
                                var u = Object.assign({}, card.ui.open || {}); u[gid] = o; card.saveUi({ open: u }) }
     readonly property int overridden: { var n = 0; for (var k in rowsUi) if (rowsUi[k].by === "user" && rowsUi[k].state === "applied") n++; return n }
     readonly property int applying: { var n = 0; for (var k in rowsUi) if (rowsUi[k].state === "applying") n++; return n }
-    subtitle: (payload.subtitle || "applied; override any row") + (overridden ? " · " + overridden + " changed by you" : "")
+    subtitle: overridden ? overridden + " changed by you" : ""
+    summary: payload.sentence || payload.summary || ""
+
+    // ------------------------------------------------------------------ what the film really is now (IL-7)
+    property var liveState: null
+    property int liveSerial: 0
+    function refreshLive() {
+        if (!toolOk("setup.state")) return
+        var n = ++liveSerial
+        Tools.call(chat, "setup.state", {}, { taskId: card.taskId, origin: "qml:setup:state" }).then(function (r) {
+            if (n === card.liveSerial) card.liveState = r || {}
+        }, function () {})
+    }
+    Timer { id: liveTimer; interval: 400; onTriggered: card.refreshLive() }
+    Component.onCompleted: liveTimer.restart()
+    Connections {
+        target: typeof chat !== "undefined" ? chat : null
+        ignoreUnknownSignals: true
+        function onProjectChanged(change) {
+            // an undo or redo makes the card's own memory of overrides stale: the film is read again instead
+            if (change && (change.cause === "undo" || change.cause === "redo" || change.cause === "document")) {
+                card.local = ({}); card.saveUi({ rows: {} })
+            }
+            liveTimer.restart()
+        }
+        function onLibraryChanged() { liveTimer.restart() }
+    }
+    readonly property string currentDocument: {
+        var lib = typeof chat !== "undefined" && chat ? chat.library || {} : {}
+        if (lib.currentDocument) return lib.currentDocument
+        var d = payload.documents || []
+        return d.length === 1 ? d[0] : ""
+    }
+    function itemState(it) {
+        if (busyItems[it.id]) return "working"
+        if (it.document && currentDocument.length && it.document !== currentDocument) return "elsewhere"
+        var s = liveState
+        if (!s) return "done"
+        if (it.kind === "lens") {
+            var have = {}, l = s.lens || []
+            for (var i = 0; i < l.length; ++i) have[String(l[i].bin)] = true
+            for (var j = 0; j < (it.bins || []).length; ++j) if (have[String(it.bins[j])]) return "done"
+            return (it.bins || []).length ? "undone" : "done"
+        }
+        if (it.kind === "look") return s.look && s.look.on > 0 ? "done" : (s.look && s.look.off > 0 ? "undone" : "done")
+        if (it.kind === "levels") return s.levels && s.levels.evened > 0 ? "done" : "undone"
+        return "done"
+    }
+    property var busyItems: ({})
+    property var itemErrors: ({})
+    readonly property var itemStates: { var o = {}, it = payload.items || []; for (var i = 0; i < it.length; ++i) o[it[i].id] = itemState(it[i]); return o }
+    function runItem(it, call, what) {
+        var b = Object.assign({}, busyItems); b[it.id] = true; busyItems = b
+        var e0 = Object.assign({}, itemErrors); delete e0[it.id]; itemErrors = e0
+        card.call(call.tool, call.args || {}).then(function () {
+            var b2 = Object.assign({}, card.busyItems); delete b2[it.id]; card.busyItems = b2
+            card.emitEvent(what, { item: it.id })
+            card.refreshLive()
+        }, function (e) {
+            var b2 = Object.assign({}, card.busyItems); delete b2[it.id]; card.busyItems = b2
+            var m = Object.assign({}, card.itemErrors); m[it.id] = card.artistError(e, "That didn't change") ; card.itemErrors = m
+            card.refreshLive()
+        })
+    }
 
     // ------------------------------------------------------------------ which tools exist
     property var missingLocal: ({})
@@ -112,16 +169,18 @@ CardFrame {
         var args = Object.assign({}, row.control.args || {}, extraArgs)
         card.call(tool, args).then(function (r) {
             setRow(row.id, Object.assign({}, st, { state: "applied", by: "user" }))
+            card.refreshLive()
             card.emitEvent("override", Object.assign({ row: row.id, tool: tool }, eventData || extraArgs))
         }, function (e) {
             if (noteMissing(tool, e)) {   // not a failure of the override: this build cannot do it yet
-                setRow(row.id, Object.assign({}, prev, { state: "failed", error: "This cannot be changed here yet (" + tool
-                                                         + " is not available). Kept " + row.value + "; ask in the chat." }))
+                setRow(row.id, Object.assign({}, prev, { state: "failed", error: "This can't be changed here yet; it stays "
+                                                         + row.value + ". Ask in the chat." }))
                 return
             }
             var kept = prev.state === "applied" ? (prev.text || row.value) : row.value
             setRow(row.id, Object.assign({}, prev, { state: "failed",
-                                                      error: "Could not apply: " + e + ". Kept " + kept + "." }))
+                                                      error: card.artistError(e, "That didn't change") + " It stays " + kept + "." }))
+            card.refreshLive()
         })
     }
     function fmtLufs(v) { return (v < 0 ? "−" + Math.abs(v) : String(v)) + " LUFS" }
@@ -131,23 +190,45 @@ CardFrame {
         spacing: Theme.space4
 
         UiText {
+            objectName: "setupSentence"
             Layout.fillWidth: true
             role: "agent"
-            visible: !!card.payload.intro
-            text: card.payload.intro || ""
+            wrapMode: Text.Wrap
+            visible: text.length > 0
+            text: card.payload.sentence || card.payload.intro || ""
         }
 
-        UiText {   // honest about rows that cannot be overridden in this build
+        TookCareOf {
             Layout.fillWidth: true
-            visible: card.interactive && card.lockedRows > 0
+            items: card.payload.items || []
+            states: card.itemStates
+            errors: card.itemErrors
+            enabled: card.interactive || card.cardState === "done"
+            expanded: card.ui && card.ui.careOpen === true
+            onToggled: function (e) { card.saveUi({ careOpen: e }) }
+            onUndoRequested: function (it) { card.runItem(it, it.undo, "undo_item") }
+            onRedoRequested: function (it) { card.runItem(it, it.redo, "redo_item") }
+        }
+
+        Disclosure {
+            id: adjust
+            objectName: "adjustSetup"
+            visible: card.groups.length > 0
+            text: "Adjust set-up"
+            expanded: card.ui && card.ui.adjustOpen === true
+            onToggled: function (e) { card.saveUi({ adjustOpen: e }) }
+        }
+
+        UiText {   // honest about rows that cannot be changed here
+            Layout.fillWidth: true
+            visible: adjust.expanded && card.interactive && card.lockedRows > 0
             wrapMode: Text.Wrap
             color: Theme.text3
-            text: card.lockedRows + (card.lockedRows === 1 ? " row has" : " rows have")
-                  + " no control yet: this build cannot change them from the card. Ask in the chat to change them."
+            text: card.lockedRows === 1 ? "One of these can't be changed here yet; ask in the chat." : card.lockedRows + " of these can't be changed here yet; ask in the chat."
         }
 
         Repeater {
-            model: card.groups
+            model: adjust.expanded ? card.groups : []
             ColumnLayout {
                 id: grp
                 Layout.fillWidth: true
@@ -192,6 +273,7 @@ CardFrame {
         // rows above say it in film words (VOCABULARY.md); payload.details is [{key, value}] from the set-up
         Details {
             Layout.fillWidth: true
+            text: (card.payload.detailsText || "") + (card.errorDetails.length ? "\n" + card.errorDetails : "")
             rows: card.payload.details || []
             expanded: card.ui && card.ui.detailsExpanded === true
             onToggled: function (e) { card.saveUi({ detailsExpanded: e }) }
@@ -214,12 +296,25 @@ CardFrame {
         readonly property bool editable: (card.interactive || card.cardState === "done") && !!c
         readonly property bool overridable: !!c && card.canOverride(c)
         readonly property real squeezeNow: !c || c.type !== "squeeze" ? 1 : st.enabled === false || (st.enabled === undefined && c.enabled === false) ? 1 : (st.factor || c.factor || 1)
+        // what the film really is (setup.state) wins over the card's memory, so a row follows undo and outside changes
+        readonly property string liveValue: {
+            var s = card.liveState
+            if (!s || !c || (row.document && card.currentDocument.length && row.document !== card.currentDocument)) return ""
+            if (row.id.indexOf("format:") === 0 && s.frame) return s.frame.width / s.frame.height > 2 ? "widescreen 2.39" : "16:9"
+            if (row.id.indexOf("grade:") === 0 && s.look) return s.look.on > 0 ? "on" : s.look.off > 0 ? "off" : ""
+            if (row.id === "loudness" && s.levels && st.state === undefined)
+                return s.levels.evened > 0 ? "evened, " + s.levels.evened + " of " + s.levels.shots + " shots" : "as recorded"
+            return ""
+        }
         readonly property string valueText: {
+            if (liveValue.length && st.state !== "applying") return liveValue
             if (!c || st.state === undefined || failed) return row.value || ""
             if (c.type === "menu") return st.text || row.value
             if (c.type === "squeeze") return (st.enabled === false ? "off: shown as recorded" : (st.factor || c.factor) + "×  " + (c.mode || ""))
             if (c.type === "check") return st.checked === false ? "removed" : row.value
-            if (c.type === "loudness") return card.fmtLufs(st.value !== undefined ? st.value : c.target)
+            if (c.type === "loudness") { var p = c.presets || [], v = st.value !== undefined ? st.value : c.target
+                                         for (var i = 0; i < p.length; ++i) if (p[i].value === v) return p[i].text.toLowerCase()
+                                         return "custom" }
             return row.value
         }
         // long reasons get their own (wrapping) line instead of being cut off
@@ -292,7 +387,7 @@ CardFrame {
                     UiText {   // the why, on the same line when there is room
                         visible: !r.twoLines
                         Layout.fillWidth: true
-                        text: r.busy ? "Re-applying…" : (r.row.why || "")
+                        text: r.busy ? "Changing…" : (r.row.why || "")
                         color: r.busy ? Theme.agentMark : Theme.text3
                         MouseArea {   // the full reason when it is cut off (extra information only)
                             id: whyHover
@@ -307,7 +402,7 @@ CardFrame {
                     visible: r.twoLines
                     Layout.fillWidth: true
                     Layout.bottomMargin: Theme.space1
-                    text: r.failed ? r.st.error : r.busy ? "Re-applying…"
+                    text: r.failed ? r.st.error : r.busy ? "Changing…"
                         : (r.row.why || "")
                     color: r.failed ? Theme.danger : r.busy ? Theme.agentMark
                          : r.row.confidence !== undefined && r.row.confidence < 0.6 ? Theme.warn : Theme.text3
@@ -381,7 +476,8 @@ CardFrame {
             Row {
                 spacing: Theme.space2
                 height: Theme.rowHeight
-                readonly property bool on: r.st.checked !== undefined ? r.st.checked : r.c.checked !== false
+                readonly property bool on: r.liveValue === "on" ? true : r.liveValue === "off" ? false
+                                         : r.st.checked !== undefined ? r.st.checked : r.c.checked !== false
                 IconButton {
                     visible: !!r.c.open && parent.on && card.toolOk(r.c.open.tool)
                     anchors.verticalCenter: parent.verticalCenter
@@ -411,17 +507,16 @@ CardFrame {
                 readonly property bool custom: customAsked || indexOf(target) < 0
                 function indexOf(v) { var p = r.c.presets || []; for (var i = 0; i < p.length; ++i) if (p[i].value === v) return i; return -1 }
                 Segmented {
-                    visible: !card.narrow
                     anchors.verticalCenter: parent.verticalCenter
-                    model: (r.c.presets || []).map(function (p) { return p.text }).concat(["Custom…"])
+                    model: (r.c.presets || []).map(function (p) { return p.text })
                     currentIndex: parent.custom ? (r.c.presets || []).length : parent.indexOf(parent.target)
                     onActivated: function (i) {
                         if (i >= (r.c.presets || []).length) { parent.customAsked = true; return }
                         parent.customAsked = false
                         var v = r.c.presets[i].value; card.apply(r.row, r.c.tool, { target_lufs: v }, { value: v }) }
                 }
-                NumberField {   // only for a target that is not a preset (or in the narrow column, where the presets do not fit)
-                    visible: card.narrow || parent.custom
+                NumberField {   // numbers live in the levels card and in Details, not in the set-up (VOCABULARY.md)
+                    visible: false
                     anchors.verticalCenter: parent.verticalCenter
                     width: Theme.fieldWidth + Theme.space6
                     value: parent.target; defaultValue: r.c.target
