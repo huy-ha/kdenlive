@@ -12,11 +12,11 @@ import "views/Labels.js" as Labels
 
 // One row of the conversation (a delegate of chat.messages; DESIGN.md section 6):
 //   user   a panelAlt block with a userMark rule, "You  10:11", the text, attachment and context chips
-//   agent  plain prose in textAgent (Markdown, selectable), a caret while streaming, tool lines underneath
-//          (payload.tools, see views/ToolActivity.qml), each linking to the card it produced
-//   status a dim one-line note (a spinner while state is running, red when error)
+//   agent  plain prose in textAgent (Markdown, selectable), a caret while streaming; its steps (payload.tools,
+//          views/ToolActivity.qml) only inside a folded Details
+//   status a dim one-line note (a spinner while state is running, red when error); payload.details: its raw cause
 //   card   optional caption, then the card (views/CardHost.qml); a pinned card leaves a slim "pinned above" line here
-//   tool   (fallback) a single ToolLine from payload {tool, args, status, ms, cardId, cardTitle, cardKind}
+//   tool   (fallback) a single ToolLine inside Details, from payload {tool, args, status, ms, cardId, cardTitle, cardKind}
 // The list is virtualised: rows are destroyed when scrolled away; nothing here keeps state that is not in the model.
 Item {
     id: row
@@ -217,15 +217,20 @@ Item {
                     }
                 }
             }
-            ToolActivity {
+            // the steps behind this reply (tools, timings) are technical: they live in its Details (DESIGN.md 14)
+            Details {
                 Layout.fillWidth: true
-                tools: row.payload.tools || []
-                turnRunning: ab.streaming || row.mstate === "running"
-                // open by default when a call failed, so the failure is not folded away
-                expanded: row.ui.toolsExpanded !== undefined ? row.ui.toolsExpanded === true
-                                                             : (row.payload.tools || []).some(function (t) { return t.status === "error" })
-                onToggled: function (e) { if (typeof chat !== "undefined") chat.setCardUi(row.mid, { toolsExpanded: e }) }
-                onLinkActivated: function (id) { if (row.chatView) row.chatView.revealCard(id) }
+                visible: (row.payload.tools || []).length > 0 && !ab.streaming && row.mstate !== "running"
+                expanded: row.ui.detailsExpanded === true
+                onToggled: function (e) { if (typeof chat !== "undefined") chat.setCardUi(row.mid, { detailsExpanded: e }) }
+                ToolActivity {
+                    Layout.fillWidth: true
+                    tools: row.payload.tools || []
+                    turnRunning: false
+                    expanded: true
+                    foldAbove: 1000
+                    onLinkActivated: function (id) { if (row.chatView) row.chatView.revealCard(id) }
+                }
             }
         }
     }
@@ -245,11 +250,22 @@ Item {
                     color: row.mstate === "error" ? Theme.danger : Theme.text3
                 }
             }
-            UiText {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: row.text
-                wrapMode: Text.Wrap
-                color: row.mstate === "error" ? Theme.danger : Theme.text2
+                spacing: Theme.space1
+                UiText {
+                    Layout.fillWidth: true
+                    text: row.text
+                    wrapMode: Text.Wrap
+                    color: row.mstate === "error" ? Theme.danger : Theme.text2
+                }
+                // the raw cause of a failure, never in the sentence itself (VOCABULARY.md section 3)
+                Details {
+                    Layout.fillWidth: true
+                    text: row.payload.details || ""
+                    expanded: row.ui.detailsExpanded === true
+                    onToggled: function (e) { if (typeof chat !== "undefined") chat.setCardUi(row.mid, { detailsExpanded: e }) }
+                }
             }
             // an error is never a dead end: re-send the request (ChatView.retryLast)
             Button {
@@ -258,7 +274,7 @@ Item {
                 Layout.alignment: Qt.AlignTop
                 small: true
                 icon: "reset"
-                text: "Retry"
+                text: "Try again"
                 tooltip: "Send your last request again"
                 onClicked: row.chatView.retryLast(row.taskId)
             }
@@ -317,9 +333,9 @@ Item {
                     color: Theme.text3
                     text: Labels.cardTitle(row.card, row.payload) + "  ·  pinned above"
                 }
-                Button { text: "Show"; variant: "quiet"; small: true; tooltip: "Show the pinned card"
+                Button { text: "Show"; variant: "quiet"; small: true; tooltip: "Show it above"
                          onClicked: if (row.chatView) row.chatView.revealCard(row.mid) }
-                Button { text: "Unpin"; variant: "quiet"; small: true; tooltip: "Return the card to the conversation"
+                Button { text: "Unpin"; variant: "quiet"; small: true; tooltip: "Put it back in the conversation"
                          onClicked: if (row.chatView) row.chatView.setPinned(row.mid, false) }
             }
         }
@@ -328,7 +344,9 @@ Item {
     // ---------------------------------------------------------------- tool (fallback: one line per message)
     Component {
         id: toolLine
-        ToolLine {
+        Details {
+          ToolLine {
+            Layout.fillWidth: true
             tool: row.payload.tool || row.text
             args: row.payload.args || ""
             status: row.payload.status || (row.mstate === "error" ? "error" : row.mstate === "done" ? "ok" : "running")
@@ -337,6 +355,7 @@ Item {
             cardTitle: row.payload.cardTitle || ""
             cardKind: row.payload.cardKind || ""
             onLinkActivated: function (id) { if (row.chatView) row.chatView.revealCard(id) }
+          }
         }
     }
 }

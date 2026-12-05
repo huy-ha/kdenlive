@@ -306,13 +306,13 @@ def sec_trim(chat):
 def sec_state(chat):
     pid = chat.post_card('proposal', {'proposalId': 'p99', 'status': 'open', 'title': 'Proposal', 'summary': 'x', 'diff': {'clips': []}})
     chat.ensure_visible(pid)
-    m0 = [b for b in chat.controls(pid, type='Button') if b.get('text') in ('Merge', 'Merge anyway')]
+    m0 = [b for b in chat.controls(pid, type='Button') if b.get('text') in ('Keep this version', 'Keep it anyway')]
     chat.update_card(pid, state='done')
     time.sleep(0.5)
     chat.ensure_visible(pid)
     chat.card_eval(pid, 'card.setExpanded(true)')
     time.sleep(0.5)
-    m1 = [b for b in chat.controls(pid, type='Button') if b.get('text') in ('Merge', 'Merge anyway', 'Preview', 'Discard')]
+    m1 = [b for b in chat.controls(pid, type='Button') if b.get('text') in ('Keep this version', 'Keep it anyway', 'Play it', 'Let it go')]
     check('state: a proposal card in state done offers no Merge / Preview / Discard (F, loader-3)', len(m0) == 1 and not m1, (len(m0), [b.get('text') for b in m1]))
     chat.update_card(pid, state='bogus')
     time.sleep(0.3)
@@ -538,7 +538,7 @@ def sec_discard(chat):
         time.sleep(1.5)
     calls = chat.trace(type='tool.call', since_seq=s0, where=lambda e: e.get('tool') in ('sequence.trim', 'sequence.trim_cut'))
     check('discard: a trim card on a discarded proposal turns read-only within 4 s and sends nothing (B, trim-6)',
-          live is True and bool(gone) and not calls and 'discarded' in (chat.card_eval(tid, 'card.goneText') or ''),
+          live is True and bool(gone) and not calls and 'let go' in (chat.card_eval(tid, 'card.goneText') or ''),
           (live, gone, chat.card_eval(tid, 'card.goneText'), len(calls)))
 
 

@@ -196,10 +196,10 @@ def run(first):
         did.append("tried a look: " + ("applied" if ok else "refused"))
     if mode == "edit" and clips:
         ok, res = tool("sequence.trim", {"clipId": clips[0]["id"], "edge": "out", "by": -6, "mode": "ripple"})
-        did.append("trimmed the first clip by 6 frames" if ok else "could not trim: %s" % res)
+        did.append("ended the first shot a moment earlier" if ok else "could not trim: %s" % res)
     if "[standin:gain]" in words and clips:
         ok, res = tool("audio.set_gain", {"clipId": clips[0]["id"], "db": -2})
-        did.append("lowered the first clip's sound by 2 dB" if ok else "could not change the gain: %s" % res)
+        did.append("lowered the first shot's sound a little" if ok else "could not change the gain: %s" % res)
     if "[standin:forbidden]" in words:
         for name, args in (("task.start", {"brief": "x"}), ("history.undo_task", {}), ("grade.apply_option", {"option": 1})):
             ok, res = tool(name, args)
@@ -218,10 +218,10 @@ def run(first):
         result(False, "error_max_budget_usd", "")
         T.running = False
         return
-    summary = "I %s in a version of the sequence." % (" and ".join(did) or "looked through the sequence")
+    summary = "In a new version, I %s." % (" and ".join(did) or "looked through the cut")
     if T.steers:
         summary += " I also took your note into account: %s." % T.steers[-1].replace("[The artist adds, while you work:]", "").strip()[:80]
-    summary += " Preview it, then merge or discard it. This is a scripted stand-in, not a model."
+    summary += " Have a look; your cut stays as it is until you keep it."  # words: the scripted stand-in speaks film too
     text_block(summary)
     result(True, "success", summary)
     T.running = False

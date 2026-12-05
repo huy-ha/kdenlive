@@ -75,7 +75,7 @@ Item {
                color: cf.failed ? Theme.warn : Theme.text3; visible: !(cf.waiting && !cf.failed) }
         Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: cf.waiting && !cf.failed && !cf.shown.length; color: Theme.text2 }
         UiText { anchors.horizontalCenter: parent.horizontalCenter; role: "meta"
-                 text: cf.failed ? "Could not render this frame" : cf.waiting ? "Rendering frame" : cf.placeholder }
+                 text: cf.failed || cf.waiting ? "Picture not ready" : cf.placeholder }
     }
     Rectangle { anchors.fill: parent; radius: Theme.radiusFrame; color: "transparent"; border.width: Theme.borderWidth; border.color: Theme.pictureEdge }
     Rectangle {

@@ -121,6 +121,44 @@ QJsonObject clipFacts(const std::shared_ptr<TimelineItemModel> &timeline, int cl
 QJsonArray listClips(const std::shared_ptr<TimelineItemModel> &timeline, bool effects = true);
 QJsonObject sequenceSummary(const QUuid &uuid);
 std::shared_ptr<ProjectClip> binClip(const QString &binId);
+
+// ---- shots: what the artist sees (VOCABULARY.md, DESIGN.md 14.1) ---------------------------------------------------
+/** @brief THE label of a shot everywhere (cards, tool results, the agents' state, the trace): its caption, which is
+    the bin clip's display name (kdenlive:clipname) once the shot has been captioned; the camera file name until then. */
+QString shotLabel(const std::shared_ptr<ProjectClip> &clip);
+/** @brief The camera file name of a shot (file name of its source, never the display name): for Details and for
+    matching the analysis. */
+QString shotFile(const std::shared_ptr<ProjectClip> &clip);
+/** @brief The analysis id of a shot: the file stem with other characters as '_' (as ingest names its frames). */
+QString shotStem(const std::shared_ptr<ProjectClip> &clip);
+QString stemOfFile(const QString &fileName);
+/** @brief The camera file of a clip fact object (sequence.get, library.list): its "file", else its "name". */
+QString fileOf(const QJsonObject &facts);
+/** @brief The stable number of a shot in the film (its place in the footage, shooting order), 0 if unknown. */
+int shotNumber(const std::shared_ptr<ProjectClip> &clip);
+/** @brief A cut's name as the artist reads it: "String-out – Picnic" -> "Picnic", "(proposal: ...)" removed. */
+QString cutLabel(const QString &sequenceName);
+/** @brief The name of a shoot's footage in order: "<shoot> · everything in order" (VOCABULARY.md). */
+QString inOrderCutName(const QString &shootTitle);
+/** @brief True for a shoot's footage-in-order cut (new name, or the old "String-out – <shoot>"). */
+bool isInOrderCut(const QString &name);
+/** @brief The name of a version of a cut: "<cut> · version N" (the request lives in the version's Details). */
+QString versionCutName(const QString &cutName, int number);
+/** @brief Give the open document's shots the captions of the film's footage (library.json "caption"), as their display
+    names, outside the undo history (rule 3: automatic naming is not the artist's step). Returns how many changed. */
+int applyCaptionsToOpenDocument();
+/** @brief Renames cuts named before the film words ("String-out – X", "X (proposal: …)") to "X · everything in order" and
+ *  "X · version N", outside the undo history; returns how many (tools_shoots.cpp). */
+int migrateCutNames();
+/** @brief Shot numbers and placeholder captions in library.json, then applyCaptionsToOpenDocument (tools_shoots.cpp). */
+void refreshCaptions(bool bumpRevision = true);
+/** @brief The film's working title (library.json library.title), empty until the assistant or the artist named it. */
+QString filmTitle();
+void registerCaptionTools();
+/** @brief True when @p text may reach the artist as it is: no computer word of VOCABULARY.md, no path, no camera file
+    name. A check, never a rewrite (DESIGN.md 14 rule 7): text that fails is replaced by a plain three-part sentence and
+    kept for Details and the trace. */
+bool artistSafe(const QString &text);
 /** @brief True while the clip's load task runs. Changing clip properties then deadlocks the application (the load task
     waits for the GUI thread in setProducer while TaskManager::discardJobs waits for the task), so edits refuse it. */
 bool clipLoading(const std::shared_ptr<ProjectClip> &clip);

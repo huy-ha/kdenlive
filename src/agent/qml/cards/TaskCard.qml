@@ -36,14 +36,14 @@ CardFrame {
     readonly property int maxRows: 10
     property real now: Date.now()
 
-    title: "Task · " + (p.title || "working")
+    title: p.title || "Working on it"
     subtitle: p.subtitle || ""
     // usage: what the task cost (from the agent's own report), shown discreetly after the time
     readonly property string usageText: p.usage && p.usage.costUsd > 0 ? "$" + p.usage.costUsd.toFixed(p.usage.costUsd < 0.1 ? 3 : 2) : ""
-    summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "") + (usageText.length ? "  ·  " + usageText : "")
-           : cardState === "error" ? "Failed: " + (p.error || "the task stopped") + (usageText.length ? "  ·  " + usageText : "")
+    summary: cardState === "done" ? (p.outcome || "Finished")
+           : cardState === "error" ? (p.error || "This stopped before it was finished; your cut is unchanged.")
            : cardState === "cancelled" ? (p.outcome || "Stopped") + (p.stoppedProposal && !p.keptProposal ? "  ·  a half-made version waits" : "")
-           : cardState === "interrupted" ? "Interrupted when the editor quit" : ""
+           : cardState === "interrupted" ? "Stopped when the editor closed" : ""
 
     // one format throughout: m:ss, h:mm:ss past an hour
     function fmtElapsed(ms) {
@@ -171,13 +171,14 @@ CardFrame {
                                     text: stepRow.modelData.text || stepRow.modelData.tool || ""
                                     color: stepRow.st === "running" ? Theme.textPrimary : Theme.text2
                                 }
-                                UiText {   // the tool, for those who want to know; dim and monospaced, never the headline
-                                    visible: !card.narrow && (stepRow.modelData.tool || "").length > 0
+                                UiText {   // the tool and its time live in Details (DESIGN.md 14), never on the step row
+                                    visible: false
                                     role: "mono"
                                     text: stepRow.modelData.tool || ""
                                     color: Theme.text3
                                 }
                                 UiText {
+                                    visible: false
                                     Layout.preferredWidth: Theme.fieldWidth / 1.5
                                     horizontalAlignment: Text.AlignRight
                                     role: "meta"
@@ -220,22 +221,22 @@ CardFrame {
                     Layout.fillWidth: true
                     role: "label"
                     wrapMode: Text.Wrap
-                    text: "Stopped with a half-made version of the sequence. The original is untouched."
+                    text: "Stopped with a half-made version. Your cut is untouched."
                 }
                 RowLayout {
                     spacing: Theme.space3
                     Button {
                         objectName: "taskDiscardVersion"
-                        text: "Discard"
-                        tooltip: "Delete the half-made version"
+                        text: "Let it go"
+                        tooltip: "Let the half-made version go"
                         onClicked: card.call("proposal.discard", { id: card.p.stoppedProposal }).then(function () {
                             if (typeof chat !== "undefined" && chat) chat.updateCard(card.cardId, { discardedProposal: true })
                         }, function (e) {})
                     }
                     Button {
                         objectName: "taskKeepVersion"
-                        text: "Keep"
-                        tooltip: "Keep it as a version to look at, merge or discard later"
+                        text: "Keep it"
+                        tooltip: "Keep it as a version to look at; keep it or let it go later"
                         onClicked: if (typeof chat !== "undefined" && chat) chat.updateCard(card.cardId, { keptProposal: true })
                     }
                 }
@@ -258,10 +259,9 @@ CardFrame {
                 color: Theme.textPrimary
                 wrapMode: Text.Wrap
                 text: card.cardState === "interrupted"
-                      ? (card.inProposal ? "The editor quit while this was running. Edits made so far are in the proposal; nothing else changed."
-                                         : "The editor quit while this was running. Changes made so far stay; use Undo to revert them.")
-                      : (card.p.error || "The task stopped.") + (card.inProposal ? " Nothing outside the proposal changed."
-                                                                                  : " Changes made so far stay; use Undo to revert them.")
+                      ? (card.inProposal ? "The editor closed while this was running. What was done is in the new version; your cut is unchanged."
+                                         : "The editor closed while this was running. What was done stays; ⌘Z undoes it.")
+                      : (card.p.error || "This stopped before it was finished; your cut is unchanged. Try again")
             }
         }
 
@@ -278,15 +278,36 @@ CardFrame {
             role: "body"
             color: Theme.textAgent
             wrapMode: Text.Wrap
-            text: (card.p.summary || "") + ((card.p.modelNote || "").length ? " (" + card.p.modelNote + ")" : "")
+            text: card.p.summary || ""
+        }
+
+        // the technical truth of this work: tools, timings, cost, model, raw error (DESIGN.md 14.1)
+        Details {
+            Layout.fillWidth: true
+            visible: !card.running && hasContent
+            expanded: card.ui && card.ui.detailsExpanded === true
+            onToggled: function (e) { card.saveUi({ detailsExpanded: e }) }
+            text: {
+                var l = []
+                for (var i = 0; i < card.steps.length; ++i) {
+                    var st = card.steps[i]
+                    l.push((st.state === "error" ? "x " : "  ") + (st.tool || "") + (st.ms !== undefined ? "  " + (st.ms < 1000 ? st.ms + " ms" : (st.ms / 1000).toFixed(1) + " s") : ""))
+                }
+                if (card.elapsedText.length) l.push("time    " + card.elapsedText)
+                if (card.usageText.length) l.push("cost    " + card.usageText)
+                if ((card.p.models || []).length) l.push("model   " + card.p.models.join(", "))
+                if ((card.p.modelNote || "").length) l.push("note    " + card.p.modelNote)
+                if ((card.p.proposalId || "").length) l.push("version " + card.p.proposalId)
+                if ((card.p.errorDetails || "").length) l.push("cause   " + card.p.errorDetails)
+                return l.join("\n")
+            }
         }
 
         // footer: elapsed time, Cancel / Try again
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space3
-            Icon { name: "clock"; color: Theme.text3; visible: card.elapsedText.length > 0 }
-            UiText { role: "value"; color: Theme.text2; text: card.elapsedText; visible: text.length > 0 }
+            // the time it took is in Details (no timings in the artist's view)
             UiText { role: "meta"; visible: card.steps.length > 0
                      text: card.listSteps.length + (card.listSteps.length === 1 ? " step" : " steps") + (card.runningStep ? " + 1 running" : "") }
             Item { Layout.fillWidth: true }
@@ -294,8 +315,8 @@ CardFrame {
                 visible: card.running
                 text: card.cancelling ? "Cancelling…" : "Cancel"
                 enabled: !card.cancelling
-                tooltip: card.inProposal ? "Stop this task; the proposal keeps what it did so far"
-                                         : "Stop this task; changes made so far stay and can be undone"
+                tooltip: card.inProposal ? "Stop; the new version keeps what was done so far"
+                                         : "Stop; what was done so far stays and can be undone"
                 onClicked: card.cancel()
             }
             Button {
@@ -303,7 +324,7 @@ CardFrame {
                 text: "Try again"
                 icon: "reset"
                 enabled: !card.retried
-                tooltip: card.retried ? "Asked again in the conversation" : "Send the request to the agent again"
+                tooltip: card.retried ? "Asked again in the conversation" : "Ask again"
                 onClicked: card.retry()
             }
         }

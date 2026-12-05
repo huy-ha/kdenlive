@@ -18,8 +18,8 @@ import "../controls"
 //   clips[{id, name, thumb, aspect, anamorphic, confidence, flags[], shoot}]
 //   facts{cameras[], format, log_formats{name: n}, duration_s, shoots[{id, title, clips, scenes, was?}],
 //         anamorphic{clips, confidence, squeeze}, faces, animals}
-//   attention[{clip, name, thumb, flags[]}], errors[{clip, stage, message}], warnings[{path, reason}],
-//   failed[{clip, name, reason}], missing[], documents[{id, file, profile, sequences}], message, reason
+//   attention[{clip, name, thumb, flags[]}], errors[{clip, stage, message, details}], warnings[{path, reason}],
+//   failed[{clip, name, file, reason, details}], missing[], documents[{id, file, profile, sequences}], message, reason
 //   tools[]   optional: the tool names registered when the card was posted (the poster fills it from the registry);
 //             a button whose tool is not there is not shown. Without it, a tool that answers "unknown tool" once is
 //             remembered as missing (ui.missingTools) and its button is hidden from then on.
@@ -29,7 +29,7 @@ import "../controls"
 //   clips[].strip {path, count} (one-row skim sprite from the "strip" event): hover skims the clip in place.
 CardFrame {
     id: card
-    title: payload.title || "Ingest"
+    title: payload.title || "Your footage"
     readonly property string phase: payload.phase || "waiting"
     readonly property bool running: phase === "running" || phase === "waiting"
     readonly property var facts: payload.facts || ({})
@@ -43,8 +43,8 @@ CardFrame {
     agentBusy: typeof chat !== "undefined" && chat ? chat.busy : false
 
     subtitle: phase === "waiting" ? "waiting to start"
-            : (files ? files + " clips" : "") + (libName.length ? " from " + libName : "")
-    summary: payload.summary || (phase === "done" ? analysed + " clips analysed" : phase === "failed" ? "Ingest failed" : "")
+            : (files ? files + " shots" : "")
+    summary: payload.summary || (phase === "done" ? "Got to know " + analysed + " shots" : phase === "failed" ? "Stopped before the end" : "")
 
     // ------------------------------------------------------------------ helpers (bindings only, no per-frame work)
     function url(p) {
@@ -70,9 +70,16 @@ CardFrame {
         return h ? h + " h " + m + " min" : m ? m + " min" + (m < 10 && r ? " " + r + " s" : "") : r + " s"
     }
     readonly property var flagWords: ({ "very-short": "very short", "shaky": "shaky throughout", "shaky-start": "shaky start",
-                                        "shaky-end": "shaky end", "silent-audio": "no sound", "audio-clipping": "audio clips",
+                                        "shaky-end": "shaky end", "silent-audio": "no sound", "audio-clipping": "sound distorts",
                                         "overexposed": "overexposed", "underexposed": "underexposed", "possibly-soft": "maybe soft",
                                         "unknown-log-format": "log format unknown", "lens-unknown": "lens unknown" })
+    // a shot's label on this card: its caption; a camera file name never (VOCABULARY.md; the file is in Details)
+    function shotLabel(c) {
+        if (!c) return ""
+        if (c.caption) return c.caption
+        var n = String(c.name || c.clip || c.id || "")
+        return /\.(mp4|mov|mxf|mts|avi|mkv)$/i.test(n) || /^[A-Z]\d{4}/.test(n) || /^A\d{3}_/.test(n) ? "A shot" : n
+    }
     function flagText(fl) { var o = []; for (var i = 0; i < (fl || []).length; ++i) o.push(flagWords[fl[i]] || fl[i]); return o.join(", ") }
     // overall progress: weighted by the measured cost of each stage
     readonly property var weights: ({ probe: 0.08, thumbnail: 0.1, groups: 0.02, decode: 0.45, audio: 0.08, quality: 0.04,
@@ -119,7 +126,7 @@ CardFrame {
     }
 
     function cancel() { card.call("library.ingest_cancel", { library: libName }).then(function () { card.emitEvent("cancel", {}) },
-                                                                                        function (e) { noteMissing("library.ingest_cancel", e); actionError.text = "Could not stop the ingest: " + e }) }
+                                                                                        function (e) { noteMissing("library.ingest_cancel", e); actionError.text = "Couldn't stop; it carries on. Try again" }) }
     function resume() {
         card.call("library.ingest", { resume: true, library: libName }).then(function () { card.emitEvent("resume", {}) },
                                                                             function (e) { noteMissing("library.ingest", e); actionError.text = "Could not restart: " + e })
@@ -130,7 +137,7 @@ CardFrame {
         card.call("ui.card", { op: "post", card: "library",
                                payload: { title: "Needs attention", collection: "tag:needs-attention", clips: ids } }).then(
             function () { card.emitEvent("review", { clips: ids.length }) },
-            function (e) { actionError.text = "Could not open the library: " + e })
+            function (e) { actionError.text = "Couldn't show your footage; nothing changed. Try again" })
     }
 
     actions: [
@@ -173,13 +180,13 @@ CardFrame {
                     role: "body"
                     wrapMode: Text.Wrap
                     color: card.phase === "failed" ? Theme.danger : Theme.textPrimary
-                    text: card.phase === "running" ? (card.analysed < card.files ? "Reading " + card.files + " clips"
-                                                      : "Analysing " + card.files + " clips")
-                        : card.phase === "done" ? card.analysed + " clips in " + ((card.facts.shoots || []).length) + " shoots, "
+                    text: card.phase === "running" ? (card.analysed < card.files ? "Getting to know your footage · " + card.analysed + " of " + card.files + " shots"
+                                                      : "Getting to know your footage · " + card.files + " shots")
+                        : card.phase === "done" ? "Looked through " + card.analysed + " shots: " + ((card.facts.shoots || []).length) + " shoots, "
                                                    + card.duration(card.facts.duration_s) + " of footage"
                         : card.phase === "cancelled" ? "Stopped after " + card.secs(card.elapsed) + ": " + card.stageDone("decode")
-                                                        + " of " + card.files + " clips fully analysed. Finished work is kept."
-                        : (card.payload.message || "The ingest failed.")
+                                                        + " of " + card.files + " shots looked at. What was done is kept."
+                        : (card.payload.message || "Getting to know your footage stopped before the end. What was done is kept. Resume to pick up where it left off.")
                 }
                 UiText { role: "value"; color: Theme.text3; text: card.secs(card.elapsed); visible: card.phase !== "failed" }
             }
@@ -225,7 +232,7 @@ CardFrame {
                 readonly property var c: index < card.clips.length ? card.clips[index] : null
                 readonly property bool current: mosaic.activeFocus && mosaic.currentIndex === index
                 readonly property bool skims: !!(c && c.strip && c.strip.path && (c.strip.rows || 1) === 1)
-                readonly property string tip: c ? (c.name || c.id) + (c.flags && c.flags.length && card.phase === "done" ? ": " + card.flagText(c.flags) : "") : ""
+                readonly property string tip: c ? card.shotLabel(c) + (c.flags && c.flags.length && card.phase === "done" ? ": " + card.flagText(c.flags) : "") : ""
                 FrameImage {
                     visible: !cell.skims || !skim.hovered
                     anchors.fill: parent
@@ -278,7 +285,7 @@ CardFrame {
             Layout.fillWidth: true
             visible: mosaic.visible && (mosaic.hidden > 0 || mosaic.showAll) && mosaic.rowsTotal > 3
             UiText { role: "meta"; color: Theme.text3; Layout.fillWidth: true
-                     text: mosaic.showAll ? card.files + " clips" + (mosaic.hidden > 0 ? ", scroll for " + mosaic.hidden + " more" : "")
+                     text: mosaic.showAll ? card.files + " shots" + (mosaic.hidden > 0 ? ", scroll for " + mosaic.hidden + " more" : "")
                                           : "+" + mosaic.hidden + " more below" }
             Button { small: true; variant: "quiet"; text: mosaic.showAll ? "Show less" : "Show all " + card.files
                      onClicked: mosaic.showAll = !mosaic.showAll }
@@ -303,13 +310,13 @@ CardFrame {
             KeyValueRow {
                 Layout.fillWidth: true; key: "Anamorphic"; visible: card.analysed > 0
                 readonly property var a: card.facts.anamorphic
-                value: !a ? "none found" : a.clips + " clips at " + (a.squeeze || 1.6) + "×, confidence " + Math.round((a.confidence || 0) * 100) + " %"
+                value: !a ? "none found" : a.clips + " shots at " + (a.squeeze || 1.6) + "×, confidence " + Math.round((a.confidence || 0) * 100) + " %"
                 tone: a && a.confidence < 0.6 ? "warn" : ""
             }
             KeyValueRow { Layout.fillWidth: true; key: "Length"; visible: !!card.facts.duration_s
                           // the sum of the probed clips' durations; "so far" until every file has been probed
-                          value: card.duration(card.facts.duration_s) + (card.analysed < card.files ? " so far, " + card.analysed + " of " + card.files + " clips"
-                                                                                                     : " in " + card.analysed + " clips") }
+                          value: card.duration(card.facts.duration_s) + (card.analysed < card.files ? " so far, " + card.analysed + " of " + card.files + " shots"
+                                                                                                     : " in " + card.analysed + " shots") }
             // (faces / animals counts are not shown: they become library tag collections, not technical facts)
         }
 
@@ -329,7 +336,7 @@ CardFrame {
                     UiText { Layout.fillWidth: true; color: Theme.textPrimary; text: modelData.title
                              ToolTipArea { text: modelData.was ? "Was: " + modelData.was : "" } }
                     UiText { role: "value"; color: Theme.text2
-                             text: modelData.clips + " clips" + (modelData.scenes > 1 ? " · " + modelData.scenes + " scenes" : "") }
+                             text: modelData.clips + " shots" + (modelData.scenes > 1 ? " · " + modelData.scenes + " scenes" : "") }
                 }
             }
         }
@@ -389,7 +396,7 @@ CardFrame {
                 Layout.fillWidth: true
                 visible: card.attention.length > 0
                 text: "Needs attention"
-                detail: card.attention.length + (card.attention.length === 1 ? " clip" : " clips")
+                detail: card.attention.length + (card.attention.length === 1 ? " shot" : " shots")
             }
             ListView {   // virtualised; at most 6 rows high, scrolls beyond
                 id: attnList
@@ -422,7 +429,7 @@ CardFrame {
                     spacing: Theme.space3
                     FrameImage { Layout.preferredWidth: Math.round(Theme.rowHeight * 16 / 9); Layout.preferredHeight: Theme.rowHeight
                                  source: card.url(modelData.thumb); fill: true }
-                    UiText { role: "value"; text: modelData.name || modelData.clip; Layout.preferredWidth: Theme.labelWidth }
+                    UiText { role: "value"; text: card.shotLabel(modelData); Layout.preferredWidth: Theme.labelWidth }
                     UiText { Layout.fillWidth: true; color: Theme.warn; text: card.flagText(modelData.flags) }
                     Icon { name: "chevron-right"; size: Theme.iconSize - 4; color: Theme.text3; visible: arowArea.containsMouse }
                 }
@@ -433,9 +440,9 @@ CardFrame {
                 RowLayout {
                     Layout.fillWidth: true; Layout.preferredHeight: Theme.rowHeight; spacing: Theme.space3
                     Icon { name: "warning"; size: Theme.iconSize - 2; color: Theme.danger }
-                    UiText { role: "value"; text: modelData.name || modelData.clip || ""; Layout.preferredWidth: Theme.labelWidth }
+                    UiText { role: "value"; text: modelData.caption || "A shot"; Layout.preferredWidth: Theme.labelWidth }
                     UiText { Layout.fillWidth: true; color: Theme.danger
-                             text: modelData.reason ? "could not be read: " + modelData.reason : (modelData.stage + ": " + modelData.message) }
+                             text: modelData.reason ? "can't be played (damaged?); everything else is fine" : "couldn't be looked at fully; it is still usable" }
                 }
             }
             Repeater {
@@ -443,8 +450,21 @@ CardFrame {
                 RowLayout {
                     Layout.fillWidth: true; Layout.preferredHeight: Theme.rowHeight; spacing: Theme.space3
                     Icon { name: "info"; size: Theme.iconSize - 2; color: Theme.text3 }
-                    UiText { role: "value"; text: modelData.path; Layout.preferredWidth: Theme.labelWidth }
-                    UiText { Layout.fillWidth: true; text: "skipped: " + modelData.reason }
+                    UiText { Layout.fillWidth: true; text: "Something that isn't footage was left out" }
+                }
+            }
+            // the technical truth of what could not be read or was left out: camera files, paths, raw causes
+            Details {
+                Layout.fillWidth: true
+                expanded: card.ui && card.ui.detailsExpanded === true
+                onToggled: function (e) { card.saveUi({ detailsExpanded: e }) }
+                text: {
+                    var l = [], f = (card.payload.failed || []).concat(card.payload.errors || []), w = card.payload.warnings || []
+                    for (var i = 0; i < f.length; ++i)
+                        l.push((f[i].file || f[i].name || f[i].clip || "") + "  " + (f[i].reason ? "could not be read: " + f[i].reason : (f[i].stage || "") + ": " + (f[i].details || f[i].message || "")))
+                    for (var j = 0; j < w.length; ++j) l.push(String(w[j].path || "") + "  skipped: " + String(w[j].reason || ""))
+                    if ((card.payload.details || "").length) l.push(card.payload.details)
+                    return l.join("\n")
                 }
             }
             UiText {
@@ -460,8 +480,8 @@ CardFrame {
                 wrapMode: Text.Wrap
                 color: Theme.text2
                 text: { var d = card.payload.documents || [], o = []
-                        for (var i = 0; i < d.length; ++i) o.push(d[i].profile.split(" ")[0] + " " + d[i].profile.split(" ")[1] + " (" + d[i].sequences + " string-out" + (d[i].sequences === 1 ? "" : "s") + ")")
-                        return "Set-up planned: " + o.join(", ") + ". See the set-up card." }
+                        for (var i = 0; i < d.length; ++i) o.push(d[i].profile.split(" ")[1] + " (" + d[i].sequences + (d[i].sequences === 1 ? " shoot" : " shoots") + ")")
+                        return "Getting the picture right for " + o.join(" and ") + "." }
             }
         }
 
@@ -483,7 +503,7 @@ CardFrame {
             Button {
                 visible: card.phase === "done" && card.attention.length > 0
                 primary: true
-                text: "Review " + card.attention.length + (card.attention.length === 1 ? " clip" : " clips")
+                text: "Review " + card.attention.length + (card.attention.length === 1 ? " shot" : " shots")
                 icon: "library"
                 busy: card.pending
                 onClicked: card.review()

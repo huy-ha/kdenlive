@@ -99,11 +99,12 @@ function normalise(lib, resolve) {
         var dur = facts.duration_s || 0
         out.totalSeconds += dur
         if (serious) out.attention++
-        var name = c.displayName || c.name || c.id
+        var name = c.caption || c.displayName || c.name || c.id
         var clip = {
             index: i,
             id: c.id,
             name: name,
+            shot: c.shot || 0,
             binId: c.binId !== undefined && c.binId !== null ? String(c.binId) : "",
             source: c.source && c.source.path ? _url(root, c.source.path) : "",   // file URL, for a uri-list drag
             duration: dur,
@@ -254,7 +255,7 @@ function nodeIcon(n) {
 
 // Flatten the tree to rows for a ListView, honouring the expanded map {nodeId: bool}.
 function flatten(data, expanded) {
-    var rows = [{ id: "all", kind: "all", title: "All clips", depth: 0, count: data.clips.length, hasChildren: false, section: "" }]
+    var rows = [{ id: "all", kind: "all", title: "All shots", depth: 0, count: data.clips.length, hasChildren: false, section: "" }]
     function walk(nodes, depth) {
         for (var i = 0; i < nodes.length; ++i) {
             var n = nodes[i], kids = n.children || []
@@ -288,7 +289,7 @@ function nodeClips(data, nodeId) {
 }
 
 function nodeTitle(data, nodeId) {
-    if (!nodeId || nodeId === "all") return "All clips"
+    if (!nodeId || nodeId === "all") return "All shots"
     function find(nodes) {
         for (var i = 0; i < nodes.length; ++i) {
             if (nodes[i].id === nodeId) return nodes[i].title
@@ -297,7 +298,7 @@ function nodeTitle(data, nodeId) {
         }
         return ""
     }
-    return find(data.documents) || find(data.collections) || "All clips"
+    return find(data.documents) || find(data.collections) || "All shots"
 }
 
 // The visible clips: scope (tree node or a card's id list), all active tag chips (AND), search words (AND).
@@ -327,7 +328,7 @@ function filter(data, scopeIds, tags, query) {
 
 function summaryLine(data) {
     if (!data.clips.length) return ""
-    var parts = [data.clips.length + " clips"]
+    var parts = [data.clips.length + " shots"]
     var shoots = Object.keys(data.shootTitle).length
     if (shoots) parts.push(shoots + (shoots === 1 ? " shoot" : " shoots"))
     parts.push(Math.round(data.totalSeconds / 60) + " min")

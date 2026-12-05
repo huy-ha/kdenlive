@@ -21,12 +21,17 @@
 #include "timeline2/model/trackmodel.hpp"
 
 #include <QApplication>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QUndoStack>
 #include <QWidget>
+
+QJsonObject agenticLibraryClips();
+QString agenticLibraryRoot();
 
 namespace AgentTools {
 
@@ -214,6 +219,133 @@ std::shared_ptr<ProjectClip> binClip(const QString &binId)
         return nullptr;
     }
     return pCore->projectItemModel()->getClipByBinID(binId);
+}
+
+QString shotLabel(const std::shared_ptr<ProjectClip> &clip)
+{
+    return clip ? clip->clipName() : QString();
+}
+
+QString shotFile(const std::shared_ptr<ProjectClip> &clip)
+{
+    if (!clip) {
+        return QString();
+    }
+    const QString url = clip->url();
+    return url.isEmpty() ? clip->clipName() : QFileInfo(url).fileName();
+}
+
+QString stemOfFile(const QString &fileName)
+{
+    QString s = QFileInfo(fileName).completeBaseName();
+    static const QRegularExpression other(QStringLiteral("[^A-Za-z0-9_.-]"));
+    s.replace(other, QStringLiteral("_"));
+    return s;
+}
+
+QString shotStem(const std::shared_ptr<ProjectClip> &clip)
+{
+    return stemOfFile(shotFile(clip));
+}
+
+QString fileOf(const QJsonObject &facts)
+{
+    const QString f = facts.value(QLatin1String("file")).toString();
+    return f.isEmpty() ? facts.value(QLatin1String("name")).toString() : f;
+}
+
+int shotNumber(const std::shared_ptr<ProjectClip> &clip)
+{
+    if (!clip) {
+        return 0;
+    }
+    const QJsonObject c = agenticLibraryClips().value(shotStem(clip)).toObject();
+    return c.value(QLatin1String("shot")).toInt(0);
+}
+
+QString cutLabel(const QString &sequenceName)
+{
+    QString s = sequenceName;
+    // old names ("String-out – Picnic", "<name> (proposal: ...)") stay understood in films made before the new names
+    static const QRegularExpression prefix(QStringLiteral("^String-out\\s*[\\x{2013}-]\\s*"));
+    static const QRegularExpression proposal(QStringLiteral("\\s*\\(proposal:.*$"));
+    static const QRegularExpression version(QStringLiteral("\\s*\\x{00b7}\\s*version \\d+$"));
+    static const QRegularExpression inOrder(QStringLiteral("\\s*\\x{00b7}\\s*everything in order$"));
+    s.remove(prefix);
+    s.remove(proposal);
+    s.remove(version);
+    s.remove(inOrder);
+    return s.trimmed();
+}
+
+QString inOrderCutName(const QString &shootTitle)
+{
+    return shootTitle + QStringLiteral(" \u00b7 everything in order");
+}
+
+bool isInOrderCut(const QString &name)
+{
+    return name.startsWith(QLatin1String("String-out")) || name.contains(QStringLiteral(" \u00b7 everything in order"));
+}
+
+QString versionCutName(const QString &cutName, int number)
+{
+    return QStringLiteral("%1 \u00b7 version %2").arg(cutName).arg(number);
+}
+
+int applyCaptionsToOpenDocument()
+{
+    if (!pCore || !pCore->projectItemModel() || !pCore->currentDoc()) {
+        return 0;
+    }
+    // read fresh (agenticLibraryClips() is throttled; captions were just written)
+    QJsonObject lib;
+    {
+        QFile f(agenticLibraryRoot() + QStringLiteral("/library.json"));
+        if (!agenticLibraryRoot().isEmpty() && f.open(QIODevice::ReadOnly)) {
+            for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("clips")).toArray()) {
+                lib.insert(v.toObject().value(QLatin1String("id")).toString(), v.toObject());
+            }
+        }
+    }
+    if (lib.isEmpty()) {
+        return 0;
+    }
+    int changed = 0;
+    for (const QString &id : pCore->projectItemModel()->getAllClipIds()) {
+        auto clip = binClip(id);
+        if (!clip || clip->clipType() == ClipType::Timeline || clipLoading(clip)) {
+            continue;
+        }
+        const QJsonObject c = lib.value(shotStem(clip)).toObject();
+        const QString caption = c.value(QLatin1String("caption")).toString();
+        // a name the artist gave by hand wins (captionByArtist), and so does any name that is neither the camera
+        // file nor an earlier caption of ours
+        const QString now = clip->clipName();
+        const QString earlier = clip->getProducerProperty(QStringLiteral("kdenlive:agentic.caption"));
+        if (caption.isEmpty() || now == caption) {
+            continue;
+        }
+        if (now != shotFile(clip) && now != earlier) {
+            continue;
+        }
+        clip->setProducerProperty(QStringLiteral("kdenlive:agentic.caption"), caption);
+        clip->setProperties({{QStringLiteral("kdenlive:clipname"), caption}}, false);
+        ++changed;
+    }
+    return changed;
+}
+
+/** true when @p text can reach the artist as it is: no computer word of VOCABULARY.md (a check, never a rewrite) */
+bool artistSafe(const QString &text)
+{
+    static const QRegularExpression never(
+        QStringLiteral("\\b(files?|folders?|paths?|documents?|projects?|kdenlive|mlt|luts?|prox(y|ies)|cache|codec|pipeline|ingest(ed)?|metadata|tokens?|tools?|"
+                       "sockets?|sequences?|clips?|proposals?|merge|string-out|library|subagent|ffprobe|exit code|args?\\.|uuid|id \\d+|panels?|cards?|agents?|tasks?|injected)\\b|"
+                       "\\b[a-z]+\\.[a-z_]+[a-z]\\b|"
+                       "\\.(mp4|mov|kdenlive)\\b|\\b[A-Z]\\d{4}\\b|\\b\\d{3,4}\\s*[x\\x{00d7}]\\s*\\d{3,4}\\b|/Users/|/private/|/tmp/"),
+        QRegularExpression::CaseInsensitiveOption);
+    return !never.match(text).hasMatch();
 }
 
 bool clipLoading(const std::shared_ptr<ProjectClip> &clip)
@@ -721,7 +853,13 @@ QJsonObject clipFacts(const std::shared_ptr<TimelineItemModel> &timeline, int cl
                   {QStringLiteral("out"), in + duration - 1},
                   {QStringLiteral("duration"), duration}};
     if (auto clip = binClip(bin)) {
-        o.insert(QStringLiteral("name"), clip->clipName());
+        o.insert(QStringLiteral("name"), shotLabel(clip));
+        if (clip->clipType() != ClipType::Timeline) {
+            o.insert(QStringLiteral("file"), shotFile(clip));
+            if (const int n = shotNumber(clip)) {
+                o.insert(QStringLiteral("shot"), n);
+            }
+        }
     }
     const double speed = timeline->getClipSpeed(clipId);
     if (!qFuzzyCompare(speed, 1.)) {
@@ -957,6 +1095,10 @@ QString retitledName(const QString &name, const QString &oldTitle, const QString
     }
     if (name.endsWith(dash + oldTitle)) {
         return name.left(name.length() - oldTitle.length()) + title;
+    }
+    // "<shoot> · everything in order" and its versions "<shoot> · everything in order · version 2"
+    if (name.startsWith(oldTitle + QStringLiteral(" \u00b7 "))) {
+        return title + name.mid(oldTitle.length());
     }
     return QString();
 }

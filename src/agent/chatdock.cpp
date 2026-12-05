@@ -213,6 +213,15 @@ void AgentFrontend::init()
     QTimer::singleShot(0, r, &AgentTools::registerAll);
     // after the tools and the automation socket exist: ingest pipeline and the built-in agent's task flow
     QTimer::singleShot(0, r, []() {
+        // the panels around the chat speak film too (VOCABULARY.md): the monitors and the bin are titled by what they show
+        const QList<QPair<QString, QString>> titles{{QStringLiteral("projectmonitor"), i18n("The cut")},
+                                                    {QStringLiteral("clipmonitor"), i18n("Shot")},
+                                                    {QStringLiteral("project_bin"), i18n("Footage")}};
+        for (const auto &t : titles) {
+            if (auto *dock = KDDockWidgets::DockRegistry::self()->dockByName(t.first)) {
+                dock->setTitle(t.second);
+            }
+        }
         IngestManager::init();
         AgentRuntime::init();
         ChatController::self()->notifyToolsChanged();
@@ -282,7 +291,7 @@ void AgentFrontend::init()
     // menu action and shortcut
     if (pCore && pCore->window()) {
         MainWindow *window = pCore->window();
-        auto *action = new QAction(QIcon::fromTheme(QStringLiteral("dialog-messages")), i18n("Chat Workspace"), window);
+        auto *action = new QAction(QIcon::fromTheme(QStringLiteral("dialog-messages")), i18n("Edit in Chat"), window);
         action->setObjectName(QStringLiteral("chat_workspace"));
         window->actionCollection()->addAction(QStringLiteral("chat_workspace"), action);
         KActionCollection::setDefaultShortcut(action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
@@ -318,13 +327,13 @@ void AgentFrontend::init()
             return a;
         };
         command(QStringLiteral("chat_focus_composer"), i18n("Ask the Assistant…"), QKeySequence(Qt::CTRL | Qt::Key_K), QStringLiteral("focus"), true);
-        QAction *stop = command(QStringLiteral("chat_stop_task"), i18n("Stop Task"), QKeySequence(Qt::CTRL | Qt::Key_Period), QStringLiteral("stop"), false);
+        QAction *stop = command(QStringLiteral("chat_stop_task"), i18n("Stop"), QKeySequence(Qt::CTRL | Qt::Key_Period), QStringLiteral("stop"), false);
         stop->setEnabled(ChatController::self()->busy());
         QObject::connect(ChatController::self(), &ChatController::busyChanged, stop, [stop]() { stop->setEnabled(ChatController::self()->busy()); });
         menu->addSeparator();
-        command(QStringLiteral("chat_toggle_library"), i18n("Show or Hide Library"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), QStringLiteral("library"), false);
-        command(QStringLiteral("chat_pin_card"), i18n("Pin or Unpin Card"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P), QStringLiteral("pin"), false);
-        command(QStringLiteral("chat_show_pinned"), i18n("Show or Hide Pinned Cards"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), QStringLiteral("pinned"), false);
+        command(QStringLiteral("chat_toggle_library"), i18n("Show or Hide Footage"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), QStringLiteral("library"), false);
+        command(QStringLiteral("chat_pin_card"), i18n("Keep on Top or Let Go"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P), QStringLiteral("pin"), false);
+        command(QStringLiteral("chat_show_pinned"), i18n("Show or Hide What Is Kept on Top"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), QStringLiteral("pinned"), false);
         // [instant] the launchers (README 10.1): Trim, Colour, Levels, Looks, Library on ⌥⌘1..5
         Instant::addMenuActions(menu, window, [window, menu](const QString &name, const QString &text, const QKeySequence &key) {
             auto *a = new QAction(text, window);

@@ -89,7 +89,7 @@ CardFrame {
                            : card.call("ui.card", { op: "post", card: "library", payload: { title: row.label || row.clip, clips: [row.clip] } })
         p.then(function () { card.emitEvent("open_clip", { clip: row.clip }) },
                function (e) { if (viaMonitor && noteMissing("monitor.open", e)) openClip(row)
-                              else setRow(row.id, Object.assign({}, rowsUi[row.id] || {}, { state: "failed", error: "Could not open it: " + e + "." })) })
+                              else setRow(row.id, Object.assign({}, rowsUi[row.id] || {}, { state: "failed", error: "That didn't open; nothing changed. Try again" })) })
     }
 
     function url(p) {
@@ -186,6 +186,15 @@ CardFrame {
                     onToggled: function (e) { card.setOpen(grp.g.id, e) }
                 }
             }
+        }
+
+        // the technical truth of the set-up (frame size in pixels, frame rate, colour pipeline, the film's files): the
+        // rows above say it in film words (VOCABULARY.md); payload.details is [{key, value}] from the set-up
+        Details {
+            Layout.fillWidth: true
+            rows: card.payload.details || []
+            expanded: card.ui && card.ui.detailsExpanded === true
+            onToggled: function (e) { card.saveUi({ detailsExpanded: e }) }
         }
     }
 
@@ -378,7 +387,7 @@ CardFrame {
                     anchors.verticalCenter: parent.verticalCenter
                     small: true; icon: "sequence"; tooltip: "Open in the timeline"
                     onClicked: card.call(r.c.open.tool, r.c.open.args || {}).then(function () {}, function (e) {
-                        card.setRow(r.row.id, Object.assign({}, r.st, { state: "failed", error: "Could not open it: " + e + "." })) })
+                        card.setRow(r.row.id, Object.assign({}, r.st, { state: "failed", error: "That didn't open; nothing changed. Try again" })) })
                 }
                 Toggle {
                     anchors.verticalCenter: parent.verticalCenter

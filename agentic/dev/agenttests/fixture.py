@@ -45,7 +45,7 @@ PATTERNS = ["testsrc2", "smptehdbars", "rgbtestsrc", "testsrc", "pal100bars"]
 
 
 def seq_name(title):
-    return "String-out – " + title
+    return title + " \u00b7 everything in order"
 
 
 def ffmpeg():
@@ -102,6 +102,19 @@ def ensure_library(out):
     return out
 
 
+def caption(ed):
+    """Name the shots by what they show, as the assistant does right after footage arrives (one library.caption_shots
+    call per shoot; shot numbers follow library.json, shooting order). The captions are the generic descriptions above;
+    the camera files keep their names (src/agent/VOCABULARY.md)."""
+    n = 0
+    for title, descs, _frames in SHOOTS:
+        caps = []
+        for d in descs:
+            n += 1
+            caps.append({"shot": n, "caption": d[:48]})
+        ed.ok("library.caption_shots", {"captions": caps}, ctx={"actor": "system", "origin": "fixture"})
+
+
 def build(ed, out):
     paths, music = make_media(out)
     doc = os.path.join(out, "Family weekend.kdenlive")
@@ -122,6 +135,7 @@ def build(ed, out):
             items.append({"binId": bid, "in": 6, "out": 6 + frames[j] - 1})
         ed.ok("sequence.append", {"sequence": s["uuid"], "items": items})
         seqs[title] = s["uuid"]
+    caption(ed)
     m = ed.ok("library.import", {"paths": [music], "folder": "Music"})
     mbin = (m.get("clips") or m.get("existing"))[0]["bin"]
     pic = seqs[SHOOTS[0][0]]

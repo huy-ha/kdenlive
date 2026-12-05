@@ -18,10 +18,10 @@ Item {
     implicitHeight: col.implicitHeight + 2 * Theme.space7
 
     readonly property var steps: [
-        { icon: "ingest", text: "Reads every clip: camera, log format, lens, audio" },
-        { icon: "tag", text: "Groups shoots and scenes and tags them (faces, night, anamorphic)" },
-        { icon: "setup", text: "Sets up the projects: frame format, colour pipeline, de-squeeze" },
-        { icon: "sequence", text: "Builds a string-out per shoot and a neutral base grade" }
+        { icon: "ingest", text: "Watches every shot: picture, lens and sound" },
+        { icon: "tag", text: "Sorts them into shoots and scenes and names them by what they show" },
+        { icon: "setup", text: "Gets the picture and sound right for your camera and lens" },
+        { icon: "sequence", text: "Lays out everything from each shoot in order, with a natural look" }
     ]
 
     Rectangle {
@@ -49,7 +49,7 @@ Item {
         UiText {
             Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
             role: "agent"; color: Theme.text2
-            text: "A folder or a card dump is fine. While you describe what you want to make, the agent:"
+            text: "Drop a card or your footage. While you describe what you want to make, the assistant:"
         }
         Column {
             Layout.alignment: Qt.AlignHCenter
@@ -68,14 +68,14 @@ Item {
         UiText {
             Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
             color: Theme.text3
-            text: "Which shots, their order, pacing and the look stay yours: the agent offers options and makes changes only when you ask, as proposals you can merge or discard."
+            text: "Which shots, their order, pacing and the look stay yours: the assistant offers options and makes changes only when you ask, as new versions you keep or let go."
         }
         Button {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: Theme.space2
             text: "Choose footage…"
             icon: "folder"
-            tooltip: "Choose a folder to add to the library"
+            tooltip: "Choose footage to add"
             onClicked: folderDialog.open()
         }
     }

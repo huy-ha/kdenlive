@@ -111,7 +111,7 @@ QVariantMap cardDiff(const QJsonObject &d)
         out.insert(QStringLiteral("duration"), QVariantMap{{QStringLiteral("before"), tc(dur.at(0).toDouble())}, {QStringLiteral("after"), tc(dur.at(1).toDouble())}});
     }
     if (moved && !d.value(QLatin1String("trimmed")).toArray().isEmpty()) {
-        out.insert(QStringLiteral("note"), QStringLiteral("%1 later clips moved up (ripple)").arg(moved));
+        out.insert(QStringLiteral("note"), QStringLiteral("%1 later shots moved up").arg(moved));
     }
     return out;
 }
@@ -146,7 +146,7 @@ QString AgenticPaths::autoeditDir()
 
 QString AgenticPaths::libraryRoot()
 {
-    return setting("libraryRoot", "KDL_LIBRARY_ROOT", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/Kdenlive Libraries"));
+    return setting("libraryRoot", "KDL_LIBRARY_ROOT", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/Kdenlive Libraries")); // words: a path, never shown
 }
 
 QString AgenticPaths::bundledTool(const QString &name)
@@ -231,44 +231,38 @@ QString sentences(const QString &text, int n)
     return t;
 }
 
-/** a failure of a Claude Code process, in one plain sentence with what the artist can do (README 9.8) */
+/** a failure of a Claude Code process, as the artist reads it: one sentence in three parts (what did not happen, what
+    is unchanged, what next; VOCABULARY.md section 3). The raw cause goes to the trace and to Details (rawFailure). */
 QString plainFailure(const QString &raw, const QString &model, bool chat)
 {
-    const QString who = chat ? QStringLiteral("The chat agent") : QStringLiteral("The editor agent");
+    Q_UNUSED(model)
     const QString low = raw.toLower();
-    if (low.contains(QLatin1String("not installed")) || low.contains(QLatin1String("not found")) && low.contains(QLatin1String("program"))) {
-        return raw;
-    }
-    if (low.contains(QLatin1String("not logged in")) || low.contains(QLatin1String("log in")) || low.contains(QLatin1String("login")) || low.contains(QLatin1String("api key"))
-        || low.contains(QLatin1String("authenticat"))) {
-        return QStringLiteral("%1 cannot run because Claude Code is not logged in: open Terminal, run \"claude\" once and log in, then try again.").arg(who);
-    }
-    if (low.contains(QLatin1String("model")) && (low.contains(QLatin1String("not found")) || low.contains(QLatin1String("invalid")) || low.contains(QLatin1String("not exist"))
-                                                 || low.contains(QLatin1String("not available")) || low.contains(QLatin1String("404")) || low.contains(QLatin1String("unknown")))) {
-        return QStringLiteral("%1 cannot use the model ‘%2’ (it is unknown or not available to this account); choose another one in the agent settings.").arg(who, model);
+    const QString unavailable = QStringLiteral("The assistant is not available right now; editing works as usual. Try again");
+    if ((low.contains(QLatin1String("not installed")) || (low.contains(QLatin1String("not found")) && low.contains(QLatin1String("program"))))
+        || low.contains(QLatin1String("not logged in")) || low.contains(QLatin1String("log in")) || low.contains(QLatin1String("login"))
+        || low.contains(QLatin1String("api key")) || low.contains(QLatin1String("authenticat"))
+        || (low.contains(QLatin1String("model")) && (low.contains(QLatin1String("not found")) || low.contains(QLatin1String("invalid")) || low.contains(QLatin1String("not exist"))
+                                                     || low.contains(QLatin1String("not available")) || low.contains(QLatin1String("404")) || low.contains(QLatin1String("unknown"))))) {
+        return unavailable;
     }
     if (low.contains(QLatin1String("rate limit")) || low.contains(QLatin1String("rate_limit")) || low.contains(QLatin1String("429")) || low.contains(QLatin1String("overloaded"))
         || low.contains(QLatin1String("529"))) {
-        return QStringLiteral("%1 is rate-limited or the service is overloaded right now; try again in a minute.").arg(who);
+        return QStringLiteral("The assistant is busy for a moment; your film is unchanged. Try again in a minute");
     }
     if (low.contains(QLatin1String("usage limit")) || low.contains(QLatin1String("spend")) || low.contains(QLatin1String("credit")) || low.contains(QLatin1String("billing"))
         || low.contains(QLatin1String("quota"))) {
-        return QStringLiteral("%1 cannot run: the account's usage or spending limit is reached; raise it or try again later.").arg(who);
+        return QStringLiteral("The assistant has reached its limit for now; editing works as usual. Try again later");
     }
-    if (low.contains(QLatin1String("cost limit"))) {
-        return QStringLiteral("%1 reached its spending limit for this task; raise it in the agent settings to allow more.").arg(who);
+    if (chat) {
+        return QStringLiteral("That didn't go through; nothing changed. Try again");
     }
-    if (low.contains(QLatin1String("step limit"))) {
-        return QStringLiteral("%1 reached its step limit before finishing; ask again with a narrower request, or raise the limit in the settings.").arg(who);
+    if (low.contains(QLatin1String("cost limit")) || low.contains(QLatin1String("step limit"))) {
+        return QStringLiteral("I couldn't finish this in one go; your cut is unchanged. Ask again with a smaller step");
     }
     if (low.contains(QLatin1String("took longer"))) {
-        return QStringLiteral("%1 took too long and was stopped.").arg(who);
+        return QStringLiteral("This took too long, so I stopped; your cut is unchanged. Try again");
     }
-    QString r = raw.simplified();
-    if (r.size() > 160) {
-        r = r.left(159) + QChar(0x2026);
-    }
-    return QStringLiteral("%1 stopped: %2").arg(who, r.isEmpty() ? QStringLiteral("for an unknown reason") : r);
+    return QStringLiteral("I couldn't finish this; your cut is unchanged. Try again");
 }
 
 QString b36(qint64 v)
@@ -398,7 +392,11 @@ void AgentRuntime::init()
         if (t && (t->state == QLatin1String("failed") || t->state == QLatin1String("cancelled"))) {
             // copies: startTask may drop this old task from the front of the list while it still reads its arguments
             const Task old = *t;
-            rt->startTask(old.brief, old.sequence, old.mode, old.words, old.messageId);
+            if (!old.shown.isEmpty()) {
+                rt->startTask(old.shown + QLatin1Char('|') + old.brief, old.sequence, old.mode, old.words, old.messageId, QStringLiteral("wake"));
+            } else {
+                rt->startTask(old.brief, old.sequence, old.mode, old.words, old.messageId);
+            }
         }
     });
     connect(chat, &ChatController::reconnectRequested, rt, [rt]() {
@@ -675,13 +673,12 @@ void AgentRuntime::connectChat(AgentProcess *p)
         x.toolRan = true;
         if (name == QLatin1String("task.start") && !x.hasText) {
             // [two-tier] review (README 9.4): the first sign never waits on model text; the runtime says what starts
-            QString brief = input.value(QLatin1String("brief")).toString().simplified();
-            if (brief.size() > 90) {
-                brief = brief.left(89) + QChar(0x2026);
-            }
-            const bool options = input.value(QLatin1String("mode")).toString() == QLatin1String("options");
-            const QString sentence = brief.isEmpty() ? QStringLiteral("Starting on it.")
-                                                     : (options ? QStringLiteral("Preparing options: %1") : QStringLiteral("Starting: %1")).arg(brief);
+            // the brief is written for the editor agent (cut names, shot numbers, lengths in frames): never the artist's
+            // sentence (VOCABULARY.md); the artist reads a film sentence instead
+            const QString mode = input.value(QLatin1String("mode")).toString();
+            const QString sentence = mode == QLatin1String("options") ? QStringLiteral("On it; I'll show you some options to choose from.")
+                                   : mode == QLatin1String("check")   ? QStringLiteral("I'll have a look; nothing will change.")
+                                                                      : QStringLiteral("On it; I'll show you a new version.");
             if (x.replyId.isEmpty()) {
                 x.replyId = ChatController::self()->postMessage(QStringLiteral("agent"), QString(), {{QStringLiteral("state"), QStringLiteral("streaming")}});
             }
@@ -766,11 +763,11 @@ void AgentRuntime::connectChat(AgentProcess *p)
             const QString key = asked + QLatin1Char('>') + models.join(QLatin1Char(','));
             if (!m_modelNoticeGiven.contains(key) && !done.isEmpty()) {
                 m_modelNoticeGiven.insert(key);
-                for (Pending &x : m_pending) {
-                    if (x.msgId == done.constLast()) {
-                        say(x.replyId, QStringLiteral("(Answered by %1 because %2 was not available.)").arg(models.join(QStringLiteral(", ")), asked));
-                    }
-                }
+                // never silent (README 9.8), never a model name in a sentence (VOCABULARY.md): the names go to Details
+                ChatController::self()->postMessage(QStringLiteral("status"),
+                                                    QStringLiteral("The usual assistant was not available, so a backup answered; nothing else changed."),
+                                                    {{QStringLiteral("details"),
+                                                      QStringLiteral("model %1 answered; %2 was not available").arg(models.join(QStringLiteral(", ")), asked)}});
                 TraceRecorder::self()->record(QStringLiteral("agent.model_switch"), QJsonObject{{QStringLiteral("role"), QStringLiteral("chat")}, {QStringLiteral("asked"), asked},
                                                                                           {QStringLiteral("answered"), QJsonArray::fromStringList(models)}},
                                               QStringLiteral("agent"));
@@ -919,7 +916,8 @@ void AgentRuntime::completePending(int index, bool ok, const QString &error, boo
         if (why.size() > 160) {
             why = why.left(159) + QChar(0x2026);
         }
-        say(x.replyId, QStringLiteral("That did not work: %1").arg(why.isEmpty() ? QStringLiteral("the editor refused it.") : why));
+        // the refusal reaches the artist only when it already speaks film; the raw text stays in the trace
+        say(x.replyId, (!why.isEmpty() && AgentTools::artistSafe(why)) ? why : QStringLiteral("That didn't happen; nothing changed. Try again"));
     }
     if (!x.replyId.isEmpty()) {
         QString text = ChatController::self()->message(x.replyId).value(QLatin1String("text")).toString();
@@ -974,7 +972,7 @@ void AgentRuntime::chatDied(const QString &why)
                 continue;
             }
             if (x.toolRan) {
-                say(x.replyId, QStringLiteral("The chat agent stopped while doing this; please check what was done."));
+                say(x.replyId, QStringLiteral("I stopped partway through that; some of it may be done. Check the cut, or ask again."));
                 metric(x.msgId, "reply_complete");
                 if (!x.replyId.isEmpty()) {
                     ChatController::self()->setState(x.replyId, QString());
@@ -997,7 +995,7 @@ void AgentRuntime::fallbackToEditor(const QString &msgId, const QString &text, c
     metric(msgId, "route", QStringLiteral("fallback"));
     if (!m_toldDisabled) {
         m_toldDisabled = true;
-        const QString s = QStringLiteral("%1 So the editor agent takes your messages directly for now.").arg(why);
+        const QString s = QStringLiteral("%1").arg(why);
         metric(msgId, "reply_text", s);
         if (!replyId.isEmpty()) {
             ChatController::self()->setText(replyId, s);
@@ -1059,7 +1057,7 @@ void AgentRuntime::onMessageSent(const QString &id, const QString &text, const Q
     }
     ensureChat();
     if (!m_chat) {
-        fallbackToEditor(id, text, m_chatDisabledWhy.isEmpty() ? QStringLiteral("The chat agent could not be started.") : m_chatDisabledWhy, p.replyId);
+        fallbackToEditor(id, text, m_chatDisabledWhy.isEmpty() ? QStringLiteral("The assistant is not available right now; editing works as usual. Try again") : m_chatDisabledWhy, p.replyId);
         return;
     }
     metric(id, "cold", nowMs() - m_chat->property("kdlStartedAt").toLongLong() < 3000);
@@ -1111,7 +1109,7 @@ QString AgentRuntime::recap() const
             QString what = QStringLiteral("[card %1").arg(m.card);
             const QString pid = m.payload.value(QStringLiteral("proposalId")).toString();
             if (!pid.isEmpty()) {
-                what += QStringLiteral(" proposal ") + pid;
+                what += QStringLiteral(" proposal ") + pid; // words: for the model (its recap)
             }
             if (m.card == QLatin1String("task")) {
                 what += QStringLiteral(" ") + m.taskId + QStringLiteral(" ") + m.state;
@@ -1136,7 +1134,7 @@ QString AgentRuntime::compactState() const
     L << QStringLiteral("<editor_state>");
     const QVariantMap lib = ChatController::self()->library();
     if (!lib.value(QStringLiteral("name")).toString().isEmpty()) {
-        L << QStringLiteral("Library \"%1\".").arg(lib.value(QStringLiteral("name")).toString());
+        L << QStringLiteral("Film \"%1\".").arg(lib.value(QStringLiteral("title"), lib.value(QStringLiteral("name"))).toString());
     }
     ToolContext ctx;
     ctx.actor = QStringLiteral("system");
@@ -1158,7 +1156,7 @@ QString AgentRuntime::compactState() const
                 continue;
             }
             const QString name = sum.value(QLatin1String("name")).toString();
-            shoots += name.startsWith(QLatin1String("String-out")) ? 1 : 0;
+            shoots += AgentTools::isInOrderCut(name) ? 1 : 0;
             QString line = QStringLiteral("\"%1\"").arg(name);
             QString err;
             const auto tl = AgentTools::loadTimeline(u, &err);
@@ -1168,13 +1166,13 @@ QString AgentRuntime::compactState() const
             }
             seqs << line + (u == t->uuid() ? QStringLiteral(" [active]") : QString());
         }
-        L << QStringLiteral("Sequences (%1 shoot string-outs): %2.").arg(shoots).arg(seqs.join(QStringLiteral("; ")));
+        L << QStringLiteral("Cuts (sequences; %1 are a shoot's footage in order, \"<shoot> \u00b7 everything in order\"): %2.").arg(shoots).arg(seqs.join(QStringLiteral("; ")));
         const QList<int> clips = AgentTargets::mainClips(t);
         int total = 0;
         for (int id : clips) {
             total = qMax(total, t->getClipPosition(id) + t->getClipPlaytime(id));
         }
-        L << QStringLiteral("Active sequence: \"%1\", %2 fps, %3 frames = %4 s. Clips (n. id/audio id, start+frames, name):")
+        L << QStringLiteral("Active cut: \"%1\", %2 fps, %3 frames = %4 s. Shots (n. clip id/audio id, start+frames, caption):")
                  .arg(AgentTools::sequenceName(t->uuid()))
                  .arg(fps, 0, 'f', 3)
                  .arg(total)
@@ -1394,7 +1392,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
         if (x.id == m_runningId) {
             run = true;
             runId = x.id;
-            runTitle = shortTitle(x.words.isEmpty() ? x.brief : x.words.constFirst());
+            runTitle = !x.shown.isEmpty() ? x.shown : shortTitle(x.words.isEmpty() ? x.brief : x.words.constFirst());
         }
     }
     const QString title = shortTitle(words.isEmpty() ? t.brief : words.constFirst());
@@ -1408,6 +1406,8 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
         payload.insert(QStringLiteral("queuedBehind"), runId);
     }
     if (kind == QLatin1String("wake")) {
+        // the model reads the wake text; the artist reads only its title (header activity line, task card)
+        t.shown = brief.section(QLatin1Char('|'), 0, 0);
         t.brief = brief.section(QLatin1Char('|'), 1);
     }
     t.cardId = ChatController::self()->postCard(QStringLiteral("task"), payload,
@@ -1443,6 +1443,8 @@ AgentProcess *AgentRuntime::newEditorProcess(const QString &taskId)
     QString standIn = qEnvironmentVariable("KDL_DEEP_STANDIN");
     if (testOverrides().value(QLatin1String("editorProgram")).toString() == QLatin1String("claude")) {
         standIn.clear(); // tests: the real program (with a bogus model, say)
+    } else if (!testOverrides().value(QLatin1String("editorProgram")).toString().isEmpty()) {
+        standIn = testOverrides().value(QLatin1String("editorProgram")).toString(); // tests: a program that cannot start (words.py)
     }
     cfg.program = !standIn.isEmpty() ? standIn : agentic().readEntry("claude", QString());
     cfg.socketPath = AutomationServer::socketPath();
@@ -1497,8 +1499,8 @@ void AgentRuntime::runTask(Task &t)
     t.state = QStringLiteral("running");
     t.startedAt = nowMs();
     m_runningId = t.id;
-    ChatController::self()->setBusy(true, shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst()));
-    updateCard(t, {{QStringLiteral("startedAt"), double(t.startedAt)}, {QStringLiteral("status"), QStringLiteral("Reading the project")}, {QStringLiteral("queuedBehind"), QString()}},
+    ChatController::self()->setBusy(true, !t.shown.isEmpty() ? t.shown : shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst()));
+    updateCard(t, {{QStringLiteral("startedAt"), double(t.startedAt)}, {QStringLiteral("status"), QStringLiteral("Looking at the film")}, {QStringLiteral("queuedBehind"), QString()}},
                QStringLiteral("running"));
     if (t.mode != QLatin1String("setup")) {
         // the proposal is opened lazily by the tool layer at the task's first sequence edit (traced as the agent)
@@ -1506,7 +1508,7 @@ void AgentRuntime::runTask(Task &t)
     }
     if (t.revision && !t.proposalId.isEmpty()) {
         ToolRegistry::adoptProposal(t.id, t.proposalId);
-        updateCard(t, {{QStringLiteral("proposalId"), t.proposalId}, {QStringLiteral("subtitle"), QStringLiteral("continuing the version under review")}});
+        updateCard(t, {{QStringLiteral("proposalId"), t.proposalId}, {QStringLiteral("subtitle"), QStringLiteral("going on with the new version")}});
     }
     AgentProcess *p = nullptr;
     if (m_editorSpare && m_editorSpare->state() != AgentProcess::State::Finished) {
@@ -1542,7 +1544,7 @@ void AgentRuntime::sendTaskMessage(const QString &taskId)
             AgentPromptContext pc;
             pc.taskKind = t->mode == QLatin1String("setup") ? QStringLiteral("setup") : QStringLiteral("request");
             pc.proposalName = t->proposalSequence;
-            pc.libraryName = ChatController::self()->library().value(QStringLiteral("name")).toString();
+            pc.libraryName = ChatController::self()->library().value(QStringLiteral("title")).toString();
             pc.documentSummary = QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact));
             pc.sequenceListing = QString::fromUtf8(QJsonDocument(seqs).toJson(QJsonDocument::Compact));
             const QVariantList ctxChips = ChatController::self()->context();
@@ -1551,8 +1553,8 @@ void AgentRuntime::sendTaskMessage(const QString &taskId)
             }
             pc.recentActions = TraceRecorder::self()->recentUserEdits(30);
             static const QHash<QString, QString> modeLine{
-                {QStringLiteral("edit"), QStringLiteral("Make the requested change. Your sequence edits go into this task's version (proposal) automatically.")},
-                {QStringLiteral("options"), QStringLiteral("Offer choices; never decide (see Task modes): grade.options for a look, or two or three alternative versions / a choice card for the cut.")},
+                {QStringLiteral("edit"), QStringLiteral("Make the requested change. Your sequence edits go into this task's version (proposal) automatically.")}, // words: for the model
+                {QStringLiteral("options"), QStringLiteral("Offer choices; never decide (see Modes): grade.options for a look, or two or three alternative versions / a choice card for the cut.")}, // words: for the model
                 {QStringLiteral("check"), QStringLiteral("Inspect and report; change nothing.")},
                 {QStringLiteral("setup"), QStringLiteral("Technical follow-up of the editor (no request of the artist).")}};
             QString text = QStringLiteral("[task %1, mode %2] %3\n\nBrief: %4").arg(t->id, t->mode, modeLine.value(t->mode), t->brief);
@@ -1567,7 +1569,7 @@ void AgentRuntime::sendTaskMessage(const QString &taskId)
                 text += QStringLiteral("\nThe artist's words: %1").arg(q.join(QStringLiteral(" then ")));
             }
             if (t->revision) {
-                text += QStringLiteral("\n(This continues the version under review; your edits go into it. Do not merge it.)");
+                text += QStringLiteral("\n(This continues the version under review; your edits go into it. Do not merge it.)"); // words: for the model
             }
             const QString state = AgentPrompt::stateBlock(pc);
             m_editor->sendMessage(text, {}, state);
@@ -1632,8 +1634,9 @@ void AgentRuntime::connectEditor(AgentProcess *p, const QString &taskId)
         if (!t) {
             return;
         }
-        if (text.startsWith(QLatin1String("the editor's tools are not available"))) {
-            finishTask(taskId, false, QStringLiteral("the editor agent could not reach the editor's tools (%1)").arg(text.section(QLatin1Char('('), 1).chopped(1)));
+        if (text.startsWith(QLatin1String("the editor's tools are not available"))) { // words: raw
+            // words: raw cause (Details)
+            finishTask(taskId, false, QStringLiteral("the editor agent could not reach the editor's tools (%1)").arg(text.section(QLatin1Char('('), 1).chopped(1))); // words: raw
             return;
         }
         const QString s = text.startsWith(QLatin1String("preparing ")) ? humanStep(text.mid(10), QJsonObject()) + QChar(0x2026)
@@ -1661,7 +1664,7 @@ void AgentRuntime::connectEditor(AgentProcess *p, const QString &taskId)
     });
     connect(p, &AgentProcess::exited, this, [this, mine, taskId](int code) {
         if (mine()) {
-            finishTask(taskId, false, QStringLiteral("the editor agent stopped unexpectedly (exit code %1)").arg(code));
+            finishTask(taskId, false, QStringLiteral("the editor agent stopped unexpectedly (exit code %1)").arg(code)); // words: raw cause (Details)
         }
     });
 }
@@ -1772,7 +1775,7 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
     const QString asked = editorModel();
     if (!t->models.isEmpty() && !standIn
         && std::none_of(t->models.cbegin(), t->models.cend(), [&asked](const QString &m) { return m.startsWith(asked); })) {
-        modelNote = QStringLiteral("Answered by %1 because %2 was not available.").arg(t->models.join(QStringLiteral(", ")), asked);
+        modelNote = QStringLiteral("model %1 answered; %2 was not available").arg(t->models.join(QStringLiteral(", ")), asked);
     }
     QVariantMap patch{{QStringLiteral("finishedAt"), double(t->finishedAt)},
                       {QStringLiteral("steps"), t->steps.toVariantList()},
@@ -1784,9 +1787,10 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
         patch.insert(QStringLiteral("modelNote"), modelNote);
     }
     if (ok) {
-        patch.insert(QStringLiteral("outcome"), t->proposalId.isEmpty() ? (t->summary.isEmpty() ? QStringLiteral("Done") : t->summary) : QStringLiteral("Made a version to review"));
+        patch.insert(QStringLiteral("outcome"), t->proposalId.isEmpty() ? (t->summary.isEmpty() ? QStringLiteral("Done") : t->summary) : QStringLiteral("Made a new version to look at"));
     } else {
         patch.insert(QStringLiteral("error"), t->error);
+        patch.insert(QStringLiteral("errorDetails"), error.left(2000));
         patch.insert(QStringLiteral("outcome"), cancelled ? QStringLiteral("Stopped") : QStringLiteral("Failed"));
     }
     if (!t->proposalId.isEmpty()) {
@@ -1856,8 +1860,8 @@ void AgentRuntime::startNext()
         if (t.mode == QLatin1String("setup") && t.libraryRoot != root) {
             // a follow-up of another library: never run it against the one now open
             t.state = QStringLiteral("cancelled");
-            t.error = QStringLiteral("Skipped: another library is open now.");
-            updateCard(t, {{QStringLiteral("outcome"), QStringLiteral("Skipped: another library is open now")}}, QStringLiteral("cancelled"));
+            t.error = QStringLiteral("Skipped: another film is open now.");
+            updateCard(t, {{QStringLiteral("outcome"), QStringLiteral("Skipped: another film is open now")}}, QStringLiteral("cancelled"));
             continue;
         }
         runTask(t);
@@ -1927,7 +1931,7 @@ void AgentRuntime::registerTools()
             return QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("state"), task(id)->state}, {QStringLiteral("steered"), true}};
         });
     add(QStringLiteral("task.cancel"), ToolSpec::Edit,
-        QStringLiteral("Stop a task at once (default the running one). A half-made version stays on its card for the artist to discard or keep."),
+        QStringLiteral("Stop a task at once (default the running one). A half-made version stays on its card for the artist to keep or let go."),
         TR::obj({{QStringLiteral("id"), TR::str()}}),
         [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             QString id = args.value(QLatin1String("id")).toString();
@@ -2072,7 +2076,7 @@ void AgentRuntime::registerTools()
             return QJsonObject{{QStringLiteral("ok"), true}};
         });
     add(QStringLiteral("ui.proposal_card"), ToolSpec::View,
-        QStringLiteral("Show the card of the open or latest version (proposal) again at the end of the conversation: what changed, Preview / Merge / "
+        QStringLiteral("Show the card of the open or latest version (proposal) again at the end of the conversation: what changed, Preview / Merge / " // words: for the model
                        "Discard. For 'show me what you changed', 'show me that again'."),
         TR::obj({{QStringLiteral("proposal"), TR::str(QStringLiteral("optional: a proposal id; default the open or latest one"))}}),
         [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
@@ -2108,22 +2112,26 @@ void AgentRuntime::onIngestFinished(const QString &libraryDir, bool setupOnly)
     if (setupOnly || !ChatController::self()->agentConnected() || !agentic().readEntry("wakeAfterIngest", true)) {
         return;
     }
-    const QString text = QStringLiteral("[ingest finished] The footage of library \"%1\" is analysed and set up. Pictures are %2. Follow up with the artist now "
-                                        "(see 'After an ingest').")
-                             .arg(QFileInfo(libraryDir).fileName(),
-                                  ChatController::self()->picturesAllowed() ? QStringLiteral("allowed") : QStringLiteral("not allowed: do not look at pictures or title shoots"));
-    startTask(QStringLiteral("Following up on the footage|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
+    Q_UNUSED(libraryDir)
+    // words: for the model only; the artist reads the title before '|' (header activity line, task card)
+    const QString text = QStringLiteral("[ingest finished] The new footage is analysed and set up. Pictures are %1. Follow up with the artist now " // words: for the model
+                                        "(see 'After an ingest').") // words: for the model
+                             .arg(ChatController::self()->picturesAllowed()
+                                      ? QStringLiteral("allowed: title the shoots, caption every shot (one library.caption_shots call per shoot) and title the film") // words: for the model
+                                      : QStringLiteral("not allowed: do not look at pictures, title shoots or caption shots"));
+    startTask(QStringLiteral("Getting to know your footage|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
 }
 
 void AgentRuntime::checkAvailability()
 {
     const QString program = AgentProcess::locateProgram(KSharedConfig::openConfig()->group(QStringLiteral("agentic")).readEntry("claude", QString()));
+    // the raw causes go to Details only; the artist reads "The assistant is not available right now..." (VOCABULARY.md)
     if (program.isEmpty()) {
-        ChatController::self()->setAgentAvailable(false, QStringLiteral("Claude Code is not installed (the claude program was not found)."));
+        ChatController::self()->setAgentAvailable(false, QStringLiteral("claude program not found (setting agentic/claude)"));
     } else if (AgentProcess::locateBridge().isEmpty()) {
-        ChatController::self()->setAgentAvailable(false, QStringLiteral("the editor's tool bridge (kdenlive_agent_mcp) is missing from this installation."));
+        ChatController::self()->setAgentAvailable(false, QStringLiteral("tool bridge kdenlive_agent_mcp missing from this installation"));
     } else if (AutomationServer::socketPath().isEmpty()) {
-        ChatController::self()->setAgentAvailable(false, QStringLiteral("the editor's tool socket is not open."));
+        ChatController::self()->setAgentAvailable(false, QStringLiteral("automation socket not open"));
     } else {
         ChatController::self()->setAgentAvailable(true);
     }
@@ -2180,12 +2188,13 @@ void AgentRuntime::maybeRetitleShoots()
     QStringList done = cfg.readEntry("retitledLibraries", QStringList());
     done << root;
     cfg.writeEntry("retitledLibraries", done);
-    const QString text = QStringLiteral("[library opened] Library \"%1\" has %2 shoot(s) still named by date and facts. Pictures are allowed. Call "
-                            "library.shoot_sheets and give each such shoot a short descriptive title with library.title_shoot (see 'After an "
-                            "ingest'), then say in one sentence that the shoots now have descriptive names.")
-                 .arg(QFileInfo(root).fileName())
+    const QString text = QStringLiteral("[library opened] %1 shoot(s) of this film are still named by date and facts. Pictures are allowed. Call " // words: for the model
+                            "library.shoot_sheets, give each such shoot a short descriptive title with library.title_shoot, caption its shots " // words: for the model
+                            "that still have placeholder captions (needsCaption) with one library.caption_shots call per shoot, and title the " // words: for the model
+                            "film with library.title_film if it has no title (see 'After an ingest'); then say in one short sentence that " // words: for the model
+                            "the shoots and shots now have names.")
                  .arg(untitled);
-    startTask(QStringLiteral("Naming the shoots|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
+    startTask(QStringLiteral("Naming the shoots and shots|") + text, QString(), QStringLiteral("setup"), {}, QString(), QStringLiteral("wake"));
 }
 
 QString AgentRuntime::humanStep(const QString &tool, const QJsonObject &input)
@@ -2195,45 +2204,49 @@ QString AgentRuntime::humanStep(const QString &tool, const QJsonObject &input)
         if (s.startsWith(QLatin1Char('{'))) {
             s = AgentTools::sequenceName(QUuid(s));
         }
-        static const QRegularExpression prefix(QStringLiteral("^String-out\\s*[\\x{2013}-]\\s*"));
-        s.remove(prefix);
-        s.remove(QRegularExpression(QStringLiteral("\\s*\\(proposal:.*\\)$")));
+        s = AgentTools::cutLabel(s);
         return s.isEmpty() ? QString() : (s.size() > 40 ? s.left(39) + QChar(0x2026) : s);
     };
     const QString in = seq().isEmpty() ? QString() : QStringLiteral(" in %1").arg(seq());
-    const QString of = seq().isEmpty() ? QStringLiteral("the sequence") : seq();
+    const QString of = seq().isEmpty() ? QStringLiteral("the cut") : seq();
     static const QHash<QString, QString> fixed{
         {QStringLiteral("library.shoot_sheets"), QStringLiteral("Looking through the shoots")},
-        {QStringLiteral("library.get"), QStringLiteral("Reading the library")},
-        {QStringLiteral("library.list"), QStringLiteral("Reading the library")},
-        {QStringLiteral("library.clip"), QStringLiteral("Reading clip details")},
-        {QStringLiteral("library.documents"), QStringLiteral("Reading the library's projects")},
-        {QStringLiteral("library.open_document"), QStringLiteral("Opening a project of the library")},
-        {QStringLiteral("project.info"), QStringLiteral("Reading the project")},
-        {QStringLiteral("sequence.list"), QStringLiteral("Reading the project")},
-        {QStringLiteral("proposal.begin"), QStringLiteral("Making a version to work in")},
-        {QStringLiteral("proposal.revise"), QStringLiteral("Continuing the version under review")},
-        {QStringLiteral("proposal.diff"), QStringLiteral("Comparing with the original")},
+        {QStringLiteral("library.get"), QStringLiteral("Looking through your footage")},
+        {QStringLiteral("library.list"), QStringLiteral("Looking through your footage")},
+        {QStringLiteral("library.clip"), QStringLiteral("Looking at a shot")},
+        {QStringLiteral("library.documents"), QStringLiteral("Looking through the scenes")},
+        {QStringLiteral("library.open_document"), QStringLiteral("Opening the scene")},
+        {QStringLiteral("project.info"), QStringLiteral("Looking at the film")},
+        {QStringLiteral("sequence.list"), QStringLiteral("Looking at the film")},
+        {QStringLiteral("proposal.begin"), QStringLiteral("Starting a new version")},
+        {QStringLiteral("proposal.revise"), QStringLiteral("Going on with the new version")},
+        {QStringLiteral("proposal.diff"), QStringLiteral("Comparing with your cut")},
         {QStringLiteral("proposal.list"), QStringLiteral("Checking open versions")},
-        {QStringLiteral("proposal.discard"), QStringLiteral("Discarding a version")},
+        {QStringLiteral("proposal.discard"), QStringLiteral("Letting a version go")},
         {QStringLiteral("history.undo_task"), QStringLiteral("Undoing what I just did")},
-        {QStringLiteral("grade.options"), QStringLiteral("Preparing grade options")},
-        {QStringLiteral("grade.more_options"), QStringLiteral("Preparing more grade options")},
+        {QStringLiteral("grade.options"), QStringLiteral("Preparing looks")},
+        {QStringLiteral("grade.more_options"), QStringLiteral("Preparing more looks")},
         {QStringLiteral("grade.refine"), QStringLiteral("Refining a look")},
         {QStringLiteral("grade.measure"), QStringLiteral("Measuring the colour")},
-        {QStringLiteral("grade.scopes"), QStringLiteral("Reading the scopes")},
-        {QStringLiteral("grade.get"), QStringLiteral("Reading the grade")},
-        {QStringLiteral("audio.measure"), QStringLiteral("Measuring loudness")},
-        {QStringLiteral("audio.normalize"), QStringLiteral("Evening out the audio")},
-        {QStringLiteral("audio.normalize_document"), QStringLiteral("Evening out the audio")},
-        {QStringLiteral("chat.post"), QStringLiteral("Showing a card")},
-        {QStringLiteral("chat.messages"), QStringLiteral("Reading the conversation")},
+        {QStringLiteral("grade.scopes"), QStringLiteral("Checking the scopes")},
+        {QStringLiteral("grade.get"), QStringLiteral("Looking at the colour")},
+        {QStringLiteral("audio.measure"), QStringLiteral("Listening to the levels")},
+        {QStringLiteral("audio.normalize"), QStringLiteral("Evening out the sound")},
+        {QStringLiteral("audio.normalize_document"), QStringLiteral("Evening out the sound")},
+        {QStringLiteral("chat.post"), QStringLiteral("Showing you")},
+        {QStringLiteral("chat.messages"), QStringLiteral("Rereading what you said")},
     };
     if (fixed.contains(tool)) {
         return fixed.value(tool);
     }
     if (tool == QLatin1String("library.title_shoot")) {
         return QStringLiteral("Naming a shoot \u2018%1\u2019").arg(input.value(QLatin1String("title")).toString().left(40));
+    }
+    if (tool == QLatin1String("library.caption_shots")) {
+        return QStringLiteral("Naming the shots by what they show");
+    }
+    if (tool == QLatin1String("library.title_film")) {
+        return QStringLiteral("Naming the film");
     }
     if (tool == QLatin1String("monitor.contact_sheet")) {
         return QStringLiteral("Looking at %1").arg(of);
@@ -2242,36 +2255,44 @@ QString AgentRuntime::humanStep(const QString &tool, const QJsonObject &input)
         return QStringLiteral("Looking at a frame of %1").arg(of);
     }
     if (tool == QLatin1String("sequence.get") || tool == QLatin1String("sequence.cut_info")) {
-        return QStringLiteral("Reading %1").arg(of);
+        return QStringLiteral("Watching %1").arg(of);
     }
     if (tool == QLatin1String("ui.card")) {
         const QString c = input.value(QLatin1String("card")).toString();
-        return c == QLatin1String("library") ? QStringLiteral("Showing the clips")
+        return c == QLatin1String("library") ? QStringLiteral("Showing you the shots")
              : c == QLatin1String("choice")  ? QStringLiteral("Asking you to choose")
-             : c == QLatin1String("proposal") ? QStringLiteral("Showing the proposal")
-                                              : QStringLiteral("Showing a card");
+             : c == QLatin1String("proposal") ? QStringLiteral("Showing you the new version")
+                                              : QStringLiteral("Showing you");
     }
     if (tool == QLatin1String("ui.open_panel")) {
-        return QStringLiteral("Opening the %1 controls").arg(input.value(QLatin1String("panel")).toString());
+        const QString pn = input.value(QLatin1String("panel")).toString();
+        return pn == QLatin1String("trim") ? QStringLiteral("Bringing up the cut")
+             : pn == QLatin1String("color") ? QStringLiteral("Bringing up the colour")
+             : pn == QLatin1String("audio") ? QStringLiteral("Bringing up the levels")
+                                            : QStringLiteral("Showing you");
     }
     static const QHash<QString, QString> verbs{
         {QStringLiteral("sequence.trim"), QStringLiteral("Trimming")},        {QStringLiteral("sequence.trim_cut"), QStringLiteral("Adjusting a cut")},
-        {QStringLiteral("sequence.remove"), QStringLiteral("Removing clips")}, {QStringLiteral("sequence.move"), QStringLiteral("Moving clips")},
-        {QStringLiteral("sequence.insert"), QStringLiteral("Adding a clip")},  {QStringLiteral("sequence.append"), QStringLiteral("Adding clips")},
-        {QStringLiteral("sequence.cut"), QStringLiteral("Cutting")},          {QStringLiteral("sequence.set_ranges"), QStringLiteral("Setting clip ranges")},
-        {QStringLiteral("sequence.add_effect"), QStringLiteral("Adding an effect")}, {QStringLiteral("grade.set"), QStringLiteral("Grading")},
+        {QStringLiteral("sequence.remove"), QStringLiteral("Taking shots out")}, {QStringLiteral("sequence.move"), QStringLiteral("Moving shots")},
+        {QStringLiteral("sequence.insert"), QStringLiteral("Adding a shot")},  {QStringLiteral("sequence.append"), QStringLiteral("Adding shots")},
+        {QStringLiteral("sequence.cut"), QStringLiteral("Cutting")},          {QStringLiteral("sequence.set_ranges"), QStringLiteral("Choosing the moments")},
+        {QStringLiteral("sequence.add_effect"), QStringLiteral("Adding an effect")}, {QStringLiteral("grade.set"), QStringLiteral("Working on the colour")},
         {QStringLiteral("audio.set_gain"), QStringLiteral("Adjusting levels")}, {QStringLiteral("audio.mute"), QStringLiteral("Muting")},
-        {QStringLiteral("monitor.seek"), QStringLiteral("Moving the playhead")}, {QStringLiteral("ui.select"), QStringLiteral("Selecting clips")},
+        {QStringLiteral("monitor.seek"), QStringLiteral("Moving the playhead")}, {QStringLiteral("ui.select"), QStringLiteral("Selecting shots")},
         {QStringLiteral("sequence.activate"), QStringLiteral("Showing")},      {QStringLiteral("sequence.duplicate"), QStringLiteral("Duplicating")},
-        {QStringLiteral("sequence.create"), QStringLiteral("Creating a sequence")}, {QStringLiteral("transform.desqueeze"), QStringLiteral("De-squeezing")},
+        {QStringLiteral("sequence.create"), QStringLiteral("Starting a scene")}, {QStringLiteral("transform.desqueeze"), QStringLiteral("Setting up for the widescreen lens")},
     };
     if (verbs.contains(tool)) {
         return verbs.value(tool) + (tool == QLatin1String("sequence.activate") ? QLatin1Char(' ') + of : in);
     }
-    // anything else: its family and verb in words, never ids or argument values
-    QString w = tool;
-    w.replace(QLatin1Char('.'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
-    return QStringLiteral("Working: %1").arg(w);
+    // anything else: a film verb for its family, never a tool name, id or argument value (the tool is in Details)
+    const QString fam = tool.section(QLatin1Char('.'), 0, 0);
+    return fam == QLatin1String("grade")      ? QStringLiteral("Working on the colour")
+         : fam == QLatin1String("audio")      ? QStringLiteral("Working on the sound")
+         : fam == QLatin1String("monitor")    ? QStringLiteral("Looking at %1").arg(of)
+         : fam == QLatin1String("sequence") || fam == QLatin1String("transform") ? QStringLiteral("Working on %1").arg(of)
+         : fam == QLatin1String("library")    ? QStringLiteral("Looking through your footage")
+                                              : QStringLiteral("Working on it");
 }
 
 void AgentRuntime::postProposal(const Task &task)
@@ -2295,7 +2316,7 @@ void AgentRuntime::postProposal(const Task &task)
             // nothing was edited: the duplicate is not worth a card
             callTool(QStringLiteral("proposal.discard"), {{QStringLiteral("id"), t.proposalId}}, t.id, QString(), nullptr);
         } else {
-            QVariantMap payload{{QStringLiteral("title"), shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst())},
+            QVariantMap payload{{QStringLiteral("title"), !t.shown.isEmpty() ? t.shown : shortTitle(t.words.isEmpty() ? t.brief : t.words.constFirst())},
                                 {QStringLiteral("request"), t.words.join(QStringLiteral(" … "))},
                                 {QStringLiteral("proposalId"), t.proposalId},
                                 {QStringLiteral("sequence"), t.proposalSequence},

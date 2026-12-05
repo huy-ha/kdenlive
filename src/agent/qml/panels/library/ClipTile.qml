@@ -14,7 +14,7 @@ Item {
     id: tile
     // VoiceOver: "C0076.MP4, 0:23, anamorphic 1.6×, selected"; press opens it in the viewer
     Accessible.role: Accessible.ListItem
-    Accessible.name: (tile.clipData.name || "Clip") + (tile.clipData.durationText ? ", " + tile.clipData.durationText : "")
+    Accessible.name: (tile.clipData.name || "Shot") + (tile.clipData.durationText ? ", " + tile.clipData.durationText : "")
                      + (tile.clipData.anamorphic ? ", anamorphic" : "") + (tile.clipData.attention ? ", needs attention" : "")
     Accessible.selected: tile.selected
     Accessible.selectable: true

@@ -6,7 +6,7 @@
   python3 agentic/dev/agenttests/instant_ui.py --socket /tmp/kdl-twotier-<instance>.sock --out <dir> [--fixture <dir>] [--repeat 5]
 
 Builds the evaluation state (fixture.py: synthetic media), then:
-  - clicks each launcher (Trim, Colour, Levels, Looks, Library) and checks the card and its target;
+  - clicks each launcher (Trim, Colour, Levels, Looks, Footage) and checks the card and its target;
   - types "/" commands in the composer and presses Return, Down, Tab and Escape; checks the menu and the cards;
   - presses the Chat menu's shortcuts (Cmd+Option+1..5);
   - disables a launcher (no selection, playhead past the end) and checks its reason;
@@ -132,7 +132,7 @@ def main():
     ui.shot("composer-launchers.png")
 
     # ---- launchers (pointer clicks)
-    expect = {"trim": "trim", "colour": "color", "levels": "audio", "looks": "grade-options", "library": "library"}
+    expect = {"trim": "trim", "colour": "color", "levels": "audio", "looks": "grade-options", "footage": "library"}
     for rep in range(a.repeat):
         for name, card in expect.items():
             if rep > 0 and name in ("looks",):
@@ -145,7 +145,7 @@ def main():
                     p = c.get("payload") or {}
                     ui.check(bool(p.get("cutId") or p.get("cut")), "trim card has a cut (%s)" % p.get("cutId"))
                 if name == "colour":
-                    ui.check((c.get("payload") or {}).get("clipId") == v1[1]["id"] or "clip 2" in (ev.get("resolved") or ""),
+                    ui.check((c.get("payload") or {}).get("clipId") == v1[1]["id"] or "shot 2" in (ev.get("resolved") or ""),
                              "colour card is on the selected clip 2 (%s)" % ev.get("resolved"))
 
     ed.ok("chat.clear", {})
@@ -165,7 +165,7 @@ def main():
         ed.ok("ui.type", {"target": ui.widget, "text": "/colour last"})
         c, ms, ev = ui.timed("slash:/colour last", lambda: ed.ok("ui.key", {"target": ui.widget, "keys": "Return"}), {"color"})
         if rep == 0:
-            ui.check(c is not None and ("clip %d" % len(v1) in (ev.get("resolved") or "") or "(%d)" % len(v1) in (ev.get("resolved") or "")), "/colour last opens the colour card on the last clip (%s; %s ms)"
+            ui.check(c is not None and ("shot %d" % len(v1) in (ev.get("resolved") or "") or "(%d)" % len(v1) in (ev.get("resolved") or "")), "/colour last opens the colour card on the last clip (%s; %s ms)"
                      % (ev.get("resolved"), None if ms is None else round(ms)))
     ed.ok("ui.type", {"target": ui.widget, "text": "/trim 3"})
     c, ms, ev = ui.timed("slash:/trim 3", lambda: ed.ok("ui.key", {"target": ui.widget, "keys": "Return"}), {"trim"})
@@ -192,7 +192,7 @@ def main():
     ed.ok("ui.key", {"target": ui.widget, "keys": "Return"})
     time.sleep(0.4)
     new = ui.messages()[before:]
-    ui.check(any(m.get("kind") == "status" and "no cut after clip 99" in m.get("text", "").lower() for m in new), "/trim 99 says why in a sentence (%s)"
+    ui.check(any(m.get("kind") == "status" and "no cut after shot 99" in m.get("text", "").lower() for m in new), "/trim 99 says why in a sentence (%s)"
              % [m.get("text") for m in new])
 
     # ---- the Chat menu's shortcuts
@@ -214,14 +214,14 @@ def main():
     ed.ok("monitor.seek", {"position": end + 50})
     time.sleep(0.6)
     cmds = {c["name"]: c for c in ed.ok("instant.commands", {})["commands"]}
-    ui.check(cmds["colour"]["enabled"] is False and "select a clip" in cmds["colour"]["why"].lower(), "Colour is disabled with a reason: %r" % cmds["colour"]["why"])
+    ui.check(cmds["colour"]["enabled"] is False and "select a shot" in cmds["colour"]["why"].lower(), "Colour is disabled with a reason: %r" % cmds["colour"]["why"])
     # the composer refreshes the buttons on a context change, on focus and when the pointer comes over the row
     x, y, w, h = ui.item("launcher_colour")
     ed.ok("ui.click", {"target": ui.widget, "x": x + w // 2, "y": y + h // 2, "kind": "move"})
     time.sleep(0.5)
     en = ui.qml("enabled", "launcher_colour")
     ui.check(en is False, "the Colour button is disabled in the composer (%s)" % en)
-    ui.check(cmds["stop"]["enabled"] is False and cmds["stop"]["why"] == "No task is running.", "/stop is disabled when no task runs")
+    ui.check(cmds["stop"]["enabled"] is False and cmds["stop"]["why"] == "Nothing is running.", "/stop is disabled when no task runs")
     ui.shot("composer-disabled.png")
 
     # ---- times

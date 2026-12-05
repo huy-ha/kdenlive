@@ -295,7 +295,8 @@ def main():
     r = ed.ok("library.title_shoot", {"shoot": "shoot-01", "title": "Beach"})
     folders = sorted(f["path"] for f in ed.ok("library.folders", {"op": "list"})["folders"] if f["path"])
     names = {s["name"] for s in ed.ok("sequence.list")["sequences"]}
-    check("String-out \u2013 Beach" in names and "Arcade A" in names, "only the shoot's string-out is renamed, at its end (%s)" % sorted(names))
+    # a cut named before the film words ("String-out – A") is renamed when the film opens, so it ends as "Beach · everything in order"
+    check(("String-out \u2013 Beach" in names or "Beach \u00b7 everything in order" in names) and "Arcade A" in names, "only the shoot's string-out is renamed, at its end (%s)" % sorted(names))
     check("Beach" in folders and "Other/A" in folders and "A" not in folders,
           "only the folder holding the shoot's clips is renamed (%s)" % folders)
     with open(os.path.join(lib, "documents.json")) as f:

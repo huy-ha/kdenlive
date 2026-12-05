@@ -35,7 +35,7 @@ GridLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: Theme.scopeSize * 3 / 4
         Layout.minimumWidth: Theme.scopeSize
-        title: !ms.live ? "Luma · not live" : ms.error.length ? "Luma · unavailable" : ms.stale ? "Luma · catching up" : "Luma"
+        title: !ms.live ? "Luma · not live" : ms.error.length ? "Luma · no reading" : "Luma"
         Image {   // the trace (the control's own Image does not retain while loading; this one does)
             // left margin clears the graticule numbers so they never sit on the trace
             anchors.fill: parent; anchors.margins: Theme.space2; anchors.leftMargin: Theme.space2 + Theme.space6

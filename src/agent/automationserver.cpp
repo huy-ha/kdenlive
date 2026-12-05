@@ -1790,6 +1790,7 @@ QJsonObject AutomationServer::cmdProject(const QJsonObject &args)
             if (auto clip = model->getClipByBinID(id)) {
                 clips.append(QJsonObject{{QStringLiteral("binId"), id},
                                          {QStringLiteral("name"), clip->clipName()},
+                                         {QStringLiteral("file"), QFileInfo(clip->url()).fileName()},
                                          {QStringLiteral("url"), clip->url()},
                                          {QStringLiteral("type"), int(clip->clipType())},
                                          {QStringLiteral("ready"), clip->statusReady()},

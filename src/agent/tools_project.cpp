@@ -228,11 +228,17 @@ QString resolveFolder(const QString &ref, bool create, Fun &undo, Fun &redo, QSt
 QJsonObject clipBrief(const std::shared_ptr<ProjectClip> &clip)
 {
     QJsonObject o{{QStringLiteral("bin"), clip->clipId()},
-                  {QStringLiteral("name"), clip->clipName()},
+                  {QStringLiteral("name"), shotLabel(clip)},
                   {QStringLiteral("type"), QString::fromLatin1(QMetaEnum::fromType<ClipType::ProducerType>().valueToKey(clip->clipType()))},
                   {QStringLiteral("ready"), clip->statusReady()}};
     if (clip->statusReady()) {
         o.insert(QStringLiteral("frames"), int(clip->frameDuration()));
+    }
+    if (clip->clipType() != ClipType::Timeline) {
+        o.insert(QStringLiteral("file"), shotFile(clip));
+        if (const int n = shotNumber(clip)) {
+            o.insert(QStringLiteral("shot"), n);
+        }
     }
     const QString folder = folderPath(folderOf(clip));
     if (!folder.isEmpty()) {
@@ -367,6 +373,7 @@ void registerProjectTools()
                     if (auto clip = binClip(id)) {
                         clips.append(QJsonObject{{QStringLiteral("binId"), id},
                                                  {QStringLiteral("name"), clip->clipName()},
+                                                 {QStringLiteral("file"), shotFile(clip)},
                                                  {QStringLiteral("url"), clip->url()},
                                                  {QStringLiteral("type"), int(clip->clipType())},
                                                  {QStringLiteral("ready"), clip->statusReady()},
@@ -670,7 +677,7 @@ void registerLibraryTools()
                     if (!c) {
                         failed.append(id);
                     } else if (state->ready.contains(id) || c->statusReady()) {
-                        clips.append(QJsonObject{{QStringLiteral("bin"), id}, {QStringLiteral("name"), c->clipName()}, {QStringLiteral("frames"), int(c->frameDuration())}});
+                        clips.append(QJsonObject{{QStringLiteral("bin"), id}, {QStringLiteral("name"), c->clipName()}, {QStringLiteral("file"), shotFile(c)}, {QStringLiteral("frames"), int(c->frameDuration())}});
                     } else {
                         pending.append(id);
                     }
@@ -768,7 +775,7 @@ void registerLibraryTools()
                 for (int k = 0; (k == 0 || (chunk.elapsed() < 50 && (maxItems == 0 || k < maxItems))) && state->next < state->files.size(); ++k, ++state->next) {
                     const QString &f = state->files.at(state->next);
                     if (state->byUrl.contains(f)) {
-                        state->existing.append(QJsonObject{{QStringLiteral("bin"), state->byUrl.value(f)}, {QStringLiteral("name"), QFileInfo(f).fileName()}});
+                        state->existing.append(QJsonObject{{QStringLiteral("bin"), state->byUrl.value(f)}, {QStringLiteral("name"), shotLabel(binClip(state->byUrl.value(f)))}, {QStringLiteral("file"), QFileInfo(f).fileName()}});
                         continue;
                     }
                     Fun u = []() { return true; };
@@ -959,7 +966,7 @@ void registerLibraryTools()
                         continue;
                     }
                 }
-                if (!query.isEmpty() && !clip->clipName().contains(query, Qt::CaseInsensitive)) {
+                if (!query.isEmpty() && !clip->clipName().contains(query, Qt::CaseInsensitive) && !shotFile(clip).contains(query, Qt::CaseInsensitive)) {
                     continue;
                 }
                 if (!type.isEmpty() && b.value(QLatin1String("type")).toString().compare(type, Qt::CaseInsensitive) != 0) {

@@ -674,11 +674,14 @@ void registerProposalTools()
                  }
                  QString request = str(args, "request").simplified();
                  const QString shortRequest = request.length() > 24 ? request.left(23) + QChar(0x2026) : request;
-                 const QString name = QStringLiteral("%1 (proposal: %2)").arg(sequenceName(original), shortRequest);
                  int n = 1;
+                 int sameCut = 1;
                  for (const Proposal &p : proposals()) {
                      n = qMax(n, p.id.mid(1).toInt() + 1);
+                     sameCut += p.original == original ? 1 : 0;
                  }
+                 // "<cut> · version N": the request is kept on the version (Details), not in its name (VOCABULARY.md)
+                 const QString name = versionCutName(sequenceName(original), sameCut + 1);
                  const QString id = QStringLiteral("p%1").arg(n);
                  const QString originalBin = pCore->projectItemModel()->getSequenceId(original);
                  const QString taskId = ctx.taskId;
@@ -1028,7 +1031,7 @@ void registerProposalTools()
         });
 
     add(QStringLiteral("proposal.discard"), ToolSpec::Edit,
-        QStringLiteral("Reject a proposal: its sequence is archived as '<name> (discarded)' in 'Versions/Discarded' (deleting a sequence cannot be "
+        QStringLiteral("Reject a proposal: its sequence is archived as '<name> · let go' in 'Versions/Discarded' (deleting a sequence cannot be "
                        "undone in this application; archiving can), and the original is shown again. One undo step."),
         TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             const QString gate = editGate();
@@ -1052,7 +1055,7 @@ void registerProposalTools()
             auto *parent = new QUndoCommand();
             parent->setText(QStringLiteral("Discard proposal: %1").arg(p.request.left(40)));
             new FunctionalUndoCommand(undo, redo, QString(), parent);
-            rename(p.copyBin, sequenceName(p.copy) + QStringLiteral(" (discarded)"), parent);
+            rename(p.copyBin, sequenceName(p.copy) + QStringLiteral(" \u00b7 let go"), parent);
             QMap<QString, std::pair<QString, QString>> moves;
             moves.insert(p.copyBin, {discarded, parentOf(p.copyBin)});
             new MoveBinClipCommand(pCore->bin(), moves, parent, false);

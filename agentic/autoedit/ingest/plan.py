@@ -117,7 +117,7 @@ def build(lib, analyze_mod):
                 fb = max(fa + 1, int(math.floor(b * num / den + 1e-6)))
                 items.append({'clip': cid, 'in_frame': fa, 'out_frame': fb - 1, 'in_s': a, 'out_s': b,
                               'trimmed': [t['what'] for t in analyze_mod.trims(c)]})
-            doc['sequences'].append({'name': 'String-out – %s' % s['title'], 'shoot': s['id'], 'kind': 'string-out',
+            doc['sequences'].append({'name': '%s \u00b7 everything in order' % s['title'], 'shoot': s['id'], 'kind': 'string-out',
                                      'tracks': {'video': 1, 'audio': 1}, 'items': items, 'excluded': excluded,
                                      'duration_frames': sum(i['out_frame'] - i['in_frame'] + 1 for i in items)})
         for c in members:

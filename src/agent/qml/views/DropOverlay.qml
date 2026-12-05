@@ -93,7 +93,7 @@ DropArea {
                 spacing: Theme.space3
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: "drop"; size: Theme.iconSize; color: Theme.text3 }
                 UiText { anchors.verticalCenter: parent.verticalCenter; color: Theme.text3
-                         text: "Drop above to add to the library" }
+                         text: "Drop above to add footage" }
             }
         }
         // the composer zone: drop here to attach to the next message
@@ -145,19 +145,19 @@ DropArea {
             UiText {
                 Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
                 color: Theme.textPrimary; font.pixelSize: Theme.fontSizeLarge; font.weight: Theme.fontWeightBold
-                text: drop.attachMode ? "Attach to your message" : "Drop to add to the library"
+                text: drop.attachMode ? "Attach to your message" : "Drop to add footage"
             }
             UiText {
                 Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
                 role: "agent"; color: Theme.text2
                 text: drop.attachMode
                       ? "The items go with the next message you send."
-                      : "The agent starts analysing at once: metadata, thumbnails, shoots, colour and audio. Keep typing while it works."
+                      : "The assistant gets to know it at once: shoots, scenes, picture and sound. Keep typing while it works."
             }
             UiText {
                 Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
                 role: "value"; color: Theme.text2; visible: drop.count > 0
-                text: drop.count + (drop.folders ? (drop.count === 1 ? " item, folders included" : " items, folders included")
+                text: drop.count + (drop.folders ? (drop.count === 1 ? " item" : " items")
                                                  : (drop.count === 1 ? " item" : " items"))
             }
         }

@@ -20,15 +20,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ------------------------------------------------------------------------------------------ the ingest fold
 STAGES = [  # id, label, event that counts one unit, per clip?
-    ("probe", "Metadata", "probe", True),
-    ("thumbnail", "Thumbnails", "thumbnail", True),
+    ("probe", "Reading each shot", "probe", True),
+    ("thumbnail", "Pictures", "thumbnail", True),
     ("groups", "Shoots and scenes", "groups", False),
-    ("decode", "Frames and strips", "strip", True),
-    ("audio", "Audio loudness", "audio", True),
+    ("decode", "Frames for skimming", "strip", True),
+    ("audio", "Sound levels", "audio", True),
     ("quality", "Exposure, focus, shake", "measure", True),
-    ("vision", "Content tags", "vision", False),
-    ("grade", "Base grade", "grade", True),
-    ("plan", "Set-up plan", "plan", False),
+    ("vision", "What each shot shows", "vision", False),
+    ("grade", "Natural look", "grade", True),
+    ("plan", "Setting up", "plan", False),
 ]
 TODAY_TOOLS = ["app.ping", "project.info", "project.undo_stack", "project.open", "project.new", "project.save",
                "library.import", "library.set_clip_property", "sequence.insert_clip", "sequence.add_effect", "monitor.seek",
@@ -38,7 +38,7 @@ TERMINAL = {"done": "done", "failed": "failed", "cancelled": "cancelled"}
 
 def fold(events, upto_t=None, base="", name="Library"):
     """Reduce ingest events (INGEST.md) to the ingest card payload. Pure; cheap to redo on every event."""
-    p = {"title": "Ingest", "phase": "running", "base": base, "library": {"name": name}, "t": 0, "files": 0,
+    p = {"title": "Your footage", "phase": "running", "base": base, "library": {"name": name}, "t": 0, "files": 0,
          "stages": [], "clips": [], "facts": {}, "attention": [], "errors": [], "warnings": [], "failed": [], "missing": []}
     st = {s[0]: {"id": s[0], "label": s[1], "done": 0, "total": 0, "first_t": None, "last_t": None} for s in STAGES}
     clips, order = {}, []
@@ -60,7 +60,7 @@ def fold(events, upto_t=None, base="", name="Library"):
             s["last_t"] = round(t, 2)
         c = e.get("clip")
         if ev == "probe":
-            clips[c] = {"id": c, "name": e.get("name", c), "thumb": "", "aspect": 16 / 9, "duration": e.get("duration_s", 0),
+            clips[c] = {"id": c, "name": "Shot %d" % (len(order) + 1), "file": e.get("name", c), "thumb": "", "aspect": 16 / 9, "duration": e.get("duration_s", 0),
                         "anamorphic": bool((e.get("anamorphic") or {}).get("is_anamorphic")),
                         "confidence": (e.get("anamorphic") or {}).get("confidence"), "flags": []}
             order.append(c)
@@ -104,13 +104,15 @@ def fold(events, upto_t=None, base="", name="Library"):
             for a in p["attention"]:
                 if a["clip"] in clips:
                     clips[a["clip"]]["flags"] = a["flags"]
-            p["failed"], p["missing"] = e.get("failed", []), e.get("missing", [])
+            p["failed"] = [dict(x, file=x.get("name", ""), name="A shot that can't be played", details=x.get("reason", "")) for x in e.get("failed", [])]
+            p["missing"] = e.get("missing", [])
             p["facts"]["duration_s"] = e.get("duration_s", p["facts"].get("duration_s"))
         elif ev == "plan":
             p["documents"] = [{"id": d["id"], "file": d["file"], "profile": d["profile"], "sequences": len(d.get("sequences", []))}
                               for d in e.get("documents", [])]
         elif ev == "error":
-            p["errors"].append({"clip": c, "stage": e.get("stage"), "message": e.get("message")})
+            p["errors"].append({"clip": c, "stage": e.get("stage"), "message": "couldn't be looked at fully; it is still usable",
+                                "details": e.get("message")})
         elif ev == "warning":
             p["warnings"].append({"path": os.path.basename(e.get("path", "")), "reason": e.get("reason")})
         if ev in TERMINAL:
@@ -132,8 +134,11 @@ def fold(events, upto_t=None, base="", name="Library"):
     if p["phase"] == "done":
         f = p["facts"]
         n = len(p["clips"])
-        p["summary"] = "%d clips in %d shoots, %s%s" % (n, len(f.get("shoots", [])), _dur(f.get("duration_s", 0)),
-                                                      (" · %d need attention" % len(p["attention"])) if p["attention"] else "")
+        if n == 0 and p["failed"]:
+            p["summary"] = "That footage couldn't be played, so nothing was brought in; your film is unchanged. Try another copy of it"
+        else:
+            p["summary"] = "%d shots in %d shoots, %s%s" % (n, len(f.get("shoots", [])), _dur(f.get("duration_s", 0)),
+                                                            (" · %d need attention" % len(p["attention"])) if p["attention"] else "")
     return p
 
 
@@ -155,7 +160,7 @@ def setup_payload(setup, library):
 
     def short(d):  # the document's short name, used as the row label when there are several documents
         pr = d["profile"]
-        return ("Scope" if pr["width"] / pr["height"] > 2 else "Wide") + ("" if all(
+        return ("Widescreen" if pr["width"] / pr["height"] > 2 else "16:9") + ("" if all(
             x["profile"]["fps"] == pr["fps"] for x in docs) else " %sp" % pr["fps"])
     groups = []
     # documents and frame format
@@ -164,9 +169,9 @@ def setup_payload(setup, library):
         pr = d["profile"]
         shoots = [b["name"] for b in d["bins"]]
         rows.append({"id": "format:" + d["id"], "label": short(d) if many else "Frame format", "document": d["id"],
-                     "value": "%s  %d×%d" % (pr["display_aspect"].replace("3840:1606", "2.39:1"), pr["width"], pr["height"]),
+                     "value": "widescreen 2.39" if pr["width"] / pr["height"] > 2 else "16:9",
                      "detail": d["file"],
-                     "why": ("%d shoot%s, mostly anamorphic: scope frame" if pr["width"] / pr["height"] > 2 else "%d shoot%s shot 16:9 UHD")
+                     "why": ("%d shoot%s, mostly through the widescreen lens: widescreen 2.39" if pr["width"] / pr["height"] > 2 else "%d shoot%s in 16:9")
                      % (len(shoots), "" if len(shoots) == 1 else "s"),
                      "by": "agent",
                      "control": {"type": "menu", "tool": "project.set_profile", "arg": "profile",
@@ -176,13 +181,13 @@ def setup_payload(setup, library):
                                              {"text": "Scope 2.39:1  3840×1606", "value": {"width": 3840, "height": 1606}},
                                              {"text": "Scope 2.39:1  1920×804", "value": {"width": 1920, "height": 804}},
                                              {"text": "DCI 4K  4096×2160", "value": {"width": 4096, "height": 2160}}]}})
-    groups.append({"id": "documents", "title": "Documents and frame format", "rows": rows})
+    groups.append({"id": "documents", "title": "Frame shape", "rows": rows})
     # frame rate
     rows = []
     for d in docs:
         pr = d["profile"]
         rows.append({"id": "fps:" + d["id"], "label": short(d) if many else "Frame rate", "document": d["id"], "value": "%sp" % pr["fps"],
-                     "detail": d["file"], "why": "every clip recorded at %s" % pr["fps"], "by": "agent",
+                     "detail": d["file"], "why": "every shot recorded at this rate", "by": "agent",
                      "control": {"type": "menu", "tool": "project.set_profile", "arg": "frame_rate", "args": {"document": d["id"]},
                                  "current": "%d/%d" % (pr["frame_rate_num"], pr["frame_rate_den"]),
                                  "options": [{"text": "23.976p", "value": "24000/1001"}, {"text": "24p", "value": "24/1"},
@@ -193,14 +198,14 @@ def setup_payload(setup, library):
     rows = []
     for d in docs:
         n = len(d["clips"])
-        rows.append({"id": "pipeline:" + d["id"], "label": short(d) if many else "Colour", "document": d["id"], "value": d["colour_pipeline"],
-                     "detail": d["file"], "why": "all %d clips S-Log3 / S-Gamut3.Cine (camera metadata)" % n, "by": "agent",
+        rows.append({"id": "pipeline:" + d["id"], "label": short(d) if many else "Colour", "document": d["id"], "value": "the natural look" if d["colour_pipeline"] != "none" else "as recorded",
+                     "detail": d["file"], "why": "all %d shots, as the camera recorded them" % n, "by": "agent",
                      "control": {"type": "menu", "tool": "grade.set_pipeline", "arg": "pipeline", "args": {"document": d["id"]},
                                  "current": d["colour_pipeline"],
                                  "options": [{"text": "S-Log3 > Rec.709", "value": "S-Log3 > Rec.709"},
                                              {"text": "S-Log3 > Rec.709 (ACES)", "value": "S-Log3 > Rec.709 ACES"},
                                              {"text": "None: as recorded", "value": "none"}]}})
-    groups.append({"id": "pipeline", "title": "Colour pipeline", "rows": rows})
+    groups.append({"id": "pipeline", "title": "Colour from the camera", "rows": rows})
     # anamorphic, per clip
     rows = []
     for d in docs:
@@ -210,15 +215,15 @@ def setup_payload(setup, library):
             if pl.get("desqueeze", 1) == 1 and not an.get("is_anamorphic"):
                 continue
             conf = an.get("confidence")
-            rows.append({"id": "desqueeze:" + cid, "clip": cid, "label": cid, "value": "%g×  %s" % (pl["desqueeze"], pl["mode"]),
+            rows.append({"id": "desqueeze:" + cid, "clip": cid, "label": (lib_clips.get(cid) or {}).get("caption") or "A widescreen-lens shot", "file": cid, "value": "%g×  %s" % (pl["desqueeze"], pl["mode"]),
                          "thumb": (lib_clips.get(cid) or {}).get("thumbnail", {}).get("path", ""),
-                         "why": ("lens reports no aperture: manual anamorphic" if conf and conf >= 0.8 else "uncertain: check the picture"),
+                         "why": ("the lens reports no aperture: a widescreen lens" if conf and conf >= 0.8 else "uncertain: check the picture"),
                          "confidence": conf, "by": "agent",
                          "control": {"type": "squeeze", "tool": "library.set_desqueeze", "args": {"clip": cid},
                                      "enabled": pl["desqueeze"] != 1, "factor": pl["desqueeze"] if pl["desqueeze"] != 1 else 1.6,
                                      "mode": pl["mode"]}})
-    groups.append({"id": "anamorphic", "title": "Anamorphic de-squeeze", "rows": rows,
-                   "detail": "%d clips" % len(rows), "collapsedRows": 4})
+    groups.append({"id": "anamorphic", "title": "Widescreen-lens shots", "rows": rows,
+                   "detail": "%d shots" % len(rows), "collapsedRows": 4})
     # bins and string-outs
     rows = []
     for d in docs:
@@ -227,41 +232,48 @@ def setup_payload(setup, library):
             trimmed = sum(1 for it in s["items"] if it.get("trimmed"))
             secs = sum(it["out_s"] - it["in_s"] for it in s["items"])
             tot = len(s["items"]) + len(ex)
-            why = ("%d clips, %s" % (tot, _dur(secs)) if not ex else
-                   "%d of %d clips, %s; %d left out (%s)" % (len(s["items"]), tot, _dur(secs), len(ex),
-                                                          ", ".join("%s too short" % x["clip"] if "s:" in x["reason"] else x["clip"] for x in ex)))
+            why = ("%d shots, %s" % (tot, _dur(secs)) if not ex else
+                   "%d of %d shots, %s; %d left out (%s)" % (len(s["items"]), tot, _dur(secs), len(ex),
+                                                          "%d too short" % sum(1 for x in ex if "s:" in x["reason"]) if all("s:" in x["reason"] for x in ex) else "too short or unreadable"))
             if trimmed:
-                why += "; shake trimmed on %d" % trimmed
-            rows.append({"id": "seq:" + d["id"] + ":" + s["shoot"], "label": short(d) if many else "String-out", "document": d["id"],
-                         "value": s["name"].replace("String-out – ", ""), "why": why, "by": "agent",
+                why += "; shaky starts left out on %d" % trimmed
+            rows.append({"id": "seq:" + d["id"] + ":" + s["shoot"], "label": short(d) if many else "In order", "document": d["id"],
+                         "value": s["name"].replace("String-out – ", "").replace("String-out \u2013 ", ""), "why": why, "by": "agent",
                          "control": {"type": "check", "checked": True,
                                      "on": {"tool": "sequence.create_string_out", "args": {"document": d["id"], "shoot": s["shoot"]}},
                                      "off": {"tool": "sequence.remove", "args": {"document": d["id"], "shoot": s["shoot"]}},
                                      "open": {"tool": "sequence.open", "args": {"document": d["id"], "shoot": s["shoot"]}}}})
-    groups.append({"id": "sequences", "title": "Bins and string-outs", "rows": rows,
-                   "detail": "%d bins, %d sequences" % (sum(len(d["bins"]) for d in docs), len(rows))})
+    groups.append({"id": "sequences", "title": "Everything in order", "rows": rows,
+                   "detail": "%d shoots, %d cuts" % (sum(len(d["bins"]) for d in docs), len(rows))})
     # base grade
     rows = []
     for d in docs:
-        rows.append({"id": "grade:" + d["id"], "label": short(d) if many else "Base grade", "document": d["id"],
-                     "value": "technical, per clip", "detail": d["file"],
-                     "why": "exposure and balance matched per shoot, %d LUTs" % len(d["clips"]), "by": "agent",
+        rows.append({"id": "grade:" + d["id"], "label": short(d) if many else "Natural look", "document": d["id"],
+                     "value": "per shot", "detail": d["file"],
+                     "why": "exposure and balance matched within each shoot (%d shots)" % len(d["clips"]), "by": "agent",
                      "control": {"type": "check", "checked": True,
                                  "on": {"tool": "grade.apply_base", "args": {"document": d["id"]}},
                                  "off": {"tool": "grade.remove_base", "args": {"document": d["id"]}}}})
-    groups.append({"id": "grade", "title": "Base grade", "rows": rows})
+    groups.append({"id": "grade", "title": "Natural look", "rows": rows})
     # audio
     gains = [c["audio_gain_db"] for d in docs for c in d["clips"].values()]
     changed = [g for g in gains if abs(g) > 0.05]
-    rows = [{"id": "loudness", "label": "Loudness", "value": "−16 LUFS", "by": "agent",
-             "why": "gain on %d of %d clips (%+.1f to %+.1f dB); silent ones left"
+    rows = [{"id": "loudness", "label": "Levels", "value": "−16 LUFS", "by": "agent",
+             "why": "evened out %d of %d shots (%+.1f to %+.1f dB); silent ones left"
              % (len(changed), len(gains), min(changed or [0]), max(changed or [0])),
              "control": {"type": "loudness", "tool": "audio.normalize", "args": {"scope": "library"}, "target": -16,
                          "presets": [{"text": "−14", "value": -14}, {"text": "−16", "value": -16}, {"text": "−23", "value": -23},
                                      {"text": "−24", "value": -24}]}}]
-    groups.append({"id": "audio", "title": "Audio levels", "rows": rows})
-    return {"title": "Set-up", "subtitle": "%d documents · applied; override any row" % len(docs),
-            "summary": "Set up %d documents, %d string-outs, base grade and loudness" % (len(docs), sum(len(d["sequences"]) for d in docs)),
+    groups.append({"id": "audio", "title": "Levels", "rows": rows})
+    details = []
+    for d in docs:
+        pr = d["profile"]
+        details += [{"key": "film", "value": d["file"]},
+                    {"key": "  frame", "value": "%d×%d  %s  %sp (%d/%d)" % (pr["width"], pr["height"], pr["display_aspect"], pr["fps"],
+                                                                         pr["frame_rate_num"], pr["frame_rate_den"])},
+                    {"key": "  colour", "value": "%s  (%d shots)" % (d["colour_pipeline"], len(d["clips"]))}]
+    return {"title": "Set up for your footage", "details": details, "subtitle": "%s · done; change any row" % ("%d frame shapes" % len(docs) if len(docs) != 1 else "one frame shape"),
+            "summary": "Set up %s, everything in order for %d shoots, a natural look and even levels" % ("%d frame shapes" % len(docs) if len(docs) != 1 else "one frame shape", sum(len(d["sequences"]) for d in docs)),
             "groups": groups}
 
 

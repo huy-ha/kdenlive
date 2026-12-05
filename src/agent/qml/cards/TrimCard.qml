@@ -62,7 +62,7 @@ CardFrame {
         var parts = []
         if (sp.outEnd) parts.push("the sound of " + outName + " ends " + dur(sp.outEnd) + (sp.outEnd > 0 ? " after" : " before") + " the picture")
         if (sp.inStart) parts.push("the sound of " + inName + " starts " + dur(sp.inStart) + (sp.inStart > 0 ? " after" : " before") + " the picture")
-        return parts.length ? "Split edit: " + parts.join("; ") + ". The card moves the picture cut; the audio cut follows only where it is at the same frame." : ""
+        return parts.length ? "Split edit: " + parts.join("; ") + ". Trimming here moves the picture cut; the audio cut follows only where it is at the same frame." : ""
     }
 
     // ------------------------------------------------------------------ state
@@ -144,7 +144,7 @@ CardFrame {
     }
     function moved(n, later, earlier) { return n === 0 ? "" : plural(n, "frame") + " " + (n > 0 ? later : earlier) }
     function seqText(d) {
-        return d === 0 ? "Sequence length unchanged" : "Sequence gets " + plural(d, "frame") + (d > 0 ? " longer" : " shorter")
+        return d === 0 ? "The cut keeps its length" : "The cut gets " + plural(d, "frame") + (d > 0 ? " longer" : " shorter")
     }
     function summaryText() {
         var n = cutsTrimmed()
@@ -164,8 +164,8 @@ CardFrame {
         return parts.join(", ") + "; " + seqText(dOut - dIn).toLowerCase()
     }
     function modeSentence() {
-        if (mode === "roll") return "Roll moves the cut; the sequence keeps its length."
-        if (mode === "trim_out") return roomNow < 0 ? "Changes where " + outName + " ends; it is the last clip of its track."
+        if (mode === "roll") return "Roll moves the cut; the cut keeps its length."
+        if (mode === "trim_out") return roomNow < 0 ? "Changes where " + outName + " ends; it is the last shot here."
                                                     : "Changes where " + outName + " ends; nothing else moves (the gap after it changes)."
         if (mode === "trim_in") return "Changes where " + inName + " starts; nothing else moves (the gap before it changes)."
         if (oneSided && mode === "ripple_out") return "Ripple changes where " + outName + " ends; everything after it moves."
@@ -281,8 +281,8 @@ CardFrame {
                 for (var j = 0; j < sq.length; ++j) if (String(sq[j].uuid) === want) { hit = docs[i]; break }
             }
             card.elsewhere = hit && !hit.current
-                ? { id: String(hit.id), label: hit.profile && hit.profile.display_aspect ? hit.profile.display_aspect + " document"
-                                                 : String(hit.file || "the other document").replace(/\.kdenlive$/, "") }
+                ? { id: String(hit.id), label: hit.profile && hit.profile.display_aspect ? hit.profile.display_aspect
+                                                 : String(hit.label || "the other frame shape") }
                 : null
         }, function () {})
     }
@@ -435,9 +435,9 @@ CardFrame {
         var c = Math.max(lo, Math.min(hi, d))
         if (c !== d) {
             limitText = c === hi && d > hi
-                ? (mode === "trim_out" && hi === roomNow && hi !== outHi ? "The next clip starts there: use Ripple to push it"
+                ? (mode === "trim_out" && hi === roomNow && hi !== outHi ? "The next shot starts there: use Ripple to push it"
                    : movesOut && hi === outHi ? "No more media after " + outName : inEnd - 1 - (inStart0 + dIn) === hi ? inName + " cannot get shorter" : "Limit reached")
-                : (mode === "trim_in" && lo === -Math.max(0, roomNow) && lo !== inLo ? (roomNow > 0 ? "The previous clip ends there: use Ripple" : "Start of the sequence: use Ripple to push the rest later")
+                : (mode === "trim_in" && lo === -Math.max(0, roomNow) && lo !== inLo ? (roomNow > 0 ? "The previous shot ends there: use Ripple" : "Start of the cut: use Ripple to push the rest later")
                    : movesIn && lo === inLo ? "No more media before " + inName : outName + " cannot get shorter")
         } else if (limitText.length) {
             limitText = ""
@@ -607,7 +607,7 @@ CardFrame {
             if (r.cut.out.end === undefined && r.cut["in"].start === undefined) return
             if (o === confOut && i === confIn) return
             confOut = o; confIn = i; dOut = o; dIn = i
-            notice = "The cut was changed elsewhere (an undo or another edit); the card now shows it as it is."
+            notice = "The cut was changed elsewhere (an undo or another edit); this now shows it as it is."
             logEdit(String(cut.id), outName, inName, o, i)
         }, function (e) { refreshing = false; if (isMissingTool(e)) markMissing(); else card.artistError(e) })
     }
@@ -683,7 +683,7 @@ CardFrame {
             dOut = 0; dIn = 0; confOut = 0; confIn = 0; live = 0; notice = ""; limitText = ""
             saveUi({ cutId: r.cut.id, dOut: 0, dIn: 0 })
             if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, r, "")
-        }, function (e) { navigating = false; errorText = "Could not open the " + (step > 0 ? "next" : "previous") + " cut: " + e + "." })
+        }, function (e) { navigating = false; errorText = "The " + (step > 0 ? "next" : "previous") + " cut didn't open; nothing changed. Try again" })
     }
     onPayloadChanged: if (navPayload && payload && payload.cut && navPayload.cut && payload.cut.id === navPayload.cut.id) navPayload = null
 
@@ -746,9 +746,9 @@ CardFrame {
                 spacing: Theme.space3
                 Icon { name: "info"; color: Theme.text2 }
                 UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2
-                         text: card.elsewhere ? "This cut is in the " + card.elsewhere.label + " of the library, which is not open." : "" }
+                         text: card.elsewhere ? "This cut is in the " + card.elsewhere.label + " scenes, which are not open." : "" }
                 Button { small: true; text: "Open"; busy: card.opening; enabled: !card.opening
-                         tooltip: card.elsewhere ? "Open the " + card.elsewhere.label + " (the current one is saved first)" : ""
+                         tooltip: card.elsewhere ? "Open the " + card.elsewhere.label + " scenes (your place here is kept)" : ""
                          onClicked: card.openElsewhere() }
             }
             // ---- the two frames
@@ -914,10 +914,10 @@ CardFrame {
                 }
                 Segmented {
                     visible: !card.oneSided
-                    model: card.narrow ? [{ text: "Roll", tooltip: "Move the cut; the sequence keeps its length" },
+                    model: card.narrow ? [{ text: "Roll", tooltip: "Move the cut; the cut keeps its length" },
                                           { text: "Rip. out", tooltip: "Ripple the outgoing shot's end" },
                                           { text: "Rip. in", tooltip: "Ripple the incoming shot's start" }]
-                                       : [{ text: "Roll", tooltip: "Move the cut; the sequence keeps its length" },
+                                       : [{ text: "Roll", tooltip: "Move the cut; the cut keeps its length" },
                                           { text: "Ripple out", tooltip: "Change where the outgoing shot ends; everything after moves" },
                                           { text: "Ripple in", tooltip: "Change where the incoming shot starts; everything after moves" }]
                     currentIndex: card.modeIndex
@@ -935,7 +935,7 @@ CardFrame {
                     Button { small: true; variant: "quiet"; icon: "play"; text: "Play around"
                              tooltip: "Play " + card.dur(card.preroll) + " either side of the cut (Space)"; enabled: !card.loading; onClicked: card.playAround() }
                     Button { small: true; variant: "quiet"; icon: "reset"; text: "Reset"
-                             tooltip: "Back to the cut as it was when this card opened"; enabled: card.changed || card.live !== 0; onClicked: card.resetCut() }
+                             tooltip: "Back to the cut as it was when you opened this"; enabled: card.changed || card.live !== 0; onClicked: card.resetCut() }
                 }
             }
 

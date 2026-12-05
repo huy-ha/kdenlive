@@ -372,7 +372,7 @@ def run(s, sd):
         reply = m.get("reply_text") or ""
         s.ed.ok("task.cancel", {"id": tid})
         s.wait_task_done(tid, 15)
-        return {"id": sid, "ok": idx1 == idx0 and "task" in reply.lower(), "note": "undo index %d -> %d; reply %s; instant.run %s / %s" % (
+        return {"id": sid, "ok": idx1 == idx0 and any(w in reply.lower() for w in ("task", "still working", "working on")), "note": "undo index %d -> %d; reply %s; instant.run %s / %s" % (
             idx0, idx1, reply[:80], json.dumps(r1)[:120], json.dumps(r2)[:120])}
     if sid == "i-04":
         mids = [s.send(st["send"]) for st in sd["steps"]]

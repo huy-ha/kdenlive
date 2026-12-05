@@ -247,7 +247,7 @@ CardFrame {
         if (!o || !interactive || o.state === "pending" || o.state === "error" || applyingId.length) return
         if (o.id === appliedId) return
         if (applyUnavailable) {
-            _fail("Choosing a row is not available yet. Ask the agent to apply " + o.letter + " instead.")
+            _fail("Choosing a row is not available yet. Ask the assistant for " + o.letter + " instead.")
             return
         }
         applyingId = o.id
@@ -261,7 +261,7 @@ CardFrame {
             applyingId = ""
             saveUi({ applied: o.id, appliedBase: _mine.base })
             message = "Applied " + o.letter + ", " + o.name + (target.label ? " to " + target.label : "")
-                    + (res && res.clips ? " (" + res.clips + " clips)" : "") + "."
+                    + (res && res.clips ? " (" + res.clips + " shots)" : "") + "."
             messageTone = "ok"
             emitEvent("selected", { option: o.id, letter: o.letter, name: o.name })
         }
@@ -281,7 +281,7 @@ CardFrame {
             var jobs = _gradeSetJobs(o)
             if (!jobs.length) {
                 applyingId = ""; applyUnavailable = true
-                _fail("Choosing a row is not available yet. Ask the agent to apply " + o.letter + " instead.", err)
+                _fail("Choosing a row is not available yet. Ask the assistant for " + o.letter + " instead.", err)
                 return
             }
             _runJobs(jobs, 0, 0).then(done, failed)
@@ -318,8 +318,8 @@ CardFrame {
                 _patchLocal(row.id, { viaChat: true })
                 chat.send(fallbackText, [])
             } else {
-                _patchLocal(row.id, { state: "error", error: "The agent could not take this request." })
-                _fail("The agent could not take this request.", err)
+                _patchLocal(row.id, { state: "error", error: "That didn't go through; nothing changed. Try again" })
+                _fail("That didn't go through; nothing changed. Try again", err)
             }
         })
     }
@@ -345,7 +345,7 @@ CardFrame {
     function _expirePending(why) {
         var a = localRows.slice(), changed = false
         for (var i = 0; i < a.length; ++i) if (a[i].state === "pending" && (why === "timeout" ? Date.now() - a[i].t0 > pendingTimeout : a[i].viaChat && a[i].sawBusy)) {
-            a[i] = Object.assign({}, a[i], { state: "error", error: "No answer from the agent yet." }); changed = true
+            a[i] = Object.assign({}, a[i], { state: "error", error: "No answer from the assistant yet." }); changed = true
         }
         if (changed) localRows = a
     }
@@ -417,7 +417,7 @@ CardFrame {
                  grades: o.grades || null, luts: o.luts || null, lut: o.lut || null } }).then(function () {
             emitEvent("adjust", { option: o.id, letter: o.letter })
         }, function (err) {
-            _fail("Could not open the colour card.", err)
+            _fail("Couldn't open the colour controls; nothing changed.", err)
         })
     }
     function toggleCompare() {
@@ -833,7 +833,7 @@ CardFrame {
                     : !card.interactive ? ""
                     : (card.suggestedId.length && card._byId(card.suggestedId) ? card._byId(card.suggestedId).letter + " is suggested. " : "")
                       + (card.narrow ? "Click to apply · Space compares"
-                         : "Click a row to apply it" + (card.target.kind === "proposal" ? " to the proposal" : "")
+                         : "Click a row to apply it" + (card.target.kind === "proposal" ? " to the new version" : "")
                            + ". Space compares, arrows move.")
                 HoverHandler { id: footHover }
                 Tooltip { text: card.messageDetail; shown: footHover.hovered && card.messageDetail.length > 0 }

@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 import "agentcards"
+import "../views/Labels.js" as Labels
 
 // proposal: the result of a requested change, made on a duplicate of the sequence ("<name> (proposal: <request>)").
 // payload:
@@ -58,21 +59,21 @@ CardFrame {
     property string busyAction: ""           // preview | merge | discard | undo | revise
     readonly property int clipRows: 6
 
-    title: "Proposal · " + (p.title || "change")
-    subtitle: p.sequence ? "in ‘" + p.sequence + "’" : ""
-    summary: status === "merged" ? "Merged" + (durationText ? ": " + durationText : "") + (p.archivedAs ? "; the previous version is in Versions" : "")
-           : status === "discarded" ? "Discarded; " + (p.original || "the original") + " is unchanged"
-           : cardState === "error" ? "Failed: " + (p.error || "the proposal is incomplete") : (p.summary || "")
+    title: "New version · " + (p.title || "change")
+    subtitle: p.original ? "from ‘" + Labels.cutName(p.original) + "’" : ""
+    summary: status === "merged" ? "Kept" + (durationText ? ": " + durationText : "") + (p.archivedAs ? "; you can go back to the one before" : "")
+           : status === "discarded" ? "Let go; " + Labels.cutName(p.original || "your cut") + " is unchanged"
+           : cardState === "error" ? (p.error || "This version isn't finished; your cut is unchanged.") : (p.summary || "")
 
     readonly property string durationText: diff && diff.duration && diff.duration.before
-                                           ? (p.original || "sequence") + " " + diff.duration.before + " → " + diff.duration.after : ""
+                                           ? Labels.cutName(p.original || "the cut") + " " + diff.duration.before + " → " + diff.duration.after : ""
     function clock(ms) { return ms ? Qt.formatTime(new Date(ms), "hh:mm") : "" }
     function opMark(op) { return ({ trimmed: "↔", moved: "⇄", added: "+", removed: "−", split: "│", replaced: "↻" })[op] || "•" }
     function opWord(op) { return ({ trimmed: "Trimmed", moved: "Moved", added: "Added", removed: "Removed", split: "Split", replaced: "Replaced" })[op] || op }
     function isPicture(v) { return typeof v === "string" && /^(file:|qrc:|image:|https?:|\.|\/)|\.(jpg|jpeg|png)$/i.test(v) }
     function countsText() {
         var parts = []
-        if (clips.length) parts.push(clips.length + (clips.length === 1 ? " clip" : " clips"))
+        if (clips.length) parts.push(clips.length + (clips.length === 1 ? " shot" : " shots"))
         if (grades.length) parts.push(grades.length + (grades.length === 1 ? " grade" : " grades"))
         if (audio.length) parts.push(audio.length + (audio.length === 1 ? " level" : " levels"))
         return parts.join(" · ")
@@ -106,7 +107,7 @@ CardFrame {
             if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { previewing: show }, "")
             localPreview = undefined
             emitEvent(show ? "preview" : "preview_off", { proposalId: p.proposalId })
-        }, function (e) { localPreview = undefined; fail(show ? "Could not show the proposal" : "Could not switch back", e) })
+        }, function (e) { localPreview = undefined; fail(show ? "Couldn't show the new version" : "Couldn't switch back", e) })
     }
     // set when a merge stopped because the original changed since this version was made: the next click merges anyway
     property bool mergeNeedsForce: false
@@ -126,10 +127,10 @@ CardFrame {
             if (msg.indexOf("The original changed") === 0) {
                 // a plain question, not a failure: say what would be lost; Merge becomes "Merge anyway"
                 busyAction = ""; actionErrorRaw = msg; mergeNeedsForce = true
-                actionError = msg.replace(/ Merge anyway \(force: true\), or discard this version and ask again\.$/, " Merge anyway, or discard this version and ask again.")
+                actionError = msg.replace(/ Merge anyway \(force: true\), or discard this version and ask again\.$/, " Keep it anyway, or let it go and ask again.")
                 return
             }
-            fail("Could not merge", e)
+            fail("Couldn't keep it", e)
         })
     }
     function undoMerge() {
@@ -140,7 +141,7 @@ CardFrame {
             if (typeof chat !== "undefined" && chat && cardId.length)
                 chat.updateCard(cardId, { status: "open", mergedAt: null, archivedAs: null, mergeNote: null }, "live")
             emitEvent("merge_undone", { proposalId: p.proposalId })
-        }, function (e) { fail("Could not undo the merge; Edit ▸ Undo still works", e) })
+        }, function (e) { fail("Couldn't go back; ⌘Z still works", e) })
     }
     function discard() {
         if (!actionable || (open && revising) || busyAction.length) return
@@ -152,7 +153,7 @@ CardFrame {
             if (typeof chat !== "undefined" && chat && cardId.length)
                 chat.updateCard(cardId, { status: "discarded", previewing: false, discardedAt: Date.now() }, "done")
             emitEvent("discarded", { proposalId: p.proposalId })
-        }, function (e) { fail("Could not discard", e) })
+        }, function (e) { fail("Couldn't let it go", e) })
     }
     function revise(text) {
         if (busyAction.length) return
@@ -168,7 +169,7 @@ CardFrame {
                 // no revise tool in this build: ask in the conversation instead, so the request is never lost
                 reviseField.clear()
                 saveUi({ revision: text, revisionVia: "chat" })
-                chat.send("Revise the proposal ‘" + (p.sequence || p.title || "") + "’: " + text, [])
+                chat.send("Change the new version ‘" + (p.title || Labels.cutName(p.sequence || "")) + "’: " + text, [])
             } else {
                 saveUi({ revision: "" })   // keep the text in the field so it can be sent again
                 fail("Could not ask for a revision", e)
@@ -365,15 +366,15 @@ CardFrame {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: Theme.textPrimary
-                    text: card.cardState === "error" ? (card.p.error || "The agent could not finish this proposal.") + " The original is unchanged."
-                        : card.status === "merged" ? "Merged at " + card.clock(card.p.mergedAt) + ". "
-                                                     + (card.p.archivedAs ? "The previous version is kept in Versions as ‘" + card.p.archivedAs + "’." : "")
+                    text: card.cardState === "error" ? (card.p.error || "I couldn't finish this version; your cut is unchanged. Try again")
+                        : card.status === "merged" ? "Kept at " + card.clock(card.p.mergedAt) + ". "
+                                                     + (card.p.archivedAs ? "The one before is put aside as ‘" + card.p.archivedAs + "’." : "")
                                                      + (card.p.mergeNote ? " " + card.p.mergeNote : "")
-                        : "Discarded at " + card.clock(card.p.discardedAt) + ". ‘" + (card.p.original || "The original") + "’ is unchanged."
+                        : "Let go at " + card.clock(card.p.discardedAt) + ". ‘" + (card.p.original || "The original") + "’ is unchanged."
                 }
                 Button {
                     visible: card.status === "merged"
-                    text: "Undo merge"
+                    text: "Go back to before"
                     icon: "undo"
                     busy: card.busyAction === "undo"
                     tooltip: "Bring back the previous version"
@@ -388,8 +389,11 @@ CardFrame {
             wrapMode: Text.Wrap
             color: Theme.danger
             text: card.actionError
-            HoverHandler { id: errHover }
-            Tooltip { text: card.actionErrorRaw; shown: errHover.hovered }
+        }
+        Details {   // the raw cause of that failure: only here, never in a tooltip (VOCABULARY.md, item f)
+            Layout.fillWidth: true
+            visible: card.actionErrorRaw.length > 0 && card.actionError.length > 0
+            text: card.actionErrorRaw
         }
 
         // ---- ask for a revision of this proposal
@@ -397,7 +401,7 @@ CardFrame {
             id: reviseField
             Layout.fillWidth: true
             visible: card.open
-            placeholder: "Ask for a change to this proposal"
+            placeholder: "Ask for a change to this version"
             sendTooltip: "Ask for a revision"
             busy: card.busyAction === "revise"
             onSubmitted: (t) => card.revise(t)
@@ -417,18 +421,18 @@ CardFrame {
             visible: card.actionable
             spacing: Theme.space3
             Button {
-                text: card.previewing ? "Show original" : "Preview"
+                text: card.previewing ? "Show your cut" : "Play it"
                 icon: "preview"
                 checkable: false
                 checked: card.previewing
                 busy: card.busyAction === "preview"
-                tooltip: card.previewing ? "Switch the timeline and viewer back to ‘" + (card.p.original || "the original") + "’"
-                                         : "Show the proposal in the timeline and viewer"
+                tooltip: card.previewing ? "Back to ‘" + Labels.cutName(card.p.original || "your cut") + "’"
+                                         : "Play the new version in the viewer"
                 onClicked: card.togglePreview()
             }
             UiText {
                 visible: card.previewing && !card.narrow && card.open
-                text: "Showing the proposal"
+                text: "Showing the new version"
                 color: Theme.agentMark
             }
             Item { Layout.fillWidth: true }
@@ -438,39 +442,39 @@ CardFrame {
                 icon: card.narrow ? "" : "reset"
                 primary: true
                 enabled: !card.retried
-                tooltip: card.retried ? "Asked again in the conversation" : "Ask the agent to make this proposal again"
+                tooltip: card.retried ? "Asked again in the conversation" : "Ask for this version again"
                 onClicked: card.retry()
             }
             UiText {
                 visible: card.ui && card.ui.confirmDiscard === true
-                text: card.narrow ? "Delete it?" : "Delete the proposal?"
+                text: card.narrow ? "Let it go?" : "Let this version go?"
                 color: Theme.text2
             }
             Button {
                 visible: card.ui && card.ui.confirmDiscard === true
-                text: "Keep"
+                text: "Not now"
                 variant: "quiet"
                 onClicked: card.saveUi({ confirmDiscard: false })
             }
             Button {
-                text: "Discard"
+                text: "Let it go"
                 icon: card.ui && card.ui.confirmDiscard ? "" : "discard"
                 destructive: true
                 busy: card.busyAction === "discard"
                 enabled: (card.busyAction === "" || card.busyAction === "discard") && !(card.open && card.revising)
                 tooltip: card.open && card.revising ? card.waitTip
-                       : card.cardState === "error" ? "Delete the unfinished proposal; the original stays as it is"
-                       : "Delete the proposal; the original stays as it is"
+                       : card.cardState === "error" ? "Let the unfinished version go; your cut stays as it is"
+                       : "Let this version go; your cut stays as it is"
                 onClicked: card.discard()
             }
             Button {
                 visible: card.open && !(card.ui && card.ui.confirmDiscard)
-                text: card.mergeNeedsForce ? "Merge anyway" : "Merge"
+                text: card.mergeNeedsForce ? "Keep it anyway" : "Keep this version"
                 icon: "merge"
                 primary: true
                 busy: card.busyAction === "merge"
                 enabled: (card.busyAction === "" || card.busyAction === "merge") && !card.revising
-                tooltip: card.revising ? card.waitTip : "Make the proposal the current version; the previous one is kept in Versions"
+                tooltip: card.revising ? card.waitTip : "Make this your cut; you can go back to the one before"
                 onClicked: card.merge()
             }
         }

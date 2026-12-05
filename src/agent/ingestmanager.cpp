@@ -139,7 +139,7 @@ void IngestManager::registerTools()
             // never start a second analysis of the same library or a plain resume while one runs
             if (lib == m_libraryDir || args.value(QLatin1String("resume")).toBool() || args.value(QLatin1String("paths")).toArray().isEmpty()) {
                 return QJsonObject{{QStringLiteral("running"), true}, {QStringLiteral("library"), lib}, {QStringLiteral("cardId"), m_cardId},
-                                   {QStringLiteral("note"), QStringLiteral("an analysis is already running; progress is in the ingest card; do not restart it")}};
+                                   {QStringLiteral("note"), QStringLiteral("an analysis is already running; progress is in the ingest card; do not restart it")}}; // words: for the model
             }
             for (const auto &q : std::as_const(m_queue)) {
                 if (q.second == lib) {
@@ -216,7 +216,7 @@ void IngestManager::registerTools()
             }
         }
         if (path.isEmpty()) {
-            reply.fail(QStringLiteral("no such document in the library"));
+            reply.fail(QStringLiteral("That scene isn't in this film. Nothing changed."));
             return;
         }
         ToolContext c = ctx;
@@ -226,6 +226,7 @@ void IngestManager::registerTools()
                              [reply, docId](bool ok, const QJsonObject &r, const QString &e) {
                                  if (ok) {
                                      AgentTools::applyShootTitlesToOpenDocument();
+                                     AgentTools::refreshCaptions(true);
                                      ChatController::self()->setLibrary({{QStringLiteral("currentDocument"), docId}});
                                      // the header's chips follow the document: frame format and rate
                                      const QJsonObject pr = r.value(QLatin1String("profile")).toObject();
@@ -264,7 +265,7 @@ void binIdsByClip(const ToolContext &ctx, const std::function<void(const QHash<Q
                 if (c.value(QLatin1String("type")).toString() == QLatin1String("Timeline")) {
                     continue;
                 }
-                QString stem = QFileInfo(c.value(QLatin1String("name")).toString()).completeBaseName();
+                QString stem = QFileInfo(AgentTools::fileOf(c)).completeBaseName();
                 stem.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
                 out.insert(stem, c.value(QLatin1String("bin")).toString());
             }
@@ -330,7 +331,7 @@ void IngestManager::registerLibraryBrowserTools()
     openClip.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
         auto go = [ctx, reply](const QString &bin) {
             if (bin.isEmpty()) {
-                reply.fail(QStringLiteral("the clip is not in the open document"));
+                reply.fail(QStringLiteral("That shot isn't in the open scenes. Nothing changed."));
                 return;
             }
             TR::self()->call(QStringLiteral("monitor.seek"), QJsonObject{{QStringLiteral("monitor"), QStringLiteral("clip")}, {QStringLiteral("binId"), bin}, {QStringLiteral("position"), 0}}, ctx,
@@ -359,7 +360,7 @@ void IngestManager::registerLibraryBrowserTools()
                 }
                 const QJsonArray binIds = toBinIds(ids, bins);
                 if (binIds.isEmpty()) {
-                    reply.fail(QStringLiteral("none of these clips is in the open document"));
+                    reply.fail(QStringLiteral("None of these shots is in the open scenes. Nothing changed."));
                     return;
                 }
                 TR::self()->call(QStringLiteral("library.set_clip"), makeArgs(args, binIds), ctx,
@@ -368,15 +369,15 @@ void IngestManager::registerLibraryBrowserTools()
         };
         TR::self()->add(t);
     };
-    byClips(QStringLiteral("library.rename_clip"), QStringLiteral("Rename a library clip (its name in the bin)."),
+    byClips(QStringLiteral("library.rename_clip"), QStringLiteral("Name a shot (its caption; prefer library.caption_shots).") /* words: for the model */,
             TR::obj({{QStringLiteral("clipId"), TR::str()}, {QStringLiteral("name"), TR::str()}}, {QStringLiteral("clipId"), QStringLiteral("name")}),
             [](const QJsonObject &a, const QJsonArray &b) { return QJsonObject{{QStringLiteral("binId"), b.at(0)}, {QStringLiteral("name"), a.value(QLatin1String("name"))}}; });
-    byClips(QStringLiteral("library.tag_clips"), QStringLiteral("Add or remove the artist's tags on library clips."),
+    byClips(QStringLiteral("library.tag_clips"), QStringLiteral("Add or remove the artist's own marks on shots.") /* words: for the model */,
             TR::obj({{QStringLiteral("clipIds"), TR::array(TR::str())}, {QStringLiteral("add"), TR::array(TR::str())}, {QStringLiteral("remove"), TR::array(TR::str())}}, {QStringLiteral("clipIds")}),
             [](const QJsonObject &a, const QJsonArray &b) {
                 return QJsonObject{{QStringLiteral("binIds"), b}, {QStringLiteral("addTags"), a.value(QLatin1String("add"))}, {QStringLiteral("removeTags"), a.value(QLatin1String("remove"))}};
             });
-    byClips(QStringLiteral("library.rate_clips"), QStringLiteral("Rate library clips: 1 favourite, 0 none, -1 reject (a 'rejected' tag)."),
+    byClips(QStringLiteral("library.rate_clips"), QStringLiteral("Rate shots: 1 favourite, 0 none, -1 not using (a 'rejected' tag).") /* words: for the model */,
             TR::obj({{QStringLiteral("clipIds"), TR::array(TR::str())}, {QStringLiteral("rating"), TR::integer()}}, {QStringLiteral("clipIds"), QStringLiteral("rating")}),
             [](const QJsonObject &a, const QJsonArray &b) {
                 const int r = a.value(QLatin1String("rating")).toInt();
@@ -464,7 +465,7 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
                                {QStringLiteral("library"), QVariantMap{{QStringLiteral("name"), libName}, {QStringLiteral("root"), libraryDir}}},
                                {QStringLiteral("tools"), TR::self()->names()}},
                               {{QStringLiteral("state"), QStringLiteral("running")}});
-    chat->setBusy(true, QStringLiteral("Analysing footage"));
+    chat->setBusy(true, QStringLiteral("Getting to know your footage"));
 
     auto *p = new QProcess(this);
     m_proc = p;
@@ -513,7 +514,8 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         if (status != QProcess::NormalExit || (code != 0 && code != 4)) {
             chat->updateCard(m_cardId,
                              {{QStringLiteral("phase"), QStringLiteral("failed")},
-                              {QStringLiteral("message"), QStringLiteral("The analysis stopped unexpectedly (exit %1). Finished work is kept; Resume continues it.").arg(code)}},
+                              {QStringLiteral("message"), QStringLiteral("Getting to know your footage stopped before the end. What was done is kept. Resume to pick up where it left off.")},
+                              {QStringLiteral("details"), QStringLiteral("analysis process exit status %1 (%2)").arg(code).arg(status == QProcess::NormalExit ? QStringLiteral("normal exit") : QStringLiteral("crashed"))}},
                              QStringLiteral("error"));
         }
         else {
@@ -523,7 +525,7 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
             if (phase == QLatin1String("waiting") || phase == QLatin1String("running")) {
                 chat->updateCard(m_cardId,
                                  {{QStringLiteral("phase"), code == 4 ? QStringLiteral("cancelled") : QStringLiteral("done")},
-                                  {QStringLiteral("summary"), code == 4 ? QStringLiteral("Stopped; finished work is kept") : QStringLiteral("Set-up applied from the existing analysis")}},
+                                  {QStringLiteral("summary"), code == 4 ? QStringLiteral("Stopped; what was done is kept") : QStringLiteral("Ready to edit")}},
                                  QStringLiteral("done"));
             }
         }
@@ -537,6 +539,7 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
             sys.origin = QStringLiteral("ingest");
             const QString dir = m_libraryDir;
             const bool setupOnly = m_setupOnly;
+            AgentTools::refreshCaptions(true); // shot numbers and placeholder captions until the assistant has looked
             TR::self()->call(QStringLiteral("library.shoot_sheets"), QJsonObject(), sys, [this, dir, setupOnly](bool, const QJsonObject &, const QString &) {
                 Q_EMIT ingestFinished(dir, setupOnly);
             });
@@ -550,7 +553,8 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         if (e == QProcess::FailedToStart) {
             ChatController::self()->updateCard(m_cardId,
                                                {{QStringLiteral("phase"), QStringLiteral("failed")},
-                                                {QStringLiteral("message"), QStringLiteral("Could not start the analysis: the Python interpreter '%1' is missing. Set it in the settings (agentic/python).").arg(p->program())}},
+                                                {QStringLiteral("message"), QStringLiteral("I couldn't start getting to know your footage. Nothing was brought in and your film is unchanged. Try again")},
+                                                {QStringLiteral("details"), QStringLiteral("the Python interpreter '%1' could not be started (setting agentic/python)").arg(p->program())}},
                                                QStringLiteral("error"));
             ChatController::self()->setBusy(false);
         }

@@ -12,7 +12,7 @@ import "../controls"
 CardFrame {
     id: card
     title: payload.title || ("Card: " + kind)
-    subtitle: payload.subtitle || (kind === "placeholder" ? "" : "no " + kind + " card is installed; showing the payload")
+    subtitle: payload.subtitle || (kind === "placeholder" ? "" : "This can't be shown here yet")
     property string lastResult: ""
 
     ColumnLayout {

@@ -29,7 +29,7 @@ ColumnLayout {
     Disclosure {
         visible: !ta.turnRunning && ta.tools.length > ta.foldAbove
         expanded: ta.expanded
-        text: ta.tools.length + " tool calls"
+        text: ta.tools.length + " steps"
         detail: (ta.totalMs >= 1000 ? (ta.totalMs / 1000).toFixed(1) + " s" : Math.round(ta.totalMs) + " ms")
                 + (ta.errors ? "  ·  " + ta.errors + " failed" : "")
         onToggled: function (e) { ta.toggled(e) }

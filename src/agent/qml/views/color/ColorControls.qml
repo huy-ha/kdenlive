@@ -65,7 +65,7 @@ ColumnLayout {
             busy: cc.pickBusy
             enabled: cc.pickAvailable
             tooltip: cc.pickAvailable ? "Pick neutral: click or drag over something that should be grey or white (Esc cancels)"
-                                      : "Pick neutral needs the grade.measure tool, which this version of the editor does not have yet"
+                                      : "Pick neutral isn't available in this version of the editor yet"
             onClicked: cc.pickRequested(!cc.picking)
         }
     }

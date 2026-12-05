@@ -48,7 +48,7 @@ Rectangle {
                 Layout.fillWidth: true
                 role: "title"
                 font.pixelSize: Theme.fontSizeHeader
-                text: header.library.name ? header.library.name : "New library"
+                text: header.library.title ? header.library.title : "Untitled film"
                 color: header.library.name ? Theme.textPrimary : Theme.text2
                 elide: Text.ElideRight
             }
@@ -60,7 +60,7 @@ Rectangle {
                 BusyDots { running: header.busy; visible: header.busy; anchors.verticalCenter: parent.verticalCenter }
                 UiText {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: header.busy ? (header.busyText || "Working") : "Agent offline"
+                    text: header.busy ? (header.busyText || "Working") : "The assistant is resting"
                     color: header.busy ? Theme.agentMark : Theme.text3
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, header.width * 0.4)
@@ -72,9 +72,9 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     small: true
                     variant: "quiet"
-                    text: "Reconnect"
+                    text: "Wake it"
                     readonly property bool can: typeof chat !== "undefined" && typeof chat.reconnect === "function"
-                    tooltip: "Start the agent again"
+                    tooltip: "Try the assistant again; editing works as usual meanwhile"
                     onClicked: chat.reconnect()
                 }
             }
@@ -90,7 +90,7 @@ Rectangle {
                 role: "meta"
                 color: Theme.text3
                 elide: Text.ElideRight
-                text: typeof chat !== "undefined" && !chat.agentConnected && chat.agentProblem ? "Assistant unavailable: " + chat.agentProblem : ""
+                text: typeof chat !== "undefined" && !chat.agentConnected && chat.agentProblem ? "The assistant is not available right now; editing works as usual." : ""
             }
             Button {
                 objectName: "picturesToggle"
@@ -98,9 +98,9 @@ Rectangle {
                 variant: "quiet"
                 checkable: true
                 checked: typeof chat !== "undefined" && chat.picturesAllowed === true
-                text: checked ? "Assistant sees pictures" : "Assistant: no pictures"
-                tooltip: "Let the assistant see pictures. The assistant runs through your Claude Code login: frames it looks at leave this Mac "
-                         + "under that account's terms. Off: it gets captions and numbers only."
+                text: checked ? "Assistant sees shots" : "Assistant: no pictures"
+                tooltip: "Let the assistant look at your shots. Pictures it looks at go to the assistant's online model; "
+                         + "nothing else leaves this Mac. Off: it works from captions and numbers only."
                 onClicked: chat.picturesAllowed = checked
             }
         }
@@ -113,7 +113,7 @@ Rectangle {
                 Chip {
                     kind: "status"
                     text: String(header.status[modelData])
-                    tooltip: ({ format: "Frame format", fps: "Frame rate", pipeline: "Colour pipeline", aspect: "Display aspect" })[modelData] || modelData
+                    tooltip: ({ format: "Frame shape", fps: "Frame rate", pipeline: "The natural look", aspect: "Frame shape" })[modelData] || modelData
                 }
             }
         }

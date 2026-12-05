@@ -63,6 +63,7 @@ public:
         QString id;
         QString brief;
         QStringList words;      // the artist's exact message(s), appended verbatim to the brief
+        QString shown;          // the title the artist reads for a task without words (a wake: "Getting to know your footage")
         QString mode{QStringLiteral("edit")}; // edit | options | check | setup (wake-up)
         QString sequence;
         QString state{QStringLiteral("queued")}; // queued | running | done | failed | cancelled

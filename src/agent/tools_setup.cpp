@@ -78,7 +78,8 @@ std::shared_ptr<ProjectClip> findBinClip(const QString &ref)
             continue;
         }
         const QString name = c->clipName();
-        if (name == ref || name.section(QLatin1Char('.'), 0, 0) == ref) {
+        const QString file = shotFile(c);
+        if (name == ref || name.section(QLatin1Char('.'), 0, 0) == ref || file == ref || shotStem(c) == ref) {
             return c;
         }
     }

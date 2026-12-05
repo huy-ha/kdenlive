@@ -16,8 +16,8 @@ import "../panels/library/LibraryData.js" as LD
 // ui (persisted): {view, thumb, tags, expanded, pinned}
 CardFrame {
     id: card
-    title: payload.title || "Clips"
-    subtitle: payload.subtitle || ((payload.clips || []).length + " clips")
+    title: payload.title || "Shots"
+    subtitle: payload.subtitle || ((payload.clips || []).length + " shots")
     summary: payload.summary || ""
     icon: "library"
 
@@ -46,7 +46,7 @@ CardFrame {
             small: true
             icon: "plus"
             text: browser.selCount > 0 ? "Add " + browser.selCount + " to timeline" : "Add all to timeline"
-            tooltip: browser.selCount > 0 ? "Add the selected clips to the end of the timeline" : "Add these clips to the end of the timeline, in this order"
+            tooltip: browser.selCount > 0 ? "Add the selected shots to the end of the cut" : "Add these shots to the end of the cut, in this order"
             shortcut: "E"
             onClicked: browser.addToTimeline(browser.selCount > 0 ? browser.selectedClips()
                                                                   : browser.visibleClips.map(function (x) { return browser.lib.byId[x.id] || x }))
@@ -90,7 +90,7 @@ CardFrame {
             UiText {
                 Layout.fillWidth: true
                 color: card.phase === "error" ? Theme.danger : Theme.text2
-                text: card.phase === "error" ? "Could not load these clips: " + card.error : "Loading " + (card.payload.clips || []).length + " clips"
+                text: card.phase === "error" ? "Couldn't show these shots; nothing changed. Try again" : "Loading " + (card.payload.clips || []).length + " shots"
             }
             Button { visible: card.phase === "error"; text: "Try again"; onClicked: card.load() }
         }

@@ -75,10 +75,14 @@ Rectangle {
     function artistError(e, what) {
         var r = Tools.artistError(e)
         if (r.gone) markGone(r.text, "")
+        // the raw cause is never in the sentence: it goes to this card's Details (title bar) and the trace
+        errorDetails = r.details || ""
         return what && what.length ? what + ": " + r.text.charAt(0).toLowerCase() + r.text.slice(1) : r.text
     }
+    // the technical truth of the last failure of this card (raw tool error), shown in its Details only
+    property string errorDetails: ""
     function markGone(text, actionText) {
-        goneText = text || "This card's target no longer exists."
+        goneText = text || "What this showed is no longer in the cut."
         goneActionText = actionText || ""
         targetGone = true
     }
@@ -204,13 +208,13 @@ Rectangle {
             if (missing.length === ids.length && typeof frame.relocateTarget === "function") {
                 frame.relocateTarget(function (found) {
                     if (found) { frame._cfFound(); frame.targetUpdated(change || ({ cause: "restored" })) }
-                    else frame._cfNotFound(ids.length > 1 ? "These clips are no longer in the sequence."
-                                                        : "This clip is no longer in the sequence.", change)
+                    else frame._cfNotFound(ids.length > 1 ? "These shots are no longer in the cut."
+                                                        : "This shot is no longer in the cut.", change)
                 })
                 return
             }
             if (missing.length === ids.length) {
-                _cfNotFound(ids.length > 1 ? "These clips are no longer in the sequence." : "This clip is no longer in the sequence.", change)
+                _cfNotFound(ids.length > 1 ? "These shots are no longer in the cut." : "This shot is no longer in the cut.", change)
                 return
             }
         }
@@ -240,10 +244,10 @@ Rectangle {
             var list = r && r.sequences || []
             for (var i = 0; i < list.length; ++i)
                 if (String(list[i].uuid || "").replace(/[{}]/g, "") === frame.targetSequence.replace(/[{}]/g, "")) found = list[i]
-            if (!found) { frame._cfNotFound("This card's sequence is not in the open document.", change); return }
-            if (found.proposalState === "discarded") { frame.markGone("This version was discarded.", ""); return }
+            if (!found) { frame._cfNotFound("This cut isn't open right now.", change); return }
+            if (found.proposalState === "discarded") { frame.markGone("This version was let go.", ""); return }
             if (found.proposalState === "merged" && frame.payload && frame.payload.proposalId) {
-                frame.markGone("This version was merged: it is the current version now.", ""); return }
+                frame.markGone("You kept this version: it is your cut now.", ""); return }
             if (!frame.targetClipIds || !frame.targetClipIds.length) {
                 frame._cfFound(); if (change) frame.targetUpdated(change); return
             }
@@ -394,6 +398,16 @@ Rectangle {
                      : frame.cardState === "running" ? Theme.agentMark : Theme.text3
             }
             Row { id: extras; spacing: Theme.space1; Layout.alignment: Qt.AlignVCenter }
+            // Details of the last failure (DESIGN.md 14.1): an overlay under the bar, so the card never changes height
+            IconButton {
+                objectName: "cardErrorDetails"
+                visible: frame.errorDetails.length > 0
+                icon: "info"
+                small: true
+                checked: errPlate.visible
+                tooltip: "Details"
+                onClicked: errPlate.visible = !errPlate.visible
+            }
             IconButton {
                 visible: frame.pinnable && (barMouse.containsMouse || frame.pinned || activeFocus || hovered)
                 icon: frame.pinned ? "pinned" : "pin"
@@ -405,6 +419,35 @@ Rectangle {
         }
         Rectangle { anchors.fill: parent; color: "transparent"; radius: Theme.radius; border.width: Theme.focusWidth
                     border.color: Theme.focusRing; visible: bar.activeFocus && Theme.keyboardFocus }
+    }
+
+    Rectangle {
+        id: errPlate
+        visible: false
+        z: 20
+        anchors.top: bar.bottom
+        anchors.right: frame.right
+        anchors.rightMargin: Theme.space3
+        width: Math.min(frame.width - 2 * Theme.space3, errText.implicitWidth + 2 * Theme.space3)
+        height: errText.implicitHeight + 2 * Theme.space3
+        radius: Theme.radius
+        color: Theme.well
+        border.width: Theme.borderWidth
+        border.color: Theme.hairline
+        TextEdit {
+            id: errText
+            objectName: "cardErrorDetailsText"
+            x: Theme.space3; y: Theme.space3
+            width: Math.min(implicitWidth, frame.width - 4 * Theme.space3)
+            readOnly: true
+            selectByMouse: true
+            wrapMode: TextEdit.WrapAnywhere
+            text: frame.errorDetails
+            font.family: Theme.monoFamily
+            font.pixelSize: Theme.fontSizeMono
+            color: Theme.text2
+        }
+        onVisibleChanged: if (!visible && frame.errorDetails.length === 0) visible = false
     }
 
     // ---------------------------------------------------------------- body

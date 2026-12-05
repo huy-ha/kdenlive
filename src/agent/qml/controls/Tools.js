@@ -94,32 +94,41 @@ function payloadProblem(kind, payload, fields) {
     return ""
 }
 
-// ---- tool errors in the artist's words (README 2.9, B). Returns {text, gone}: gone when the error says the card's
+// ---- tool errors in the artist's words (README 2.9, B). Returns {text, gone, details}: gone when the error says the card's
 // target no longer exists. Texts written for the agent (ids, argument names, "sequence.get lists ...") never reach the artist.
 function artistError(e) {
     var s = String(e === undefined || e === null ? "" : e)
     var rules = [
-        [/no clip \d+|clip \d+ (does not exist|not found)|unknown clip/i, "This clip is no longer in the sequence.", true],
-        [/no sequence|sequence \{?[0-9a-f-]{8,}\}? does not exist|unknown sequence/i, "This card's sequence is not in the open document.", true],
-        [/no such cut/i, "This cut no longer exists: it was changed elsewhere.", true],
-        [/unknown proposal|proposal .* (does not exist|not found)/i, "This proposal is not in the open document.", true],
-        [/discarded/i, "This version was discarded.", true],
-        [/a dialog is open/i, "A dialog is open in the editor: close it, then try again.", false],
-        [/locked/i, "The track is locked: unlock it to change this clip.", false],
-        [/stopped: the document|was closed or switched/i, "The document was switched, so this stopped.", false],
-        [/no document/i, "No document is open.", false],
-        [/unknown tool|no such tool|not registered/i, "This editor cannot do that yet.", false]
+        [/no clip \d+|clip \d+ (does not exist|not found)|unknown clip/i, "This shot is no longer in the cut. Nothing changed.", true],
+        [/no sequence|sequence \{?[0-9a-f-]{8,}\}? does not exist|unknown sequence/i, "This cut isn't open right now. Nothing changed.", true],
+        [/no such cut/i, "This cut was changed elsewhere, so it no longer exists. Nothing changed.", true],
+        [/unknown proposal|proposal .* (does not exist|not found)/i, "This version isn't open right now. Nothing changed.", true],
+        [/discarded/i, "This version was let go.", true],
+        [/a dialog is open/i, "The classic editor is asking something; answer it, then try again. Nothing changed.", false],
+        [/locked/i, "That part of the cut is locked, so nothing changed. Unlock it, then try again.", false],
+        [/stopped: the document|was closed or switched/i, "Another scene was opened, so this stopped. Nothing else changed.", false],
+        [/no document/i, "There's no film open yet. Nothing changed.", false],
+        [/unknown tool|no such tool|not registered/i, "This version of the editor can't do that yet. Nothing changed.", false]
     ]
     for (var i = 0; i < rules.length; ++i)
-        if (rules[i][0].test(s)) return { text: rules[i][1], gone: rules[i][2] }
-    // schema and argument errors are the card's bug, not the artist's: say so plainly
-    if (/^args\.|args\.[a-zA-Z_]+ (is required|must be)|schema/i.test(s)) return { text: "The card sent a request the editor did not accept (a fault in this card).", gone: false }
-    // keep a plain sentence; drop internal hints in parentheses and absolute paths
-    s = s.replace(/\s*\((sequence\.|see |[a-z]+\.[a-z_]+ lists)[^)]*\)/g, "").replace(/\/(?:[^\s\/]+\/)+([^\s\/]+)/g, "$1")
-    if (!s.length) s = "Something went wrong"
+        if (rules[i][0].test(s)) return { text: rules[i][1], gone: rules[i][2], details: s }
+    // a sentence that already speaks film is kept as it is; anything with a computer word, an id, a path or an argument
+    // name becomes the plain three-part sentence, and the raw text goes to Details (VOCABULARY.md section 3)
+    if (!artistSafe(s) || /^args\.|args\.[a-zA-Z_]+ (is required|must be)|schema/i.test(s))
+        return { text: "That didn't happen; nothing changed. Try again.", gone: false, details: s }
+    if (!s.length) s = "That didn't happen; nothing changed. Try again"
     s = s.charAt(0).toUpperCase() + s.slice(1)
     if (!/[.!?]$/.test(s)) s += "."
-    return { text: s, gone: false }
+    return { text: s, gone: false, details: "" }
+}
+
+// true when a text may reach the artist as it is (the same check as AgentTools::artistSafe in C++): no computer word of
+// VOCABULARY.md, no id, no path, no camera file name, no pixel size. A check, never a rewrite.
+var _never = /\b(files?|folders?|paths?|documents?|projects?|kdenlive|mlt|luts?|prox(y|ies)|cache|codec|pipeline|ingest(ed)?|metadata|tokens?|tools?|sockets?|sequences?|clips?|proposals?|merge|string-out|library|subagent|ffprobe|exit code|uuid|id \d+|panels?|cards?|agents?|tasks?|injected)\b|\b[a-z]+\.[a-z_]+[a-z]\b|\.(mp4|mov|kdenlive)\b|\/Users\/|\/private\/|\/tmp\//i
+var _cased = /\b[A-Z]\d{4}\b|\b\d{3,4}\s*[x\u00d7]\s*\d{3,4}\b/
+function artistSafe(text) {
+    var t = String(text || "")
+    return !_never.test(t) && !_cased.test(t)
 }
 
 // C: timeline clip ids are per session. remapClipIds returns a copy of a payload with every timeline clip id in it

@@ -11,7 +11,7 @@ import "../../controls"
 Rectangle {
     id: row
     Accessible.role: Accessible.ListItem
-    Accessible.name: (row.clipData.name || "Clip") + (row.clipData.durationText ? ", " + row.clipData.durationText : "")
+    Accessible.name: (row.clipData.name || "Shot") + (row.clipData.durationText ? ", " + row.clipData.durationText : "")
                      + (row.clipData.anamorphic ? ", anamorphic" : "") + (row.clipData.attention ? ", needs attention" : "")
     Accessible.selected: row.selected
     Accessible.selectable: true

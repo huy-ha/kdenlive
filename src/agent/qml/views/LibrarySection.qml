@@ -27,7 +27,7 @@ Rectangle {
     function partsOf(s) {
         if (!s) return []
         var p = []
-        if (s.clips !== undefined) p.push(s.clips + (s.clips === 1 ? " clip" : " clips"))
+        if (s.clips !== undefined) p.push(s.clips + (s.clips === 1 ? " shot" : " shots"))
         if (s.shoots !== undefined) p.push(s.shoots + (s.shoots === 1 ? " shoot" : " shoots"))
         if (s.duration) p.push(String(s.duration))
         return p
@@ -52,7 +52,7 @@ Rectangle {
                 rotation: sec.expanded ? 90 : 0
                 Behavior on rotation { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
             }
-            UiText { text: "Library"; color: Theme.textPrimary; font.weight: Theme.fontWeightMedium; anchors.verticalCenter: parent.verticalCenter }
+            UiText { text: "Footage"; color: Theme.textPrimary; font.weight: Theme.fontWeightMedium; anchors.verticalCenter: parent.verticalCenter }
             UiText {
                 role: "value"; color: Theme.text2; anchors.verticalCenter: parent.verticalCenter
                 text: sec.partsOf(sec.summary).join("  ·  ")
@@ -90,7 +90,7 @@ Rectangle {
         Item {
             implicitHeight: Theme.titleBarHeight
             UiText { x: Theme.margin + Theme.iconSize + Theme.space3; anchors.verticalCenter: parent.verticalCenter
-                     color: Theme.text3; text: "The library browser is not installed in this build." }
+                     color: Theme.text3; text: "Your footage can't be shown in this version." }
         }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.hairline }

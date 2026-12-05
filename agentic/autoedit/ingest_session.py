@@ -159,7 +159,8 @@ def apply_setup(ed, lib_dir, setup, library, emit):
         try:
             for c in ed.call('library.list', limit=10000).get('clips', []):
                 if c.get('type') != 'Timeline':
-                    existing[c.get('name')] = str(c.get('bin'))
+                    # matched by the camera file, never by the display name: shots carry their caption as name
+                    existing[c.get('file') or c.get('name')] = str(c.get('bin'))
         except Exception as e:  # noqa: BLE001
             log('library.list:', e)
         bin_of = {}
@@ -174,7 +175,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
             if todo:
                 r = ed.call('library.import', paths=todo, folder=folder, timeoutMs=600000)
                 for it in r.get('clips', []) + r.get('existing', []):
-                    existing[it.get('name')] = str(it.get('bin'))
+                    existing[it.get('file') or it.get('name')] = str(it.get('bin'))
                 for pid in r.get('pending', []):
                     notes.append('clip %s still loading' % pid)
             for c in b['clips']:
@@ -206,7 +207,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
         # string-outs
         seqs = []
         for s in d['sequences']:
-            emit('String-out: %s' % s['name'])
+            emit('Putting %s in order' % s['name'].split(' \u00b7 ')[0])
             sr = ed.call('sequence.create', name=s['name'], activate=True)
             seq = sr.get('uuid') or sr.get('sequence', {}).get('uuid') or s['name']
             items = [{'binId': bin_of[i['clip']], 'in': i['in_frame'], 'out': i['out_frame']} for i in s['items'] if bin_of.get(i['clip'])]
@@ -257,7 +258,7 @@ def _drop_default_sequence(ed, keep, first):
         return
     try:
         for q in ed.call('sequence.list').get('sequences', []):
-            if q.get('uuid') not in keep and not q.get('clips') and q.get('bin') and q.get('name', '').startswith('Sequence'):
+            if q.get('uuid') not in keep and not q.get('clips') and q.get('bin') and (q.get('name', '').startswith('Sequence') or q.get('name', '').startswith('Cut ')):
                 if q.get('active'):
                     ed.call('sequence.activate', sequence=first)
                 ed.call('library.remove', binIds=[str(q['bin'])])
@@ -349,16 +350,23 @@ def main():
     out({'type': 'status', 'status': {'format': '%d×%d' % (pr.get('width', 0), pr.get('height', 0)) if pr else None,
                                       'fps': ('%sp' % pr.get('fps')) if pr else None,
                                       'pipeline': docs[0].get('colour_pipeline') if docs else None}})
+    # the header counts the shots that are in the film (in a shoot), not every file that was looked at
+    shoots = library.get('groups', {}).get('shoots', [])
+    in_film = {c for s in shoots for c in (s.get('clips') or s.get('clip_ids') or [])}
+    used = [c for c in library.get('clips', []) if not in_film or c.get('id') in in_film] if shoots else []
     n_att = sum(1 for c in library.get('clips', []) if c.get('flags'))
-    dur = sum((c.get('facts') or {}).get('duration_s', 0) for c in library.get('clips', []))
+    dur = sum((c.get('facts') or {}).get('duration_s', 0) for c in used)
     out({'type': 'library', 'library': {'id': name, 'name': name, 'root': lib_dir, 'documents': docs,
-                                        'summary': {'clips': len(library.get('clips', [])),
+                                        'summary': {'clips': len(used),
                                                     'shoots': len(library.get('groups', {}).get('shoots', [])),
                                                     'duration': '%d:%02d' % (dur // 60, dur % 60), 'attention': n_att}}})
     sp = cards.setup_payload(setup, library)
     if notes:
         sp['notes'] = notes[:20]
-    out({'type': 'post', 'card': 'setup', 'payload': sp, 'options': {'state': 'done'}})
+    if any(d.get('sequences') for d in docs):
+        out({'type': 'post', 'card': 'setup', 'payload': sp, 'options': {'state': 'done'}})
+    # nothing arrived that could be set up: no set-up card (it would claim "set up 0 frame shapes"); the arrival card
+    # already says what could not be brought in
     out({'type': 'timing', 'what': 'usable_project_s', 'value': round(time.time() - t0, 1), 'analysed_s': round(t_analysed, 1),
          'tool_calls': ed.calls})
     return 0

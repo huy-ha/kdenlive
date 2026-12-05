@@ -37,6 +37,7 @@
 #include <QWidget>
 #include <QFile>
 #include <QFileInfo>
+QJsonObject agenticLibraryClips();
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMetaMethod>
@@ -423,8 +424,10 @@ QString ChatController::sendImpl(const QString &text, const QVariantList &attach
     if (!agentConnected()) {
         ChatMessage s;
         s.kind = QStringLiteral("status");
-        s.text = m_agentProblem.isEmpty() ? QStringLiteral("No agent is connected in this session; the message is kept in the conversation.")
-                                          : QStringLiteral("The assistant cannot answer: %1 Ingest, set-up, cards and manual edits still work.").arg(m_agentProblem);
+        // VOCABULARY.md section 3: what did not happen, what is unchanged, what next; the raw cause only in Details
+        s.text = QStringLiteral("The assistant is not available right now; editing works as usual, and your message is kept. Try again");
+        s.state = QStringLiteral("error");
+        s.payload.insert(QStringLiteral("details"), m_agentProblem.isEmpty() ? QStringLiteral("no assistant process is attached to this session") : m_agentProblem);
         addMessage(s);
     }
     return id;
@@ -477,7 +480,7 @@ QJsonObject ChatController::dropImpl(const QStringList &paths)
                                         QVariantMap{{QStringLiteral("title"), QStringLiteral("Ingest")},
                                                     {QStringLiteral("items"), attachments},
                                                     {QStringLiteral("phase"), QStringLiteral("waiting")},
-                                                    {QStringLiteral("note"), QStringLiteral("The ingest pipeline is not installed in this build yet.")}},
+                                                    {QStringLiteral("note"), QStringLiteral("Getting to know footage is not available in this version. Nothing was brought in. Drop the footage again later.")}},
                                         QVariantMap{{QStringLiteral("state"), QStringLiteral("pending")}});
         result.insert(QStringLiteral("ingest"), QStringLiteral("none"));
         result.insert(QStringLiteral("cardId"), cardId);
@@ -565,6 +568,9 @@ QString ChatController::postMessage(const QString &kind, const QString &text, co
     m.id = options.value(QStringLiteral("id")).toString();
     m.taskId = options.value(QStringLiteral("taskId")).toString();
     m.state = options.value(QStringLiteral("state")).toString();
+    if (options.contains(QStringLiteral("details"))) {
+        m.payload.insert(QStringLiteral("details"), options.value(QStringLiteral("details")).toString()); // shown in the line's Details only
+    }
     return addMessage(m);
 }
 
@@ -651,6 +657,7 @@ void ChatController::setLibrary(const QVariantMap &library)
         m_library.insert(it.key(), it.value());
     }
     TraceRecorder::self()->setLibrary(m_library.value(QStringLiteral("id")).toString(), m_library.value(QStringLiteral("root")).toString());
+    adoptFilmTitle();
     Q_EMIT libraryChanged();
     scheduleSave();
 }
@@ -662,8 +669,16 @@ void ChatController::adoptLibrary(const QVariantMap &library)
     }
     TraceRecorder::self()->setLibrary(m_library.value(QStringLiteral("id")).toString(), m_library.value(QStringLiteral("root")).toString());
     { KConfigGroup g = KSharedConfig::openConfig()->group(QStringLiteral("agentic")); g.writeEntry("lastLibrary", m_library.value(QStringLiteral("id")).toString()); g.sync(); }
+    adoptFilmTitle();
     Q_EMIT libraryChanged();
     save();
+}
+
+void ChatController::adoptFilmTitle()
+{
+    // the film's title (VOCABULARY.md): the assistant's or the artist's working title; never the folder's name
+    const QString t = m_library.value(QStringLiteral("root")).toString().isEmpty() ? QString() : AgentTools::filmTitle();
+    m_library.insert(QStringLiteral("title"), t.isEmpty() ? QStringLiteral("Untitled film") : t);
 }
 
 void ChatController::setLibrarySelection(const QVariantList &clipIds)
@@ -826,7 +841,7 @@ void ChatController::gradeDroppedClips(Qt::DropAction action)
                 || c.value(QLatin1String("effects")).toString().contains(QLatin1String("grade"))) {
                 continue;
             }
-            const QString stem = QFileInfo(c.value(QLatin1String("name")).toString()).completeBaseName();
+            const QString stem = QFileInfo(AgentTools::fileOf(c)).completeBaseName();
             if (lib.contains(stem)) {
                 byClip[stem].append(id);
             }
@@ -847,7 +862,7 @@ void ChatController::gradeDroppedClips(Qt::DropAction action)
                 continue;
             }
             TR::self()->call(QStringLiteral("grade.set"), QJsonObject{{QStringLiteral("clipIds"), it.value()}, {QStringLiteral("grade"), grade},
-                                                                      {QStringLiteral("label"), QStringLiteral("Base grade on a dropped clip")}},
+                                                                      {QStringLiteral("label"), QStringLiteral("Natural look on a new shot")}},
                              ctx, nullptr);
         }
     });
@@ -925,6 +940,9 @@ void ChatController::checkSequences()
 {
     QString fp;
     if (pCore && pCore->projectManager() && pCore->currentDoc() && pCore->projectItemModel()) {
+        // a film made before the film words: its old cut names are renamed (cheap and idempotent; the document pointer
+        // and the uuids can be the same after a reopen, so this does not wait for the fingerprint to change)
+        AgentTools::migrateCutNames();
         fp = QString::number(quintptr(pCore->currentDoc()), 16);
         const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
         for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
@@ -959,7 +977,7 @@ void ChatController::refreshContext()
         }
         if (!uuid.isNull()) {
             chips.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("sequence")},
-                                     {QStringLiteral("label"), name.isEmpty() ? QStringLiteral("Sequence") : name},
+                                     {QStringLiteral("label"), name.isEmpty() ? QStringLiteral("The cut") : AgentTools::cutLabel(name)},
                                      {QStringLiteral("id"), uuid.toString(QUuid::WithoutBraces)}});
         }
         if (TimelineWidget *w = pCore->window()->getCurrentTimeline()) {
@@ -970,15 +988,16 @@ void ChatController::refreshContext()
                     ids << i;
                 }
                 chips.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("selection")},
-                                         {QStringLiteral("label"), selection.size() == 1 ? QStringLiteral("1 clip") : QStringLiteral("%1 clips").arg(selection.size())},
+                                         {QStringLiteral("label"), selection.size() == 1 ? QStringLiteral("1 shot") : QStringLiteral("%1 shots").arg(selection.size())},
                                          {QStringLiteral("ids"), ids}});
             }
         }
     }
     if (!m_librarySelection.isEmpty()) {
         chips.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("clips")},
-                                 {QStringLiteral("label"), m_librarySelection.size() == 1 ? m_librarySelection.first().toString()
-                                                                                          : QStringLiteral("%1 library clips").arg(m_librarySelection.size())},
+                                 {QStringLiteral("label"), m_librarySelection.size() == 1
+                                                     ? agenticLibraryClips().value(m_librarySelection.first().toString()).toObject().value(QLatin1String("caption")).toString(QStringLiteral("1 shot"))
+                                                     : QStringLiteral("%1 shots").arg(m_librarySelection.size())},
                                  {QStringLiteral("ids"), m_librarySelection}});
     }
     if (chips != m_context) {
@@ -1244,6 +1263,36 @@ void ChatController::registerTools()
     };
     r->add(list);
 
+    // what the artist reads around the conversation (the words test checks it): the header's activity line and title,
+    // the "Applies to" chips and the names on the timeline's tabs
+    ToolSpec view;
+    view.name = QStringLiteral("chat.view");
+    view.description = QStringLiteral("Read the texts around the conversation: header activity and title, context chips, timeline tab names.");
+    view.schema = TR::obj({});
+    view.run = [self](const QJsonObject &, const ToolContext &) -> QJsonObject {
+        QJsonArray chips;
+        for (const QVariant &c : std::as_const(self->m_context)) {
+            chips.append(c.toMap().value(QStringLiteral("label")).toString());
+        }
+        QJsonArray tabs;
+        if (pCore && pCore->window()) {
+            const QList<QTabWidget *> all = pCore->window()->findChildren<QTabWidget *>();
+            for (QTabWidget *t : all) {
+                if (t->inherits("TimelineTabs")) {
+                    for (int i = 0; i < t->count(); ++i) {
+                        tabs.append(t->tabText(i).remove(QLatin1Char('&')));
+                    }
+                }
+            }
+        }
+        return QJsonObject{{QStringLiteral("busy"), self->m_busy},
+                           {QStringLiteral("activity"), self->m_busy ? self->m_busyText : QString()},
+                           {QStringLiteral("title"), self->m_library.value(QStringLiteral("title")).toString()},
+                           {QStringLiteral("context"), chips},
+                           {QStringLiteral("tabs"), tabs}};
+    };
+    r->add(view);
+
     ToolSpec send;
     send.name = QStringLiteral("chat.send");
     send.aliases = {QStringLiteral("chat_send")};
@@ -1317,10 +1366,15 @@ void ChatController::registerTools()
     ToolSpec agent;
     agent.name = QStringLiteral("chat.agent_status");
     agent.description = QStringLiteral("Declare whether an agent runtime is attached and answers messages (used by the agent runtime).");
-    agent.schema = TR::obj({{QStringLiteral("connected"), TR::boolean()}}, {QStringLiteral("connected")});
+    agent.schema = TR::obj({{QStringLiteral("connected"), TR::boolean()}, {QStringLiteral("problem"), TR::str(QStringLiteral("tests: the raw cause when not connected (Details)"))}},
+                           {QStringLiteral("connected")});
     agent.effect = ToolSpec::View;
     agent.agent = false;
     agent.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+        if (a.contains(QLatin1String("problem"))) {
+            self->setAgentAvailable(a.value(QLatin1String("connected")).toBool(), a.value(QLatin1String("problem")).toString());
+            return QJsonObject{{QStringLiteral("connected"), self->agentConnected()}};
+        }
         self->m_agentConnected = a.value(QLatin1String("connected")).toBool();
         Q_EMIT self->agentConnectedChanged();
         return QJsonObject{{QStringLiteral("connected"), self->agentConnected()}};

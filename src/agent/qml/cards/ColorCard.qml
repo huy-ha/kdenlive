@@ -331,7 +331,7 @@ CardFrame {
         var p = {}
         for (var i = 0; i < gradeKeys.length; ++i) if (base[gradeKeys[i]] !== undefined || grade[gradeKeys[i]] !== undefined)
             p[gradeKeys[i]] = baseOf(gradeKeys[i])
-        commit(p, "Reset to technical", "reset")
+        commit(p, "Back to the natural look", "reset")
     }
     // Undo the card's OWN last action, never someone else's.
     // A true undo (stepping the project's undo stack back) is only safe if nothing was pushed since: the card asks for
@@ -516,8 +516,8 @@ CardFrame {
             spacing: Theme.space3
             Icon { name: "warning"; color: Theme.warn; Layout.alignment: Qt.AlignTop }
             UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2
-                     text: "Preview only: this version of the editor cannot save grades yet. The frame shows your changes, "
-                           + "but nothing is written to the project and there is nothing to undo." }
+                     text: "This look can't be kept yet. The frame shows your changes, "
+                           + "but it isn't kept in the film yet and there is nothing to undo." }
         }
 
         // where the change applies, and how the frame is compared
@@ -541,7 +541,7 @@ CardFrame {
             }
             Segmented {
                 model: [{ text: "Graded", tooltip: "Show the grade" }, { text: "Split", tooltip: "Before / after wipe: drag the line" },
-                        { text: "Original", tooltip: "Show the frame without this card's changes" }]
+                        { text: "Original", tooltip: "Show the frame without these changes" }]
                 currentIndex: ["graded", "split", "original"].indexOf(card.compare)
                 enabled: !card.loading
                 onActivated: (i) => { card.compare = ["graded", "split", "original"][i]; card.saveUi({ compare: card.compare }) }
@@ -669,7 +669,7 @@ CardFrame {
                 Button { small: true; variant: "quiet"; icon: "undo"; text: "Undo"; visible: card.lastAction !== null && !statusRow.showError && card.saveAvailable
                          enabled: card.canUndo
                          busy: card.undoing
-                         tooltip: "Undo this card's last change: " + (card.lastAction ? card.lastAction.label.toLowerCase() : "")
+                         tooltip: "Undo the last change here: " + (card.lastAction ? card.lastAction.label.toLowerCase() : "")
                          onClicked: card.undoLast() }
             }
             Item { Layout.fillWidth: true }
@@ -693,20 +693,20 @@ CardFrame {
                 elide: Text.ElideRight
                 // the Undo promise only when it is true: saving works, nothing failed, nothing waits to be saved
                 text: !card.canEdit ? ""
-                      : !card.saveAvailable ? "Preview only · not saved"
+                      : !card.saveAvailable ? "Preview only · not kept yet"
                       : card.error.length ? ""
-                      : card.optionPending ? "Editing option " + (card.payload.letter || "") + " · not applied to the sequence"
-                      : card.commitQueue.length > 0 || card.committing ? "Saving…"
+                      : card.optionPending ? "Editing option " + (card.payload.letter || "") + " · not applied to the cut"
+                      : card.commitQueue.length > 0 || card.committing ? "Keeping…"
                       : Object.keys(card.changes).length ? Object.keys(card.changes).length + " change"
                         + (Object.keys(card.changes).length > 1 ? "s" : "") + " · each one is a step in Undo"
                       : "Every change is one step in Undo"
             }
             Button { text: "Apply " + (card.payload.letter || "option"); visible: card.optionPending; enabled: card.canEdit && !card.applyingOption
                      busy: card.applyingOption
-                     tooltip: "Apply option " + (card.payload.letter || "") + " with these adjustments to the whole sequence (one undo step each)"
+                     tooltip: "Apply option " + (card.payload.letter || "") + " with these adjustments to the whole cut (one undo step each)"
                      onClicked: card.applyOption() }
             Button { text: "Reset all"; icon: "reset"; enabled: card.canEdit && !card.atBase; onClicked: card.resetAll()
-                     tooltip: card.saveAvailable ? "Back to the technical grade (one undo step)" : "Back to the technical grade" }
+                     tooltip: card.saveAvailable ? "Back to the natural look (one undo step)" : "Back to the natural look" }
             Button { text: "Done"; primary: true; enabled: !card.loading; busy: card.pending; onClicked: card.finish() }
         }
     }

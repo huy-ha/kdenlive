@@ -42,7 +42,7 @@
 #include <mlt++/MltProducer.h>
 #include <mlt++/MltProfile.h>
 
-QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId);
+QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId, const QString &label = QString());
 QString agenticLogFrame(const QString &binName, double seconds, double *squeeze);
 QString agenticLibraryRoot();
 
@@ -289,7 +289,7 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
         return cell;
     }
     const int src = bestClip.value(QLatin1String("in")).toInt() + position - bestClip.value(QLatin1String("position")).toInt();
-    cell.frame = agenticLogFrame(bestClip.value(QLatin1String("name")).toString(), src / qMax(1.0, fps()), &cell.squeeze);
+    cell.frame = agenticLogFrame(fileOf(bestClip), src / qMax(1.0, fps()), &cell.squeeze);
     cell.lut = gradeLut(t->getClipEffectStackModel(best));
     if (cell.lut.isEmpty()) {
         if (auto bc = binClip(t->getClipBinId(best))) {
@@ -453,7 +453,7 @@ void registerMonitorTools()
                  if (path.isEmpty()) {
                      path = QStringLiteral("%1/frame-%2-%3.png").arg(frameDir()).arg(QDateTime::currentMSecsSinceEpoch()).arg(position);
                  }
-                 const QString caption = QStringLiteral("%1 at frame %2").arg(binId.isEmpty() ? sequenceName(uuid) : binClip(binId)->clipName()).arg(position);
+                 const QString caption = QStringLiteral("%1 at frame %2").arg(binId.isEmpty() ? sequenceName(uuid) : shotLabel(binClip(binId))).arg(position);
                  // fast (default up to 960 px): the ingest's frame through the clip's grade; full: a real render of the graph
                  QList<FastCell> fast;
                  if (str(args, "quality", width <= 960 ? QStringLiteral("fast") : QStringLiteral("full")) == QLatin1String("fast")) {
@@ -462,7 +462,7 @@ void registerMonitorTools()
                          fast << fastCellAt(t, listClips(t, false), position);
                      } else if (auto bc = binClip(binId)) {
                          FastCell c;
-                         c.frame = agenticLogFrame(bc->clipName(), position / qMax(1.0, fps()), &c.squeeze);
+                         c.frame = agenticLogFrame(shotFile(bc), position / qMax(1.0, fps()), &c.squeeze);
                          c.lut = gradeLut(bc->getEffectStack());
                          fast << c;
                      }
@@ -524,7 +524,7 @@ void registerMonitorTools()
                      return;
                  }
                  const double rate = qMax(1.0, fps());
-                 const QString name = bc->clipName();
+                 const QString name = shotFile(bc);
                  QString lut;
                  if (kind == QLatin1String("strip")) {
                      lut = gradeLut(t->getClipEffectStackModel(cid));
@@ -921,10 +921,11 @@ void registerMonitorTools()
                     // pictures: without frames the card would wait forever
                     const QJsonObject facts = clipFacts(t, clipId);
                     const double f = qMax(1.0, fps());
-                    const QJsonArray frames = agenticColorFrames(facts.value(QLatin1String("name")).toString(), facts.value(QLatin1String("in")).toDouble() / f,
-                                                                 facts.value(QLatin1String("out")).toDouble() / f, clipId);
+                    const QJsonArray frames = agenticColorFrames(fileOf(facts), facts.value(QLatin1String("in")).toDouble() / f,
+                                                                 facts.value(QLatin1String("out")).toDouble() / f, clipId,
+                                                                 facts.value(QLatin1String("name")).toString());
                     if (frames.isEmpty()) {
-                        payload.insert(QStringLiteral("error"), QStringLiteral("No analysed frames for this clip: ingest it first."));
+                        payload.insert(QStringLiteral("error"), QStringLiteral("No pictures of this shot yet. Nothing changed. They appear once I have got to know this footage."));
                     }
                     payload.insert(QStringLiteral("frames"), frames);
                     payload.insert(QStringLiteral("targets"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("shot")}, {QStringLiteral("label"), QStringLiteral("This shot")},

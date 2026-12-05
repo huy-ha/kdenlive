@@ -74,7 +74,7 @@ FocusScope {
         Icon { anchors.horizontalCenter: parent.horizontalCenter; name: img.status === Image.Error ? "warning" : "film"; color: Theme.text3
                size: Theme.iconSizeLarge }
         UiText { anchors.horizontalCenter: parent.horizontalCenter; role: "meta"
-                 text: img.status === Image.Error ? "Could not load" : f.placeholder; visible: text.length > 0 }
+                 text: img.status === Image.Error ? "Picture not ready" : f.placeholder; visible: text.length > 0 }
     }
     Rectangle { anchors.fill: parent; radius: Theme.radiusFrame; color: "transparent"; border.width: Theme.borderWidth; border.color: Theme.pictureEdge }
     Rectangle {

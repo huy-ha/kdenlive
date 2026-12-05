@@ -520,7 +520,7 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `proposal.diff` | what a proposal changes: added, removed, moved, trimmed, regraded, gain, other effects, length; as `text` (one line per change) and data |
 | `proposal.preview` | show the proposal (or `side: original`) |
 | `proposal.merge` | the proposal becomes the current version; the previous one is archived as `<name> vN` in `Versions`; nested uses re-pointed |
-| `proposal.discard` | archive the proposal as `<name> (discarded)` in `Versions/Discarded`; if the copy is in front (tab or current id), the original is shown again |
+| `proposal.discard` | archive the proposal as `<name> · let go` in `Versions/Discarded`; if the copy is in front (tab or current id), the original is shown again |
 | `monitor.seek` | move the timeline viewer (or the clip viewer, `binId`) to a time (alias `seek`) |
 | `monitor.frame` | one frame of a sequence or bin clip at a width (default 960). `quality: fast` (default up to 960 px): the ingest's cached frame (`frames_log`, one per second) cropped to fill after de-squeeze and passed through the clip's own grade cube on a worker thread, ~0.1 s; `full`: a real render of the whole graph (titles, transitions, layered tracks), seconds. Cells without cached frames are rendered |
 | `monitor.play_range` | play `from`..`to` of `sequence` in the timeline viewer and park at `to` (a newer call replaces the watcher; a pause by the artist ends it) |
@@ -528,6 +528,8 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `monitor.contact_sheet` | many frames on one JPEG: after every cut (`at: cuts`, default), `middles`, `even` (count), or `positions`; same `quality` (a 26-cell sheet: 0.05 to 0.2 s fast, ~21 s full). At most 64 frames (more `positions` are refused with a plain message; `cuts` and `even` stop at 64); the cell width shrinks so the sheet stays at most 4096 px wide and 32 MP (`cellWidth` in the result); drawn and encoded on a worker thread. Rendered cells (no cached frame) need the sequence's XML, written on the GUI thread (about 0.3 s for 2,000 clips) |
 | `library.shoot_sheets` | one labelled sheet per shoot (every clip's thumbnail with clip id and length, title row), cached in `<library>/sheets/`, made at the end of every ingest; how the agent finds footage by content |
 | `library.title_shoot` | a short descriptive title for a shoot (`shoot`, `title`): `library.json` summary (the ingest's name is kept as `dateTitle`), `documents.json`, and the open document's bin folder and string-out (one undo step). Only folders of the old title that hold the shoot's clips are renamed; in sequence names only a trailing "– <old title>"; a bins-list entry only when it is the only one of that name (else `ambiguous`). The library files are written first; if that fails nothing is renamed |
+| `library.caption_shots` | [flow-words] names shots by what they show, many at once (`captions: [{shot, caption}]`; one call per shoot). Writes `captionBase` / `caption` / `captionBy` (facts, assistant, artist) into `library.json`; identical captions are told apart (" · 2"); a caption the artist gave is never replaced by the assistant. The caption becomes the bin clip's display name (`kdenlive:clipname`, outside the undo history; the camera file name stays the clip's source and is reported as `file`) through `AgentTools::applyCaptionsToOpenDocument`. Placeholder captions ("Picnic · shot 3 · 0:14") and shot numbers are made when footage arrives and whenever a document opens (`AgentTools::refreshCaptions`) |
+| `library.title_film` | [flow-words] the film's working title (`library.json` `library.title`, `titleBy`); the chat's `library.title` ("Untitled film" until named) |
 | `proposal.revise` | the running task continues an open proposal (later edits go there); from a card with `request`, asks the assistant for that change in it |
 | `history.undo_task` | undo what the assistant just did: discard its last task's open proposal, or undo that task's own direct steps when they are, command for command, the top of the undo stack and nothing was undone since |
 | `ui.select` | select timeline clips or a bin clip |
@@ -999,7 +1001,7 @@ default and alternative schemes). Each opens its card on the target the editor r
 | Colour | the selected clip, else the clip under the playhead |
 | Levels | the selected clips, else the whole active sequence |
 | Looks | `grade.options` for the active sequence (the artist chooses; nothing is applied) |
-| Library | a library card with every clip of the open library |
+| Footage | a footage card with every shot of the film (the old "library" command stays understood) |
 
 A launcher that cannot act is dimmed and its tooltip (and Accessible description) says why ("No sequence is open.",
 "Select a clip, or put the playhead over one."). Its state comes from `instant.commands`; the composer refreshes it on a
@@ -1008,11 +1010,12 @@ reason in a status line when it cannot act. Stabilise has a reserved row in `com
 
 ### 10.2 Slash commands
 
-"/" at the start of the composer opens `qml/views/SlashMenu.qml` above the field: trim, colour, levels, looks, library,
-undo, redo, play, save, stop (the running task), filtered as the artist types (aliases: color, wb, grade, audio,
+"/" at the start of the composer opens `qml/views/SlashMenu.qml` above the field: trim, colour, levels, looks, footage,
+undo, redo, play, stop (the running work); /library and /save stay understood but are not offered (/save still saves and
+answers "Kept.": work is kept by itself), filtered as the artist types (aliases: color, wb, grade, audio,
 options, cancel). Up / Down move, Return runs the highlighted one here, Right at the end of the text completes it (Tab
 moves the focus in a QQuickWidget before the field sees it), Escape closes the menu and keeps the text. Arguments:
-`/trim 3` = the cut after clip 3, `/colour last`, `/levels music`, `/play start`, `/play 4`. A command that cannot run
+`/trim 3` = the cut after shot 3, `/colour last`, `/levels music`, `/play start`, `/play 4`. A command that cannot run
 ("/trim 99") answers with one sentence. An unknown "/word" is sent to the chat agent as text. `chat.send` with a "/"
 text takes the same path.
 
@@ -1074,3 +1077,15 @@ offered to a model.
 - `agentic/dev/agenttests/instant_ui.py`: launchers by pointer clicks, the slash menu by real keys (type, Return, Down,
   Right, Escape), the Chat menu actions, a disabled launcher and its reason; times from the input event to the card
   (budget 150 ms median, warm).
+
+## 11. Words (flow-words)
+
+Every string the artist can see follows `VOCABULARY.md`; `DESIGN.md` section 14 holds the nine flow rules.
+- Shots are named by their caption everywhere: tool results carry `name` (the caption), `shot` (a stable number in the
+  footage) and `file` (the camera file, for Details and for matching the analysis; never said). Code that needs the
+  analysis id of a clip uses `AgentTools::shotStem` / `fileOf`, never the display name.
+- Failures are one sentence in three parts; raw causes go to `payload.details` (status lines), `payload.errorDetails`
+  (task cards) and `CardFrame.errorDetails` (any card, shown behind its title bar's Details button), and to the trace.
+  `AgentTools::artistSafe` (C++) and `Tools.artistSafe` (QML) decide whether a refusal may be shown as it is.
+- `controls/Details.qml` is the one Details disclosure; the agent's tool lines live inside it.
+- `agentic/dev/tooltests/words.py` is the words test (static sources; `--socket` adds the live strings).

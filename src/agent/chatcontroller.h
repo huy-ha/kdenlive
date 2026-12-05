@@ -196,6 +196,7 @@ Q_SIGNALS:
     void projectChanged(const QVariantMap &change);
 
 private:
+    void adoptFilmTitle();
     bool m_keyboardFocus{false};
     QMimeData *clipMime(const QStringList &binIds, const QStringList &paths) const;
     bool syntheticDragEvent(QEvent *e);

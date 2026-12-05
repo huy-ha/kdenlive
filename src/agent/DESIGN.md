@@ -131,10 +131,8 @@ body
 
 - **Your turn:** a block in `panelAlt` with a 2 px `userMark` rule on the left, a `meta` line ("You  10:11"), and `body` text. No bubbles.
 - **The agent's turn:** `UiText role: "agent"` (13 px, `textAgent`), with no box, at most `bubbleMaxWidth` wide. While the agent streams, `BusyDots` show in `agentMark`.
-- **Tool activity:** one `ToolLine` per call, in monospace and dim.
-  - It shows a status mark, the tool, a short argument summary and the duration.
-  - It links to the card the call produced (`linkActivated(cardId)`, which scrolls to the card and expands it).
-  - Group consecutive lines and collapse them after the turn ends.
+- **Tool activity** is not in the artist's view (section 14). The steps of a piece of work show as film verbs on its
+  progress card ("Looking at the picnic shots"); the tool lines, durations and costs live in that card's `Details`.
 - **Composer:** context chips (`Chip kind: "context"`, with an icon and removable) on an "Applies to" row above the field. Attachments are `Chip kind: "attach"`.
 
 *MessageDelegate.qml, Composer.qml and ChatView.qml belong to the foundation. They still draw user bubbles and have no
@@ -213,10 +211,10 @@ These controls are *controlled*. A card binds `value` to its payload and updates
 ## 11. Wording
 
 - Use sentence case everywhere: titles, buttons, menu items, chips. ("Copy to scene", not "Copy To Scene".)
-- Use plain words: "Merge", "Discard", "Pick neutral", "Reset to technical". Not "Commit", "Nuke" or "Apply LUT xform".
-- Put the outcome first, then the details: "Moved the cut 3 frames earlier (C015 → C016)".
+- Use film words from `VOCABULARY.md`: "Keep this version", "Let it go", "Pick neutral", "Back to the natural look". Not "Merge", "Commit", "Nuke" or "Apply LUT xform".
+- Put the outcome first, then the details: "Moved the cut half a second earlier (wide of the lake → the dog jumps)".
 - No exclamation marks, no "successfully", no apologies.
-- Errors say what failed and what still works: "Could not measure 2 clips: the audio stream is missing."
+- Failures have three parts: what did not happen, what is unchanged, what to do next: "I couldn't measure two shots. Their levels are unchanged. Try again". The raw cause goes into `Details`.
 - A tooltip names the action, plus its shortcut when there is one.
 
 ![Do and don't: wording](qml/dev/doc/wording.png)
@@ -254,3 +252,53 @@ These controls are *controlled*. A card binds `value` to its payload and updates
 
 ![Gallery, controls at 1x](qml/dev/doc/gallery-controls-1x.png)
 ![Gallery, sample cards at 1x](qml/dev/doc/gallery-cards-1x.png)
+
+## 14. Flow
+
+The artist edits a film; the assistant takes care of the computer. These nine rules come from the judges of the
+"flow" designs (`_notes/flow/`) and override anything above that disagrees. The words follow `VOCABULARY.md`.
+
+1. **What may happen silently.** Housekeeping and set-up, always. Sound hygiene that changes nothing the artist chose
+   goes straight into the cut and is listed with its own undo. Anything that changes picture timing, speed or colour
+   in a cut the artist is working on is offered, never applied: no silent slow motion, no cuts snapped to words, no
+   shaky starts trimmed, no colour matched or exposure evened on shots the artist has touched. The technical base look
+   at set-up, before the artist has touched a shot, stays automatic. Looks are only ever options.
+2. **No faces.** No grouping of people by face, no "People" filter, nothing that clusters or names the people in the
+   footage, unless the artist asks for it explicitly.
+3. **The artist's undo is the artist's.** ⌘Z undoes what the artist did last, never an automatic fix made in between;
+   automatic fixes are reversed from the line that announced them, by a compensating operation on the thing they
+   touched.
+4. **Nothing automatic runs under the artist's hands**: only when the editor is idle (not during playback, a drag or
+   typing), off the interface thread where possible, and never on a cut the artist trimmed by hand in the last
+   minutes.
+5. **Nothing is deleted to tidy up.** A version that is let go is archived (deleting a sequence clears the undo
+   history); nothing that playback needs is cleaned away.
+6. **"No save" must be real**: a true save and a snapshot to go back to, not the classic recovery file. Answering a
+   save question automatically is only safe after a snapshot.
+7. **Words are fixed at the source**, not rewritten afterwards: tools return shots under the names the artist sees
+   (their captions), the prompts carry the vocabulary, cards build their sentences from film words. No filter
+   rewrites sentences; the words test (`agentic/dev/tooltests/words.py`) guards the sources.
+8. **Documents stay for now, out of sight.** One document per frame shape remains, and opening one clears undo. There
+   is no document switcher in the artist's face: scenes are simply scenes; opening one that lives in the other
+   document saves and snapshots first, switches by itself and says one line ("Opened the night walk; your place in
+   the picnic is kept").
+9. **Privacy.** Nothing derived from footage leaves the Mac except through the assistant's own model when the artist
+   has allowed pictures; camera file names, paths and location data never appear in the chat. People are described
+   only by what is visible and generic ("a person", "two people", "the baby", "a child", "the dog"): never who they
+   might be, never gender, ethnicity, health or any other attribute.
+
+### 14.1 The pieces that carry these rules
+
+- **Shot captions.** A shot's caption is its display name in the editor itself (the bin clip's name; the camera file
+  name stays in the clip's properties and in Details). One function gives the label of a shot everywhere
+  (`AgentTools::shotLabel`); tool results carry the caption as `name`, a stable `shot` number, and the camera file in
+  `file`, which the prompts tell the assistant never to say.
+- **Details** (`controls/Details.qml`): one quiet disclosure, opened from the line or card it concerns, holding that
+  thing's technical truth in a calm monospace block. It is the only place where the computer words of
+  `VOCABULARY.md` may appear.
+- **Failures**: `card.artistError(sentence, raw)` and the chat's notices show the three-part sentence; the raw cause
+  goes to Details and the trace.
+- **Defaults the filmmaker has not decided** (easy to change in `agentic` settings): footage already on the Mac stays
+  where it is; footage on a removable card is copied to the film's own place and checked before the card is called
+  safe; high-frame-rate shots are offered as slow motion, not applied; widescreen-lens and regular footage stay
+  separate scenes, each in its own shape; nothing runs overnight or in the cloud on its own.

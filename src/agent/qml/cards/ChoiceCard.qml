@@ -198,7 +198,7 @@ CardFrame {
             Layout.fillWidth: true
             visible: card.open && card.p.allowOther !== false
             placeholder: "None of these, because…"
-            sendTooltip: "Tell the agent"
+            sendTooltip: "Tell the assistant"
             onSubmitted: (t) => card.none(t)
         }
 

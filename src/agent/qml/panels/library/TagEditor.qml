@@ -33,7 +33,7 @@ B.Popup {
 
     contentItem: ColumnLayout {
         spacing: Theme.space3
-        UiText { role: "title"; text: pop.clips.length === 1 ? "Tag " + pop.clips[0].name : "Tag " + pop.clips.length + " clips"; Layout.fillWidth: true }
+        UiText { role: "title"; text: pop.clips.length === 1 ? "Tag " + pop.clips[0].name : "Tag " + pop.clips.length + " shots"; Layout.fillWidth: true }
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: Theme.controlHeight
@@ -68,6 +68,6 @@ B.Popup {
                 }
             }
         }
-        UiText { role: "meta"; text: "Tags you add are yours; the agent's tags stay as they are."; Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone }
+        UiText { role: "meta"; text: "Tags you add are yours; the assistant's stay as they are."; Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone }
     }
 }

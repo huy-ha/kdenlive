@@ -25,6 +25,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -48,7 +49,13 @@ QJsonObject libraryClips()
     static QString cachedPath;
     static QDateTime cachedTime;
     static QJsonObject cached;
+    static QElapsedTimer lastCheck;
     const QString path = libraryRoot() + QStringLiteral("/library.json");
+    // [flow-words] shot labels read this per clip (clipFacts): stat the file at most every half second
+    if (path == cachedPath && lastCheck.isValid() && lastCheck.elapsed() < 500) {
+        return cached;
+    }
+    lastCheck.start();
     const QFileInfo fi(path);
     if (path == cachedPath && fi.lastModified() == cachedTime) {
         return cached;
@@ -274,7 +281,7 @@ QJsonObject cardPayload(const QString &cardId)
 
 /** Frames for a colour card opened on one timeline clip (ui.open_panel color): log frames of the ingest at the clip's
     in point, middle and out point (seconds in the source), with its de-squeeze. Empty without an ingest library. */
-QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId)
+QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId, const QString &label)
 {
     QJsonArray out;
     const QString clip = stem(binName);
@@ -289,7 +296,7 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
         }
         if (!dup) {
             out.append(QJsonObject{{QStringLiteral("src"), QUrl::fromLocalFile(f).toString()}, {QStringLiteral("clipId"), clipId},
-                                   {QStringLiteral("label"), binName}, {QStringLiteral("pixelAspect"), squeezeOf(clip)}});
+                                   {QStringLiteral("label"), label.isEmpty() ? binName : label}, {QStringLiteral("pixelAspect"), squeezeOf(clip)}});
         }
     }
     return out;
@@ -309,6 +316,11 @@ QString agenticLogFrame(const QString &binName, double seconds, double *squeeze)
 QString agenticLibraryRoot()
 {
     return libraryRoot();
+}
+
+QJsonObject agenticLibraryClips()
+{
+    return libraryRoot().isEmpty() ? QJsonObject() : libraryClips();
 }
 
 namespace AgentTools {
@@ -360,7 +372,7 @@ void registerGradeCardTools()
                 if (!c.value(QLatin1String("track")).toString().startsWith(QLatin1Char('V'))) {
                     continue;
                 }
-                const QString id = stem(c.value(QLatin1String("name")).toString());
+                const QString id = stem(AgentTools::fileOf(c));
                 if (!idsOf.contains(id)) {
                     shots << c;
                 }
@@ -377,7 +389,7 @@ void registerGradeCardTools()
             }
             QJsonArray allIds;
             for (const QJsonObject &c : pick) {
-                for (int id : idsOf.value(stem(c.value(QLatin1String("name")).toString()))) {
+                for (int id : idsOf.value(stem(AgentTools::fileOf(c)))) {
                     allIds.append(id);
                 }
             }
@@ -391,7 +403,7 @@ void registerGradeCardTools()
                 QJsonArray clips;
                 QHash<QString, QJsonObject> base;
                 for (const QJsonObject &c : pick) {
-                    const QString id = stem(c.value(QLatin1String("name")).toString());
+                    const QString id = stem(AgentTools::fileOf(c));
                     const double mid = (c.value(QLatin1String("in")).toInt() + c.value(QLatin1String("out")).toInt()) / 2.0 / fps;
                     const QString frame = logFrame(id, mid);
                     QJsonArray ids;
@@ -447,14 +459,14 @@ void registerGradeCardTools()
                 }
                 const QString seqName = seq.value(QLatin1String("name")).toString();
                 const QVariantMap payload{
-                    {QStringLiteral("title"), args.value(QLatin1String("title")).toString(QStringLiteral("Grade options"))},
-                    {QStringLiteral("scene"), seqName},
+                    {QStringLiteral("title"), args.value(QLatin1String("title")).toString(QStringLiteral("Looks"))},
+                    {QStringLiteral("scene"), AgentTools::cutLabel(seqName)},
                     {QStringLiteral("clips"), clips.toVariantList()},
                     {QStringLiteral("options"), opts.toVariantList()},
                     {QStringLiteral("target"), QVariantMap{{QStringLiteral("kind"), QStringLiteral("sequence")},
                                                            {QStringLiteral("id"), seq.value(QLatin1String("uuid")).toString()},
                                                            {QStringLiteral("sequence"), seq.value(QLatin1String("uuid")).toString()},
-                                                           {QStringLiteral("label"), seqName}}},
+                                                           {QStringLiteral("label"), AgentTools::cutLabel(seqName)}}},
                     {QStringLiteral("tools"), TR::self()->names()}};
                 const QString cardId = ChatController::self()->postCard(QStringLiteral("grade-options"), payload, {{QStringLiteral("taskId"), reply.context().taskId}});
                 shownAt().insert(cardId, QDateTime::currentMSecsSinceEpoch());
@@ -795,7 +807,7 @@ QJsonObject side(const QJsonObject &c, bool outgoing)
 {
     const int in = c.value(QLatin1String("in")).toInt(), out = c.value(QLatin1String("out")).toInt();
     const double speed = c.value(QLatin1String("speed")).toDouble(1.0);
-    int media = mediaFrames(c.value(QLatin1String("name")).toString());
+    int media = mediaFrames(AgentTools::fileOf(c));
     if (media <= 0) {
         if (auto clip = binClip(c.value(QLatin1String("bin")).toVariant().toString())) {
             media = int(clip->frameDuration());

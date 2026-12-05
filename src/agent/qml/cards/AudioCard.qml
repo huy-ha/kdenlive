@@ -100,7 +100,7 @@ CardFrame {
         }
         var known = c.lufs !== undefined && c.lufs !== null
         return {
-            clipId: String(c.clipId), name: c.name || ("Clip " + (i + 1)), thumb: resolve(c.thumb), waveform: resolve(c.waveform),
+            clipId: String(c.clipId), name: c.name || ("Shot " + (i + 1)), thumb: resolve(c.thumb), waveform: resolve(c.waveform),
             meta: [c["class"] || "", c.duration_s ? duration(c.duration_s) : ""].filter(function (x) { return x.length }).join(" · "),
             measured: known ? c.lufs : NaN, truePeak: c.truePeak !== undefined && c.truePeak !== null ? c.truePeak : NaN,
             gain: gain, muted: muted, flag: reasons.join("; "), clipFlag: clipR, quietFlag: quietR, note: "",
@@ -167,8 +167,8 @@ CardFrame {
                     }
                     continue
                 }
-                if (!l) { rows.setProperty(i, "error", "This clip is no longer in the sequence."); continue }
-                if (r.error === "This clip is no longer in the sequence.") rows.setProperty(i, "error", "")
+                if (!l) { rows.setProperty(i, "error", "This shot is no longer in the cut."); continue }
+                if (r.error === "This shot is no longer in the cut.") rows.setProperty(i, "error", "")
                 var g = typeof l.gain === "number" ? l.gain : l.gainDb
                 if (typeof g === "number" && Math.abs(g - r.gain) > 0.05) { rows.setProperty(i, "gain", g); stale = true }
                 if (l.muted !== undefined && (l.muted === true) !== r.muted) { rows.setProperty(i, "muted", l.muted === true); stale = true }
@@ -203,7 +203,7 @@ CardFrame {
                 out.push(c)
             }
             card.call("ui.card", { op: "update", id: cardId, payload: { clips: out } })
-        }, function (e) { localMeasuring = false; cardError = card.artistError(e, "Could not measure the clips") })
+        }, function (e) { localMeasuring = false; cardError = card.artistError(e, "Couldn't listen to the shots") })
     }
     function saveNormalised() {
         saveUi({ normalised: undoSnapshot || lastNote.length ? { snapshot: undoSnapshot, undoIndex: undoIndex, note: lastNote } : null })
@@ -346,7 +346,7 @@ CardFrame {
     // plays the clip's range in the viewer and parks at its end (monitor.play_range); a note, never a flag (audio-7)
     function play(i) {
         var r = rows.get(i)
-        if (r.position < 0) { rows.setProperty(i, "note", "This clip's place in the sequence is not known"); return }
+        if (r.position < 0) { rows.setProperty(i, "note", "Where this shot sits in the cut isn't known"); return }
         var a = { from: r.position, to: r.position + Math.max(1, r.frames || Math.round(r.duration * (payload.fps || 24))) }
         if (payload.sequence) a.sequence = String(payload.sequence)
         card.call("monitor.play_range", a).then(function () {}, function (e) { cardError = card.artistError(e, "Could not play") })
@@ -372,7 +372,7 @@ CardFrame {
                 undoIndex = res && res.undoIndex !== undefined && res.undoIndex !== null ? res.undoIndex : -1
                 revision++
                 // the tool says what was actually reached (peak-limited clips stay below the target); never claim the target
-                lastNote = res && res.text ? res.text : "Normalised " + n + " clip" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
+                lastNote = res && res.text ? res.text : "Normalised " + n + " shot" + (n === 1 ? "" : "s") + " to " + fmt(reached, 0) + " LUFS"
                 saveNormalised()
                 card.emitEvent("normalized", { preset: t.id, target_lufs: reached, clips: n })
                 if (!measuredProgramme) measureProgramme()
@@ -383,11 +383,11 @@ CardFrame {
                 done((lv && lv.clips) || [], false)
             }, function (e) {
                 normalising = false
-                cardError = "Normalised, but the new gains could not be read back (" + e + "). The levels shown here may be out of date."
+                cardError = "Evened out, but I couldn't read the new levels back; the numbers here may be out of date. Reopen levels to see them."
             })
         }, function (e) {
             normalising = false
-            cardError = "Could not normalise: " + e + ". Gains are unchanged; you can still set them per clip."
+            cardError = "Couldn't even out the levels; they are unchanged. You can still set them shot by shot."
         })
     }
     // Undo only our own command: the top of the undo stack must still be the normalise (index === undoIndex).
@@ -398,7 +398,7 @@ CardFrame {
         card.call("project.undo_stack", {}).then(function (st) {
             if (!st || st.index !== want) {
                 undoIndex = -1; saveNormalised()
-                cardError = "Other changes were made after the normalisation, so it can no longer be undone from here. Use Edit › Undo."
+                cardError = "Other changes were made after the normalisation, so it can no longer be undone from here. Press ⌘Z to undo it."
                 return
             }
             card.call("project.undo_stack", { "do": "undo", expectIndex: want }).then(function () {
@@ -446,11 +446,11 @@ CardFrame {
                 UiText {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: card.preset ? "Ready to apply: " + card.fmt(card.preset.db, 1) + " dB on " + (rows.count === 1 ? rows.get(0).name : rows.count + " clips")
+                    text: card.preset ? "Ready to apply: " + card.fmt(card.preset.db, 1) + " dB on " + (rows.count === 1 ? rows.get(0).name : rows.count + " shots")
                                         + ".  Return applies, Esc drops it." : ""
                 }
                 Button { small: true; text: "Drop"; tooltip: "Forget this change (Esc)"; onClicked: card.dropPending() }
-                Button { small: true; primary: true; text: "Apply"; tooltip: "Change the gain, one undo step per clip (Return)"; onClicked: card.applyPending() }
+                Button { small: true; primary: true; text: "Apply"; tooltip: "Change the level, one undo step per shot (Return)"; onClicked: card.applyPending() }
             }
         }
         width: parent.width
@@ -472,9 +472,9 @@ CardFrame {
                         spacing: Theme.space2
                         UiText { role: "value"; font.pixelSize: Theme.fontSizeLarge; font.weight: Theme.fontWeightMedium
                                  text: isNaN(card.programme.lufs) ? "—" : progCol.approx + card.fmt(card.programme.lufs, 1)
-                                 Tooltip { text: card.programme.partial ? "Shown once every clip is measured (" + card.programme.missing + " still to measure)"
-                                                 : card.programme.measured ? "Measured on the mix of the sequence"
-                                                 : "Estimated from each clip's loudness and gain, not measured on the mix (overlaps and fades are ignored)"
+                                 Tooltip { text: card.programme.partial ? "Shown once every shot is measured (" + card.programme.missing + " still to measure)"
+                                                 : card.programme.measured ? "Measured on the mix of the cut"
+                                                 : "Estimated from each shot's level, not measured on the mix (overlaps and fades are ignored)"
                                            shown: progMouse.containsMouse }
                                  MouseArea { id: progMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton } }
                         UiText { role: "label"; text: "LUFS"; anchors.baseline: parent.children[0].baseline }
@@ -519,7 +519,7 @@ CardFrame {
                     variant: "primary"
                     enabled: card.interactive && rows.count > 0 && !card.measuring
                     busy: card.normalising
-                    tooltip: "Set every clip to " + card.fmt(card.target.lufs, 0) + " LUFS, peaks ≤ " + card.fmt(card.target.peak, 0) + " dBTP (one undo step)"
+                    tooltip: "Set every shot to " + card.fmt(card.target.lufs, 0) + " LUFS, peaks ≤ " + card.fmt(card.target.peak, 0) + " dBTP (one undo step)"
                     onClicked: card.normaliseAll()
                 }
             }
@@ -540,7 +540,7 @@ CardFrame {
                     anchors.fill: parent
                     visible: card.measuring
                     spacing: Theme.space4
-                    UiText { text: payload.total ? "Measuring " + (payload.measured || 0) + " of " + payload.total + " clips" : "Measuring " + rows.count + " clips…" }
+                    UiText { text: payload.total ? "Measuring " + (payload.measured || 0) + " of " + payload.total + " shots" : "Measuring " + rows.count + " shots…" }
                     ProgressBar { Layout.fillWidth: true; tone: "agent"
                                   value: payload.total ? (payload.measured || 0) / payload.total : 0 }
                 }
@@ -565,7 +565,7 @@ CardFrame {
                 UiText { color: Theme.textPrimary; text: card.lastNote; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
                 Button { variant: "quiet"; small: true; icon: "undo"; text: "Undo"; visible: card.canUndoNormalise
                          tooltip: "Undo the normalisation (only while nothing else has changed since)"; enabled: card.interactive; onClicked: card.undoNormalise() }
-                UiText { role: "label"; visible: !card.canUndoNormalise; text: "Edit › Undo reverses it" }
+                UiText { role: "label"; visible: !card.canUndoNormalise; text: "⌘Z undoes it" }
             }
             UiText {
                 visible: text.length > 0
@@ -650,8 +650,8 @@ CardFrame {
             Layout.fillWidth: true
             visible: rows.count === 0
             icon: "speaker"
-            title: card.measuring ? "Measuring the clips" : "No clips with audio"
-            text: card.measuring ? "Levels appear here as each clip is measured." : "This sequence has no clips with an audio stream."
+            title: card.measuring ? "Listening to the shots" : "No sound in this cut"
+            text: card.measuring ? "Levels appear here as each shot is measured." : "None of these shots has sound."
         }
     }
 }

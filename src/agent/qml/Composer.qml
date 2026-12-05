@@ -310,7 +310,7 @@ Rectangle {
                             color: Theme.text3
                             width: field.width
                             elide: Text.ElideRight
-                            text: composer.busy ? "Ask for something else  (Cmd+. stops the task)"
+                            text: composer.busy ? "Ask for something else  (Cmd+. stops)"
                                                 : composer.empty ? "Drop footage, or describe the film you want"
                                                 : "Describe what you want, or drop footage"
                         }
@@ -327,7 +327,7 @@ Rectangle {
                     IconButton {
                         implicitHeight: Theme.controlHeightLarge
                         icon: "attach"
-                        tooltip: "Attach files"
+                        tooltip: "Add a reference (a picture or a song)"
                         onClicked: fileDialog.open()
                     }
                     Button {
@@ -336,7 +336,7 @@ Rectangle {
                         visible: composer.busy
                         implicitHeight: Theme.controlHeightLarge
                         text: "Stop"
-                        tooltip: "Stop the running task (Cmd+.)"
+                        tooltip: "Stop what the assistant is doing (Cmd+.)"
                         onClicked: composer.cancelRequested()
                     }
                     IconButton {
@@ -379,7 +379,7 @@ Rectangle {
 
     FileDialog {
         id: fileDialog
-        title: "Attach files"
+        title: "Add a reference (a picture or a song)"
         fileMode: FileDialog.OpenFiles
         onAccepted: {
             for (var i = 0; i < selectedFiles.length; ++i) {

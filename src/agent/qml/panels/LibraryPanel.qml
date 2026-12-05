@@ -46,7 +46,7 @@ Rectangle {
             if (serial !== panel.fetchSerial) return
             panel.error = String(e)
             panel.phase = panel.lib.clips.length ? "ready" : "error"      // keep showing what we had
-            if (panel.phase === "ready") libBrowser.say("Could not refresh the library: " + e, "danger")
+            if (panel.phase === "ready") libBrowser.say("Couldn't refresh your footage; what you see is unchanged. Try again", "danger")
         })
     }
     Component.onCompleted: { fetch(); fetchDocuments() }
@@ -69,7 +69,7 @@ Rectangle {
         var p = d.profile || {}
         var r = p.width && p.height ? p.width / p.height : 0
         var shape = Math.abs(r - 16 / 9) < 0.01 ? "16:9" : r ? r.toFixed(2) + ":1" : (p.display_aspect || "")
-        return (p.width >= 3840 ? "UHD " : "") + shape + " · " + (d.sequences ? d.sequences.length : 0) + " string-outs"
+        return shape + " · " + (d.sequences ? d.sequences.length : 0) + ((d.sequences && d.sequences.length === 1) ? " shoot" : " shoots")
     }
     RowLayout {
         id: docBar
@@ -78,16 +78,16 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Theme.space4; rightMargin: Theme.space4 }
         height: visible ? Theme.controlHeight + Theme.space2 : 0
         spacing: Theme.space3
-        UiText { role: "meta"; text: "Project" }
+        UiText { role: "meta"; text: "Frame shape" }
         Segmented {
             id: docSeg
-            Accessible.name: "Project documents"
+            Accessible.name: "Frame shapes"
             model: panel.documents.map(function (d) { return { text: panel.docLabel(d) } })
             currentIndex: { for (var i = 0; i < panel.documents.length; ++i) if (panel.documents[i].current) return i; return -1 }
             onActivated: (i) => {
                 var d = panel.documents[i]
                 Tools.call(chat, "library.open_document", { document: d.id }).then(function () { panel.fetchDocuments() },
-                    function (e) { libBrowser.say("Could not open " + panel.docLabel(d) + ": " + e, "danger"); panel.fetchDocuments() })
+                    function (e) { libBrowser.say("That didn't open; nothing changed. Try again", "danger"); panel.fetchDocuments() })
             }
         }
         Item { Layout.fillWidth: true }
@@ -115,7 +115,7 @@ Rectangle {
             spacing: Theme.space3
             Spinner { running: parent.visible; color: Theme.agentMark }
             UiText {
-                text: "Analysing · " + (panel.lib.clips.length - panel.pendingCount) + " of " + panel.lib.clips.length + " clips ready"
+                text: "Getting to know your footage · " + (panel.lib.clips.length - panel.pendingCount) + " of " + panel.lib.clips.length + " shots ready"
             }
             ProgressBar {
                 Layout.fillWidth: true
@@ -146,7 +146,7 @@ Rectangle {
             anchors { left: parent.left; leftMargin: Theme.space4; top: parent.top; topMargin: Theme.space3 }
             spacing: Theme.space3
             Spinner { running: panel.phase === "loading" }
-            UiText { text: "Loading the library" }
+            UiText { text: "Loading your footage" }
         }
     }
 
@@ -156,15 +156,15 @@ Rectangle {
         visible: panel.phase === "empty"
         icon: "drop"
         title: "No footage yet"
-        text: "Drop clips or folders anywhere on the chat. The agent sorts them into shoots and scenes and tags them while you describe the film."
+        text: "Drop footage anywhere on the chat. The assistant sorts it into shoots and scenes while you describe the film."
     }
     EmptyState {
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.margin, Theme.cardMaxWidth / 2)
         visible: panel.phase === "error"
         icon: "warning"
-        title: "The library could not be read"
-        text: panel.error + ". The conversation and the project are not affected."
+        title: "Your footage couldn't be shown"
+        text: "The conversation and the film are not affected. Try again"
         Button { text: "Try again"; onClicked: { panel.phase = "loading"; panel.fetch() } }
     }
 }

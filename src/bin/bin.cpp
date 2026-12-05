@@ -6681,7 +6681,7 @@ void Bin::slotBack()
     } else {
         m_itemView->setRootIndex(QModelIndex());
         m_upAction->setEnabled(false);
-        parentWidget()->setWindowTitle(i18nc("@title:window", "Project Bin"));
+        parentWidget()->setWindowTitle(i18nc("@title:window", "Footage")); // agentic fork: film words (src/agent/VOCABULARY.md)
     }
 }
 

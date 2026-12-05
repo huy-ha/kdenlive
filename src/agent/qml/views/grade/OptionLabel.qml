@@ -84,7 +84,7 @@ Item {
         spacing: 0
         visible: ol.interactive
         Button { small: true; variant: "quiet"; text: "Ask again"; visible: ol.canRetry && ol.interactive
-                 tooltip: "Send the same request to the agent again"; onClicked: ol.retry() }
+                 tooltip: "Ask again"; onClicked: ol.retry() }
         IconButton { small: true; icon: "close"; visible: ol.showDismiss; tooltip: ol.status === "pending" ? "Stop waiting for this row" : "Dismiss this row"
                      onClicked: ol.dismiss() }
         Button { small: true; variant: "quiet"; text: "Refine"; visible: !ol.showDismiss

@@ -96,7 +96,7 @@ FocusScope {
         UiText { id: nameText; role: "value"; text: row.name; height: parent.height
                  width: Math.min(implicitWidth, parent.width * 0.5) }
         UiText { role: "label"; color: Theme.text3; height: parent.height; visible: !row.narrow || row.flag.length === 0 && row.error.length === 0
-                 text: row.meta + (row.tooQuiet && row.flag.length === 0 ? (row.meta.length ? " · " : "") + "too quiet to normalise (below −50 LUFS)" : "") }
+                 text: row.meta + (row.tooQuiet && row.flag.length === 0 ? (row.meta.length ? " · " : "") + "nearly silent, left alone" : "") }
         Icon { visible: row.flag.length > 0 || row.error.length > 0; anchors.verticalCenter: parent.verticalCenter
                name: "warning"; size: Theme.iconSize - 3; color: row.error.length ? Theme.danger : Theme.warn }
         UiText { visible: row.flag.length > 0 || row.error.length > 0; height: parent.height
@@ -159,7 +159,7 @@ FocusScope {
             icon: "play"; small: true
             anchors.verticalCenter: parent.verticalCenter
             enabled: !row.noAudio
-            tooltip: "Play this clip in the viewer"; shortcut: "P"
+            tooltip: "Play this shot in the viewer"; shortcut: "P"
             onClicked: row.playRequested()
         }
         IconButton {

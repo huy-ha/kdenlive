@@ -87,7 +87,7 @@ Item {
             visible: st.pending || (thumbImg.status !== Image.Ready && !spr.visible)
             anchors.centerIn: parent
             role: "meta"
-            text: st.pending ? "Analysing" : ""
+            text: st.pending ? "Getting to know it" : ""
         }
     }
     Rectangle { anchors.fill: pic; radius: Theme.radiusFrame; color: "transparent"; border.width: Theme.borderWidth; border.color: Theme.pictureEdge }

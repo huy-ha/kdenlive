@@ -109,7 +109,7 @@ CardFrame {
                 text: card.p.undo ? card.p.undo.label || "Undo" : "Undo"
                 icon: "undo"
                 busy: card.pending
-                tooltip: "Revert what the agent did here"
+                tooltip: "Undo what the assistant did here"
                 onClicked: card.undo()
             }
             Button {
@@ -174,7 +174,7 @@ CardFrame {
         UiText {
             visible: card.detailsOpen && card.items.length > card.maxRows
             role: "meta"
-            text: card.items.length + " clips; scroll for more"
+            text: card.items.length + " shots; scroll for more"
         }
     }
 }

@@ -281,7 +281,7 @@ const QList<QPair<QString, QSet<QString>>> &kindNouns()
                                         "correction colour-wheels")},
         {QStringLiteral("audio"), words("levels volume gain audio sound loudness mixer")},
         {QStringLiteral("looks"), words("looks grade-options")},
-        {QStringLiteral("library"), words("library")},
+        {QStringLiteral("library"), words("library footage")},
     };
     return k;
 }
@@ -506,7 +506,7 @@ bool extractTarget(QString &t, const View &v, Target *out, QString *why)
             if (!m.captured(g).isEmpty()) {
                 const int n = number(m.captured(g), v);
                 if (n <= 0) {
-                    *why = QStringLiteral("a clip number it cannot read");
+                    *why = QStringLiteral("a shot number it cannot read");
                     return false;
                 }
                 out->n << n;
@@ -522,7 +522,7 @@ bool extractTarget(QString &t, const View &v, Target *out, QString *why)
     }
     if (found && out->kind == QLatin1String("cut")) {
         if (out->n.size() != 2 || qAbs(out->n.at(0) - out->n.at(1)) != 1) {
-            *why = QStringLiteral("a cut between clips that are not neighbours");
+            *why = QStringLiteral("a cut between shots that are not neighbours");
             return false;
         }
         out->n = {qMin(out->n.at(0), out->n.at(1))};
@@ -535,7 +535,7 @@ bool extractTarget(QString &t, const View &v, Target *out, QString *why)
 
 QString clipWords(int n, const View &v)
 {
-    return n == v.n() && n > 1 ? QStringLiteral("the last clip (%1)").arg(n) : QStringLiteral("clip %1").arg(n);
+    return n == v.n() && n > 1 ? QStringLiteral("the last shot (%1)").arg(n) : QStringLiteral("shot %1").arg(n);
 }
 
 bool inRange(const QList<int> &ns, const View &v)
@@ -567,10 +567,10 @@ Action panel(const QString &panelName, const QString &target, const QString &wha
 Action trimDefault(const View &v)
 {
     if (!v.hasSequence) {
-        return defer(QStringLiteral("No sequence is open."));
+        return defer(QStringLiteral("There's no cut open yet."));
     }
     if (v.n() < 2) {
-        return defer(QStringLiteral("The sequence has no cut yet."));
+        return defer(QStringLiteral("The cut has only one shot, so there's no cut to trim yet."));
     }
     if (!v.selected.isEmpty()) {
         // the selected clip's edge nearest the playhead (an edge with a clip on the other side)
@@ -579,76 +579,76 @@ Action trimDefault(const View &v)
         const bool hasIn = s > 1, hasOut = s < v.n();
         const bool useIn = hasIn && (!hasOut || qAbs(v.playhead - in) < qAbs(v.playhead - out));
         if (useIn) {
-            return panel(QStringLiteral("trim"), QStringLiteral("clip_in:%1").arg(s), QStringLiteral("the cut between clip %1 and %2").arg(s - 1).arg(s));
+            return panel(QStringLiteral("trim"), QStringLiteral("clip_in:%1").arg(s), QStringLiteral("the cut between shot %1 and %2").arg(s - 1).arg(s));
         }
-        return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(s), QStringLiteral("the cut between clip %1 and %2").arg(s).arg(s + 1));
+        return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(s), QStringLiteral("the cut between shot %1 and %2").arg(s).arg(s + 1));
     }
     const int k = v.nearestCut();
-    return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(k), QStringLiteral("the cut between clip %1 and %2").arg(k).arg(k + 1));
+    return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(k), QStringLiteral("the cut between shot %1 and %2").arg(k).arg(k + 1));
 }
 
 Action colourDefault(const View &v)
 {
     if (!v.hasSequence) {
-        return defer(QStringLiteral("No sequence is open."));
+        return defer(QStringLiteral("There's no cut open yet."));
     }
     if (v.n() == 0) {
-        return defer(QStringLiteral("The sequence has no clips."));
+        return defer(QStringLiteral("The cut has no shots yet."));
     }
     if (!v.selected.isEmpty()) {
-        return panel(QStringLiteral("color"), QStringLiteral("selection"), QStringLiteral("the selected clip (%1)").arg(clipWords(v.selected.first(), v)));
+        return panel(QStringLiteral("color"), QStringLiteral("selection"), QStringLiteral("the selected shot (%1)").arg(clipWords(v.selected.first(), v)));
     }
     if (v.under() > 0) {
-        return panel(QStringLiteral("color"), QStringLiteral("playhead"), QStringLiteral("the clip under the playhead (%1)").arg(clipWords(v.under(), v)));
+        return panel(QStringLiteral("color"), QStringLiteral("playhead"), QStringLiteral("the shot under the playhead (%1)").arg(clipWords(v.under(), v)));
     }
-    return defer(QStringLiteral("Select a clip, or put the playhead over one."));
+    return defer(QStringLiteral("Select a shot, or put the playhead over one."));
 }
 
 Action levelsDefault(const View &v)
 {
     if (!v.hasSequence) {
-        return defer(QStringLiteral("No sequence is open."));
+        return defer(QStringLiteral("There's no cut open yet."));
     }
     if (v.n() == 0 && v.music < 0) {
-        return defer(QStringLiteral("The sequence has no clips."));
+        return defer(QStringLiteral("The cut has no shots yet."));
     }
     if (!v.selected.isEmpty() || v.selectionOther) {
-        return panel(QStringLiteral("audio"), QStringLiteral("selection"), QStringLiteral("the selected clips"));
+        return panel(QStringLiteral("audio"), QStringLiteral("selection"), QStringLiteral("the selected shots"));
     }
-    return panel(QStringLiteral("audio"), QString(), QStringLiteral("the whole sequence"));
+    return panel(QStringLiteral("audio"), QString(), QStringLiteral("the whole cut"));
 }
 
 Action looksDefault(const View &v)
 {
     if (!v.hasLibrary) {
-        return defer(QStringLiteral("Grade options need an ingested library: drop footage on the chat first."));
+        return defer(QStringLiteral("Looks need your footage: drop it on the chat first."));
     }
     if (!v.hasSequence) {
-        return defer(QStringLiteral("No sequence is open."));
+        return defer(QStringLiteral("There's no cut open yet."));
     }
     if (v.n() == 0) {
-        return defer(QStringLiteral("The sequence has no clips."));
+        return defer(QStringLiteral("The cut has no shots yet."));
     }
     Action a;
     a.local = true;
     a.intent = QStringLiteral("card.looks");
     a.tool = QStringLiteral("grade.options");
     a.target = QStringLiteral("sequence");
-    a.what = QStringLiteral("grade options for %1").arg(v.sequence.isEmpty() ? QStringLiteral("the sequence") : QStringLiteral("\"%1\"").arg(v.sequence));
+    a.what = QStringLiteral("looks for %1").arg(v.sequence.isEmpty() ? QStringLiteral("the cut") : QStringLiteral("\"%1\"").arg(AgentTools::cutLabel(v.sequence)));
     return a;
 }
 
 Action libraryDefault(const View &v)
 {
     if (!v.hasLibrary) {
-        return defer(QStringLiteral("Nothing has been ingested yet: drop footage on the chat."));
+        return defer(QStringLiteral("There's no footage yet: drop it on the chat."));
     }
     Action a;
     a.local = true;
     a.intent = QStringLiteral("card.library");
     a.tool = QStringLiteral("ui.card");
     a.target = QStringLiteral("library");
-    a.what = QStringLiteral("the library");
+    a.what = QStringLiteral("your footage");
     return a;
 }
 
@@ -666,7 +666,7 @@ Action direct(const QString &intent, const QString &tool, const QJsonObject &arg
 Action playRange(const View &v, int from, int to, const QString &what)
 {
     if (!v.hasSequence || v.n() == 0) {
-        return defer(QStringLiteral("There is nothing to play: the sequence is empty."));
+        return defer(QStringLiteral("There's nothing to play yet: the cut is empty."));
     }
     return direct(QStringLiteral("direct.play"), QStringLiteral("monitor.play_range"), QJsonObject{{QStringLiteral("from"), from}, {QStringLiteral("to"), to}}, what);
 }
@@ -684,13 +684,13 @@ int sequenceEnd(const View &v)
 Action cardFor(const QString &kind, const Target &tg, const View &v)
 {
     if (!v.hasSequence && kind != QLatin1String("library")) {
-        return defer(QStringLiteral("no sequence is open"));
+        return defer(QStringLiteral("there's no cut open yet"));
     }
     if (kind == QLatin1String("library")) {
-        return tg.kind.isEmpty() ? libraryDefault(v) : defer(QStringLiteral("a library target"));
+        return tg.kind.isEmpty() ? libraryDefault(v) : defer(QStringLiteral("your footage has no parts to open"));
     }
     if (kind == QLatin1String("looks")) {
-        return (tg.kind.isEmpty() || tg.kind == QLatin1String("sequence")) ? looksDefault(v) : defer(QStringLiteral("looks for a part of the sequence"));
+        return (tg.kind.isEmpty() || tg.kind == QLatin1String("sequence")) ? looksDefault(v) : defer(QStringLiteral("looks are for the whole cut"));
     }
     if (kind == QLatin1String("trim")) {
         const QString &k = tg.kind;
@@ -698,20 +698,20 @@ Action cardFor(const QString &kind, const Target &tg, const View &v)
             if (c < 1 || c >= v.n()) {
                 return defer(QStringLiteral("no such cut"));
             }
-            return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(c), QStringLiteral("the cut between clip %1 and %2").arg(c).arg(c + 1));
+            return panel(QStringLiteral("trim"), QStringLiteral("cut:%1").arg(c), QStringLiteral("the cut between shot %1 and %2").arg(c).arg(c + 1));
         };
         if (k.isEmpty()) {
             return trimDefault(v);
         }
         if (k == QLatin1String("cut") || k == QLatin1String("out") || (k == QLatin1String("clip") && tg.n.size() == 1)) {
-            return inRange(tg.n, v) ? cut(tg.n.first()) : defer(QStringLiteral("clip number out of range"));
+            return inRange(tg.n, v) ? cut(tg.n.first()) : defer(QStringLiteral("there's no shot with that number"));
         }
         if (k == QLatin1String("in")) {
             if (!inRange(tg.n, v) || tg.n.first() < 2) {
-                return defer(QStringLiteral("no cut before that clip"));
+                return defer(QStringLiteral("there's no cut before that shot"));
             }
             const int c = tg.n.first();
-            return panel(QStringLiteral("trim"), QStringLiteral("clip_in:%1").arg(c), QStringLiteral("the cut between clip %1 and %2").arg(c - 1).arg(c));
+            return panel(QStringLiteral("trim"), QStringLiteral("clip_in:%1").arg(c), QStringLiteral("the cut between shot %1 and %2").arg(c - 1).arg(c));
         }
         if (k == QLatin1String("next")) {
             return v.nextCut() > 0 ? cut(v.nextCut()) : defer(QStringLiteral("no cut after the playhead"));
@@ -723,7 +723,7 @@ Action cardFor(const QString &kind, const Target &tg, const View &v)
             return v.nearestCut() > 0 ? cut(v.nearestCut()) : defer(QStringLiteral("no cut"));
         }
         if (k == QLatin1String("selection")) {
-            return v.selected.size() == 1 ? trimDefault(v) : defer(QStringLiteral("not exactly one clip selected"));
+            return v.selected.size() == 1 ? trimDefault(v) : defer(QStringLiteral("select one shot first"));
         }
         return defer(QStringLiteral("a trim target it cannot place"));
     }
@@ -733,26 +733,26 @@ Action cardFor(const QString &kind, const Target &tg, const View &v)
         }
         if (tg.kind == QLatin1String("clip") && tg.n.size() == 1) {
             return inRange(tg.n, v) ? panel(QStringLiteral("color"), QStringLiteral("clip:%1").arg(tg.n.first()), clipWords(tg.n.first(), v))
-                                    : defer(QStringLiteral("clip number out of range"));
+                                    : defer(QStringLiteral("there's no shot with that number"));
         }
         if (tg.kind == QLatin1String("selection")) {
             return v.selected.size() == 1 && !v.selectionOther
-                ? panel(QStringLiteral("color"), QStringLiteral("selection"), QStringLiteral("the selected clip (%1)").arg(clipWords(v.selected.first(), v)))
-                : defer(QStringLiteral("not exactly one clip selected"));
+                ? panel(QStringLiteral("color"), QStringLiteral("selection"), QStringLiteral("the selected shot (%1)").arg(clipWords(v.selected.first(), v)))
+                : defer(QStringLiteral("select one shot first"));
         }
         if (tg.kind == QLatin1String("playhead")) {
             return v.under() > 0 ? panel(QStringLiteral("color"), QStringLiteral("playhead"),
-                                         QStringLiteral("the clip under the playhead (%1)").arg(clipWords(v.under(), v)))
-                                 : defer(QStringLiteral("no clip under the playhead"));
+                                         QStringLiteral("the shot under the playhead (%1)").arg(clipWords(v.under(), v)))
+                                 : defer(QStringLiteral("there's no shot under the playhead"));
         }
         return defer(QStringLiteral("a colour target it cannot place"));
     }
     // audio
     if (tg.kind.isEmpty() || tg.kind == QLatin1String("sequence")) {
-        return panel(QStringLiteral("audio"), QString(), QStringLiteral("the whole sequence"));
+        return panel(QStringLiteral("audio"), QString(), QStringLiteral("the whole cut"));
     }
     if (tg.kind == QLatin1String("music")) {
-        return v.music >= 0 ? panel(QStringLiteral("audio"), QStringLiteral("music"), QStringLiteral("the music")) : defer(QStringLiteral("no music clip"));
+        return v.music >= 0 ? panel(QStringLiteral("audio"), QStringLiteral("music"), QStringLiteral("the music")) : defer(QStringLiteral("there's no music in this cut"));
     }
     if ((tg.kind == QLatin1String("clip") || tg.kind == QLatin1String("clips")) && inRange(tg.n, v)) {
         QStringList parts, names;
@@ -761,13 +761,13 @@ Action cardFor(const QString &kind, const Target &tg, const View &v)
             names << QString::number(n);
         }
         return panel(QStringLiteral("audio"), parts.join(QLatin1Char(',')),
-                     (names.size() == 1 ? QStringLiteral("clip ") : QStringLiteral("clips ")) + names.join(QStringLiteral(" and ")));
+                     (names.size() == 1 ? QStringLiteral("shot ") : QStringLiteral("shots ")) + names.join(QStringLiteral(" and ")));
     }
     if (tg.kind == QLatin1String("selection")) {
-        return v.selected.isEmpty() ? defer(QStringLiteral("nothing selected")) : panel(QStringLiteral("audio"), QStringLiteral("selection"), QStringLiteral("the selected clips"));
+        return v.selected.isEmpty() ? defer(QStringLiteral("nothing selected")) : panel(QStringLiteral("audio"), QStringLiteral("selection"), QStringLiteral("the selected shots"));
     }
     if (tg.kind == QLatin1String("playhead")) {
-        return v.under() > 0 ? panel(QStringLiteral("audio"), QStringLiteral("clip:%1").arg(v.under()), clipWords(v.under(), v)) : defer(QStringLiteral("no clip under the playhead"));
+        return v.under() > 0 ? panel(QStringLiteral("audio"), QStringLiteral("clip:%1").arg(v.under()), clipWords(v.under(), v)) : defer(QStringLiteral("there's no shot under the playhead"));
     }
     return defer(QStringLiteral("a levels target it cannot place"));
 }
@@ -779,7 +779,7 @@ QJsonArray soundIds(const Target &tg, const View &v, QString *what, QString *why
     auto addClip = [&](int n) {
         const int p = v.partners.value(n - 1, -1);
         if (p < 0) {
-            *why = QStringLiteral("clip %1 has no sound of its own").arg(n);
+            *why = QStringLiteral("shot %1 has no sound of its own").arg(n);
             return false;
         }
         ids.append(p);
@@ -787,7 +787,7 @@ QJsonArray soundIds(const Target &tg, const View &v, QString *what, QString *why
     };
     if (tg.kind == QLatin1String("music")) {
         if (v.music < 0) {
-            *why = QStringLiteral("no music clip");
+            *why = QStringLiteral("there's no music in this cut");
             return {};
         }
         *what = QStringLiteral("the music");
@@ -801,7 +801,7 @@ QJsonArray soundIds(const Target &tg, const View &v, QString *what, QString *why
             }
             names << QString::number(n);
         }
-        *what = (names.size() == 1 ? QStringLiteral("clip ") : QStringLiteral("clips ")) + names.join(QStringLiteral(" and "));
+        *what = (names.size() == 1 ? QStringLiteral("shot ") : QStringLiteral("shots ")) + names.join(QStringLiteral(" and "));
         return ids;
     }
     if (tg.kind == QLatin1String("selection") && !v.selected.isEmpty() && !v.selectionOther) {
@@ -810,10 +810,10 @@ QJsonArray soundIds(const Target &tg, const View &v, QString *what, QString *why
                 return {};
             }
         }
-        *what = v.selected.size() == 1 ? QStringLiteral("the selected clip (%1)").arg(clipWords(v.selected.first(), v)) : QStringLiteral("the selected clips");
+        *what = v.selected.size() == 1 ? QStringLiteral("the selected shot (%1)").arg(clipWords(v.selected.first(), v)) : QStringLiteral("the selected shots");
         return ids;
     }
-    *why = QStringLiteral("not a clear clip to mute");
+    *why = QStringLiteral("it isn't clear which shot to mute");
     return {};
 }
 
@@ -830,7 +830,7 @@ QString statusSentence(const View &v)
     while (last.endsWith(QLatin1Char('.')) || last.endsWith(QChar(0x2026))) {
         last.chop(1);
     }
-    return QStringLiteral("Still working on \"%1\": %2 (%3 s in).").arg(words, last).arg(v.runningSeconds);
+    return QStringLiteral("Still working on \"%1\": %2.").arg(words, last);
 }
 
 } // namespace
@@ -861,16 +861,16 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
         } else {
             const int n = number(arg, v);
             if (n <= 0) {
-                return defer(QStringLiteral("\"%1\" is not a clip number (try 1 to %2, first or last).").arg(argIn.trimmed()).arg(v.n()));
+                return defer(QStringLiteral("\"%1\" is not a shot number (try 1 to %2, first or last).").arg(argIn.trimmed()).arg(v.n()));
             }
             tg.kind = QStringLiteral("clip");
             tg.n = {n};
             if (kind == QLatin1String("trim") && (n < 1 || n >= v.n())) {
-                return defer(v.n() < 2 ? QStringLiteral("The sequence has no cut yet.")
-                                       : QStringLiteral("There is no cut after clip %1: cuts are after clips 1 to %2.").arg(n).arg(v.n() - 1));
+                return defer(v.n() < 2 ? QStringLiteral("The cut has only one shot, so there's no cut to trim yet.")
+                                       : QStringLiteral("There is no cut after shot %1: cuts are after shots 1 to %2.").arg(n).arg(v.n() - 1));
             }
             if (n > v.n()) {
-                return defer(QStringLiteral("There is no clip %1: the sequence has %2.").arg(n).arg(v.n()));
+                return defer(QStringLiteral("There is no shot %1: the cut has %2.").arg(n).arg(v.n()));
             }
         }
         Action a = cardFor(kind, tg, v);
@@ -891,12 +891,12 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
     if (name == QLatin1String("looks") || name == QLatin1String("options")) {
         return looksDefault(v);
     }
-    if (name == QLatin1String("library")) {
+    if (name == QLatin1String("footage") || name == QLatin1String("library")) { // "library": a silent old spelling
         return libraryDefault(v);
     }
     // [review r1] /undo and /redo share the document's undo stack with a running task and with requests still being answered
     if ((name == QLatin1String("undo") || name == QLatin1String("redo")) && v.busy()) {
-        return defer(QStringLiteral("A task is editing; undo its work from its card, or /stop it first."));
+        return defer(QStringLiteral("I'm still working on your request; undo that from its line, or stop it first."));
     }
     if ((name == QLatin1String("undo") || name == QLatin1String("redo")) && v.chatPending) {
         return defer(QStringLiteral("An earlier request is still being answered; %1 when it has landed.").arg(name));
@@ -909,8 +909,9 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
     }
     if (name == QLatin1String("save")) {
         if (!v.hasSequence) {
-            return defer(QStringLiteral("No document is open."));
+            return defer(QStringLiteral("There's nothing to keep yet."));
         }
+        // work is kept by itself: /save is no longer offered, but still understood (and still saves) [flow-words]
         return direct(QStringLiteral("direct.save"), QStringLiteral("project.save"), QJsonObject(), QStringLiteral("save"));
     }
     if (name == QLatin1String("play")) {
@@ -922,13 +923,13 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
         }
         const int n = number(arg, v);
         if (n < 1 || n > v.n()) {
-            return defer(QStringLiteral("There is no clip %1 to play.").arg(argIn.trimmed()));
+            return defer(QStringLiteral("There is no shot %1 to play.").arg(argIn.trimmed()));
         }
         return playRange(v, v.starts.at(n - 1), v.starts.at(n - 1) + v.lengths.at(n - 1) - 1, clipWords(n, v));
     }
     if (name == QLatin1String("stop")) {
         if (!v.busy()) {
-            return defer(QStringLiteral("No task is running."));
+            return defer(QStringLiteral("Nothing is running."));
         }
         return direct(QStringLiteral("busy.stop"), QStringLiteral("task.cancel"), QJsonObject{{QStringLiteral("id"), v.runningId}}, QStringLiteral("the running task"));
     }
@@ -945,17 +946,16 @@ QJsonArray commands(const View &v)
         const char *shortcut;
     };
     static const C list[] = {
-        {"trim", "Trim", "/trim [n]", "Trim the cut nearest the playhead, or the selected clip's nearest edge; n: the cut after clip n", true, "⌥⌘1"},
-        {"colour", "Colour", "/colour [n|first|last]", "Colour of the selected clip, or of the clip under the playhead", true, "⌥⌘2"},
-        {"levels", "Levels", "/levels [n|music]", "Audio levels of the selected clips, or of the whole sequence", true, "⌥⌘3"},
-        {"looks", "Looks", "/looks", "Grade options for the sequence: you choose the look", true, "⌥⌘4"},
-        {"library", "Library", "/library", "Show the library", true, "⌥⌘5"},
+        {"trim", "Trim", "/trim [n]", "Trim the cut nearest the playhead, or the selected shot's nearest edge; n: the cut after shot n", true, "⌥⌘1"},
+        {"colour", "Colour", "/colour [n|first|last]", "Colour of the selected shot, or of the shot under the playhead", true, "⌥⌘2"},
+        {"levels", "Levels", "/levels [n|music]", "Levels of the selected shots, or of the whole cut", true, "⌥⌘3"},
+        {"looks", "Looks", "/looks", "Looks for the cut: you choose", true, "⌥⌘4"},
+        {"footage", "Footage", "/footage", "Show your footage", true, "⌥⌘5"},
         // room for Stabilise: {"stabilise", "Stabilise", "/stabilise [n]", "...", true, "⌥⌘6"},
         {"undo", "Undo", "/undo", "Undo your last step", false, "⌘Z"},
         {"redo", "Redo", "/redo", "Redo", false, "⇧⌘Z"},
-        {"play", "Play", "/play [start|n]", "Play from the playhead, from the start, or clip n", false, ""},
-        {"save", "Save", "/save", "Save the project", false, "⌘S"},
-        {"stop", "Stop task", "/stop", "Stop the running task", false, "⌘."},
+        {"play", "Play", "/play [start|n]", "Play from the playhead, from the start, or shot n", false, ""},
+        {"stop", "Stop", "/stop", "Stop the work in progress", false, "⌘."},
     };
     QJsonArray out;
     for (const C &c : list) {
@@ -1123,8 +1123,8 @@ Action recognise(const QString &textIn, const View &v)
             return direct(QStringLiteral("direct.redo"), QStringLiteral("project.undo_stack"), QJsonObject{{QStringLiteral("do"), QStringLiteral("redo")}}, QStringLiteral("your last undone step"));
         }
         if (full("save|save (?:it|this|the project|the document|my work|everything)")) {
-            return v.hasSequence ? direct(QStringLiteral("direct.save"), QStringLiteral("project.save"), QJsonObject(), QStringLiteral("the project"))
-                                 : defer(QStringLiteral("no document"));
+            return v.hasSequence ? direct(QStringLiteral("direct.save"), QStringLiteral("project.save"), QJsonObject(), QStringLiteral("the film"))
+                                 : defer(QStringLiteral("there's nothing to keep yet"));
         }
         // ---- play ---------------------------------------------------------------------------------------------------
         if (full("play(?: it| this| the sequence| the timeline| everything| the whole (?:thing|sequence))?")) {
@@ -1183,7 +1183,7 @@ Action recognise(const QString &textIn, const View &v)
         if (verb == QLatin1String("play") && only && tg.kind == QLatin1String("clip") && tg.n.size() == 1) {
             const int n = tg.n.first();
             if (n < 1 || n > v.n()) {
-                return defer(QStringLiteral("clip number out of range"));
+                return defer(QStringLiteral("there's no shot with that number"));
             }
             return playRange(v, v.starts.at(n - 1), v.starts.at(n - 1) + v.lengths.at(n - 1) - 1, clipWords(n, v));
         }
@@ -1208,12 +1208,12 @@ Action recognise(const QString &textIn, const View &v)
                     ids.append(v.clips.at(n - 1));
                     names << QString::number(n);
                 }
-                what = (names.size() == 1 ? QStringLiteral("clip ") : QStringLiteral("clips ")) + names.join(QStringLiteral(" and "));
+                what = (names.size() == 1 ? QStringLiteral("shot ") : QStringLiteral("shots ")) + names.join(QStringLiteral(" and "));
             } else if (tg.kind == QLatin1String("music") && v.music >= 0) {
                 ids.append(v.music);
                 what = QStringLiteral("the music");
             } else {
-                return defer(QStringLiteral("not a clear clip to select"));
+                return defer(QStringLiteral("it isn't clear which shot to select"));
             }
             Action a = direct(QStringLiteral("direct.select"), QStringLiteral("ui.select"), QJsonObject{{QStringLiteral("clipIds"), ids}}, what);
             a.target = tg.kind;
@@ -1523,11 +1523,11 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                     ids.append(c.toObject().value(QLatin1String("id")));
                 }
             }
-            const QString name = ChatController::self()->library().value(QStringLiteral("name")).toString();
+            const QString name = ChatController::self()->library().value(QStringLiteral("title")).toString();
             args = QJsonObject{{QStringLiteral("op"), QStringLiteral("post")},
                                {QStringLiteral("card"), QStringLiteral("library")},
-                               {QStringLiteral("payload"), QJsonObject{{QStringLiteral("title"), name.isEmpty() ? QStringLiteral("Library") : name},
-                                                                       {QStringLiteral("subtitle"), QStringLiteral("%1 clips").arg(ids.size())},
+                               {QStringLiteral("payload"), QJsonObject{{QStringLiteral("title"), (name.isEmpty() || name == QLatin1String("Untitled film")) ? QStringLiteral("Your footage") : name},
+                                                                       {QStringLiteral("subtitle"), QStringLiteral("%1 shots").arg(ids.size())},
                                                                        {QStringLiteral("clips"), ids}}}};
         }
         // tests: a failure injected for the chat agent's tools (agent.reset failTools) applies here too, so the failure
@@ -1554,7 +1554,7 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                 if (in == QLatin1String("card.trim")) {
                     const int n = res.value(QLatin1String("n")).toInt();
                     const bool atIn = res.value(QLatin1String("edge")).toString() == QLatin1String("in");
-                    reply = n > 0 ? QStringLiteral("Here is the cut between clip %1 and %2.").arg(atIn ? n - 1 : n).arg(atIn ? n : n + 1)
+                    reply = n > 0 ? QStringLiteral("Here is the cut between shot %1 and %2.").arg(atIn ? n - 1 : n).arg(atIn ? n : n + 1)
                                   : QStringLiteral("Here is %1.").arg(run.action.what);
                 } else if (in == QLatin1String("card.color")) {
                     reply = QStringLiteral("Colour controls for %1.").arg(run.action.what);
@@ -1563,13 +1563,13 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                 } else if (in == QLatin1String("card.looks")) {
                     reply = QStringLiteral("Here are the %1; you choose.").arg(run.action.what);
                 } else if (in == QLatin1String("card.library")) {
-                    reply = QStringLiteral("Here is the library.");
+                    reply = QStringLiteral("Here's your footage.");
                 } else if (in == QLatin1String("direct.undo")) {
                     reply = QStringLiteral("Undone.");
                 } else if (in == QLatin1String("direct.redo")) {
                     reply = QStringLiteral("Redone.");
                 } else if (in == QLatin1String("direct.save")) {
-                    reply = QStringLiteral("Saved.");
+                    reply = QStringLiteral("Kept.");
                 } else if (in == QLatin1String("direct.play")) {
                     reply = QStringLiteral("Playing %1.").arg(run.action.what);
                     m_lastPlayMs = QDateTime::currentMSecsSinceEpoch();
@@ -1583,7 +1583,7 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                 } else if (in == QLatin1String("direct.select")) {
                     reply = QStringLiteral("Selected %1.").arg(run.action.what);
                 } else if (in == QLatin1String("busy.stop")) {
-                    reply = QStringLiteral("Stopped the task; the original is unchanged.");
+                    reply = QStringLiteral("Stopped; your cut is as it was.");
                 } else if (in == QLatin1String("busy.status")) {
                     reply = run.action.what;
                 }
@@ -1622,9 +1622,11 @@ void Layer::finish(const QString &key, bool ok, const QString &errorIn, const QS
         if (!why.endsWith(QLatin1Char('.'))) {
             why += QLatin1Char('.');
         }
-        sentence = r.action.intent.startsWith(QLatin1String("card.")) ? QStringLiteral("That did not open: %1").arg(why)
-            : r.action.local                                         ? QStringLiteral("That did not work: %1").arg(why)
-                                                                     : why;
+        // a refusal that already speaks film is said as it is; anything else becomes a plain sentence (raw in the trace)
+        const bool safe = AgentTools::artistSafe(why);
+        sentence = r.action.intent.startsWith(QLatin1String("card.")) ? (safe ? QStringLiteral("That didn't open: %1").arg(why) : QStringLiteral("That didn't open; nothing changed. Try again."))
+            : r.action.local                                         ? (safe ? QStringLiteral("That didn't happen: %1").arg(why) : QStringLiteral("That didn't happen; nothing changed. Try again."))
+                                                                     : (safe ? why : QStringLiteral("That didn't happen; nothing changed. Try again."));
         if (r.expectCard && m_awaitingCard == key) {
             m_awaitingCard.clear();
         }
@@ -1777,10 +1779,10 @@ void addMenuActions(QMenu *menu, QObject *owner, const std::function<QAction *(c
         int key;
     };
     const QList<M> list{{"chat_open_trim", "trim", i18n("Trim the Nearest Cut"), Qt::Key_1},
-                        {"chat_open_colour", "colour", i18n("Colour of the Selected Clip"), Qt::Key_2},
-                        {"chat_open_levels", "levels", i18n("Audio Levels"), Qt::Key_3},
-                        {"chat_open_looks", "looks", i18n("Looks for the Sequence"), Qt::Key_4},
-                        {"chat_open_library", "library", i18n("Library Card"), Qt::Key_5}};
+                        {"chat_open_colour", "colour", i18n("Colour of the Selected Shot"), Qt::Key_2},
+                        {"chat_open_levels", "levels", i18n("Levels"), Qt::Key_3},
+                        {"chat_open_looks", "looks", i18n("Looks for the Cut"), Qt::Key_4},
+                        {"chat_open_library", "footage", i18n("Your Footage"), Qt::Key_5}};
     menu->addSeparator();
     for (const M &m : list) {
         QAction *a = make(QLatin1String(m.name), m.text, QKeySequence(Qt::CTRL | Qt::ALT | m.key));

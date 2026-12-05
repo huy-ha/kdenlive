@@ -24,7 +24,7 @@ Item {
     implicitWidth: flow.implicitWidth
 
     Accessible.role: Accessible.ToolBar
-    Accessible.name: "Hands-on tools"
+    Accessible.name: "Hands-on controls"
 
     HoverHandler { onHoveredChanged: if (hovered) row.hovered() }
 
