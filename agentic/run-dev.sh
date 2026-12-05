@@ -33,6 +33,9 @@ start)
     # the colour engine for grade.set (tools_grade.cpp bakes LUTs with agentic/autoedit/colorsci.py)
     export KDL_AUTOEDIT_DIR="${KDL_AUTOEDIT_DIR:-$HERE/autoedit}"
     [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$HERE/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$HERE/../../_venv/bin" && pwd)/python"; }
+    # a hidden instance is never activated, so its window would keep a small default size: give it the size of a
+    # maximised window on the built-in display (override with KDL_WINDOW_SIZE=WxH)
+    [ "${KDL_VISIBLE:-0}" = "1" ] || export KDL_WINDOW_SIZE="${KDL_WINDOW_SIZE:-1720x1080}"
     LANG=en_US.UTF-8 KDENLIVE_AUTOMATION_SOCKET="$SOCK" nohup "$APP" --no-welcome --config "$CONFIG" "$@" > "$LOG" 2>&1 < /dev/null &
     echo $! > "$RUN/pid"
     # Test instances stay out of sight: the filmmaker works on this machine while agents run many instances. Unless

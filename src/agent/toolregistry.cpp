@@ -659,7 +659,7 @@ bool readLaneTool(const QString &name)
     chunks (their undo step is independent of a held tool's inserts); see canRunNow(tool, ctx) */
 bool cardLaneTool(const QString &name)
 {
-    static const QSet<QString> names{QStringLiteral("grade.set"),        QStringLiteral("grade.apply_option"), QStringLiteral("grade.measure"),
+    static const QSet<QString> names{QStringLiteral("grade.set"), QStringLiteral("grade.repair"),        QStringLiteral("grade.apply_option"), QStringLiteral("grade.measure"),
                                      QStringLiteral("audio.set_gain"),   QStringLiteral("audio.mute"),         QStringLiteral("audio.measure"),
                                      QStringLiteral("monitor.seek"),     QStringLiteral("monitor.open"),       QStringLiteral("monitor.play_range"),
                                      QStringLiteral("monitor.play_clip"), QStringLiteral("monitor.render_frame"), QStringLiteral("monitor.frame"),

@@ -30,7 +30,7 @@ FocusScope {
     property bool balanceMoved: false
     property bool levelMoved: false
     property real step: 0.01
-    readonly property real strength: Math.min(1, Math.hypot(bx, by))
+    readonly property real strength: Math.hypot(bx, by)   // the true strength, also beyond the disc (shown above 100 %)
     readonly property int hueDegrees: Math.round((Math.atan2(by, bx) * 180 / Math.PI + 360) % 360)
     signal edited()
     signal committed()
@@ -41,8 +41,11 @@ FocusScope {
     implicitHeight: Theme.wheelSize + Theme.space1 + 2 * Theme.rowHeight
     opacity: enabled ? 1 : Theme.disabledOpacity
     readonly property real r: Theme.wheelSize / 2
-    function setBalance(x, y, commit) {
-        var h = Math.hypot(x, y); if (h > 1) { x /= h; y /= h }
+    // a balance beyond the disc (the engine allows more than the wheel reaches) keeps its size until the artist brings it
+    // in: the limit is the larger of the disc and where the gesture started (lim), never a collapse to the edge
+    function setBalance(x, y, commit, lim) {
+        var top = Math.max(1, lim !== undefined ? lim : Math.hypot(bx, by))
+        var h = Math.hypot(x, y); if (h > top) { x *= top / h; y *= top / h }
         if (x !== bx || y !== by) { bx = x; by = y; balanceMoved = true; edited() }
         if (commit) finish()
     }
@@ -87,8 +90,9 @@ FocusScope {
         Rectangle {
             readonly property real reach: w.r - Theme.wheelRing - Theme.puckSize / 2
             width: Theme.puckSize; height: width; radius: width / 2
-            x: w.r + w.bx * reach - width / 2
-            y: w.r - w.by * reach - height / 2
+            readonly property real over: Math.max(1, Math.hypot(w.bx, w.by))   // beyond the disc: drawn pinned at its edge
+            x: w.r + w.bx / over * reach - width / 2
+            y: w.r - w.by / over * reach - height / 2
             color: "transparent"
             border.width: Theme.focusWidth
             border.color: pm.pressed ? Theme.knobActive : Theme.knob
@@ -104,7 +108,7 @@ FocusScope {
             onPositionChanged: (m) => {
                 var f = (m.modifiers & Qt.AltModifier) ? Theme.fineFactor : 1
                 var reach = w.r - Theme.wheelRing
-                w.setBalance(ox + (m.x - px) / reach * f, oy - (m.y - py) / reach * f, false)
+                w.setBalance(ox + (m.x - px) / reach * f, oy - (m.y - py) / reach * f, false, Math.hypot(ox, oy))
             }
             onReleased: w.finish()
             onDoubleClicked: w.setBalance(0, 0, true)

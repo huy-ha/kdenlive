@@ -936,6 +936,34 @@ void ChatController::endSyntheticDrag(bool drop, const QPoint &global)
     });
 }
 
+// color-8: a loaded sequence whose clips point at a missing or outdated baked grade file would show the log picture (or
+// an older look) in the viewer. Once per document and sequence, grade.repair re-makes those files (no undo step).
+void ChatController::repairGradeFiles()
+{
+    if (!pCore || !pCore->currentDoc() || !pCore->projectItemModel()) {
+        return;
+    }
+    // remembered ON the document object (a reloaded document is a new object, even at a reused address)
+    KdenliveDoc *doc = pCore->currentDoc();
+    QStringList done = doc->property("agenticGradeRepaired").toStringList();
+    const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (!doc->getTimeline(it.key(), true)) {
+            continue;
+        }
+        const QString key = it.key().toString(QUuid::WithoutBraces);
+        if (done.contains(key)) {
+            continue;
+        }
+        done << key;
+        doc->setProperty("agenticGradeRepaired", done);
+        ToolContext ctx;
+        ctx.actor = QStringLiteral("system");
+        TR::self()->call(QStringLiteral("grade.repair"),
+                         QJsonObject{{QStringLiteral("all"), true}, {QStringLiteral("sequence"), it.key().toString(QUuid::WithoutBraces)}}, ctx, nullptr);
+    }
+}
+
 void ChatController::checkSequences()
 {
     QString fp;
@@ -952,6 +980,7 @@ void ChatController::checkSequences()
             fp += QLatin1Char(' ') + p.id + QLatin1Char(':') + p.state;
         }
     }
+    repairGradeFiles(); // cheap when nothing is new (a property of the document); a reload keeps its fingerprint
     if (fp == m_sequenceFingerprint) {
         return;
     }

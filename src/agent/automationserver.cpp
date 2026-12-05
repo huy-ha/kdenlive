@@ -372,6 +372,26 @@ AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
             ::chmod(devPath.toLocal8Bit().constData(), 0600);
             s_devSocketPath = devPath;
             qInfo() << "Automation server (DEVELOPER MODE: debug and input tools enabled) listening on" << devPath;
+            // a test instance started hidden (run-dev.sh) is never activated, so macOS never gives its window the size a
+            // visible start gets; cards then lay out in a small window. KDL_WINDOW_SIZE=WxH sizes the main window once.
+            const QStringList wh = qEnvironmentVariable("KDL_WINDOW_SIZE").split(QLatin1Char('x'));
+            if (wh.size() == 2 && wh.at(0).toInt() > 200 && wh.at(1).toInt() > 200) {
+                const QSize size(wh.at(0).toInt(), wh.at(1).toInt());
+                auto *timer = new QTimer(qApp);
+                auto tries = std::make_shared<int>(0);
+                QObject::connect(timer, &QTimer::timeout, qApp, [timer, size, tries]() {
+                    QWidget *w = pCore && pCore->window() ? static_cast<QWidget *>(pCore->window()) : nullptr;
+                    if (w && w->isVisible()) {
+                        w->setWindowState(w->windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+                        w->resize(size);
+                    }
+                    if ((w && w->isVisible()) || ++*tries > 600) {
+                        timer->stop();
+                        timer->deleteLater();
+                    }
+                });
+                timer->start(100);
+            }
         }
     }
     return server;

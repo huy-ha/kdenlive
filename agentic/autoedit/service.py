@@ -283,6 +283,92 @@ def _skin_readout(disp):
     return {'hue_deg': hue, 'skin_line_deg': 123.0, 'offset_deg': hue - 123.0, 'chroma': float(np.hypot(cb, cr))}
 
 
+def _out_chroma(patch, g):
+    """log2(R/G), log2(B/G) of the patch's mean output in linear display light."""
+    out = np.asarray(cs.grade_transform(patch, g), dtype=np.float64).mean(0)
+    lin = np.maximum(out, 1e-4) ** 2.4
+    return np.array([np.log2(lin[0] / lin[1]), np.log2(lin[2] / lin[1])])
+
+
+def _neutral_through(patch, grade, n0, iters=8):
+    """The grade's 'neutral' (temp / tint trims at 0, as a pick sets them) that makes `patch` render neutral after the
+    whole grade, look included. Returns (neutral, remaining cast: hypot of the log2 ratios)."""
+    if len(patch) > 4096:
+        patch = patch[np.linspace(0, len(patch) - 1, 4096).astype(int)]
+    g = dict(grade)
+    g['temp'], g['tint'] = 0.0, 0.0
+    n = np.clip(np.asarray(n0, dtype=np.float64), -3.0, 3.0)
+    h = 0.01
+    for _ in range(iters):
+        g['neutral'] = [float(n[0]), float(n[1])]
+        e = _out_chroma(patch, g)
+        if np.max(np.abs(e)) < 0.003:
+            break
+        J = np.zeros((2, 2))
+        for j in range(2):
+            d = n.copy()
+            d[j] += h
+            g['neutral'] = [float(d[0]), float(d[1])]
+            J[:, j] = (_out_chroma(patch, g) - e) / h
+        try:
+            step = np.linalg.solve(J, e)
+        except np.linalg.LinAlgError:
+            break
+        n = np.clip(n - np.clip(step, -0.5, 0.5), -3.0, 3.0)
+    g['neutral'] = [float(n[0]), float(n[1])]
+    return [float(n[0]), float(n[1])], float(np.hypot(*_out_chroma(patch, g)))
+
+
+def _lut_codes(patch, g, size=33):
+    """The patch's mean display code (0..255) as the viewer shows it: through the grade's baked table, tetrahedral."""
+    table = cs.bake_lut(g, size)
+    f = getattr(cs, 'apply_lut_tetrahedral', None) or cs.apply_lut
+    return np.asarray(f(patch, table, size), dtype=np.float64).mean(0) * 255.0
+
+
+def _lut_spread(patch, g):
+    c = _lut_codes(_thin(patch), g)
+    return float(c.max() - c.min())
+
+
+def _thin(patch, n=2048):
+    return patch[np.linspace(0, len(patch) - 1, n).astype(int)] if len(patch) > n else patch
+
+
+def _neutral_through_lut(patch, grade, n0, iters=3):
+    """Refine a neutral on the baked table's output (display code R-G, B-G of the patch mean). Returns (neutral, spread)."""
+    patch = _thin(patch)
+    g = dict(grade)
+    g['temp'], g['tint'] = 0.0, 0.0
+    n = np.asarray(n0, dtype=np.float64)
+    h = 0.02
+
+    def err(v):
+        g['neutral'] = [float(v[0]), float(v[1])]
+        c = _lut_codes(patch, g)
+        return np.array([c[0] - c[1], c[2] - c[1]]), c
+
+    e, c = err(n)
+    best = (n.copy(), float(c.max() - c.min()))
+    for _ in range(iters):
+        if best[1] < 0.3:
+            break
+        J = np.zeros((2, 2))
+        for j in range(2):
+            d = n.copy()
+            d[j] += h
+            J[:, j] = (err(d)[0] - e) / h
+        try:
+            step = np.linalg.solve(J, e)
+        except np.linalg.LinAlgError:
+            break
+        n = np.clip(n - np.clip(step, -0.5, 0.5), -3.0, 3.0)
+        e, c = err(n)
+        if float(c.max() - c.min()) < best[1]:
+            best = (n.copy(), float(c.max() - c.min()))
+    return [float(best[0][0]), float(best[0][1])], best[1]
+
+
 def measure(path, rect=None, grade=None, skin_hue=None):
     """White-balance pick and readouts for a rectangle of a log frame.
     neutral: the grade's 'neutral' that makes this patch render neutral (the technical white balance; the creative
@@ -301,6 +387,24 @@ def measure(path, rect=None, grade=None, skin_hue=None):
            'patch_stops': float(np.log2(max(float(cs.LUMA_WORK @ work), 1e-6) / 0.18)),
            'clipped': bool(med.max() >= 0.86)}
     if grade is not None:
+        # The artist picks what should be neutral IN THE PICTURE THEY SEE: the look (and the balance trims) act after the
+        # white balance, so the technical neutral above can leave the area tinted, or more tinted than before (color-10).
+        # Solve the white balance through the whole grade instead (Newton on the patch's output chroma, numeric Jacobian).
+        res['neutral_technical'] = res['neutral']
+        try:
+            n, cast = _neutral_through(patch, grade, res['neutral'])
+            # the viewer shows the grade through its baked 33-point table, not the model: finish on that table so the
+            # picked area is neutral in the picture the artist sees (color-10, about 3/255 apart near highlights)
+            n, spread = _neutral_through_lut(patch, grade, n)
+            res['neutral'] = n
+            res['cast_after'] = cast
+            res['spread_after'] = spread
+            res['spread_before'] = _lut_spread(patch, grade)
+            if res['spread_after'] >= res['spread_before'] - 0.25:
+                # the pick would not make the area more neutral than it is now: nothing to apply
+                res['no_better'] = True
+        except Exception as e:      # the technical neutral stays
+            res['neutral_through_error'] = '%s: %s' % (e.__class__.__name__, e)
         disp_patch = cs.grade_transform(patch, grade)
         res['frame_levels'] = _levels(cs.grade_transform(code[::4, ::4].reshape(-1, 3), grade))
         res['patch_levels'] = _levels(disp_patch)

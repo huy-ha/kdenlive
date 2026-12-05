@@ -24,6 +24,7 @@
 
 #include "bin/projectclip.h"
 #include "core.h"
+#include "doc/documentchecker.h"
 #include "doc/kdenlivedoc.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
@@ -146,21 +147,8 @@ QString cubeName(const QJsonObject &grade, int size)
     return QStringLiteral("grade-%1-%2.cube").arg(QString::fromLatin1(h.result().toHex().left(16))).arg(size);
 }
 
-/** @brief Bake a grade dict to a .cube at @p path (asynchronous; @p done on the GUI thread with an error or empty). */
-void bakeCube(const QJsonObject &grade, const QString &path, int size, const std::function<void(const QString &error)> &done)
+const QString &bakeScript()
 {
-    if (QFileInfo::exists(path)) {
-        QTimer::singleShot(0, qApp, [done]() { done(QString()); });
-        return;
-    }
-    const QString dir = autoeditDir();
-    if (dir.isEmpty() || !QFileInfo::exists(dir + QStringLiteral("/colorsci.py"))) {
-        QTimer::singleShot(0, qApp, [done]() {
-            done(QStringLiteral("the colour engine was not found: set KDL_AUTOEDIT_DIR to agentic/autoedit (run-dev.sh does) and KDL_GRADE_PYTHON to a "
-                                "Python with numpy"));
-        });
-        return;
-    }
     static const QString code = QStringLiteral(
         "import sys, json, os\n"
         "sys.path.insert(0, sys.argv[1])\n"
@@ -176,6 +164,47 @@ void bakeCube(const QJsonObject &grade, const QString &path, int size, const std
         "cs.write_cube(tmp, table, size, 'agentic grade')\n"
         "os.replace(tmp, sys.argv[2])\n"
         "print(json.dumps({'warnings': warnings}))\n");
+    return code;
+}
+
+/** @brief The same bake, waiting for it (at most 20 s): for the document checker while a document opens. */
+bool bakeCubeSync(const QJsonObject &grade, const QString &path, int size)
+{
+    const QString dir = autoeditDir();
+    if (dir.isEmpty() || !QFileInfo::exists(dir + QStringLiteral("/colorsci.py"))) {
+        return false;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QProcess proc;
+    proc.start(python(), {QStringLiteral("-I"), QStringLiteral("-c"), bakeScript(), dir, path, QString::number(size)});
+    if (!proc.waitForStarted(5000)) {
+        return false;
+    }
+    proc.write(canonical(grade).toUtf8());
+    proc.closeWriteChannel();
+    if (!proc.waitForFinished(20000)) {
+        proc.kill();
+        return false;
+    }
+    return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0 && QFileInfo::exists(path);
+}
+
+/** @brief Bake a grade dict to a .cube at @p path (asynchronous; @p done on the GUI thread with an error or empty). */
+void bakeCube(const QJsonObject &grade, const QString &path, int size, const std::function<void(const QString &error)> &done)
+{
+    if (QFileInfo::exists(path)) {
+        QTimer::singleShot(0, qApp, [done]() { done(QString()); });
+        return;
+    }
+    const QString dir = autoeditDir();
+    if (dir.isEmpty() || !QFileInfo::exists(dir + QStringLiteral("/colorsci.py"))) {
+        QTimer::singleShot(0, qApp, [done]() {
+            done(QStringLiteral("the colour engine was not found: set KDL_AUTOEDIT_DIR to agentic/autoedit (run-dev.sh does) and KDL_GRADE_PYTHON to a "
+                                "Python with numpy"));
+        });
+        return;
+    }
+    const QString &code = bakeScript();
     auto *proc = new QProcess(qApp);
     proc->setProcessChannelMode(QProcess::SeparateChannels);
     QObject::connect(proc, &QProcess::finished, qApp, [proc, done, path](int code, QProcess::ExitStatus status) {
@@ -445,6 +474,33 @@ double targetFor(const QJsonValue &v)
 
 void registerGradeTools()
 {
+    // color-8: a document whose baked grade file is gone opens with the file made again from the grade it holds (no
+    // "missing files" dialog for a file the application can make itself)
+    DocumentChecker::remakeAssetFile = [](const QString &path, const QDomElement &filter) {
+        QString json;
+        bool lut = false;
+        const QDomNodeList props = filter.elementsByTagName(QStringLiteral("property"));
+        for (int i = 0; i < props.count(); ++i) {
+            const QDomElement p = props.at(i).toElement();
+            if (p.attribute(QStringLiteral("name")) == s_gradeKey) {
+                json = p.text();
+            } else if ((p.attribute(QStringLiteral("name")) == QLatin1String("mlt_service") || p.attribute(QStringLiteral("name")) == QLatin1String("kdenlive_id")) &&
+                       p.text() == s_lut) {
+                lut = true;
+            }
+        }
+        const QJsonObject grade = QJsonDocument::fromJson(json.toUtf8()).object();
+        if (!lut || json.isEmpty()) {
+            return false;
+        }
+        static const QRegularExpression re(QStringLiteral("^grade-[0-9a-f]{16}-(\\d+)\\.cube$"));
+        const QRegularExpressionMatch m = re.match(QFileInfo(path).fileName());
+        if (!m.hasMatch()) {
+            return false;
+        }
+        return bakeCubeSync(grade, path, qBound(9, m.captured(1).toInt(), 65));
+    };
+
     const QJsonObject seq = sequenceArg();
     const QJsonObject targetProps{{QStringLiteral("sequence"), seq},
                                   {QStringLiteral("clipId"), TR::integer(QStringLiteral("timeline clip (its video part is used)"))},
@@ -470,6 +526,111 @@ void registerGradeTools()
             }
             return QJsonObject{{QStringLiteral("grades"), out}};
         });
+
+    // A repair, not an edit (color-8): the baked file a clip's grade points at is gone, or was baked from an older look or
+    // colour engine, so the viewer would not show the grade the project holds. The same grade is baked again (to the path
+    // its content names) and the clip's filter is rebuilt on that file. No undo step and no grade change: the artist's
+    // history stays as it was, and nothing is traced as a grade edit.
+    addAsync(QStringLiteral("grade.repair"), ToolSpec::Edit,
+             QStringLiteral("Make the viewer show the grade the project holds: re-bake a clip's grade file when it is missing (lutMissing) or "
+                            "out of date (lutOutdated). Not an edit: no undo step, the grade itself is unchanged. Returns repaired (the "
+                            "targets that were re-made, with why) and the count of targets that were already fine."),
+             TR::obj(targetProps), [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
+                 QList<Target> list;
+                 std::shared_ptr<TimelineItemModel> timeline;
+                 QString error;
+                 if (!targets(args, ctx, false, &list, &timeline, &error)) {
+                     reply.fail(error);
+                     return;
+                 }
+                 struct Job
+                 {
+                     QJsonObject grade;
+                     QString path;
+                     int size{33};
+                     QList<int> targetIx;
+                     QStringList why;
+                 };
+                 auto jobs = std::make_shared<QList<Job>>();
+                 int fine = 0;
+                 static const QRegularExpression re(QStringLiteral("^grade-[0-9a-f]{16}(?:-(\\d+))?\\.cube$"));
+                 for (int i = 0; i < list.size(); ++i) {
+                     const QJsonObject st = gradeState(list.at(i));
+                     if (!st.value(QLatin1String("graded")).toBool() || !st.contains(QLatin1String("grade")) ||
+                         !(st.value(QLatin1String("lutMissing")).toBool() || st.value(QLatin1String("lutOutdated")).toBool())) {
+                         ++fine;
+                         continue;
+                     }
+                     const QJsonObject g = st.value(QLatin1String("grade")).toObject();
+                     const QString old = st.value(QLatin1String("lut")).toString();
+                     const QRegularExpressionMatch m = re.match(QFileInfo(old).fileName());
+                     const int size = m.hasMatch() && m.captured(1).toInt() > 0 ? qBound(9, m.captured(1).toInt(), 65) : 33;
+                     const QString name = cubeName(g, size);
+                     // the same name in a folder that still exists: re-make it right there (redo of older steps finds it)
+                     const QString path = QFileInfo(old).fileName() == name && QFileInfo(old).absoluteDir().exists() ? old : lutDir() + QLatin1Char('/') + name;
+                     const QString why = st.value(QLatin1String("lutMissing")).toBool() ? QStringLiteral("missing") : QStringLiteral("outdated");
+                     bool found = false;
+                     for (Job &j : *jobs) {
+                         if (j.path == path) {
+                             j.targetIx << i;
+                             j.why << why;
+                             found = true;
+                         }
+                     }
+                     if (!found) {
+                         jobs->append({g, path, size, {i}, {why}});
+                     }
+                 }
+                 if (jobs->isEmpty()) {
+                     reply.ok(QJsonObject{{QStringLiteral("repaired"), QJsonArray()}, {QStringLiteral("fine"), fine}});
+                     return;
+                 }
+                 auto remaining = std::make_shared<int>(jobs->size());
+                 auto failed = std::make_shared<QString>();
+                 auto apply = [reply, jobs, list, failed, fine]() {
+                     const ToolRegistry::ScopedContext scope(reply.context(), QStringLiteral("grade.repair"));
+                     if (!failed->isEmpty()) {
+                         reply.fail(*failed);
+                         return;
+                     }
+                     QJsonArray out;
+                     for (const Job &j : std::as_const(*jobs)) {
+                         for (int k = 0; k < j.targetIx.size(); ++k) {
+                             const Target &x = list.at(j.targetIx.at(k));
+                             auto e = findEffect(x.stack, s_lut, QStringLiteral("grade"));
+                             if (!e || canonical(QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object()) != canonical(j.grade)) {
+                                 continue; // changed while baking: whatever changed it baked its own file
+                             }
+                             if (!x.stack->rebuildEffectFilter(e, {{QStringLiteral("av.file"), j.path}})) {
+                                 continue;
+                             }
+                             Q_EMIT e->modelChanged();
+                             QJsonObject r{{QStringLiteral("target"), x.label}, {QStringLiteral("lut"), j.path}, {QStringLiteral("why"), j.why.at(k)}};
+                             if (x.clipId > -1) {
+                                 r.insert(QStringLiteral("clipId"), x.clipId);
+                             }
+                             out.append(r);
+                         }
+                     }
+                     if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
+                         m->refreshMonitor(true);
+                     }
+                     if (!out.isEmpty() && pCore->currentDoc()) {
+                         pCore->currentDoc()->setModified(true);
+                     }
+                     reply.ok(QJsonObject{{QStringLiteral("repaired"), out}, {QStringLiteral("fine"), fine}});
+                 };
+                 for (const Job &j : std::as_const(*jobs)) {
+                     bakeCube(j.grade, j.path, j.size, [remaining, failed, apply](const QString &err) {
+                         if (!err.isEmpty() && failed->isEmpty()) {
+                             *failed = err;
+                         }
+                         if (--*remaining == 0) {
+                             ToolRegistry::self()->defer(apply);
+                         }
+                     });
+                 }
+             });
 
     addAsync(QStringLiteral("grade.set"), ToolSpec::Edit,
              QStringLiteral("Set the grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId). grade is a colorsci grade dict for S-Log3 "

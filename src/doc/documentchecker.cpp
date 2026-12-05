@@ -108,6 +108,8 @@ const QMap<QString, QString> DocumentChecker::getLumaPairs() const
     return lumaSearchPairs;
 }
 
+std::function<bool(const QString &path, const QDomElement &filter)> DocumentChecker::remakeAssetFile;
+
 const QMap<QString, QString> DocumentChecker::getAssetPairs() const
 {
     QMap<QString, QString> assetSearchPairs;
@@ -616,6 +618,24 @@ bool DocumentChecker::hasErrorInProject()
         if (QFile::exists(filePath)) {
             // everything is fine, we can stop here
             continue;
+        }
+
+        if (remakeAssetFile) {
+            bool remade = false;
+            for (int i = 0; i < filts.count() && !remade; ++i) {
+                const QDomElement f = filts.at(i).toElement();
+                const QDomNodeList props = f.elementsByTagName(QStringLiteral("property"));
+                for (int j = 0; j < props.count(); ++j) {
+                    const QDomElement p = props.at(j).toElement();
+                    if (p.attribute(QStringLiteral("name")) == QLatin1String("av.file") && ensureAbsolutePath(p.text()) == filePath) {
+                        remade = remakeAssetFile(filePath, f);
+                        break;
+                    }
+                }
+            }
+            if (remade && QFile::exists(filePath)) {
+                continue;
+            }
         }
 
         const QString fixedPath = fixLutFile(filePath);

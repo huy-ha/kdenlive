@@ -766,20 +766,25 @@ bool upsertEffect(const std::shared_ptr<EffectStackModel> &stack, const QString 
             continue;
         }
         std::weak_ptr<EffectItemModel> w = effect;
-        Fun r = [w, name, value]() {
-            if (auto e = w.lock()) {
-                e->setParameter(name, value, true);
+        std::weak_ptr<EffectStackModel> ws = stack;
+        // a file of an avfilter (lut3d's av.file) is never changed in place: when the old file was missing, the filter's
+        // graph failed to build and MLT's property listener would touch its freed contexts (a crash). A fresh filter.
+        const bool rebuild = assetId.startsWith(QLatin1String("avfilter.")) && name == QLatin1String("av.file");
+        auto setTo = [w, ws, name, rebuild](const QString &v) {
+            auto e = w.lock();
+            if (!e) {
+                return false;
+            }
+            auto st = ws.lock();
+            if (rebuild && st && st->rebuildEffectFilter(e, {{name, v}})) {
+                Q_EMIT e->modelChanged();
                 return true;
             }
-            return false;
+            e->setParameter(name, v, true);
+            return true;
         };
-        Fun u = [w, name, old]() {
-            if (auto e = w.lock()) {
-                e->setParameter(name, old, true);
-                return true;
-            }
-            return false;
-        };
+        Fun r = [setTo, value]() { return setTo(value); };
+        Fun u = [setTo, old]() { return setTo(old); };
         r();
         UPDATE_UNDO_REDO_NOLOCK(r, u, undo, redo);
     }

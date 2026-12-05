@@ -23,6 +23,7 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QCache>
+#include <limits>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -874,17 +875,78 @@ void registerMonitorTools()
                 preset.insert(QStringLiteral("db"), args.value(QLatin1String("db")).toDouble());
             }
             QString seqUuid; // the sequence the trim card's cut was found in (ctx may route to a proposal copy)
-            if (!str(args, "binId").isEmpty() && panel == QLatin1String("color") && !args.contains(QLatin1String("clipId"))) {
-                // the colour card edits the grade of clips in a sequence (grade.set); a card on a bin clip alone had no
-                // frames and no target and waited forever (color-4): refuse with what to do instead
-                return fail(QStringLiteral("the colour card works on a clip in a sequence: pass clipId (a timeline clip of the bin clip, from "
-                                           "sequence.get), or use grade.set with binId to change the bin clip's grade"));
-            } else {
+            {
                 auto t = resolveTimeline(args, ctx, &error);
                 if (!t) {
                     return fail(error);
                 }
                 int clipId = -1;
+                if (!str(args, "binId").isEmpty() && panel == QLatin1String("color") && !args.contains(QLatin1String("clipId"))) {
+                    // the colour card grades what the viewer shows: a bin clip opens on its first use in the sequence (frames,
+                    // targets, grade); a card on a bin clip alone had nothing to show and waited forever (color-4)
+                    const QString binId = str(args, "binId");
+                    if (!binClip(binId)) {
+                        return fail(QStringLiteral("unknown bin id %1").arg(binId));
+                    }
+                    auto firstUse = [&binId](const std::shared_ptr<TimelineItemModel> &tl) {
+                        int best = -1;
+                        int bestPos = std::numeric_limits<int>::max();
+                        for (const QJsonValue &v : listClips(tl, false)) {
+                            const QJsonObject c = v.toObject();
+                            const int id = c.value(QLatin1String("id")).toInt(-1);
+                            if (id < 0 || c.value(QLatin1String("bin")).toVariant().toString() != binId || tl->isAudioTrack(tl->getClipTrackId(id))) {
+                                continue;
+                            }
+                            if (tl->getClipPosition(id) < bestPos) {
+                                bestPos = tl->getClipPosition(id);
+                                best = id;
+                            }
+                        }
+                        return best;
+                    };
+                    clipId = firstUse(t);
+                    if (clipId < 0 && !args.contains(QLatin1String("sequence"))) {
+                        // each shoot has its own string-out: a clip of another shoot opens in the sequence that uses it
+                        // (one already loaded first, then the others, which are loaded for it)
+                        QList<QUuid> order;
+                        if (auto pc = binClip(binId)) {
+                            const auto uses = pc->getAllTimelineInstances();
+                            for (auto it = uses.constBegin(); it != uses.constEnd(); ++it) {
+                                order << it.key();
+                            }
+                        }
+                        const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+                        for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+                            if (!order.contains(it.key())) {
+                                order << it.key();
+                            }
+                        }
+                        QSet<QUuid> copies;
+                        for (const Proposal &p : proposals()) {
+                            copies.insert(p.copy);
+                        }
+                        for (const QUuid &u : std::as_const(order)) {
+                            if (u == t->uuid() || copies.contains(u)) {
+                                continue;
+                            }
+                            QString e2;
+                            auto other = loadTimeline(u, &e2);
+                            if (!other) {
+                                continue;
+                            }
+                            const int id = firstUse(other);
+                            if (id > -1) {
+                                t = other;
+                                clipId = id;
+                                break;
+                            }
+                        }
+                    }
+                    if (clipId < 0) {
+                        return fail(QStringLiteral("this clip is not used in any sequence: put it on the timeline first, or use grade.set with "
+                                                   "binId to change its grade"));
+                    }
+                }
                 if (args.contains(QLatin1String("clipId"))) {
                     clipId = resolveClip(t, args.value(QLatin1String("clipId")), ctx, &error);
                     if (clipId < 0) {
@@ -928,6 +990,11 @@ void registerMonitorTools()
                         payload.insert(QStringLiteral("error"), QStringLiteral("No pictures of this shot yet. Nothing changed. They appear once I have got to know this footage."));
                     }
                     payload.insert(QStringLiteral("frames"), frames);
+                    // framing as the viewer shows it (color-9): the sequence's display aspect, and whether the clip fills
+                    // it (transform.fill: the de-squeezed picture cropped to the frame) or sits inside it with bars
+                    const auto &prof = pCore->getCurrentProfile();
+                    payload.insert(QStringLiteral("frameAspect"), double(prof->width()) * prof->sar() / qMax(1, prof->height()));
+                    payload.insert(QStringLiteral("fill"), findEffect(t->getClipEffectStackModel(clipId), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr);
                     payload.insert(QStringLiteral("targets"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("shot")}, {QStringLiteral("label"), QStringLiteral("This shot")},
                                                                                      {QStringLiteral("clipIds"), QJsonArray{clipId}}}});
                 } else if (panel == QLatin1String("audio")) {

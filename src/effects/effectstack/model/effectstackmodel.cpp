@@ -1396,6 +1396,24 @@ void EffectStackModel::registerItem(const std::shared_ptr<TreeItem> &item)
     AbstractTreeModel::registerItem(item);
 }
 
+bool EffectStackModel::rebuildEffectFilter(const std::shared_ptr<EffectItemModel> &effect, const QMap<QString, QString> &params)
+{
+    QWriteLocker locker(&m_lock);
+    auto ms = m_masterService.lock();
+    if (!effect || !ms) {
+        return false;
+    }
+    if (!effect->rebuildFilter(ms, m_childServices, params)) {
+        return false;
+    }
+    locker.unlock();
+    if (!effect->isAudio()) {
+        pCore->refreshProjectItem(m_ownerId);
+        pCore->invalidateItem(m_ownerId);
+    }
+    return true;
+}
+
 void EffectStackModel::deregisterItem(int id, TreeItem *item)
 {
     QWriteLocker locker(&m_lock);
