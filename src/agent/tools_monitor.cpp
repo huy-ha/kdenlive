@@ -28,6 +28,8 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDomDocument>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
@@ -35,6 +37,7 @@
 #include <QMutex>
 #include <QPainter>
 #include <QProcess>
+#include <QSet>
 #include <QUrl>
 #include <QStandardPaths>
 #include <QThreadPool>
@@ -45,6 +48,9 @@
 
 QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId, const QString &label = QString());
 QString agenticLogFrame(const QString &binName, double seconds, double *squeeze);
+QString agenticThumbnail(const QString &binName);
+QJsonObject agenticSceneOf(const QString &binName);
+QString agenticClipKey(const QString &binName);
 QString agenticLibraryRoot();
 
 namespace AgentTools {
@@ -228,6 +234,7 @@ struct FastCell
     QString frame; // cached log frame (empty: not available, render this cell)
     QString lut;   // the clip's baked grade (empty: shown as recorded)
     double squeeze{1.0};
+    bool fill{true}; // the sequence crops the clip to the frame (its transform.fill); false: fitted inside with black bars
 };
 
 /** @brief A cached frame of the ingest, cropped to fill the cell (after de-squeeze) and graded with the clip's LUT. */
@@ -239,6 +246,27 @@ QImage fastImage(const FastCell &c, int w, int h)
         return {};
     }
     const double srcAspect = s.width() * c.squeeze / s.height(), cellAspect = double(w) / h;
+    if (!c.fill && qAbs(srcAspect - cellAspect) > 0.01) {
+        /* GO-4: a clip the sequence fits inside the frame (a de-squeezed anamorphic shot without transform.fill) is shown
+           whole with black bars, as the full render shows it; cropping it would frame it differently from the viewer */
+        const QSize fit = srcAspect > cellAspect ? QSize(w, qMax(1, qRound(w / srcAspect))) : QSize(qMax(1, qRound(h * srcAspect)), h);
+        r.setScaledSize(fit);
+        QImage pic = r.read().convertToFormat(QImage::Format_RGB32);
+        if (pic.isNull()) {
+            return {};
+        }
+        if (!c.lut.isEmpty()) {
+            if (auto lut = loadLut(c.lut)) {
+                applyLut(pic, *lut);
+            }
+        }
+        QImage img(w, h, QImage::Format_RGB32);
+        img.fill(Qt::black);
+        QPainter p(&img);
+        p.drawImage((w - fit.width()) / 2, (h - fit.height()) / 2, pic);
+        p.end();
+        return img;
+    }
     QRect crop(0, 0, s.width(), s.height());
     if (srcAspect > cellAspect + 0.01) {
         const int cw = int(s.height() * cellAspect / c.squeeze);
@@ -275,7 +303,7 @@ QString gradeLut(const std::shared_ptr<EffectStackModel> &stack)
 }
 
 /** @brief GUI thread: what the fast path needs for a sequence position (the clip on the top-most video track there). */
-FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArray &clips, int position, int *clipIdOut = nullptr)
+FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArray &clips, int position, int *clipIdOut = nullptr, int onlyClip = -1)
 {
     FastCell cell;
     int best = -1, bestTrack = -1;
@@ -284,7 +312,8 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
         const QJsonObject c = v.toObject();
         const int id = c.value(QLatin1String("id")).toInt();
         const int pos = c.value(QLatin1String("position")).toInt();
-        if (position < pos || position >= pos + c.value(QLatin1String("duration")).toInt() || t->isAudioTrack(t->getClipTrackId(id))) {
+        if (position < pos || position >= pos + c.value(QLatin1String("duration")).toInt() || t->isAudioTrack(t->getClipTrackId(id)) ||
+            (onlyClip > -1 && id != onlyClip)) {
             continue;
         }
         const int track = c.value(QLatin1String("track")).toString().mid(1).toInt();
@@ -300,8 +329,24 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
     if (best < 0) {
         return cell;
     }
+    /* What the cached frame cannot show makes the fast path decline (the cell is rendered for real): a position inside a
+       same-track dissolve (g4-8: the picture is a blend of two clips), and effects on the clip that change the picture
+       beyond its grade and de-squeeze (g4-7: a blur, a transform). An honest slow picture beats a fast wrong one. */
+    for (const char *k : {"mixStart", "mixEnd"}) {
+        const QJsonObject m = bestClip.value(QLatin1String(k)).toObject();
+        if (onlyClip < 0 && !m.isEmpty() && position >= m.value(QLatin1String("from")).toInt() && position < m.value(QLatin1String("to")).toInt()) {
+            return cell;
+        }
+    }
+    if (!pictureEffects(t->getClipEffectStackModel(best)).isEmpty()) {
+        return cell;
+    }
+    if (auto bc = binClip(t->getClipBinId(best)); bc && !pictureEffects(bc->getEffectStack()).isEmpty()) {
+        return cell;
+    }
     const int src = bestClip.value(QLatin1String("in")).toInt() + position - bestClip.value(QLatin1String("position")).toInt();
     cell.frame = agenticLogFrame(fileOf(bestClip), src / qMax(1.0, fps()), &cell.squeeze);
+    cell.fill = findEffect(t->getClipEffectStackModel(best), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
     cell.lut = gradeLut(t->getClipEffectStackModel(best));
     if (cell.lut.isEmpty()) {
         if (auto bc = binClip(t->getClipBinId(best))) {
@@ -367,6 +412,93 @@ int outHeight(int width)
     const auto &p = pCore->getCurrentProfile();
     const double aspect = double(p->width()) * p->sar() / p->height();
     return int(qRound(width / aspect / 2.)) * 2;
+}
+
+/** g4-7: the colour card's frames for a clip with picture effects besides its grade (a blur, a transform). The cached
+    frames lack them, so the frames are rendered through the sequence with every grade filter disabled: the clip as the
+    viewer shows it, before its grade, which the card applies itself. Positions follow agenticColorFrames (middle, start,
+    end). The card waits (payload loading) and gets the rendered frames, or keeps the cached ones if the render fails. */
+void renderColorFrames(const QString &cardId, const QUuid &sequence, int clipId, const QJsonArray &frames)
+{
+    auto t = pCore->currentDoc()->getTimeline(sequence, true);
+    auto done = [cardId](const QJsonArray &f) {
+        QVariantMap patch{{QStringLiteral("loading"), false}};
+        if (!f.isEmpty()) {
+            patch.insert(QStringLiteral("frames"), f.toVariantList());
+            patch.insert(QStringLiteral("framesRendered"), true);
+        }
+        ChatController::self()->updateCard(cardId, patch);
+    };
+    if (!t || !t->isClip(clipId)) {
+        done({});
+        return;
+    }
+    const double f = qMax(1.0, fps());
+    const int in = t->getClipIn(clipId), len = t->getClipPlaytime(clipId), pos = t->getClipPosition(clipId);
+    const double inS = in / f, outS = (in + len - 1) / f;
+    QList<Cell> cells;
+    for (const QJsonValue &v : frames) {
+        const QString where = v.toObject().value(QLatin1String("where")).toString();
+        const double sec = where == QLatin1String("start") ? inS + 0.5 : where == QLatin1String("end") ? qMax(inS, outS - 0.5) : inS + (outS - inS) * 0.5;
+        const int src = qBound(in, int(qRound(sec * f)), in + len - 1);
+        cells << Cell{pos + src - in, where};
+    }
+    QString error;
+    const QString xml = snapshotXml(sequence, QString(), &error);
+    QFile file(xml);
+    QDomDocument doc;
+    if (xml.isEmpty() || !file.open(QIODevice::ReadOnly) || !doc.setContent(&file)) {
+        done({});
+        return;
+    }
+    file.close();
+    const QDomNodeList filters = doc.elementsByTagName(QStringLiteral("filter"));
+    for (int i = 0; i < filters.count(); ++i) {
+        QDomElement fe = filters.at(i).toElement();
+        const QDomNodeList props = fe.elementsByTagName(QStringLiteral("property"));
+        bool grade = false;
+        for (int k = 0; k < props.count(); ++k) {
+            const QDomElement pe = props.at(k).toElement();
+            grade = grade || (pe.attribute(QStringLiteral("name")) == QLatin1String("kdenlive:agentic") && pe.text() == QLatin1String("grade"));
+        }
+        if (grade) {
+            QDomElement d = doc.createElement(QStringLiteral("property"));
+            d.setAttribute(QStringLiteral("name"), QStringLiteral("disable"));
+            d.appendChild(doc.createTextNode(QStringLiteral("1")));
+            fe.appendChild(d);
+        }
+    }
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        done({});
+        return;
+    }
+    file.write(doc.toByteArray());
+    file.close();
+    const int width = 960, height = outHeight(width);
+    renderFrames(xml, cells, width, height, [frames, cells, done, cardId](const QList<QImage> &images, const QString &) {
+        QJsonArray out;
+        for (int i = 0; i < frames.size() && i < images.size(); ++i) {
+            if (images.at(i).isNull()) {
+                done({});
+                return;
+            }
+            const QString path = QStringLiteral("%1/color-%2-%3-%4.png").arg(frameDir(), QString(cardId).remove(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]"))))
+                                     .arg(QDateTime::currentMSecsSinceEpoch()).arg(i);
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            if (!images.at(i).save(path)) {
+                done({});
+                return;
+            }
+            QJsonObject o = frames.at(i).toObject();
+            // already framed as the sequence shows it (de-squeezed, filled)
+            o.insert(QStringLiteral("src"), QUrl::fromLocalFile(path).toString());
+            o.insert(QStringLiteral("pixelAspect"), 1.0);
+            o.insert(QStringLiteral("anamorphic"), false);
+            o.insert(QStringLiteral("position"), cells.at(i).position);
+            out.append(o);
+        }
+        done(out.size() == frames.size() ? out : QJsonArray());
+    });
 }
 
 QJsonObject panelPayload(const QString &panel, const std::shared_ptr<TimelineItemModel> &t, int clipId)
@@ -438,6 +570,7 @@ void registerMonitorTools()
                       {QStringLiteral("position"), timeArg(QStringLiteral("time; default the playhead"))},
                       {QStringLiteral("width"), TR::integer(QStringLiteral("pixels, 64..3840, default 960"))},
                       {QStringLiteral("quality"), enumOf({QStringLiteral("fast"), QStringLiteral("full")})},
+                      {QStringLiteral("clip"), TR::integer(QStringLiteral("fast only: the picture of this timeline clip alone, not the blend of a transition"))},
                       {QStringLiteral("path"), TR::path(QStringLiteral("where to write the PNG; default a cache file"))}}),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  QString error;
@@ -471,7 +604,8 @@ void registerMonitorTools()
                  if (str(args, "quality", width <= 960 ? QStringLiteral("fast") : QStringLiteral("full")) == QLatin1String("fast")) {
                      if (binId.isEmpty()) {
                          auto t = pCore->currentDoc()->getTimeline(uuid, true);
-                         fast << fastCellAt(t, listClips(t, false), position);
+                         // clip: the picture of that one timeline clip (the trim card's side of a cut inside a dissolve)
+                         fast << fastCellAt(t, listClips(t, false), position, nullptr, integer(args, "clip", -1));
                      } else if (auto bc = binClip(binId)) {
                          FastCell c;
                          c.frame = agenticLogFrame(shotFile(bc), position / qMax(1.0, fps()), &c.squeeze);
@@ -545,8 +679,10 @@ void registerMonitorTools()
                      }
                  }
                  const QString color = str(args, "color", QStringLiteral("#8a9099"));
+                 const bool keyFill = kind == QLatin1String("strip")
+                     && findEffect(t->getClipEffectStackModel(cid), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
                  const QString keyText = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9")
-                                             .arg(kind, bc->url(), lut, color)
+                                             .arg(kind, bc->url() + (keyFill ? QStringLiteral("|fill") : QString()), lut, color)
                                              .arg(from)
                                              .arg(to)
                                              .arg(width)
@@ -597,10 +733,14 @@ void registerMonitorTools()
                  const auto &p = pCore->getCurrentProfile();
                  const double dar = double(p->width()) * p->sar() / p->height();
                  const int n = qBound(1, int(qRound(width / (height * dar))), 64);
+                 // framed as the sequence frames this clip (L2): de-squeezed, then cropped to fill or fitted with bars,
+                 // exactly as the cut frames above the strip (fastCell) and the grade cells show it
+                 const bool fill = findEffect(t->getClipEffectStackModel(cid), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
                  QList<FastCell> cells;
                  for (int i = 0; i < n; ++i) {
                      FastCell c;
                      c.frame = agenticLogFrame(name, (from + (i + 0.5) * (to - from) / n) / rate, &c.squeeze);
+                     c.fill = fill;
                      c.lut = lut;
                      cells << c;
                  }
@@ -886,6 +1026,7 @@ void registerMonitorTools()
                 preset.insert(QStringLiteral("db"), args.value(QLatin1String("db")).toDouble());
             }
             QString seqUuid; // the sequence the trim card's cut was found in (ctx may route to a proposal copy)
+            int colorClip = -1; // the colour card's clip, when its frames must be rendered (g4-7)
             {
                 auto t = resolveTimeline(args, ctx, &error);
                 if (!t) {
@@ -1001,19 +1142,77 @@ void registerMonitorTools()
                         payload.insert(QStringLiteral("error"), QStringLiteral("No pictures of this shot yet. Nothing changed. They appear once I have got to know this footage."));
                     }
                     payload.insert(QStringLiteral("frames"), frames);
+                    /* g4-7: the cached frames are the log source; the card grades them itself. Other picture effects on the
+                       clip (a blur, a transform) are not in them: the card then waits for the clip's frames rendered
+                       through the sequence with every effect but the grade (see renderColorFrames, after the card is posted) */
+                    QStringList others = pictureEffects(t->getClipEffectStackModel(clipId));
+                    if (auto bc = binClip(t->getClipBinId(clipId))) {
+                        others << pictureEffects(bc->getEffectStack());
+                    }
+                    if (!others.isEmpty() && !frames.isEmpty()) {
+                        payload.insert(QStringLiteral("otherEffects"), QJsonArray::fromStringList(others));
+                        payload.insert(QStringLiteral("loading"), true);
+                        colorClip = clipId;
+                    }
                     // framing as the viewer shows it (color-9): the sequence's display aspect, and whether the clip fills
                     // it (transform.fill: the de-squeezed picture cropped to the frame) or sits inside it with bars
                     const auto &prof = pCore->getCurrentProfile();
                     payload.insert(QStringLiteral("frameAspect"), double(prof->width()) * prof->sar() / qMax(1, prof->height()));
                     payload.insert(QStringLiteral("fill"), findEffect(t->getClipEffectStackModel(clipId), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr);
-                    payload.insert(QStringLiteral("targets"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("shot")}, {QStringLiteral("label"), QStringLiteral("This shot")},
-                                                                                     {QStringLiteral("clipIds"), QJsonArray{clipId}}}});
+                    QJsonArray targets{QJsonObject{{QStringLiteral("id"), QStringLiteral("shot")}, {QStringLiteral("label"), QStringLiteral("This shot")},
+                                                   {QStringLiteral("clipIds"), QJsonArray{clipId}}}};
+                    /* G6-10: the shot's scene (the ingest's grouping) as a second target when it holds other shots of this
+                       sequence: its clips, a frame of each shot (this one first) and each shot's own grade, so the card
+                       shows every shot of the scene with the change on top of its own grade */
+                    const QJsonObject scene = agenticSceneOf(fileOf(facts));
+                    const QJsonArray sceneClips = scene.value(QLatin1String("clips")).toArray();
+                    if (sceneClips.size() > 1 && !frames.isEmpty()) {
+                        QJsonArray ids{clipId};
+                        QJsonArray sceneFrames{frames.at(0)};
+                        QJsonObject grades;
+                        const QString self = agenticClipKey(fileOf(facts));
+                        grades.insert(self, payload.value(QLatin1String("grade")).toObject());
+                        QSet<QString> shown{self};
+                        for (const QJsonValue &v : listClips(t, false)) {
+                            const QJsonObject c = v.toObject();
+                            const int id = c.value(QLatin1String("id")).toInt();
+                            if (id == clipId || t->isAudioTrack(t->getClipTrackId(id))) {
+                                continue;
+                            }
+                            const QString key = agenticClipKey(fileOf(c));
+                            if (!sceneClips.contains(key)) {
+                                continue;
+                            }
+                            ids.append(id);
+                            if (shown.contains(key)) {
+                                continue;
+                            }
+                            shown.insert(key);
+                            const QJsonArray fr = agenticColorFrames(fileOf(c), c.value(QLatin1String("in")).toDouble() / f,
+                                                                     c.value(QLatin1String("out")).toDouble() / f, id);
+                            if (!fr.isEmpty()) {
+                                sceneFrames.append(fr.at(0));
+                            }
+                            auto ge = findEffect(t->getClipEffectStackModel(id), QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
+                            grades.insert(key, ge ? QJsonDocument::fromJson(filterProperty(ge, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object() : QJsonObject());
+                        }
+                        if (ids.size() > 1) {
+                            targets.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("scene")},
+                                                       {QStringLiteral("label"), QStringLiteral("This scene")},
+                                                       {QStringLiteral("sceneId"), scene.value(QLatin1String("id"))},
+                                                       {QStringLiteral("clipIds"), ids},
+                                                       {QStringLiteral("frames"), sceneFrames},
+                                                       {QStringLiteral("grades"), grades}});
+                        }
+                    }
+                    payload.insert(QStringLiteral("targets"), targets);
                 } else if (panel == QLatin1String("audio")) {
-                    QJsonArray clips;
                     QSet<int> only;
                     for (const QJsonValue &v : args.value(QLatin1String("clipIds")).toArray()) {
                         only.insert(v.toInt());
                     }
+                    QList<QJsonObject> rows;
+                    const double rate = qMax(1.0, fps());
                     for (const QJsonValue &v : listClips(t, true)) {
                         const QJsonObject c = v.toObject();
                         const int id = c.value(QLatin1String("id")).toInt();
@@ -1026,7 +1225,59 @@ void registerMonitorTools()
                         auto e = findEffect(t->getClipEffectStackModel(id), QStringLiteral("volume"), QStringLiteral("gain"));
                         QJsonObject row = c;
                         row.insert(QStringLiteral("gain"), e ? animatedValue(filterProperty(e, QStringLiteral("level"))).toDouble() : 0.);
-                        clips.append(row);
+                        auto mute = findEffect(t->getClipEffectStackModel(id), QStringLiteral("volume"), QStringLiteral("mute"));
+                        row.insert(QStringLiteral("muted"), mute && mute->isAssetEnabled() && filterProperty(mute, QStringLiteral("kdenlive:agentic")) == QLatin1String("mute"));
+                        row.insert(QStringLiteral("duration_s"), qRound(c.value(QLatin1String("duration")).toInt() / rate * 100.) / 100.); // audio-5
+                        const QString thumb = agenticThumbnail(fileOf(c));                                  // audio-12
+                        if (!thumb.isEmpty()) {
+                            row.insert(QStringLiteral("thumb"), thumb);
+                        }
+                        rows << row;
+                    }
+                    // crossfades (g4-9): a clip whose end overlaps the next clip of its track says so, and so does that clip
+                    for (QJsonObject &a : rows) {
+                        if (!a.value(QLatin1String("mixOut")).toBool()) {
+                            continue;
+                        }
+                        const int end = a.value(QLatin1String("position")).toInt() + a.value(QLatin1String("duration")).toInt();
+                        const int tid = t->getClipTrackId(a.value(QLatin1String("id")).toInt());
+                        int next = -1;
+                        int nextPos = end;
+                        for (const QJsonValue &v : listClips(t, false)) {
+                            const QJsonObject b = v.toObject();
+                            const int bid = b.value(QLatin1String("id")).toInt();
+                            const int bp = b.value(QLatin1String("position")).toInt();
+                            if (bid != a.value(QLatin1String("id")).toInt() && t->getClipTrackId(bid) == tid && bp < end && bp > a.value(QLatin1String("position")).toInt()
+                                && (next < 0 || bp < nextPos)) {
+                                next = bid;
+                                nextPos = bp;
+                            }
+                        }
+                        if (next < 0) {
+                            continue;
+                        }
+                        const QJsonObject x{{QStringLiteral("from"), nextPos}, {QStringLiteral("to"), end}, {QStringLiteral("frames"), end - nextPos},
+                                            {QStringLiteral("seconds"), qRound((end - nextPos) / rate * 100.) / 100.}};
+                        QJsonObject out = x;
+                        out.insert(QStringLiteral("clipId"), next);
+                        a.insert(QStringLiteral("crossfadeOut"), out);
+                        for (QJsonObject &b : rows) {
+                            if (b.value(QLatin1String("id")).toInt() == next) {
+                                QJsonObject in = x;
+                                in.insert(QStringLiteral("clipId"), a.value(QLatin1String("id")).toInt());
+                                b.insert(QStringLiteral("crossfadeIn"), in);
+                            }
+                        }
+                    }
+                    // timeline order (audio-11): by position, then by track (A1 before A2); the track is in each row
+                    std::stable_sort(rows.begin(), rows.end(), [](const QJsonObject &a, const QJsonObject &b) {
+                        const int pa = a.value(QLatin1String("position")).toInt();
+                        const int pb = b.value(QLatin1String("position")).toInt();
+                        return pa != pb ? pa < pb : a.value(QLatin1String("track")).toString() < b.value(QLatin1String("track")).toString();
+                    });
+                    QJsonArray clips;
+                    for (const QJsonObject &r : std::as_const(rows)) {
+                        clips.append(r);
                     }
                     payload.insert(QStringLiteral("clips"), clips);
                     payload.insert(QStringLiteral("fps"), fps()); // durations in frames: the card weighs the programme by length (audio-5)
@@ -1070,6 +1321,9 @@ void registerMonitorTools()
                 return r;
             }
             const QString id = chat->postCard(panel, payload.toVariantMap(), options);
+            if (panel == QLatin1String("color") && colorClip > -1 && !id.isEmpty()) {
+                renderColorFrames(id, QUuid(seqUuid), colorClip, payload.value(QLatin1String("frames")).toArray());
+            }
             QJsonObject r{{QStringLiteral("cardId"), id}, {QStringLiteral("card"), panel}};
             if (!resolved.isEmpty()) {
                 r.insert(QStringLiteral("resolved"), resolved);

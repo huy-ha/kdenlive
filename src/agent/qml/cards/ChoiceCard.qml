@@ -9,7 +9,7 @@ import "../controls"
 import "agentcards"
 
 // choice: the agent asks the artist to choose among 2-5 options, with pictures and one line each. The artist picks one
-// (click, arrows, 1-5; Return or "Use B" confirms; double-click confirms at once) or says "none of these, because ...".
+// (click, arrows, 1-9; Return or "Use B" confirms; double-click confirms at once) or says "none of these, because ...".
 // payload:
 //   title       short ("Opening shot")
 //   question    the question in plain words
@@ -21,7 +21,8 @@ import "agentcards"
 CardFrame {
     id: card
     readonly property var p: payload || ({})
-    readonly property var options: (p.options || []).slice(0, 5)
+    // AC-12: every option is shown (nine at most have a number key); nothing is dropped without a word
+    readonly property var options: p.options || []
     readonly property bool decided: p.chosen !== undefined && p.chosen !== null || (p.reason || "").length > 0
     readonly property bool open: interactive && !decided
     property int highlight: ui && ui.highlight !== undefined ? ui.highlight : -1
@@ -52,15 +53,23 @@ CardFrame {
         function done() {
             emitEvent("chosen", { id: optId(o, i), index: i, label: o.label || "" })
             if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { chosen: optId(o, i) }, "done")
+            answer(letter(i) + ": " + (o.label || ""))
         }
         if (o.action && o.action.tool)
             call(o.action.tool, o.action.args || {}).then(done, function (e) { errorText = "Could not use " + letter(i) + ": " + e })
         else done()
     }
+    // J-2: the answer reaches the agent as the artist's own message (it starts or steers a task like anything typed);
+    // a card event alone went nowhere. noReply: true in the payload keeps it local (tests, cards that act by themselves)
+    function answer(text) {
+        if (p.noReply === true || typeof chat === "undefined" || !chat) return
+        chat.send((p.title ? p.title + ": " : "") + text, [])
+    }
     function none(reason) {
         if (!open) return
         emitEvent("none", { reason: reason })
         if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { chosen: null, reason: reason }, "done")
+        answer("None of these: " + reason)
     }
 
     ColumnLayout {
@@ -87,7 +96,7 @@ CardFrame {
                 else if (e.key === Qt.Key_Left || (e.key === Qt.Key_Up && card.columns === 1)) { card.setHighlight(Math.max(0, i - 1)); e.accepted = true }
                 else if (e.key === Qt.Key_Down) { card.setHighlight(Math.min(n - 1, i + card.columns)); e.accepted = true }
                 else if (e.key === Qt.Key_Up) { card.setHighlight(Math.max(0, i - card.columns)); e.accepted = true }
-                else if (e.key >= Qt.Key_1 && e.key <= Qt.Key_5) { card.setHighlight(e.key - Qt.Key_1); e.accepted = true }
+                else if (e.key >= Qt.Key_1 && e.key <= Qt.Key_9 && e.key - Qt.Key_1 < card.options.length) { card.setHighlight(e.key - Qt.Key_1); e.accepted = true }
                 else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && card.highlight >= 0) { card.confirm(card.highlight); e.accepted = true }
             }
             Flow {
@@ -182,7 +191,7 @@ CardFrame {
             UiText {
                 Layout.fillWidth: true
                 role: "meta"
-                text: card.highlight < 0 ? (card.hasImages ? "Click a picture" : "Click an option") + (card.options.length > 1 ? ", or press 1–" + card.options.length : ", or press 1") : "Return or double-click to use it"
+                text: card.highlight < 0 ? (card.hasImages ? "Click a picture" : "Click an option") + (card.options.length > 1 ? ", or press 1–" + Math.min(9, card.options.length) : ", or press 1") : "Return or double-click to use it"
             }
             Button {
                 primary: true

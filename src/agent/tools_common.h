@@ -109,6 +109,8 @@ std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid);
  * producer while the timeline played and a card rendered frames). */
 void syncTimelineLocked(const QUuid &uuid);
 QString sequenceName(const QUuid &uuid);
+/** @brief The open document, as cards name it: its file path, or "unsaved:<uuid>" (proposal cards keep it: AC-1). */
+QString currentDocumentKey();
 /** @brief Track id from an id, a tag (V1, A2), or default: the first video (or audio) track. */
 int resolveTrack(const std::shared_ptr<TimelineItemModel> &timeline, const QJsonValue &ref, bool audio, QString *error);
 /** @brief A timeline clip id of @p timeline. In a proposal, an id of the original sequence is translated to the
@@ -178,6 +180,9 @@ QString effectParam(const std::shared_ptr<EffectItemModel> &effect, const QStrin
 QString filterProperty(const std::shared_ptr<EffectItemModel> &effect, const QString &name);
 /** @brief One-line summary of a clip's effects: "grade, gain -3.0 dB, fill x1.33, +lift_gamma_gain". */
 QString effectsSummary(const std::shared_ptr<EffectStackModel> &stack);
+/** @brief The enabled effects of a stack that change the picture beyond what the fast picture path reproduces (the
+    managed grade LUT and the de-squeeze fill): a blur, a transform, a colour filter... Empty when there are none. */
+QStringList pictureEffects(const std::shared_ptr<EffectStackModel> &stack);
 /** @brief The last value of an animated parameter ("0=-3.00" -> "-3.00"). */
 QString animatedValue(const QString &value);
 
@@ -248,6 +253,9 @@ bool commandsOnTop(const QUndoStack *stack, const QList<const QUndoCommand *> &c
 /** @brief Pure: a shoot's sequence name with the shoot title replaced: only a trailing "<dash><old>" (or the whole name),
     never a substring elsewhere; empty when the name does not carry the old title. */
 QString retitledName(const QString &name, const QString &oldTitle, const QString &title, const QString &dash);
+/** @brief AC-2: resolve a proposal record's sequence: by @p uuid when it is set (and refresh @p bin from it), else by
+    @p bin (records saved before the uuid was stored). */
+void resolveProposalSequence(QUuid &uuid, QString &bin);
 bool findProposal(const QString &id, Proposal *out);
 /** @brief Store the proposal list as part of an undoable step (the property is set now and restored by undo). */
 void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo);

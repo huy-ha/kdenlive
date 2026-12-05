@@ -580,6 +580,18 @@ std::shared_ptr<ProjectClip> sequenceBinClip(const QUuid &uuid)
     return binClip(binId);
 }
 
+QString currentDocumentKey()
+{
+    KdenliveDoc *doc = pCore ? pCore->currentDoc() : nullptr;
+    if (!doc) {
+        return QString();
+    }
+    if (doc->url().isValid() && doc->url().isLocalFile()) {
+        return doc->url().toLocalFile();
+    }
+    return QStringLiteral("unsaved:") + doc->uuid().toString();
+}
+
 QString sequenceName(const QUuid &uuid)
 {
     auto clip = sequenceBinClip(uuid);
@@ -717,6 +729,12 @@ std::shared_ptr<TimelineItemModel> resolveTimeline(const QJsonObject &args, cons
         Proposal p;
         if (!ctx.proposalId.isEmpty() && findProposal(ctx.proposalId, &p) && p.state == QLatin1String("open") && uuid == p.original) {
             uuid = p.copy;
+        }
+        // G6-01: an agent's edit for a version that was merged or discarded meanwhile never reaches the current version
+        // (a merged copy IS the current version) nor the archive: it is refused, whichever sequence it names
+        if (!ctx.proposalId.isEmpty() && ctx.actor == QLatin1String("agent") && findProposal(ctx.proposalId, &p) && p.state != QLatin1String("open")) {
+            *error = QStringLiteral("proposal %1 is %2, so this change was not made; begin a new one").arg(p.id, p.state);
+            return nullptr;
         }
     }
     return loadTimeline(uuid, error);
@@ -1018,6 +1036,29 @@ bool removeManagedEffect(const std::shared_ptr<EffectStackModel> &stack, const Q
     return true;
 }
 
+QStringList pictureEffects(const std::shared_ptr<EffectStackModel> &stack)
+{
+    QStringList out;
+    if (!stack) {
+        return out;
+    }
+    const int rows = stack->rowCount();
+    for (int i = 0; i < rows; ++i) {
+        auto e = effectAt(stack, i);
+        if (!e || e->isBuiltIn() || !e->isAssetEnabled()) {
+            continue;
+        }
+        const QString id = e->getAssetId();
+        const QString tag = filterProperty(e, QStringLiteral("kdenlive:agentic"));
+        if ((id == QLatin1String("avfilter.lut3d") && tag == QLatin1String("grade")) || (id == QLatin1String("qtblend") && tag == QLatin1String("fill")) ||
+            id == QLatin1String("volume") || id.startsWith(QLatin1String("audio")) || id == QLatin1String("panner")) {
+            continue;
+        }
+        out << (id == QLatin1String("qtblend") ? QStringLiteral("transform") : id);
+    }
+    return out;
+}
+
 QString effectsSummary(const std::shared_ptr<EffectStackModel> &stack)
 {
     if (!stack) {
@@ -1085,8 +1126,25 @@ QJsonObject clipFacts(const std::shared_ptr<TimelineItemModel> &timeline, int cl
     if (partner > -1) {
         o.insert(QStringLiteral("partner"), partner);
     }
+    /* same-track transitions (Kdenlive "mixes": a dissolve on a video track, a crossfade on an audio track). The two
+       clips overlap for the length of the mix; "cut" is where the plain cut was (the frame the mix is aligned to). */
+    const bool audio = timeline->isAudioTrack(trackId);
     if (timeline->hasClipEndMix(clipId)) {
         o.insert(QStringLiteral("mixOut"), true);
+        const int second = timeline->getClipEndMixPartner(clipId);
+        if (second > -1 && timeline->isClip(second)) {
+            const int from = timeline->getClipPosition(second), to = position + duration;
+            o.insert(QStringLiteral("mixEnd"), QJsonObject{{QStringLiteral("with"), second}, {QStringLiteral("from"), from}, {QStringLiteral("to"), to},
+                                                           {QStringLiteral("frames"), to - from}, {QStringLiteral("cut"), to - timeline->getMixCutPos(second)},
+                                                           {QStringLiteral("kind"), audio ? QStringLiteral("crossfade") : QStringLiteral("dissolve")}});
+        }
+    }
+    const std::pair<int, int> mixIn = timeline->getMixInOut(clipId);
+    if (mixIn.first > -1 && mixIn.second > mixIn.first) {
+        o.insert(QStringLiteral("mixStart"), QJsonObject{{QStringLiteral("from"), mixIn.first}, {QStringLiteral("to"), mixIn.second},
+                                                         {QStringLiteral("frames"), mixIn.second - mixIn.first},
+                                                         {QStringLiteral("cut"), mixIn.second - timeline->getMixCutPos(clipId)},
+                                                         {QStringLiteral("kind"), audio ? QStringLiteral("crossfade") : QStringLiteral("dissolve")}});
     }
     if (effects) {
         const QString fx = effectsSummary(timeline->getClipEffectStackModel(clipId));
@@ -1261,6 +1319,23 @@ Proposal Proposal::fromJson(const QJsonObject &o)
 
 static const QString s_proposalKey = QStringLiteral("agentic:proposals");
 
+void resolveProposalSequence(QUuid &uuid, QString &bin)
+{
+    ProjectItemModel *pm = pCore ? pCore->projectItemModel().get() : nullptr;
+    if (!pm) {
+        return;
+    }
+    if (!uuid.isNull()) {
+        // the uuid decides: a sequence no longer in the document leaves no bin id, so the record never resolves to
+        // whatever sequence the old (renumbered) bin id names now (repair2b, AC-2)
+        bin = pm->getSequenceId(uuid);
+        return;
+    }
+    if (auto c = binClip(bin)) {
+        uuid = c->getSequenceUuid();
+    }
+}
+
 QList<Proposal> proposals()
 {
     QList<Proposal> list;
@@ -1270,13 +1345,11 @@ QList<Proposal> proposals()
     const QJsonArray arr = QJsonDocument::fromJson(pCore->currentDoc()->getDocumentProperty(s_proposalKey).toUtf8()).array();
     for (const QJsonValue &v : arr) {
         Proposal p = Proposal::fromJson(v.toObject());
-        // the bin ids are the stable references; the sequence uuids are read from the bin clips
-        if (auto c = binClip(p.copyBin)) {
-            p.copy = c->getSequenceUuid();
-        }
-        if (auto c = binClip(p.originalBin)) {
-            p.original = c->getSequenceUuid();
-        }
+        // AC-2: the sequence uuids are the stable references (saved with the document); bin ids are renumbered when a
+        // document is reopened, so they only resolve records saved before the copy's uuid was stored (migrated on the next
+        // store). A stored uuid that is not in the document stays as it is: the version is gone, never another sequence.
+        resolveProposalSequence(p.copy, p.copyBin);
+        resolveProposalSequence(p.original, p.originalBin);
         list << p;
     }
     return list;
@@ -1320,20 +1393,24 @@ void storeProposals(const QList<Proposal> &list, Fun &undo, Fun &redo)
 QList<Proposal> listAfterMerge(QList<Proposal> list, const QString &mergedId, QStringList *rebased)
 {
     QString originalBin, copyBin;
+    QUuid originalUuid, copyUuid;
     for (Proposal &p : list) {
         if (p.id == mergedId) {
             p.state = QStringLiteral("merged");
             originalBin = p.originalBin;
             copyBin = p.copyBin;
+            originalUuid = p.original;
+            copyUuid = p.copy;
         }
     }
-    if (originalBin.isEmpty()) {
+    if (originalBin.isEmpty() && originalUuid.isNull()) {
         return list;
     }
     for (Proposal &p : list) {
-        if (p.id != mergedId && p.state == QLatin1String("open") && p.originalBin == originalBin) {
+        const bool same = (!originalUuid.isNull() && p.original == originalUuid) || (!originalBin.isEmpty() && p.originalBin == originalBin);
+        if (p.id != mergedId && p.state == QLatin1String("open") && same) {
             p.originalBin = copyBin;
-            p.original = QUuid(); // read back from the bin clip (proposals())
+            p.original = copyUuid; // AC-2: by uuid (a null one, from an old record, is read back from the bin clip)
             if (rebased) {
                 rebased->append(p.id);
             }

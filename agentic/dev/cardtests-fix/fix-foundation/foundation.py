@@ -24,7 +24,8 @@ Sections (each prints PASS / FAIL lines; the exit code is the number of failures
   wheels    a click on a balance wheel's puck or strip writes nothing; a strip drag writes only its level from the
             true value; arrow keys on a wheel are one undo step (E, color-3)
   keys      arrow keys reach a focused colour slider, not the monitor's Left / Right shortcuts (E)
-  audio9    a key burst right after an outside gain change is rebased on it (E, A, audio-9)
+  audio9    a key burst right after an outside gain change is rebased on it (E, A, audio-9), also when the card hears
+            of that change late (its change notice held back 4 s, as on a loaded machine)
   trim2     a second trim card on the same cut follows the first one and Edit > Undo (A)
   go2       Edit > Undo of an applied grade option drops "Applied"; a click re-applies (A, GO-2)
   discard   a card on a discarded proposal copy turns read-only and sends nothing (B, trim-6)
@@ -498,6 +499,25 @@ def sec_audio9(chat):
         results.append((wait, base, g, shown, undo_index(chat) - u0))
     ok = all(r[2] is not None and abs(r[2] - r[1] - 0.5) < 0.051 and abs((r[3] or 0) - r[2]) < 0.051 and r[4] == 1 for r in results)
     check('audio: 5 Right presses right after an outside change give its value +0.5 dB, shown and written, one undo step (E, audio-9)', ok, results)
+    # repair2b: the same burst when the card hears of the outside change late (as on a loaded machine: its change
+    # notice is held back 4 s here). The burst must still start from the value the project has now.
+    slow = chat.card_eval(aid, '(function () { var n = 0; var r = card.resources || []; for (var i = 0; i < r.length; ++i) '
+                               'if (r[i] && (r[i].interval === 150 || r[i].interval === 700) && !r[i].repeat) { r[i].objectName = "a9-" + r[i].interval; r[i].interval = 4000; n++ } return n })()')
+    late = []
+    for trial in range(2):
+        base = 1.0 + trial
+        chat.as_user('audio.set_gain', {'clipId': int(clip), 'db': base})
+        u0 = undo_index(chat)
+        for _ in range(5):
+            chat.key('Right')
+            time.sleep(0.05)
+        time.sleep(2.5)
+        late.append((base, proj_gain(chat, clip), undo_index(chat) - u0))
+        time.sleep(5.0)     # let the held notice pass before the next trial
+    chat.card_eval(aid, '(function () { var r = card.resources || []; for (var i = 0; i < r.length; ++i) '
+                        'if (r[i] && String(r[i].objectName).indexOf("a9-") === 0) { r[i].interval = Number(String(r[i].objectName).slice(3)); r[i].objectName = "" } })()')
+    ok2 = slow and all(g is not None and abs(g - b - 0.5) < 0.051 and n == 1 for b, g, n in late)
+    check('audio: ... also when the card hears of the outside change late: its value +0.5 dB, one undo step (audio-9, repair2b)', ok2, (slow, late))
 
 
 def trim_cards_on_cut(chat, clip, seq=None):

@@ -65,6 +65,21 @@ CardFrame {
         return parts.length ? "Split edit: " + parts.join("; ") + ". Trimming here moves the picture cut; the audio cut follows only where it is at the same frame." : ""
     }
 
+    // a transition at the cut (g4-1, g4-6): a same-track dissolve moves with the cut (sequence.trim takes it out, moves the
+    // edges and puts it back with its length and settings, one undo step); a crossfade of the partners under a picture cut stays
+    // where it is when the picture cut rolls, and holds the sound's edges against a ripple
+    readonly property var mixAt: cut.mix || null
+    readonly property var partnerMix: cut.partnerMix || null
+    readonly property bool mixHeld: !!mixAt
+    function mixName(m) { return m.kind === "crossfade" ? (m.track && m.track[0] === "A" ? "Audio crossfade" : "Crossfade") : "Dissolve" }
+    readonly property string mixText: mixAt
+        ? mixName(mixAt) + " of " + mixAt.length + " at this cut (" + mixAt.track + "). Roll and Ripple move the "
+          + (mixAt.kind || "dissolve") + " with the cut; it keeps its length."
+        : partnerMix
+        ? mixName(partnerMix) + " of " + partnerMix.length + " under this cut (" + partnerMix.track + "). Roll moves the picture cut only; the crossfade stays. "
+          + "Ripple would have to cut through the crossfade, so it is refused."
+        : ""
+
     // ------------------------------------------------------------------ state
     readonly property var modes: edge === "out" ? (cut.room !== undefined && cut.room < 0 ? ["trim_out"] : ["trim_out", "ripple_out"])
                                : edge === "in" ? ["ripple_in", "trim_in"] : ["roll", "ripple_out", "ripple_in"]
@@ -95,6 +110,7 @@ CardFrame {
     // the trim tools are probed when the card opens; without them the card is read-only and says so
     property bool toolsMissing: false
     readonly property bool canTrim: interactive && !toolsMissing && !lockedTrack.length
+    readonly property bool canEdit: canTrim && !(p.error && !cut.id)   // controls that change the cut
     function isMissingTool(e) { return /unknown tool|no such tool|not registered/i.test(String(e)) }
     function markMissing() {
         toolsMissing = true; live = 0; dragging = false; dOut = confOut; dIn = confIn
@@ -445,14 +461,15 @@ CardFrame {
         return c
     }
     function nudge(n) {
-        if (!canTrim || loading) return
+        if (!canEdit || loading) return
         errorText = ""
         live = clampLive(live + n)
         if (!presetPending) nudgeCommit.restart()   // a pending change waits for Apply, nudged or not
     }
     // A burst of nudges = one call. The idle before committing is long enough for deliberate key presses
     // (three Slow durations, about 0.66 s); focus loss, Return, a mode change, play and navigation commit at once.
-    Timer { id: nudgeCommit; interval: Math.max(1, Theme.durationSlow * 3); onTriggered: card.commit() }
+    // not scaled by Reduce Motion: it batches a burst of nudges (one undo step)
+    Timer { id: nudgeCommit; interval: 660; onTriggered: card.commit() }
 
     // Commits are queued: one sequence.trim_cut in flight at a time, so results arrive in order and a result never
     // wipes out a newer optimistic change. confOut / confIn are what the tool has confirmed.
@@ -628,7 +645,7 @@ CardFrame {
         ignoreUnknownSignals: true
         function onContextChanged() { refreshTimer.restart() }
     }
-    Timer { id: refreshTimer; interval: Theme.durationSlow; onTriggered: card.refresh() }
+    Timer { id: refreshTimer; interval: 220; onTriggered: card.refresh() }
 
     function cancelGesture() { nudgeCommit.stop(); live = 0; dragging = false; limitText = "" }
     function setMode(i) { if (live !== 0) commit(); modeIndex = i; limitText = ""; saveUi({ mode: modes[i] }) }
@@ -808,7 +825,7 @@ CardFrame {
                     center: lanes.center; ppf: lanes.ppf; animate: !card.dragging
                     offset: -card.outEnd0
                     edge: card.outEdge
-                    edgeActive: card.canTrim && card.movesOut
+                    edgeActive: card.canEdit && card.movesOut
                     mediaFrom: (card.outS.mediaStart || 0) - card.outEnd0; mediaTo: card.outMediaEnd - card.outEnd0
                     readonly property var stripM: card.laneOf("out", "strip")
                     readonly property var waveM: card.laneOf("out", "wave")
@@ -830,7 +847,7 @@ CardFrame {
                     center: lanes.center; ppf: lanes.ppf; animate: !card.dragging
                     offset: -(card.inStart0 + card.dIn + card.liveIn) + card.inEdge
                     edge: card.inEdge
-                    edgeActive: card.canTrim && card.movesIn
+                    edgeActive: card.canEdit && card.movesIn
                     mediaFrom: card.inMediaStart + offset
                     mediaTo: (card.inS.mediaEnd !== undefined ? card.inS.mediaEnd : card.inEnd + card.windowFrames * 4) + offset
                     readonly property var stripM: card.laneOf("in", "strip")
@@ -844,8 +861,31 @@ CardFrame {
                     handleText: handleLeft > 0 ? card.dur(handleLeft) + " more media" : "Start of media"
                     handleWarn: handleLeft <= 0
                 }
+                Repeater {    // where a transition lies on the time axis (g4-6): the dissolve, or the crossfade under the cut
+                    model: [card.mixAt, card.partnerMix].filter(function (m) { return !!m })
+                    delegate: Item {
+                        id: band
+                        objectName: "trimMixBand"
+                        readonly property bool sound: modelData === card.partnerMix   // a crossfade of the partners: only the sound rows
+                        // the dissolve at the cut moves with it (g4-1); a crossfade under the picture cut stays where it is
+                        readonly property int shift: modelData === card.mixAt ? card.cutShift : 0
+                        readonly property real x0: laneOut.visible ? laneOut.xOf(modelData.from + shift - card.position0) : laneIn.xOf(modelData.from + shift - card.position0)
+                        readonly property real x1: laneOut.visible ? laneOut.xOf(modelData.to + shift - card.position0) : laneIn.xOf(modelData.to + shift - card.position0)
+                        x: Math.max(0, x0); width: Math.max(1, Math.min(lanes.width, x1) - x)
+                        height: lanes.height
+                        Repeater {
+                            model: band.sound ? [laneOut, laneIn].filter(function (l) { return l.visible }) : [lanes]
+                            delegate: Rectangle {
+                                width: band.width
+                                y: band.sound ? modelData.y + modelData.stripHeight : 0
+                                height: band.sound ? Math.max(0, modelData.height - modelData.stripHeight) : lanes.height
+                                color: Theme.agentMark; opacity: 0.2; radius: Theme.radiusSmall
+                            }
+                        }
+                    }
+                }
                 Rectangle {   // the grip on the edit point
-                    visible: card.canTrim
+                    visible: card.canEdit
                     x: (card.inS.none ? laneOut.xOf(card.outEdge) : laneIn.xOf(card.inEdge)) - width / 2
                     y: card.oneSided ? (card.inS.none ? laneOut.stripHeight : laneIn.stripHeight) - height / 2
                                      : laneOut.height - height / 2 + Theme.space1 / 2
@@ -857,7 +897,7 @@ CardFrame {
                 MouseArea {
                     id: scrubArea
                     anchors.fill: parent
-                    enabled: card.canTrim && !card.loading
+                    enabled: card.canEdit && !card.loading
                     cursorShape: Qt.SizeHorCursor
                     preventStealing: true
                     property real x0: 0
@@ -899,7 +939,7 @@ CardFrame {
             Flow {
                 Layout.fillWidth: true
                 visible: card.canTrim || (card.lockedTrack.length > 0 && card.interactive)
-                enabled: card.canTrim
+                enabled: card.canEdit
                 opacity: enabled ? 1 : 0.45
                 spacing: Theme.space4
                 Segmented {
@@ -939,6 +979,13 @@ CardFrame {
                 }
             }
 
+            UiText {   // a transition at the cut, and what it allows (g4-6)
+                objectName: "trimMixText"
+                Layout.fillWidth: true
+                visible: card.mixText.length > 0
+                wrapMode: Text.Wrap; color: Theme.text2; role: "meta"
+                text: card.mixText
+            }
             UiText {   // a split edit: where the sound cuts, next to the picture cut
                 Layout.fillWidth: true
                 visible: card.splitText.length > 0

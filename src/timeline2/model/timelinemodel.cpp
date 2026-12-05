@@ -4116,6 +4116,72 @@ bool TimelineModel::removeMixWithUndo(int cid, Fun &undo, Fun &redo)
     return true;
 }
 
+bool TimelineModel::requestEditAcrossMixes(const QList<int> &secondClipIds, const std::function<bool(Fun &, Fun &)> &edit, Fun &undo, Fun &redo, QString *why)
+{
+    struct Saved
+    {
+        int tid, first, second, before, after;
+        QString assetId;
+        QVector<QPair<QString, QVariant>> params;
+    };
+    QList<Saved> saved;
+    Fun local_undo = []() { return true; };
+    Fun local_redo = []() { return true; };
+    auto bail = [&](const QString &reason) {
+        local_undo();
+        if (why) {
+            *why = reason;
+        }
+        return false;
+    };
+    for (int second : secondClipIds) {
+        const int tid = isClip(second) ? getClipTrackId(second) : -1;
+        if (tid < 0 || !getTrackById_const(tid)->hasStartMix(second)) {
+            continue;
+        }
+        const MixInfo mix = getTrackById_const(tid)->getMixInfo(second).first;
+        const int duration = m_allClips[second]->getMixDuration();
+        const int after = m_allClips[second]->getMixCutPosition();
+        const auto p = getTrackById(tid)->getMixParams(second);
+        saved.append({tid, mix.firstClipId, second, duration - after, after, p.first, p.second});
+        if (!getTrackById(tid)->requestRemoveMix({mix.firstClipId, second}, local_undo, local_redo)) {
+            return bail(QStringLiteral("the transition could not be taken out"));
+        }
+    }
+    if (!edit(local_undo, local_redo)) {
+        return bail(QString());
+    }
+    for (const Saved &s : saved) {
+        if (!isClip(s.first) || !isClip(s.second) || getClipTrackId(s.second) != s.tid) {
+            return bail(QStringLiteral("a clip of the transition is gone"));
+        }
+        const int cut = getClipPosition(s.second);
+        if (getClipPosition(s.first) + getClipPlaytime(s.first) != cut) {
+            return bail(QStringLiteral("the clips of the transition no longer meet"));
+        }
+        if (!requestClipMix(s.assetId, {s.first, s.second}, {s.after, s.before}, s.tid, cut, true, true, true, local_undo, local_redo, false)) {
+            return bail(QStringLiteral("the transition could not be put back at the new cut"));
+        }
+        if (!getTrackById_const(s.tid)->hasStartMix(s.second) || m_allClips[s.second]->getMixDuration() != s.before + s.after ||
+            m_allClips[s.second]->getMixCutPosition() != s.after) {
+            // the media does not reach far enough past the new cut for the whole transition
+            return bail(QStringLiteral("there is not enough media past the new cut to keep the whole %1 frame transition").arg(s.before + s.after));
+        }
+        const int tid = s.tid, second = s.second;
+        const auto params = s.params;
+        Fun restore = [this, tid, second, params]() {
+            if (auto m = getTrackById(tid)->mixModel(second)) {
+                m->setParameters(params, false);
+            }
+            return true;
+        };
+        restore();
+        PUSH_LAMBDA(restore, local_redo);
+    }
+    UPDATE_UNDO_REDO(local_redo, local_undo, undo, redo);
+    return true;
+}
+
 bool TimelineModel::removeMix(int cid)
 {
     Fun undo = []() { return true; };
@@ -4555,15 +4621,29 @@ bool TimelineModel::requestItemRippleResize(const std::shared_ptr<TimelineItemMo
 {
     Q_UNUSED(blockUndo)
     Q_UNUSED(moveGuides)
-    if (isClip(itemId) && getClipTrackId(itemId) > -1 && getTrackById_const(getClipTrackId(itemId))->hasMix(itemId)) {
-        // Ripple resizing doesn't handle mixes (the timeline doesn't offer it)
-        return false;
+    // agentic fork (g4-4): ripple resizing doesn't handle a mix at the edge being resized (the timeline doesn't offer it);
+    // the other edge of a clip that has a mix at one end ripples like any edge
+    bool hasMix = false;
+    if (isClip(itemId) && getClipTrackId(itemId) > -1) {
+        const std::pair<MixInfo, MixInfo> mixData = getTrackById_const(getClipTrackId(itemId))->getMixInfo(itemId);
+        if ((right && mixData.second.firstClipId > -1) || (!right && mixData.first.firstClipId > -1)) {
+            return false;
+        }
+        // growing the free edge of a clip whose other end is in a mix: the overlap is not an obstacle (see requestClipResize_lambda)
+        hasMix = right ? mixData.first.firstClipId > -1 : mixData.second.firstClipId > -1;
+        if (hasMix) {
+            // the clip must keep the whole mix at its other end plus at least one frame of its own
+            const MixInfo &mix = right ? mixData.first : mixData.second;
+            const int mixSpan = mix.firstClipInOut.second - mix.secondClipInOut.first;
+            if (size <= mixSpan) {
+                return false;
+            }
+        }
     }
     Fun local_undo = []() { return true; };
     Fun local_redo = []() { return true; };
     bool result = false;
     if (isClip(itemId)) {
-        bool hasMix = false;
         int tid = m_allClips[itemId]->getCurrentTrackId();
         if (tid > -1) {
             /*std::pair<MixInfo, MixInfo> mixData = getTrackById_const(tid)->getMixInfo(itemId);

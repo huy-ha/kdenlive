@@ -1679,7 +1679,16 @@ QJsonObject AutomationServer::cmdSetProp(const QJsonObject &args)
         return fail(QStringLiteral("target not found"));
     }
     const QByteArray name = args.value(QLatin1String("name")).toString().toLatin1();
-    const bool ok = object->setProperty(name.constData(), args.value(QLatin1String("value")).toVariant());
+    QVariant value = args.value(QLatin1String("value")).toVariant();
+    // [w, h] for a QSize property, [x, y, w, h] for a QRect (a test sizes the window as the artist's display would)
+    const QJsonArray a = args.value(QLatin1String("value")).toArray();
+    const QMetaType type = object->property(name.constData()).metaType();
+    if (type.id() == QMetaType::QSize && a.size() == 2) {
+        value = QSize(a.at(0).toInt(), a.at(1).toInt());
+    } else if (type.id() == QMetaType::QRect && a.size() == 4) {
+        value = QRect(a.at(0).toInt(), a.at(1).toInt(), a.at(2).toInt(), a.at(3).toInt());
+    }
+    const bool ok = object->setProperty(name.constData(), value);
     return QJsonObject{{QStringLiteral("set"), ok}, {QStringLiteral("value"), variantToJson(object->property(name.constData()))}};
 }
 

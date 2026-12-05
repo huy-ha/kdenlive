@@ -63,12 +63,15 @@ CardFrame {
     readonly property string _payloadApplied: payload.applied && payload.applied.option ? String(payload.applied.option) : ""
     readonly property string _appliedKey: JSON.stringify(payload.applied || null)
     property var _mine: ui.applied !== undefined ? { id: ui.applied, base: ui.appliedBase || "null" } : null
-    readonly property string appliedId: appliedStale ? "" : _mine && _mine.base === _appliedKey ? _mine.id : _payloadApplied
+    // a card whose sequence is gone (a read-only record) claims nothing is applied there (GO-14)
+    readonly property string appliedId: appliedStale || targetGone ? "" : _mine && _mine.base === _appliedKey ? _mine.id : _payloadApplied
     // A: the 'Applied' mark follows the project: after an undo (or any change) the shown shots are read back and the
     // mark is dropped when they no longer carry the option's look (GO-2)
     property bool appliedStale: false
     targetSequence: target.kind === "proposal" ? String(payload.sequence || "") : String(target.id || payload.sequence || "")
     onTargetUpdated: function (change) { checkApplied() }
+    // a restored card checks its mark against the project (an undo or a deleted sequence while it was closed, GO-2/14)
+    Timer { id: appliedCheck; interval: 400; running: card.interactive && card._payloadApplied.length > 0; onTriggered: card.checkApplied() }
     function _lookOf(g) { return g && g.look && Object.keys(g.look).length ? (g.look.name || JSON.stringify(g.look)) : "" }
     // does the clip's grade still carry what the option applied? The shown shots got the option's exact grade, so every
     // key of it must match (numbers within 0.002); the look must match both ways (an undo removes it)
@@ -96,23 +99,60 @@ CardFrame {
         }
         return true
     }
+    // Every shown shot is read back. The mark stays while they carry the option's look; it goes when an undo (or any
+    // change) took the look away (GO-2), or when the target cannot be read any more (its sequence is gone, GO-14).
+    // Values that differ under the same look are an adjustment of the applied option (its colour card, GO-3): the row
+    // then shows what the project holds, so the card never shows a picture the sequence does not have.
     function checkApplied() {
         var id = appliedStale ? (_mine ? _mine.id : _payloadApplied) : appliedId
         var o = _byId(id)
-        if (!o) return
-        var c = null
-        for (var i = 0; i < clips.length && !c; ++i) if (clips[i].clipIds && clips[i].clipIds.length) c = clips[i]
-        if (!c) return
-        var a = { clipId: Number(c.clipIds[0]) }
+        if (!o || String(o.id).indexOf("local-") === 0) return
+        var ids = [], keyOf = {}
+        for (var i = 0; i < clips.length; ++i) if (clips[i].clipIds && clips[i].clipIds.length) {
+            var n = Number(clips[i].clipIds[0]); ids.push(n); keyOf[n] = String(clips[i].id) }
+        if (!ids.length) return
+        var a = { clipIds: ids }
         if (targetSequence.length) a.sequence = targetSequence
         Tools.call(chat, "grade.get", a, { taskId: taskId, origin: "qml:" + kind + ":verify" }).then(function (r) {
-            var g = r && r.grades && r.grades.length ? (r.grades[0].grade || {}) : {}
-            var stale = !card._carries(g, o, String(c.id))
+            var gs = r && r.grades ? r.grades : [], stale = gs.length === 0, differs = false, now = {}
+            for (var j = 0; j < gs.length; ++j) {
+                var key = keyOf[Number(gs[j].clipId)]
+                if (key === undefined) continue
+                var have = gs[j].grade || {}, want = (o.grades && o.grades[key]) || o.grade || null
+                if (card._lookOf(have) !== card._lookOf(want && want.look ? want : o)) { stale = true; break }
+                now[key] = have
+                if (card._differs(have, want || {})) differs = true
+            }
             if (stale !== card.appliedStale) {
                 card.appliedStale = stale
-                if (stale) { card.message = ""; card.messageTone = "" }
+                if (stale && card.messageTone === "ok") { card.message = ""; card.messageTone = "" }
             }
-        }, function () {})
+            if (!stale && differs && card.interactive) card._followProject(o, now)
+        }, function () { if (!card.appliedStale) card.appliedStale = true })
+    }
+    // any grade value that differs, both ways (a key the row lacks counts as its default)
+    readonly property var _gradeDefaults: ({ exposure: 0, temp: 0, tint: 0, contrast: 1, pivot: 0.18, shadows: 0, highlights: 0, saturation: 1 })
+    function _differs(have, want) {
+        var keys = {}, k
+        for (k in have) keys[k] = true
+        for (k in want) keys[k] = true
+        for (k in keys) {
+            if (k === "look" || k === "notes" || k === "session" || k === "version" || k === "own_exposure") continue
+            var a = have[k] !== undefined ? have[k] : _gradeDefaults[k], b = want[k] !== undefined ? want[k] : _gradeDefaults[k]
+            if (a === undefined && b === undefined) continue
+            if (!_same(a, b) || !_same(b, a)) return true
+        }
+        return false
+    }
+    function _followProject(o, now) {
+        var list = (payload.options || []).map(function (x) {
+            if (x.id !== o.id) return x
+            var g = Object.assign({}, x.grades || {})
+            for (var k in now) g[k] = now[k]
+            return Object.assign({}, x, { grades: g, adjusted: true, rev: (x.rev || 0) + 1 })
+        })
+        if (typeof chat !== "undefined" && chat && chat.updateCard) chat.updateCard(cardId, { options: list }, "")
+        emitEvent("adjusted", { option: o.id, letter: o.letter })
     }
     property string applyingId: ""
     readonly property string selectedId: applyingId.length ? applyingId : appliedId     // the yellow outline
@@ -184,7 +224,7 @@ CardFrame {
         if (s === "error") return o.error || "Not available"
         if (s === "applying") return "Applying"
         if (s === "baking") return "Baking"
-        if (s === "applied") return "Applied"
+        if (s === "applied") return o.adjusted ? "Applied, adjusted" : "Applied"
         if (s === "suggested") return "Suggested"
         return ""
     }
@@ -224,6 +264,35 @@ CardFrame {
         lutMap = m
     }
     property var _sources: ({})
+    // previews that do not come: the colour service failed to start, or a table is late (a stalled service). The cells
+    // say so instead of spinning, the footer says why and offers Try again (restarts the service, asks again)
+    property string previewTrouble: ""          // "", "late", "failed"
+    property var lateKeys: ({})
+    readonly property int previewLateMs: 8000
+    Timer { id: previewWatch; interval: 1000; repeat: true; running: card.nRows > 0; onTriggered: card.checkPreviews() }
+    function checkPreviews() {
+        var failed = false, late = {}, now = Date.now(), n = 0
+        for (var k in _sources) {
+            var s = _sources[k]
+            if (!s || s.ready || !s.live) continue
+            if (s.serviceFailed) { failed = true; late[k] = true; ++n }
+            else if (s.waitingSince > 0 && now - s.waitingSince > previewLateMs) { late[k] = true; ++n }
+        }
+        var t = failed ? "failed" : n ? "late" : ""
+        if (t !== previewTrouble) previewTrouble = t
+        if (JSON.stringify(late) !== JSON.stringify(lateKeys)) lateKeys = late
+    }
+    function retryPreviews() {
+        var restarted = false
+        for (var k in _sources) {
+            var s = _sources[k]
+            if (!restarted && s && s.lutItem && s.lutItem.restartService) { s.lutItem.restartService(); restarted = true }
+        }
+        for (var k2 in _sources) if (_sources[k2] && !_sources[k2].ready) _sources[k2].retry()
+        previewTrouble = ""; lateKeys = ({})
+        emitEvent("previews_retry", {})
+    }
+    function noteOf(key) { return lateKeys[key] ? (previewTrouble === "failed" ? "No preview" : "Preview late") : "" }
     onOptsChanged: Qt.callLater(syncLuts)
     onClipsChanged: Qt.callLater(syncLuts)
     Component.onCompleted: { syncLuts(); if (ui.demoHover) Qt.callLater(function () { loupeTimer.triggered() })
@@ -241,7 +310,10 @@ CardFrame {
         if (err && err.code !== undefined) return err.code === "unknown_tool"
         return /^unknown tool\b|no such tool|not registered/i.test(_short(err))
     }
-    function _fail(text, err) { message = text; messageDetail = err !== undefined ? _short(err) : ""; messageTone = "error" }
+    property string messageRow: ""             // the row a footer error belongs to (it goes with the row)
+    readonly property string refineHelp: "Refine understands words such as warmer, cooler, brighter, darker, softer highlights, "
+                                         + "lifted or deeper shadows, more or less contrast or saturation. For anything else, ask in the chat."
+    function _fail(text, err, row) { message = text; messageDetail = err !== undefined ? _short(err) : ""; messageTone = "error"; messageRow = row || "" }
     function selectRow(r) {
         var o = opts[r]
         if (!o || !interactive || o.state === "pending" || o.state === "error" || applyingId.length) return
@@ -312,14 +384,26 @@ CardFrame {
         // the agent's tool if it exists, else a plain chat message to the agent. The pending row then waits for the
         // agent's turn: when it ends without an update to this card, or after pendingTimeout, the row says so.
         return call(tool, args).then(function (res) {
+            // the tool made the rows itself (grade.refine, grade.more_options): they are in the payload now, and the
+            // local placeholder goes, so the button and the row never keep spinning (GO-6)
+            if (res && (res.option !== undefined || res.added !== undefined)) {
+                localRows = localRows.filter(function (l) { return l.id !== row.id })
+                if (res.added === 0) { message = "There are no more looks to offer for this scene."; messageDetail = ""; messageTone = ""; messageRow = "" }
+                return
+            }
             if (res && res.requestId) _patchLocal(row.id, { requestId: res.requestId })
         }, function (err) {
             if (_isUnknownTool(err) && typeof chat !== "undefined" && chat.send) {
                 _patchLocal(row.id, { viaChat: true })
                 chat.send(fallbackText, [])
+            } else if (/names no change/i.test(_short(err))) {
+                // words the refine tool does not know: the same words fail the same way, so no "Ask again"; the card
+                // says which words it understands (GO-7, G6-14). No agent was involved.
+                _patchLocal(row.id, { state: "error", error: "Words not understood", ask: null })
+                _fail(refineHelp, err, row.id)
             } else {
                 _patchLocal(row.id, { state: "error", error: "That didn't go through; nothing changed. Try again" })
-                _fail("That didn't go through; nothing changed. Try again", err)
+                _fail("That didn't go through; nothing changed. Try again", err, row.id)
             }
         })
     }
@@ -330,6 +414,7 @@ CardFrame {
     }
     property var hiddenIds: ui.hiddenRows || []     // agent rows the artist dismissed (pending or failed)
     function dismissRow(id) {
+        if (messageRow.length && messageRow === String(id)) { message = ""; messageDetail = ""; messageTone = ""; messageRow = "" }
         if (String(id).indexOf("local-") === 0) { localRows = localRows.filter(function (l) { return l.id !== id }); return }
         hiddenIds = hiddenIds.concat([String(id)])
         saveUi({ hiddenRows: hiddenIds })
@@ -405,13 +490,16 @@ CardFrame {
                           label: cl[j].name, pixelAspect: cl[j].pixelAspect || 1 })
             if (cl[j].clipIds) ids = ids.concat(cl[j].clipIds)
         }
+        // the option applies to every clip of the target (grade.apply_option), so its adjustment does too (GO-3)
+        var all = (target.clipIds && target.clipIds.length ? target.clipIds : target.allClipIds && target.allClipIds.length ? target.allClipIds : ids)
+                  .map(function (x) { return Number(x) })
         var first = cl.length ? cl[0].id : ""
         var g0 = (o.grades && o.grades[first]) || o.grade || {}
         var b0 = (opts.length && opts[0].grades && opts[0].grades[first]) || opts.length && opts[0].grade || {}
         call("ui.card", { op: "post", card: "color", payload: {
                  title: "Colour · option " + o.letter, subtitle: "on: option " + o.letter + ", " + o.name,
                  scope: "option", option: o.id, letter: o.letter, optionApplied: appliedId === o.id, sourceCard: cardId, clips: cl, frames: frames,
-                 targets: [{ id: "option", label: "Option " + o.letter + " · all " + cl.length + " shots", clipIds: ids,
+                 targets: [{ id: "option", label: "Option " + o.letter + " · " + (all.length === 1 ? "1 shot" : "all " + all.length + " shots"), clipIds: all,
                              sequence: target.sequence || (target.kind !== "proposal" ? target.id : undefined) }],
                  target: "option", grade: g0, base: b0, sequence: target.sequence,
                  grades: o.grades || null, luts: o.luts || null, lut: o.lut || null } }).then(function () {
@@ -429,7 +517,8 @@ CardFrame {
         comparing = true
         grid.forceActiveFocus()
     }
-    function toggleLarge(r) { largeByHover = false; largeRow = largeRow === r ? -1 : r }
+    // the eye button or L: the grid takes the keyboard, so Escape (shown on the X), the arrows and L work at once (G6-12)
+    function toggleLarge(r) { largeByHover = false; largeRow = largeRow === r ? -1 : r; setCursor(r, curCol); grid.forceActiveFocus() }
 
     // ---------------------------------------------------------------- geometry
     readonly property int gap: Theme.space3
@@ -437,9 +526,14 @@ CardFrame {
     readonly property int bodyW: Math.max(0, width - 2 * bodyPadding)
     readonly property int gridX: narrow ? 0 : labelW + Theme.space4
     readonly property int gridW: Math.max(Theme.gradeFrameMinWidth, bodyW - gridX)
-    readonly property int cellW: Math.max(Theme.gradeFrameMinWidth, Math.min(Theme.gradeFrameMaxWidth,
+    // the document's frame (2.39:1 cells in a 2.39:1 document, GO-9); one or two shots are drawn larger
+    readonly property real frameAspect: payload.frameAspect > 0 ? payload.frameAspect : 16 / 9
+    readonly property int cellMax: nCols === 1 ? Theme.gradeFrameMaxWidth * 2 : nCols === 2 ? Math.round(Theme.gradeFrameMaxWidth * 1.5) : Theme.gradeFrameMaxWidth
+    readonly property int cellW: Math.max(Theme.gradeFrameMinWidth, Math.min(cellMax,
                                  Math.floor((gridW - gap * Math.max(0, nCols - 1)) / Math.max(1, nCols))))
-    readonly property int cellH: Math.round(cellW * 9 / 16)
+    readonly property int cellH: Math.round(cellW / frameAspect)
+    // framed as the sequence shows the shot: a shot that fills the frame (transform.fill) is cropped, never letterboxed (GO-4)
+    function fillOf(c) { return c && c.fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit }
     readonly property int lineH: narrow ? Theme.rowHeight + Theme.space2 : 0
     readonly property int rowH: lineH + Math.max(cellH, narrow ? 0 : Theme.rowHeight * 3)
     readonly property int headH: Theme.rowHeight
@@ -467,7 +561,7 @@ CardFrame {
             visible: card.comparing
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? implicitHeight : 0
-            aspect: 16 / 9
+            aspect: card.frameAspect
             readonly property var clip: card.clips[card.curCol] || ({})
             readonly property var oa: card.opts[card.compareRow] || ({})
             readonly property var ob: card.opts[card.curRow] || ({})
@@ -489,11 +583,16 @@ CardFrame {
         FocusScope {
             id: grid
             objectName: "gradeGrid"
+            Accessible.role: Accessible.Table
+            Accessible.name: "Grade options: rows are options, columns are shots. Arrow keys move, Return applies"
             visible: card.nRows > 0
             Layout.fillWidth: true
             Layout.preferredHeight: card.gridH
             activeFocusOnTab: true
-            Behavior on Layout.preferredHeight { NumberAnimation { duration: Theme.duration * Theme.motionScale; easing.type: Theme.easing } }
+            // its keys are the card's, not the editor's shortcuts (arrows, Return, Escape, and R / E / L / 1-9, G6-12)
+            readonly property bool takesKeys: true
+            readonly property bool takesLetters: true
+            Behavior on Layout.preferredHeight { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
 
             Keys.onPressed: (e) => {
                 var alt = e.modifiers & Qt.AltModifier
@@ -573,13 +672,17 @@ CardFrame {
                             readonly property var opt: card.opts[index] || ({})
                             x: 0
                             y: card.rowTop(index) + card.lineH
-                            Behavior on y { NumberAnimation { duration: Theme.duration * Theme.motionScale; easing.type: Theme.easing } }
+                            Behavior on y { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
                             width: card.cellW
                             height: card.cellH
                             source: card.url(col.clip.frame)
                             pixelAspect: col.clip.pixelAspect || 1
+                            fillMode: card.fillOf(col.clip)
+                            note: opt.state === "pending" ? "" : card.noteOf(opt.id + "|" + col.clip.id)
                             lut: card.lutMap[opt.id + "|" + col.clip.id] || null
                             selected: opt.id !== undefined && opt.id === card.selectedId
+                            // what VoiceOver reads for the cell (KA-11): the option and the shot
+                            spoken: (opt.letter ? "Option " + opt.letter : "Option") + (opt.name ? " · " + opt.name : "") + ", " + (col.clip.name || "shot " + (col.index + 1))
                             cursor: card.gridCursor && card.curRow === index && card.curCol === col.index
                             busy: opt.state === "pending" || opt.state === "baking" || opt.id === card.applyingId
                             failed: opt.state === "error"
@@ -600,17 +703,22 @@ CardFrame {
             Item {
                 id: overflow
                 readonly property bool on: strip.contentWidth > strip.width + 1 && card.largeRow < 0
-                readonly property int firstVis: Math.max(0, Math.floor((strip.contentX - strip.originX) / (card.cellW + card.gap) + 0.3))
-                readonly property int lastVis: Math.min(card.nCols, Math.floor((strip.contentX - strip.originX + strip.width + card.gap) / (card.cellW + card.gap) + 0.3))
+                // whole columns only: a column cut off at an edge is not "shown", so a page never skips it (G6-13)
+                readonly property int firstVis: Math.max(0, Math.ceil((strip.contentX - strip.originX) / (card.cellW + card.gap) - 0.02))
+                readonly property int lastVis: Math.max(firstVis + 1, Math.min(card.nCols, Math.floor((strip.contentX - strip.originX + strip.width + card.gap) / (card.cellW + card.gap) + 0.02)))
                 readonly property bool atStart: strip.atXBeginning
                 readonly property bool atEnd: strip.atXEnd
                 x: strip.x; y: 0; width: strip.width; height: card.gridH
                 visible: on
 
+                // the target is computed BEFORE anything scrolls: moving the cursor scrolls the strip, and firstVis /
+                // lastVis follow it at once (that made "More shots" skip the column that was cut off, G6-13)
                 function page(d) {
                     var n = Math.max(1, lastVis - firstVis)
-                    card.setCursor(card.curRow, Math.max(0, Math.min(card.nCols - 1, d > 0 ? lastVis : firstVis - n)))
-                    strip.positionViewAtIndex(d > 0 ? Math.min(card.nCols - 1, lastVis) : Math.max(0, firstVis - n), ListView.Beginning)
+                    var to = d > 0 ? Math.min(card.nCols - 1, lastVis) : Math.max(0, firstVis - n)
+                    strip.positionViewAtIndex(to, ListView.Beginning)
+                    card.curCol = to
+                    card.saveUi({ focusRow: card.curRow, focusCol: to })
                 }
                 Rectangle {   // header plate with the count, over the last column's title
                     anchors.right: parent.right; y: 0; height: card.headH
@@ -650,7 +758,7 @@ CardFrame {
                     inline: card.narrow
                     x: 0
                     y: card.rowTop(index)
-                    Behavior on y { NumberAnimation { duration: Theme.duration * Theme.motionScale; easing.type: Theme.easing } }
+                    Behavior on y { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
                     width: card.narrow ? card.bodyW : card.labelW
                     height: card.narrow ? Theme.rowHeight : card.rowH
                     chosen: option.id !== undefined && option.id === card.selectedId
@@ -688,6 +796,7 @@ CardFrame {
             // one row large (hover the row label, the eye button, or L)
             Rectangle {
                 id: largeView
+                objectName: "largeView"
                 visible: card.largeRow >= 0
                 x: card.gridX
                 y: 0
@@ -695,7 +804,7 @@ CardFrame {
                 height: card.gridH
                 color: Theme.panel
                 readonly property var opt: card.opts[card.largeRow] || ({})
-                readonly property int perPage: Math.max(1, Math.floor((largeList.width + largeList.spacing) / (Math.round(largeList.fh * 16 / 9) + largeList.spacing)))
+                readonly property int perPage: Math.max(1, Math.floor((largeList.width + largeList.spacing) / (Math.round(largeList.fh * card.frameAspect) + largeList.spacing)))
                 property int first: 0
                 onVisibleChanged: first = 0
                 function page(d) { first = Math.max(0, Math.min(Math.max(0, card.nCols - perPage), first + d * perPage))
@@ -727,20 +836,24 @@ CardFrame {
                     boundsBehavior: Flickable.DragAndOvershootBounds
                     onMovementEnded: largeView.first = Math.max(0, indexAt(contentX + 1, 1))
                     model: largeView.visible ? card.nCols : 0
-                    readonly property int fh: Math.max(Theme.thumbHeight, Math.min(height - Theme.rowHeight - Theme.space2, Math.round((width - spacing) / 2 * 9 / 16)))
+                    // one frame as large as the area allows (its full height, or its full width for a wide frame)
+                    readonly property int fh: Math.max(Theme.thumbHeight, Math.min(height - Theme.rowHeight - Theme.space2, Math.floor(width / card.frameAspect)))
                     delegate: Column {
                         required property int index
                         readonly property var clip: card.clips[index] || ({})
                         spacing: Theme.space2
                         GradeCell {
-                            width: Math.round(largeList.fh * 16 / 9); height: largeList.fh
+                            width: Math.round(largeList.fh * card.frameAspect); height: largeList.fh
                             source: card.url(parent.clip.frame); pixelAspect: parent.clip.pixelAspect || 1
+                            fillMode: card.fillOf(parent.clip)
+                            note: card.noteOf(largeView.opt.id + "|" + parent.clip.id)
                             lut: card.lutOf(card.largeRow, index)
                             selected: largeView.opt.id === card.selectedId
+                            spoken: (largeView.opt.letter ? "Option " + largeView.opt.letter : "Option") + (largeView.opt.name ? " · " + largeView.opt.name : "") + ", " + (parent.clip.name || "")
                             busy: largeView.opt.state === "pending" || largeView.opt.state === "baking" || largeView.opt.id === card.applyingId
                             onClicked: card.selectRow(card.largeRow)
                         }
-                        UiText { role: "label"; color: Theme.text2; text: parent.clip.name || ""; width: Math.round(largeList.fh * 16 / 9); elide: Text.ElideRight }
+                        UiText { role: "label"; color: Theme.text2; text: parent.clip.name || ""; width: Math.round(largeList.fh * card.frameAspect); elide: Text.ElideRight }
                     }
                 }
             }
@@ -754,10 +867,10 @@ CardFrame {
                 Behavior on opacity { NumberAnimation { duration: Theme.durationFast * Theme.motionScale; easing.type: Theme.easing } }
                 readonly property var clip: card.clips[card.hoverCol] || ({})
                 readonly property var opt: card.opts[card.hoverRow] || ({})
-                readonly property real maxW: Math.min(card.bodyW * 0.62, Theme.gradeFrameMaxWidth * 2, (card.gridH - card.headH) * 16 / 9)
+                readonly property real maxW: Math.min(card.bodyW * 0.62, Theme.gradeFrameMaxWidth * 2, (card.gridH - card.headH) * card.frameAspect)
                 property real lw: maxW
                 width: lw
-                height: Math.round(width * 9 / 16) + Theme.rowHeight
+                height: Math.round(width / card.frameAspect) + Theme.rowHeight
                 property real cx: 0
                 property real cy: 0
                 x: cx
@@ -766,9 +879,10 @@ CardFrame {
                 Rectangle { anchors.fill: parent; anchors.margins: -Theme.space2; radius: Theme.radiusLarge; color: Theme.bar
                             border.width: Theme.borderWidth; border.color: Theme.hairlineStrong }
                 GradeCell {
-                    width: parent.width; height: Math.round(parent.width * 9 / 16)
+                    width: parent.width; height: Math.round(parent.width / card.frameAspect)
                     source: card.url(loupe.clip.frame)
                     pixelAspect: loupe.clip.pixelAspect || 1
+                    fillMode: card.fillOf(loupe.clip)
                     lut: card.lutOf(card.hoverRow, card.hoverCol)
                     busy: loupe.opt.state === "pending" || loupe.opt.state === "baking"
                     enabled: false
@@ -796,10 +910,10 @@ CardFrame {
                         loupe.lw = loupe.maxW
                         lx = Math.max(0, Math.min(card.bodyW - loupe.lw, cellX + card.cellW / 2 - loupe.lw / 2))
                         ly = cellY + card.cellH + Theme.space4
-                        if (ly + loupe.lw * 9 / 16 + Theme.rowHeight > grid.height) ly = cellY - loupe.lw * 9 / 16 - Theme.rowHeight - Theme.space4
+                        if (ly + loupe.lw / card.frameAspect + Theme.rowHeight > grid.height) ly = cellY - loupe.lw / card.frameAspect - Theme.rowHeight - Theme.space4
                     }
                     loupe.cx = lx
-                    loupe.cy = Math.max(0, Math.min(ly, grid.height - (Math.round(loupe.lw * 9 / 16) + Theme.rowHeight)))
+                    loupe.cy = Math.max(0, Math.min(ly, grid.height - (Math.round(loupe.lw / card.frameAspect) + Theme.rowHeight)))
                     card.loupeOn = true
                 }
             }
@@ -816,8 +930,9 @@ CardFrame {
             Layout.fillWidth: true
             spacing: Theme.space4
             visible: card.nRows > 0
-            Icon { visible: card.messageTone !== "" || footerText.showApplied; name: card.messageTone === "error" ? "warning" : "check"
-                   color: card.messageTone === "error" ? Theme.danger : Theme.ok; size: Theme.iconSize - 2 }
+            Icon { readonly property bool trouble: card.messageTone === "error" || (!card.message.length && card.previewTrouble.length > 0)
+                   visible: card.messageTone !== "" || footerText.showApplied || trouble; name: trouble ? "warning" : "check"
+                   color: trouble ? Theme.danger : Theme.ok; size: Theme.iconSize - 2 }
             UiText {
                 id: footerText
                 Layout.fillWidth: true
@@ -825,9 +940,12 @@ CardFrame {
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
-                readonly property bool showApplied: !card.message.length && card.appliedOption !== null && !card.applyingId.length
-                color: card.messageTone === "error" ? Theme.danger : (card.messageTone === "ok" || showApplied) ? Theme.textPrimary : Theme.text3
+                readonly property bool showApplied: !card.message.length && !card.previewTrouble.length && card.appliedOption !== null && !card.applyingId.length
+                color: card.messageTone === "error" || (!card.message.length && card.previewTrouble.length) ? Theme.danger
+                     : (card.messageTone === "ok" || showApplied) ? Theme.textPrimary : Theme.text3
                 text: card.message.length ? card.message
+                    : card.previewTrouble === "failed" ? "Previews are not available: the colour engine did not start. Choosing a row still applies it."
+                    : card.previewTrouble === "late" ? "Previews are late: the colour engine is not answering."
                     : showApplied ? "Applied " + card.appliedOption.letter + ", " + card.appliedOption.name
                                     + (card.target.label ? " to " + card.target.label : "") + "."
                     : !card.interactive ? ""
@@ -837,6 +955,13 @@ CardFrame {
                            + ". Space compares, arrows move.")
                 HoverHandler { id: footHover }
                 Tooltip { text: card.messageDetail; shown: footHover.hovered && card.messageDetail.length > 0 }
+            }
+            Button {
+                objectName: "previewRetry"
+                visible: card.interactive && card.previewTrouble.length > 0
+                variant: "quiet"; text: "Try again"
+                tooltip: "Start the colour engine again and ask for the previews"
+                onClicked: card.retryPreviews()
             }
             Button {
                 visible: card.interactive

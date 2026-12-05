@@ -23,8 +23,10 @@ import "../views/audio"
 //   phase: "measuring" | "ready", measured: 3, total: 8, // optional progress while the agent measures
 //   error: "Could not measure 2 clips: the audio stream is missing.",
 //   note: "Normalised 8 clips to -16 LUFS",              // optional outcome line written by the agent
-//   clips: [{clipId, name, thumb, waveform?, duration_s, position?, class?, lufs, truePeak, lra?, gainDb, suggestedGainDb?,
-//            muted, flags: [{code: "clipping" | "quiet" | "wind" | ..., reason}], error?}]
+//   clips: [{clipId, name, thumb, waveform?, duration_s, position?, track?, class?, lufs, truePeak, lra?, gainDb, suggestedGainDb?,
+//            muted, flags: [{code: "clipping" | "quiet" | "wind" | ..., reason}], error?,
+//            crossfadeOut?: {clipId, from, to, frames, seconds}, crossfadeIn?: {...}}]   // overlaps with clip clipId
+//   programme?: {lufs, truePeak}                         // the measured mix, if the agent measured it
 // }
 // Picture paths may be file:// URLs or absolute paths; relative paths resolve against chat.qmlBase (fixtures).
 CardFrame {
@@ -45,6 +47,16 @@ CardFrame {
     readonly property real scaleMax: payload.scale && payload.scale.max !== undefined ? payload.scale.max : 0
     readonly property bool measuring: payload.phase === "measuring" || localMeasuring
     property bool localMeasuring: false   // the card measures its own clips (measureMissing): rows say Measuring (audio-4)
+    property int localMeasured: 0         // ... how many of localTotal have their figures (each row fills in as it arrives)
+    property int localTotal: 0
+    property bool measuringMix: false     // "Measure mix" is rendering the sequence's audio (audio-5, g4-9)
+    property int mixSeconds: 0            // ... for how long (shown, so a long wait is never a blank)
+    Timer { id: mixClock; interval: 1000; repeat: true; running: card.measuringMix; onTriggered: card.mixSeconds++ }
+    // the card's clips are its target (README 2.9): after a restart or a reopened document their new ids are found
+    // again and the payload rewritten (audio-3); a clip deleted here turns its row into a record
+    targetClipIds: (payload.clips || []).map(function (c) { return Number(c.clipId !== undefined ? c.clipId : c.id) })
+                                        .filter(function (x) { return !isNaN(x) })
+    readonly property string rowGoneText: "This shot is no longer in the cut."
     readonly property bool busyAgent: agentBusy || (typeof chat !== "undefined" && chat && chat.busy === true)
     readonly property int maxVisibleRows: narrow ? 6 : 8
     property int revision: 0              // bumped when gains settle (commit, normalise, payload): programme recomputes
@@ -99,16 +111,34 @@ CardFrame {
             else reasons.push(fr)
         }
         var known = c.lufs !== undefined && c.lufs !== null
+        var secs = c.duration_s || (c.duration && payload.fps ? c.duration / payload.fps : 0)
         return {
             clipId: String(c.clipId), name: c.name || ("Shot " + (i + 1)), thumb: resolve(c.thumb), waveform: resolve(c.waveform),
-            meta: [c["class"] || "", c.duration_s ? duration(c.duration_s) : ""].filter(function (x) { return x.length }).join(" · "),
+            meta: [manyTracks && c.track ? String(c.track) : "", c["class"] || "", secs ? duration(secs) : "", crossfadeText(c)]
+                  .filter(function (x) { return x.length }).join(" · "),
             measured: known ? c.lufs : NaN, truePeak: c.truePeak !== undefined && c.truePeak !== null ? c.truePeak : NaN,
             gain: gain, muted: muted, flag: reasons.join("; "), clipFlag: clipR, quietFlag: quietR, note: "",
-            error: c.error || "", busy: false,
+            error: c.error || "", busy: false, gone: false,
             badge: c.anamorphic ? (typeof c.anamorphic === "number" ? c.anamorphic + "×" : "ANA") : "",
-            duration: c.duration_s || (c.duration && payload.fps ? c.duration / payload.fps : 1), frames: c.duration || 0,
+            duration: secs || 1, frames: c.duration || 0,
             position: c.position !== undefined ? c.position : -1
         }
+    }
+    // the clips sit on more than one track (dialogue on A1, music on A2): each row names its track (audio-11)
+    readonly property bool manyTracks: {
+        var seen = {}, n = 0, clips = payload.clips || []
+        for (var i = 0; i < clips.length; ++i) if (clips[i].track && !seen[clips[i].track]) { seen[clips[i].track] = true; n++ }
+        return n > 1
+    }
+    // "crossfades into B (1.0 s)": two clips that overlap play together for that long (g4-9)
+    function crossfadeText(c) {
+        var x = c.crossfadeOut || c.crossfadeIn
+        if (!x) return ""
+        var other = "", clips = payload.clips || []
+        for (var i = 0; i < clips.length; ++i) if (String(clips[i].clipId !== undefined ? clips[i].clipId : clips[i].id) === String(x.clipId)) other = clips[i].name || ""
+        var s = (x.seconds !== undefined ? x.seconds : (x.frames || 0) / (payload.fps || 24)).toFixed(1)
+        return (c.crossfadeOut ? "crossfades into " + (other.length ? "‘" + other + "’" : "the next shot")
+                               : "crossfades from " + (other.length ? "‘" + other + "’" : "the shot before")) + " for " + s + " s"
     }
     function sync() {
         var clips = payload.clips || []
@@ -121,7 +151,7 @@ CardFrame {
             for (var k = 0; k < clips.length; ++k) {
                 var r = rowFromClip(clips[k], k)
                 var cur = rows.get(k)
-                for (var key in r) if (key !== "busy" && cur[key] !== r[key] && !(typeof r[key] === "number" && isNaN(r[key]) && isNaN(cur[key])))
+                for (var key in r) if (key !== "busy" && key !== "gone" && !(key === "error" && cur.gone) && cur[key] !== r[key] && !(typeof r[key] === "number" && isNaN(r[key]) && isNaN(cur[key])))
                     rows.setProperty(k, key, r[key])
             }
         }
@@ -130,19 +160,34 @@ CardFrame {
     onPayloadChanged: { measuredProgramme = payload.programme || null; sync() }
     Component.onCompleted: {
         measuredProgramme = payload.programme || null
-        var n = ui && ui.normalised
-        if (n) { undoSnapshot = n.snapshot || null; undoIndex = n.undoIndex !== undefined ? n.undoIndex : -1; lastNote = n.note || "" }
+        applySavedNormalised()
         sync()
-        Qt.callLater(measureMissing)
+        Qt.callLater(measureMissing)      // measures what is missing, else reads the project's gains (audio-3)
     }
     // the saved state may arrive after creation (restored cards): re-apply it (audio-3)
-    onUiChanged: {
+    // Applied once: later ui changes are the card's own saves (an Undo that cleared the line must not bring it back)
+    onUiChanged: applySavedNormalised()
+    property bool normalisedRestored: false
+    function applySavedNormalised() {
         var n = ui && ui.normalised
-        if (n && !lastNote.length) { undoSnapshot = n.snapshot || null; undoIndex = n.undoIndex !== undefined ? n.undoIndex : -1; lastNote = n.note || "" }
+        if (normalisedRestored || !n) return
+        normalisedRestored = true
+        undoSnapshot = n.snapshot || null; lastNote = n.note || ""
+        // the undo history does not survive a restart: then only Edit > Undo's note stays, not the card's Undo
+        undoIndex = !card.restored && n.undoIndex !== undefined ? n.undoIndex : -1
+    }
+    // the normalisation was undone elsewhere (Edit > Undo): its outcome line and Undo go
+    function checkNormaliseUndone() {
+        if (undoIndex < 0 && !lastNote.length) return
+        card.call("project.undo_stack", {}).then(function (st) {
+            if (st && typeof st.index === "number" && undoIndex >= 0 && st.index < undoIndex) {
+                undoSnapshot = null; undoIndex = -1; lastNote = ""; normalisedRestored = true; saveNormalised()
+            }
+        }, function () {})
     }
     // A: the rows always show the project's gains, whoever changed them (undo, another card, the agent, a restart).
     // Rows with a call in flight keep their value; the next read after it settles corrects them.
-    onTargetUpdated: function (change) { refreshFromProject() }
+    onTargetUpdated: function (change) { refreshFromProject(); if (change && change.cause === "undo") checkNormaliseUndone() }
     function refreshFromProject() {
         if (!interactive) return
         readBack().then(function (lv) {
@@ -167,8 +212,14 @@ CardFrame {
                     }
                     continue
                 }
-                if (!l) { rows.setProperty(i, "error", "This shot is no longer in the cut."); continue }
-                if (r.error === "This shot is no longer in the cut.") rows.setProperty(i, "error", "")
+                // a deleted clip: its row turns into a read-only record (no gain, no mute, no play), and comes back
+                // live if the clip does (Edit > Undo)
+                if (!l) {
+                    if (!r.gone) { rows.setProperty(i, "gone", true); rows.setProperty(i, "error", card.rowGoneText); stale = true }
+                    continue
+                }
+                if (r.gone) { rows.setProperty(i, "gone", false); stale = true }
+                if (r.error === card.rowGoneText) rows.setProperty(i, "error", "")
                 var g = typeof l.gain === "number" ? l.gain : l.gainDb
                 if (typeof g === "number" && Math.abs(g - r.gain) > 0.05) { rows.setProperty(i, "gain", g); stale = true }
                 if (l.muted !== undefined && (l.muted === true) !== r.muted) { rows.setProperty(i, "muted", l.muted === true); stale = true }
@@ -180,30 +231,58 @@ CardFrame {
             revision++
         }, function (e) { card.artistError(e) })
     }
-    // a card opened without measurements (ui.open_panel) measures its clips once and stores them in its payload
+    // a card opened without measurements (ui.open_panel) measures its clips and stores them in its payload. One call
+    // per clip, so cached clips show their level at once and each row fills in as its measurement arrives; meanwhile
+    // the rows say Measuring, the status line counts, and Normalise all waits (audio-4)
     function measureMissing() {
-        var clips = payload.clips || [], missing = false
-        for (var i = 0; i < clips.length; ++i) if (clips[i].lufs === undefined || clips[i].lufs === null) missing = true
-        if (!missing || !interactive || payload.measuring) return
-        localMeasuring = true
-        card.call("audio.measure", { sequence: payload.sequence || "", all: true }).then(function (r) {
-            localMeasuring = false
-            var by = {}, list = (r && r.clips) || []
-            for (var j = 0; j < list.length; ++j) by[String(list[j].clipId)] = list[j]
+        var clips = payload.clips || [], todo = []
+        for (var i = 0; i < clips.length; ++i) if (clips[i].lufs === undefined || clips[i].lufs === null) todo.push(clips[i])
+        if (!todo.length || !interactive || payload.measuring || localMeasuring) {
+            if (!todo.length && interactive) refreshFromProject()     // gains may have changed since the payload was made
+            return
+        }
+        localMeasuring = true; localMeasured = 0; localTotal = todo.length
+        var by = {}, failed = 0
+        var finish = function () {
+            if (localMeasured < localTotal) return
             var out = []
             for (var k = 0; k < clips.length; ++k) {
                 var c = JSON.parse(JSON.stringify(clips[k]))
                 if (c.clipId === undefined) c.clipId = c.id
-                var m = by[String(c.clipId)] || by[String(c.partner)]
+                var m = by[String(c.clipId)]
                 if (m) {
                     if (m.lufs !== undefined) c.lufs = m.lufs
                     if (m.truePeak !== undefined) c.truePeak = m.truePeak
                     if (m.gain !== undefined) c.gainDb = m.gain
+                    if (m.error !== undefined && m.lufs === undefined) c.error = m.error
                 }
                 out.push(c)
             }
+            localMeasuring = false
             card.call("ui.card", { op: "update", id: cardId, payload: { clips: out } })
-        }, function (e) { localMeasuring = false; cardError = card.artistError(e, "Couldn't listen to the shots") })
+            if (failed) cardError = failed === 1 ? "Couldn't listen to one shot; it keeps its level." : "Couldn't listen to " + failed + " shots; they keep their level."
+        }
+        todo.forEach(function (c0) {
+            var id = String(c0.clipId !== undefined ? c0.clipId : c0.id)
+            card.call("audio.measure", { sequence: payload.sequence || "", clipId: toolId(id) }).then(function (r) {
+                var m = r && r.clips && r.clips.length ? r.clips[0] : null
+                if (m) {
+                    by[id] = m
+                    for (var j = 0; j < rows.count; ++j) {
+                        if (rows.get(j).clipId !== id) continue
+                        if (typeof m.lufs === "number") rows.setProperty(j, "measured", m.lufs)
+                        if (typeof m.truePeak === "number") rows.setProperty(j, "truePeak", m.truePeak)
+                        if (typeof m.gain === "number" && !rows.get(j).busy && card.rowGainBefore[id] === undefined) rows.setProperty(j, "gain", m.gain)
+                        if (m.error !== undefined && m.lufs === undefined) { rows.setProperty(j, "error", card.artistError(m.error, "Couldn't listen to this shot")); failed++ }
+                    }
+                }
+                localMeasured++; revision++; finish()
+            }, function (e) {
+                failed++
+                for (var j = 0; j < rows.count; ++j) if (rows.get(j).clipId === id) rows.setProperty(j, "error", card.artistError(e, "Couldn't listen to this shot"))
+                localMeasured++; revision++; finish()
+            })
+        })
     }
     function saveNormalised() {
         saveUi({ normalised: undoSnapshot || lastNote.length ? { snapshot: undoSnapshot, undoIndex: undoIndex, note: lastNote } : null })
@@ -232,11 +311,19 @@ CardFrame {
     // audio.measure on every clip returns {clips: [{clipId, gain, lufs, ...}]}: the gains as the project has them
     function readBack() { return card.call("audio.measure", { sequence: payload.sequence || "", all: true }) }
     // the mix itself (melt render; slow): replaces the ≈ estimate when it returns, unless a gain changed meanwhile
+    // The artist asks with "Measure mix" (audio-5); the card also measures after Normalise all. The status line shows
+    // it with the seconds elapsed (g4-9). A failure is said in the error line, not swallowed.
     function measureProgramme() {
+        if (measuringMix) return
         var rev = gainRevision
+        measuringMix = true; mixSeconds = 0
         card.call("audio.measure", { sequence: payload.sequence || "", programme: true }).then(function (m) {
-            if (rev === gainRevision && m && typeof m.lufs === "number") { measuredProgramme = { lufs: m.lufs, truePeak: m.truePeak }; revision++ }
-        }, function () {})
+            measuringMix = false
+            if (rev === gainRevision && m && typeof m.lufs === "number") {
+                measuredProgramme = { lufs: m.lufs, truePeak: m.truePeak }; revision++
+                card.emitEvent("programme_measured", { lufs: m.lufs, truePeak: m.truePeak })
+            }
+        }, function (e) { measuringMix = false; cardError = card.artistError(e, "Couldn't listen to the mix") })
     }
     property int gainRevision: 0          // bumped by every change of a gain or mute (a measured programme goes stale)
     function saveAllEdits() {
@@ -263,7 +350,7 @@ CardFrame {
         var e = 0, d = 0, peak = -Infinity, n = 0, missing = 0
         for (var i = 0; i < rows.count; ++i) {
             var r = rows.get(i)
-            if (r.muted) continue
+            if (r.muted || r.gone) continue
             if (isNaN(r.measured)) { if (r.error.length === 0) missing++; continue }
             e += r.duration * Math.pow(10, (r.measured + r.gain) / 10); d += r.duration; n++
             if (!isNaN(r.truePeak)) peak = Math.max(peak, r.truePeak + r.gain)
@@ -289,6 +376,7 @@ CardFrame {
         var n = 0
         for (var i = 0; i < rows.count; ++i) {
             var r = rows.get(i)
+            if (r.gone) continue
             if (r.error.length || openFlag(r.flag, r.clipFlag, r.quietFlag, r.note, r.measured, r.truePeak, r.gain).length) n++
         }
         return n
@@ -311,11 +399,14 @@ CardFrame {
     function dropPending() { if (presetPending) saveUi({ presetDone: true }) }
 
     // ---------------------------------------------------------------- tool calls
-    function setGain(i, db, before) {
+    // delta: when given, the gain is changed by that much from what the project has (a gesture: audio-9)
+    function setGain(i, db, before, delta) {
         var r = rows.get(i)
         rows.setProperty(i, "busy", true)
         rows.setProperty(i, "error", "")
-        card.call("audio.set_gain", { sequence: payload.sequence || "", clipId: toolId(r.clipId), db: Math.round(db * 10) / 10 }).then(function (res) {
+        var a = { sequence: payload.sequence || "", clipId: toolId(r.clipId), db: Math.round(db * 10) / 10 }
+        if (delta !== undefined) { a.db = Math.round(delta * 10) / 10; a.relative = true }
+        card.call("audio.set_gain", a).then(function (res) {
             rows.setProperty(i, "busy", false)
             var got = res && res.clips && res.clips.length ? res.clips[0].gain : undefined
             if (typeof got === "number") rows.setProperty(i, "gain", got)   // what the project holds (clamped, rounded)
@@ -332,6 +423,29 @@ CardFrame {
         })
     }
     property var rowGainBefore: ({})       // clipId -> gain at the start of the current drag gesture (for revert)
+    // audio-9: a gesture (drag, key burst) is written as the change the artist made, step by step, relative to what the
+    // project has when it is written: an outside change made just before it that the card had not heard of yet
+    // (another card, the agent, a script, a loaded machine) is its base, not the row's older value. When the card hears
+    // of it mid-gesture the row is rebased (refreshFromProject); the steps made stay the same.
+    property var rowGestureDelta: ({})     // clipId -> the sum of the current gesture's steps (dB)
+    function gestureStep(index, clipId, db) {
+        var cur = rows.get(index)
+        if (rowGainBefore[clipId] === undefined) { rowGainBefore[clipId] = cur.gain; rowGestureDelta[clipId] = 0 }
+        rowGestureDelta[clipId] = (rowGestureDelta[clipId] || 0) + (db - cur.gain)
+        rows.setProperty(index, "gain", db)
+    }
+    function commitGesture(index, clipId, db) {
+        if (rowGainBefore[clipId] !== undefined) gestureStep(index, clipId, db)
+        var before = rowGainBefore[clipId]
+        var delta = rowGestureDelta[clipId] || 0
+        delete rowGainBefore[clipId]
+        delete rowGestureDelta[clipId]
+        if (before === undefined || Math.abs(delta) < 0.05) {     // no change worth a call: the row shows what the project has
+            if (before !== undefined) { rows.setProperty(index, "gain", before); revision++ }
+            return
+        }
+        setGain(index, before + delta, before, delta)
+    }
     function setMute(i, m) {
         var r = rows.get(i)
         rows.setProperty(i, "muted", m); rows.setProperty(i, "busy", true); rows.setProperty(i, "error", "")
@@ -363,6 +477,7 @@ CardFrame {
             var reached = res && typeof res.target === "number" ? res.target : t.lufs
             var done = function (list, fromResult) {
                 normalising = false
+                normalisedRestored = true
                 var n = applyLevels(list, "Not evened")
                 if (!fromResult) applyLevels(res && res.clips || [], "Not evened")   // the result's skip reasons
                 saveAllEdits()
@@ -405,7 +520,7 @@ CardFrame {
                 var finish = function () {
                     undoSnapshot = null; undoIndex = -1; lastNote = ""; measuredProgramme = null; gainRevision++; revision++
                     for (var q = 0; q < rows.count; ++q) rows.setProperty(q, "note", "")
-                    saveAllEdits(); saveNormalised()
+                    normalisedRestored = true; saveNormalised(); saveAllEdits()
                     card.emitEvent("normalize_undone", {})
                 }
                 readBack().then(function (lv) {
@@ -540,13 +655,25 @@ CardFrame {
                     anchors.fill: parent
                     visible: card.measuring
                     spacing: Theme.space4
-                    UiText { text: payload.total ? "Measuring " + (payload.measured || 0) + " of " + payload.total + " shots" : "Measuring " + rows.count + " shots…" }
+                    UiText { text: payload.total ? "Measuring " + (payload.measured || 0) + " of " + payload.total + " shots"
+                                   : card.localTotal > 0 ? "Measuring " + card.localMeasured + " of " + card.localTotal + " shots"
+                                   : "Measuring " + rows.count + " shots…" }
                     ProgressBar { Layout.fillWidth: true; tone: "agent"
-                                  value: payload.total ? (payload.measured || 0) / payload.total : 0 }
+                                  value: payload.total ? (payload.measured || 0) / payload.total
+                                       : card.localTotal > 0 ? card.localMeasured / card.localTotal : 0 }
+                }
+                RowLayout {     // the mix being measured: said, with the time so far (g4-9)
+                    objectName: "mixStatus"
+                    anchors.fill: parent
+                    visible: card.measuringMix && !card.measuring
+                    spacing: Theme.space3
+                    BusyDots { running: parent.visible }
+                    UiText { Layout.fillWidth: true; elide: Text.ElideRight
+                             text: "Measuring the mix as it plays" + (card.mixSeconds > 0 ? " · " + card.mixSeconds + " s" : "…") }
                 }
                 RowLayout {
                     anchors.fill: parent
-                    visible: card.busyAgent && card.interactive && !card.measuring
+                    visible: card.busyAgent && card.interactive && !card.measuring && !card.measuringMix
                     spacing: Theme.space3
                     BusyDots { running: parent.visible }
                     UiText { Layout.fillWidth: true; elide: Text.ElideRight
@@ -555,17 +682,27 @@ CardFrame {
             }
             // the outcome line keeps its height reserved while the card is live, so the rows below never move under the
             // pointer when a result arrives (one line, elided; the full text is the tooltip)
+            // ... it also holds "Measure mix" at its right end, in the space reserved anyway
             RowLayout {
                 visible: card.undoSnapshot !== null || card.interactive
-                opacity: card.undoSnapshot !== null ? 1 : 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.rowHeight
                 spacing: Theme.space3
-                Icon { name: "check"; color: Theme.ok; size: Theme.iconSize - 2 }
-                UiText { color: Theme.textPrimary; text: card.lastNote; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
+                Icon { name: "check"; color: Theme.ok; size: Theme.iconSize - 2; opacity: card.undoSnapshot !== null ? 1 : 0 }
+                UiText { color: Theme.textPrimary; text: card.undoSnapshot !== null ? card.lastNote : ""; Layout.fillWidth: true; elide: Text.ElideRight; wrapMode: Text.NoWrap }
                 Button { variant: "quiet"; small: true; icon: "undo"; text: "Undo"; visible: card.canUndoNormalise
                          tooltip: "Undo the normalisation (only while nothing else has changed since)"; enabled: card.interactive; onClicked: card.undoNormalise() }
-                UiText { role: "label"; visible: !card.canUndoNormalise; text: "⌘Z undoes it" }
+                UiText { role: "label"; visible: card.undoSnapshot !== null && !card.canUndoNormalise; text: "⌘Z undoes it" }
+                Button {     // measure the mix as it plays: replaces the ≈ estimate (audio-5)
+                    objectName: "measureMix"
+                    variant: "quiet"; small: true
+                    text: card.programme.measured ? "Measure again" : "Measure mix"
+                    visible: card.interactive
+                    busy: card.measuringMix
+                    enabled: card.interactive && rows.count > 0 && !card.measuringMix && !card.measuring
+                    tooltip: "Measure the programme loudness on the mix as it plays (gains, mutes, crossfades), in place of the estimate"
+                    onClicked: card.measureProgramme()
+                }
             }
             UiText {
                 visible: text.length > 0
@@ -617,30 +754,23 @@ CardFrame {
                 readonly property string clipId: model.clipId
                 name: model.name; thumb: model.thumb; waveform: model.waveform; meta: model.meta
                 measured: model.measured; truePeak: model.truePeak; gain: model.gain; muted: model.muted
-                error: model.error; busy: model.busy; badge: model.badge
+                error: model.error; busy: model.busy; badge: model.badge; gone: model.gone
                 width: ListView.view.width - (list.interactive ? Theme.space2 : 0)
                 height: card.rowH
                 alternate: index % 2 === 1
                 narrow: card.narrow
-                interactive: card.interactive
-                measuring: card.measuring
+                interactive: card.interactive && !model.gone      // a deleted clip's row is a record, not a control
+                measuring: card.measuring && isNaN(model.measured)
                 scaleMin: card.scaleMin; scaleMax: card.scaleMax
                 target: card.target.lufs; peakLimit: card.target.peak
                 suggestion: { card.revision; return card.suggestionFor((card.payload.clips || [])[index] || {}, card.target) }
                 flag: card.openFlag(model.flag, model.clipFlag, model.quietFlag, model.note, model.measured, model.truePeak, model.gain)
                 onGainEdited: (db) => {
-                    if (card.rowGainBefore[clipId] === undefined) card.rowGainBefore[clipId] = gain
-                    rows.setProperty(index, "gain", db)
+                    card.gestureStep(index, clipId, db)
                     if (!dragTick.running) dragTick.start()     // the header follows at ~30 Hz, not per step
                 }
                 onGainCommitted: (db) => {
-                    var before = card.rowGainBefore[clipId]
-                    delete card.rowGainBefore[clipId]
-                    if (before === undefined || Math.abs(before - db) < 0.05) {     // no change worth a call: the row shows what the project has
-                        if (before !== undefined) { rows.setProperty(index, "gain", before); card.revision++ }
-                        return
-                    }
-                    card.setGain(index, db, before)
+                    card.commitGesture(index, clipId, db)
                 }
                 onMuteToggled: (m) => card.setMute(index, m)
                 onPlayRequested: card.play(index)

@@ -68,7 +68,10 @@ FocusScope {
     function flushBurst() { if (burst.running) { burst.stop(); committed(value) } }
     Timer { id: burst; interval: Theme.burstIdleMs; property real start0: 0; onTriggered: nf.committed(nf.value) }
     onActiveFocusChanged: if (!activeFocus) flushBurst()
-    function beginEdit() { input.text = value.toFixed(decimals); input.startText = input.text; input.forceActiveFocus(); input.selectAll() }
+    // the field opens with the number as shown (6790 for "6790 K", 98 for "98 %"), never the internal value: parse()
+    // reads display units, so an edit of the pre-filled number stays in those units (KA-4)
+    function editText(v) { return String(format(v)).replace(/[^0-9eE+\-−.,]+$/, "").replace(/^[^0-9+\-−.]+/, "").trim() }
+    function beginEdit() { input.text = editText(value); input.startText = input.text; input.forceActiveFocus(); input.selectAll() }
     // leave edit mode (a press elsewhere in the control): commits only what the artist typed (E: a touch writes nothing)
     function endEdit() {
         if (!input.activeFocus) return
@@ -76,7 +79,7 @@ FocusScope {
         input.focus = false
     }
     // a value changed from outside while the editor is open but untouched: the editor shows it (A)
-    onValueChanged: if (input.activeFocus && input.text === input.startText) { input.text = value.toFixed(decimals); input.startText = input.text; input.selectAll() }
+    onValueChanged: if (input.activeFocus && input.text === input.startText) { input.text = editText(value); input.startText = input.text; input.selectAll() }
 
     Rectangle {
         id: box

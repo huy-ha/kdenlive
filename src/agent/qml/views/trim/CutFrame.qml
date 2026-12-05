@@ -107,7 +107,7 @@ Item {
         Spinner { anchors.centerIn: parent; running: parent.visible && !cf.failed; visible: !cf.failed; color: Theme.textOnPicture }
         Icon { anchors.centerIn: parent; visible: cf.failed; name: "warning"; size: Theme.iconSize - 4; color: Theme.warn }
     }
-    Timer { id: slow; property bool ready: false; interval: Theme.durationSlow; running: cf.waiting
+    Timer { id: slow; property bool ready: false; interval: 220; running: cf.waiting
             onRunningChanged: if (!running) ready = false
             onTriggered: ready = true }
     Rectangle {   // this side moves in the current mode

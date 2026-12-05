@@ -38,8 +38,10 @@ CardFrame {
     busyOverlay: false
 
     // ---------------------------------------------------------------- state
-    readonly property var frames: payload.frames || []
     readonly property var targets: payload.targets && payload.targets.length ? payload.targets : [{ id: "shot", label: "This shot" }]
+    // a target may bring its own frames and per-shot grades (the scene of a shot: a frame of each of its shots, G6-10)
+    readonly property var frames: target && target.frames && target.frames.length ? target.frames : (payload.frames || [])
+    readonly property var shotGrades: target && target.grades ? target.grades : payload.grades
     property int targetIndex: {
         var want = ui && ui.target ? ui.target : (payload.target || "shot")
         for (var i = 0; i < targets.length; ++i) if (targets[i].id === want) return i
@@ -75,9 +77,9 @@ CardFrame {
         return i > 0 ? l.substring(0, i) : l
     }
     readonly property string refKey: payload.clips && payload.clips.length ? String(payload.clips[0].id) : clipKey(frames[0])
-    readonly property bool perClip: payload.grades !== undefined && payload.grades !== null && refKey.length > 0
-                                    && payload.grades[refKey] !== undefined
-    readonly property var refGrade: perClip ? payload.grades[refKey] : ({})
+    readonly property bool perClip: shotGrades !== undefined && shotGrades !== null && refKey.length > 0
+                                    && shotGrades[refKey] !== undefined
+    readonly property var refGrade: perClip ? shotGrades[refKey] : ({})
     // the card's edits (grade vs the first shot's grade) applied to another shot's grade: offsets add, gains multiply
     function onShot(g0) {
         if (!perClip || !g0) return grade
@@ -92,7 +94,7 @@ CardFrame {
         }
         return out
     }
-    function frameGrade(f) { return perClip ? onShot(payload.grades[clipKey(f)] || refGrade) : grade }
+    function frameGrade(f) { return perClip ? onShot(shotGrades[clipKey(f)] || refGrade) : grade }
     // one grade per small frame (null = they share the viewer's LUT)
     readonly property var frameGrades: { var g = grade; if (!perClip) return null
                                          var a = []; for (var i = 0; i < frames.length; ++i) a.push(frameGrade(frames[i])); return a }
@@ -170,7 +172,7 @@ CardFrame {
         if (interactive) saveUi({ before: _before })
     }
     onPayloadChanged: captureBefore()
-    function beforeOf(f) { return perClip ? (payload.grades[clipKey(f)] || refGrade) : openedGrade }
+    function beforeOf(f) { return perClip ? (shotGrades[clipKey(f)] || refGrade) : openedGrade }
     Component.onCompleted: {
         captureBefore()
         committedGrade = copy(grade)
@@ -264,6 +266,15 @@ CardFrame {
     readonly property bool compact: narrow || width < 720
     // picture beside the controls (the chat column of a large display)
     readonly property bool wide: width >= 860
+    // the chat column of a laptop display (about 600 px): picture, frames and scopes on the left, the controls beside
+    // them, so the picture and the controls that change it are on screen together without scrolling the list
+    readonly property bool side: !wide && width >= 520
+    // a narrow chat column (below 520 px): one column, but the picture is capped, the frames are small, the scopes
+    // fold behind a disclosure and the white-balance pad sits beside its sliders, so the picture and every slider still
+    // fit a laptop-sized list together (fix-layout: 1039 px tall at 335 px wide before)
+    readonly property bool tight: !wide && !side
+    readonly property int tightPictureHeight: 150
+    property bool scopesOpen: ui && ui.scopes !== undefined ? ui.scopes === true : !tight
     property bool dirty: false
     readonly property bool unsaved: dirty || commitQueue.length > 0
     property bool picking: false
@@ -547,7 +558,7 @@ CardFrame {
         }
     }
     Timer { id: facesPoll; interval: 700; onTriggered: card.requestScopes() }
-    Timer { id: scopeThrottle; interval: Theme.durationSlow; onTriggered: card.requestScopes() }
+    Timer { id: scopeThrottle; interval: 220; onTriggered: card.requestScopes() }
     onFrameChanged: requestScopes()
 
     function summaryText() {
@@ -624,17 +635,21 @@ CardFrame {
         GridLayout {
             id: mainGrid
             Layout.fillWidth: true
-            columns: card.wide ? 2 : 1
-            columnSpacing: Theme.space6
+            columns: card.wide || card.side ? 2 : 1
+            columnSpacing: card.side ? Theme.space5 : Theme.space6
             rowSpacing: Theme.space4
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.6 : -1
+                Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.6
+                                     : card.side ? (mainGrid.width - mainGrid.columnSpacing) * 0.55 : -1
                 Layout.alignment: Qt.AlignTop
-                spacing: Theme.space4
+                spacing: card.side ? Theme.space3 : Theme.space4
                 ColorViewer {
                     id: viewer
-                    Layout.fillWidth: true
+                    Layout.fillWidth: !card.tight
+                    Layout.alignment: Qt.AlignHCenter
+                    // tight: the box keeps the picture's shape at a capped height (the width follows from the aspect)
+                    Layout.preferredWidth: card.tight ? Math.min(mainGrid.width, Math.round(card.tightPictureHeight * Math.max(16 / 9, Math.min(frameAspect, 2.4)))) : -1
                     Layout.preferredHeight: implicitHeight
                     source: card.frame ? card.resolve(card.frame.src) : ""
                     grade: card.perClip ? card.frameGrade(card.frame) : card.grade
@@ -655,7 +670,7 @@ CardFrame {
                     onPicked: (r) => { card.pickedRect = r; card.pick(r) }
                     onPickCancelled: card.picking = false
                     onSplitMoved: (s) => { card.split = s; splitSave.restart() }
-                    Timer { id: splitSave; interval: Theme.durationSlow; onTriggered: card.saveUi({ split: card.split }) }
+                    Timer { id: splitSave; interval: 220; onTriggered: card.saveUi({ split: card.split }) }
                 }
 
                 FramePicker {
@@ -667,33 +682,60 @@ CardFrame {
                     frameAspect: card.payload.frameAspect || 0
                     grades: card.frameGrades
                     gradeIdPrefix: "colorcard-" + card.cardId + ":f"
+                    maxThumbHeight: card.side || card.tight ? Theme.thumbHeight / 2 : Theme.thumbHeight
                     onChosen: (i) => { card.frameIndex = i; card.pickedRect = null; card.saveUi({ frame: i }) }
+                }
+                // side: the scopes under the picture, side by side (the controls column beside stays short)
+                MiniScopes {
+                    visible: card.side
+                    Layout.fillWidth: true
+                    stacked: false
+                    small: true
+                    waveform: visible ? card.waveformUrl : ""
+                    vectorscope: visible ? card.vectorscopeUrl : ""
+                    skin: card.skin
+                    stale: card.scopesInFlight
+                    error: card.scopesError
+                    live: card.scopesAvailable
                 }
             }
                 // narrow: scopes under the picture, then the controls; wide: controls left, scopes right
                 GridLayout {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.4 : -1
+                    Layout.preferredWidth: card.wide ? (mainGrid.width - mainGrid.columnSpacing) * 0.4
+                                         : card.side ? (mainGrid.width - mainGrid.columnSpacing) * 0.45 : -1
                     Layout.alignment: Qt.AlignTop
                     columns: card.compact || card.wide ? 1 : 2
                     columnSpacing: Theme.space6
                     rowSpacing: Theme.space4
-                    MiniScopes {
+                    Disclosure {   // tight: the scopes and the skin readout fold away (the sliders stay with the picture)
+                        objectName: "scopesDisclosure"
+                        visible: card.tight
                         Layout.row: 0
+                        Layout.column: 0
+                        Layout.fillWidth: true
+                        text: "Scopes"
+                        detail: card.skin && card.skin.faces > 0 ? "skin tones measured" : ""
+                        expanded: card.scopesOpen
+                        onToggled: (e) => { card.scopesOpen = e; card.saveUi({ scopes: e }) }
+                    }
+                    MiniScopes {
+                        visible: !card.side && (!card.tight || card.scopesOpen)
+                        Layout.row: card.tight ? 1 : 0
                         Layout.column: card.compact || card.wide ? 0 : 1
                         Layout.alignment: Qt.AlignTop
                         Layout.fillWidth: card.compact || card.wide
                         Layout.preferredWidth: card.compact || card.wide ? -1 : Theme.scopeSize * 2
                         stacked: !card.compact && !card.wide
-                        waveform: card.waveformUrl
-                        vectorscope: card.vectorscopeUrl
+                        waveform: visible ? card.waveformUrl : ""
+                        vectorscope: visible ? card.vectorscopeUrl : ""
                         skin: card.skin
                         stale: card.scopesInFlight
                         error: card.scopesError
                         live: card.scopesAvailable
                     }
                     ColorControls {
-                        Layout.row: card.compact || card.wide ? 1 : 0
+                        Layout.row: card.compact || card.wide ? 2 : 0
                         Layout.column: 0
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignTop
@@ -702,6 +744,9 @@ CardFrame {
                         base: card.base
                         baseKelvin: card.payload.baseKelvin || 5600
                         narrow: card.compact || card.wide
+                        dense: card.tight
+                        section: card.ui && card.ui.section !== undefined ? card.ui.section : 0
+                        onSectionChosen: (i) => card.saveUi({ section: i })
                         picking: card.picking
                         pickBusy: card.pickBusy
                         pickAvailable: card.measureAvailable
@@ -759,11 +804,13 @@ CardFrame {
             UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.text2; text: card.lutNote }
         }
 
-        RowLayout {
-            visible: card.chatBusy && card.interactive
+        RowLayout {   // keeps its place while idle: the card never changes height when the chat turns busy (busy-6)
+            visible: card.interactive
+            opacity: card.chatBusy ? 1 : 0
+            Accessible.ignored: !card.chatBusy
             Layout.fillWidth: true
             spacing: Theme.space3
-            BusyDots { color: Theme.agentMark }
+            BusyDots { color: Theme.agentMark; running: card.chatBusy && card.inView }
             UiText { Layout.fillWidth: true; role: "label"; color: Theme.text3; elide: Text.ElideRight
                      text: (typeof chat !== "undefined" && chat && chat.busyText ? chat.busyText : "The editor is working") + ". Your adjustments still apply and run first." }
         }

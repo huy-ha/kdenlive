@@ -235,6 +235,26 @@ bool resizeTo(const std::shared_ptr<TimelineItemModel> &t, int clipId, int size,
         *error = QStringLiteral("%1 is locked: unlock it to trim").arg(locked);
         return false;
     }
+    {
+        // the transition at the OTHER end of the clip must stay whole: the clip keeps it plus one frame of its own
+        const int otherMix = right ? qMax(0, t->getMixInOut(clipId).second - t->getMixInOut(clipId).first)
+                                   : (t->hasClipEndMix(clipId) ? t->getClipPosition(clipId) + t->getClipPlaytime(clipId) -
+                                                                     t->getClipPosition(t->getClipEndMixPartner(clipId))
+                                                               : 0);
+        if (otherMix > 0 && size <= otherMix) {
+            const bool audio = t->isAudioTrack(t->getClipTrackId(clipId));
+            *error = QStringLiteral("%1 on %2 would become %3 frames, too short for the %4 (%5 frames) at its %6: keep at least %7 frames, or shorten "
+                                    "the %4 first")
+                         .arg(t->getClipName(clipId).isEmpty() ? QStringLiteral("clip %1").arg(clipId) : t->getClipName(clipId))
+                         .arg(t->getTrackTagById(t->getClipTrackId(clipId)))
+                         .arg(size)
+                         .arg(audio ? QStringLiteral("crossfade") : QStringLiteral("dissolve"))
+                         .arg(otherMix)
+                         .arg(right ? QStringLiteral("start") : QStringLiteral("end"))
+                         .arg(otherMix + 1);
+            return false;
+        }
+    }
     Fun u = []() { return true; }, r = []() { return true; };
     bool ok;
     if (ripple) {
@@ -245,6 +265,22 @@ bool resizeTo(const std::shared_ptr<TimelineItemModel> &t, int clipId, int size,
     }
     if (!ok) {
         u();
+        // a same-track transition at that edge (a dissolve, a crossfade) holds it: say so instead of blaming the media (g4-4)
+        const bool audio = t->isAudioTrack(t->getClipTrackId(clipId));
+        const int mixFrames = right ? (t->hasClipEndMix(clipId) ? t->getClipPosition(clipId) + t->getClipPlaytime(clipId) -
+                                                                     t->getClipPosition(t->getClipEndMixPartner(clipId))
+                                                                : 0)
+                                    : qMax(0, t->getMixInOut(clipId).second - t->getMixInOut(clipId).first);
+        if (mixFrames > 0) {
+            *error = QStringLiteral("the %1 of %2 on %3 carries a %4 (%5 frames): Kdenlive cannot trim an edge that a %4 joins. Shorten or remove the "
+                                    "%4 in the timeline first.")
+                         .arg(right ? QStringLiteral("end") : QStringLiteral("start"))
+                         .arg(t->getClipName(clipId).isEmpty() ? QStringLiteral("clip %1").arg(clipId) : t->getClipName(clipId))
+                         .arg(t->getTrackTagById(t->getClipTrackId(clipId)))
+                         .arg(audio ? QStringLiteral("crossfade") : QStringLiteral("dissolve"))
+                         .arg(mixFrames);
+            return false;
+        }
         *error = QStringLiteral("resizing clip %1 to %2 frames (%3 edge) was refused: the source has no more media there, or a neighbour is in the way")
                      .arg(clipId)
                      .arg(size)
@@ -1007,12 +1043,16 @@ void registerSequenceTools()
             Fun undo = []() { return true; };
             Fun redo = []() { return true; };
             QJsonObject result;
-            // size change of this clip: out edge +delta grows, in edge +delta shrinks
+            auto edit = [&](Fun &undo, Fun &redo) -> bool {
+            // size change of this clip: out edge +delta grows, in edge +delta shrinks (measured now: a transition at the
+            // edge was taken out first, see below)
+            const int dur = t->getClipPlaytime(id);
             const int newSize = out ? dur + delta : dur - delta;
             if (mode == QLatin1String("roll")) {
                 const int other = out ? nextClip(t, id) : prevClip(t, id);
                 if (other < 0) {
-                    return fail(QStringLiteral("no clip touches the %1 of clip %2: roll needs a cut (use trim or ripple)").arg(out ? QStringLiteral("end") : QStringLiteral("start")).arg(id));
+                    error = QStringLiteral("no clip touches the %1 of clip %2: roll needs a cut (use trim or ripple)").arg(out ? QStringLiteral("end") : QStringLiteral("start")).arg(id);
+                    return false;
                 }
                 const int otherSize = t->getClipPlaytime(other);
                 // the cut moves by delta (out edge) or by delta (in edge: the start of this clip moves by delta)
@@ -1035,8 +1075,7 @@ void registerSequenceTools()
                     ok = resizeTo(t, other, otherNew, !out, false, undo, redo, &error, single) && resizeTo(t, id, newSize, out, false, undo, redo, &error, single);
                 }
                 if (!ok) {
-                    undo();
-                    return fail(error);
+                    return false;
                 }
                 result.insert(QStringLiteral("neighbour"), clipFacts(t, other, false));
             } else {
@@ -1044,16 +1083,56 @@ void registerSequenceTools()
                 const int partner = t->getClipSplitPartner(id);
                 const int partnerDur = partner > -1 ? t->getClipPlaytime(partner) : 0;
                 if (!resizeTo(t, id, newSize, out, ripple, undo, redo, &error)) {
-                    undo();
-                    return fail(error);
+                    return false;
                 }
                 // ripple works on one track: give the audio/video partner the same edge change so the pair stays in sync
                 if (partner > -1 && t->isClip(partner) && t->getClipPlaytime(partner) == partnerDur && partnerDur + (newSize - dur) != partnerDur) {
                     if (!resizeTo(t, partner, partnerDur + (newSize - dur), out, ripple, undo, redo, &error)) {
-                        undo();
-                        return fail(QStringLiteral("the partner clip could not follow: ") + error);
+                        error = QStringLiteral("the partner clip could not follow: ") + error;
+                        return false;
                     }
                 }
+            }
+            return true;
+            };
+            /* g4-1: a same-track transition (a dissolve, a crossfade) joins this edge to its neighbour. Kdenlive cannot move
+               an edge inside a transition, so the transition is taken out, the edge moves, and the transition is put back at
+               the new cut with its length, its split around the cut and its parameters: the cut moves, the dissolve goes with
+               it. The partner's transition at the same edge (a dissolve with its crossfade) goes with it too. */
+            auto mixAt = [&t, out](int clip) -> int {
+                if (clip < 0 || !t->isClip(clip)) {
+                    return -1;
+                }
+                if (out) {
+                    return t->hasClipEndMix(clip) ? t->getClipEndMixPartner(clip) : -1;
+                }
+                const auto io = t->getMixInOut(clip);
+                return io.second > io.first ? clip : -1;
+            };
+            QList<int> mixes;
+            if (mode != QLatin1String("trim")) {
+                for (int c : {id, t->getClipSplitPartner(id)}) {
+                    const int second = mixAt(c);
+                    if (second > -1 && (c == id || !mixes.isEmpty())) {
+                        mixes << second;
+                    }
+                }
+            }
+            bool done;
+            if (mixes.isEmpty()) {
+                done = edit(undo, redo);
+            } else {
+                QString why;
+                done = t->requestEditAcrossMixes(mixes, edit, undo, redo, &why);
+                if (!done && !why.isEmpty()) {
+                    const bool audio = t->isAudioTrack(t->getClipTrackId(id));
+                    error = QStringLiteral("the %1 at this cut could not move with it: %2. Nothing was trimmed.")
+                                .arg(audio ? QStringLiteral("crossfade") : QStringLiteral("dissolve"), why);
+                }
+            }
+            if (!done) {
+                undo();
+                return fail(error);
             }
             push(undo, redo, mode == QLatin1String("roll") ? QStringLiteral("Roll edit") : (mode == QLatin1String("ripple") ? QStringLiteral("Ripple trim") : QStringLiteral("Trim clip")));
             result.insert(QStringLiteral("clip"), clipFacts(t, id, false));

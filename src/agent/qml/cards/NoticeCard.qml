@@ -72,8 +72,7 @@ CardFrame {
                 Layout.fillWidth: true
                 role: "label"
                 color: card.undone ? Theme.text3 : Theme.text2
-                wrapMode: card.narrow ? Text.Wrap : Text.NoWrap
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap   // AC-13: a long notice wraps (it was cut to one line on a wide card)
                 text: card.undone ? (card.p.redo ? "Undone. Apply it again if you change your mind." : "Undone.")
                                   : (card.p.text || "")
             }
@@ -138,6 +137,11 @@ CardFrame {
                     tone: modelData.tone || ""
                     by: ""   // the whole card is the agent's: no per-row mark
                 }
+            }
+            UiText {   // AC-13: never drop rows without a word
+                visible: card.rows.length > 12
+                role: "meta"
+                text: (card.rows.length - 12) + " more not shown"
             }
         }
         ListView {

@@ -33,6 +33,8 @@ FocusScope {
     property bool primary: false
     property bool destructive: false
     readonly property string kind: primary ? "primary" : destructive ? "destructive" : variant
+    // a disabled primary button is drawn neutral (dimmed grey), so it never reads as the action to take (verify-versions)
+    readonly property bool accentFill: kind === "primary" && enabled
     property string demoState: ""          // gallery only: "hover" | "pressed" | "focus"
     readonly property bool hovered: mouse.containsMouse || demoState === "hover"
     readonly property bool pressed: mouse.pressed || keyPressed || demoState === "pressed"
@@ -50,7 +52,7 @@ FocusScope {
         id: bg
         anchors.fill: parent
         radius: Theme.radiusSmall
-        color: b.kind === "primary" ? (b.pressed ? Theme.accentPressed : b.hovered ? Theme.accentHover : Theme.accent)
+        color: b.accentFill ? (b.pressed ? Theme.accentPressed : b.hovered ? Theme.accentHover : Theme.accent)
              : b.pressed ? Theme.controlPressed
              : b.checked ? Theme.controlSelected
              : b.hovered ? Theme.controlHover
@@ -75,7 +77,7 @@ FocusScope {
             role: "label"
             enabled: true
             font.weight: b.kind === "primary" ? Theme.fontWeightBold : Theme.fontWeightMedium
-            color: b.kind === "primary" ? Theme.textOnAccent : b.kind === "destructive" ? Theme.danger : Theme.textPrimary
+            color: b.accentFill ? Theme.textOnAccent : b.kind === "destructive" ? Theme.danger : Theme.textPrimary
             anchors.verticalCenter: parent.verticalCenter
         }
     }

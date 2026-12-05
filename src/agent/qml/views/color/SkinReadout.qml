@@ -16,6 +16,10 @@ ColumnLayout {
     property bool shown: false
     property string error: ""             // the measurement failed: say so, never "no faces"
     spacing: Theme.space1
+    objectName: "skinReadout"
+    // a readout, not a check box (color-13): VoiceOver reads it as one line, "Skin: No faces in this frame" (KA-10)
+    Accessible.role: Accessible.StaticText
+    Accessible.name: "Skin: " + readout.text
     RowLayout {
         spacing: Theme.space3
         Rectangle {   // the swatch only when there is a skin to show: an empty box reads as an unchecked check box (color-13)
@@ -33,6 +37,7 @@ ColumnLayout {
     }
     UiText {
         Layout.fillWidth: true
+        id: readout
         role: "value"
         wrapMode: Text.WordWrap
         color: !sr.shown ? Theme.text3 : Math.abs(sr.offset) < 2 ? Theme.textPrimary : Math.abs(sr.offset) > 10 ? Theme.warn : Theme.textPrimary

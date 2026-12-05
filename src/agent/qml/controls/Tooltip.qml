@@ -15,6 +15,7 @@ B.ToolTip {
     property string shortcut: ""
     visible: shown && text.length > 0
     delay: Theme.durationTooltip
+    margins: Theme.space3              // kept inside the window: a control at the right edge does not cut its tooltip (audio-13)
     padding: Theme.space2 + 1
     leftPadding: Theme.space4
     rightPadding: Theme.space4

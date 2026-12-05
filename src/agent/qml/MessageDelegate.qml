@@ -49,7 +49,8 @@ Item {
         id: loader
         x: Theme.margin
         y: row.topGap
-        width: row.innerWidth
+        // the artist's turn keeps the width of a card of words, not a full-width slab on a wide column (L10)
+        width: row.kind === "user" ? Math.min(row.innerWidth, Theme.cardMaxWidth) : row.innerWidth
         sourceComponent: row.kind === "user" ? userBlock
                        : row.kind === "card" ? (row.pinned ? pinnedLine : cardBlock)
                        : row.kind === "status" ? statusLine
@@ -101,6 +102,10 @@ Item {
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
+                    // read-only text, named after its author (KA-2): not an edit field to VoiceOver
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: "You: " + row.text
+                    Accessible.readOnly: true
                     color: Theme.textPrimary
                     selectionColor: Theme.accentSoft
                     font.family: Theme.fontFamily
@@ -189,6 +194,9 @@ Item {
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Assistant: " + row.text
+                Accessible.readOnly: true
                 color: Theme.textAgent
                 selectionColor: Theme.accentSoft
                 font.family: Theme.fontFamily

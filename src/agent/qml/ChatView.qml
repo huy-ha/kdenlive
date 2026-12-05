@@ -90,6 +90,16 @@ Rectangle {
         list.positionViewAtIndex(i, ListView.Contain)
         flash(id)
     }
+    // VoiceOver hears what arrives (KA-8): a proposal ready to review, a question for the artist, a hands-on panel
+    function announceCard(m) {
+        var p = Tools.obj(m.payload)
+        var what = { proposal: "A version is ready to review", choice: "The assistant asks you to choose", task: "",
+                     notice: "", ingest: "", setup: "Set-up done" }[m.card]   // m.kind is "card" for every card
+        if (what === undefined) what = (p.title || m.card) + " panel opened"
+        if (what.length) announce(what + (p.title && what.indexOf(p.title) < 0 ? ": " + p.title : ""))
+    }
+    property string lastAnnouncement: ""   // what VoiceOver was last asked to say (tests read it)
+    function announce(text) { if (text && text.length) { lastAnnouncement = text; root.Accessible.announce(text) } }
     function flash(id) { highlightId = id; flashTimer.restart() }
     Timer { id: flashTimer; interval: 1200; onTriggered: root.highlightId = "" }
 
@@ -140,13 +150,14 @@ Rectangle {
                 if (root.ready) root._new[m.id] = true
                 if ((!list.stick || list.holding) && (m.kind === "user" || m.kind === "agent" || m.kind === "card")) list.unseen++
                 if (m.kind === "card" && Tools.obj(m.ui).pinned === true) pinChange = true
+                if (root.ready && m.kind === "card") root.announceCard(m)
                 if (m.kind === "user" && m.text && m.text.length) { h = h.concat([m.text]); hChanged = true }
             }
             if (hChanged) composer.history = h.slice(-50)
             if (pinChange) root.scanPinned()
         }
         function onRowsRemoved() { root.pinnedIds = root.pinnedIds.filter(function (id) { return root.indexOfId(id) >= 0 }) }
-        function onModelReset() { root._seen = ({}); list.unseen = 0; root.scanPinned(); root.rebuildHistory() }
+        function onModelReset() { root._seen = ({}); list.unseen = 0; list.stick = true; root.scanPinned(); root.rebuildHistory() }   // a cleared conversation follows its end again
         // a card pinned or unpinned by its own button (ui.pinned) must reach the stack even if its delegate is gone (G)
         function onDataChanged(topLeft, bottomRight) {
             for (var i = topLeft.row; i <= bottomRight.row; ++i) {
@@ -160,7 +171,7 @@ Rectangle {
     Component.onCompleted: {
         scanPinned()
         rebuildHistory()
-        list.positionViewAtEnd()
+        list.snapEnd()
         Qt.callLater(function () { root.ready = true })
         applyPreview()
     }
@@ -234,7 +245,11 @@ Rectangle {
             ListView {
                 id: list
                 objectName: "messageList"
+                // the "Latest" pill sits in an opaque band over the list's foot (G6-17, L7): no card control shows under the
+                // pill, so a click on a visible control always reaches it. The list keeps its height (nothing moves when
+                // the band appears); bottomMargin lets the newest row scroll clear of the band.
                 anchors.fill: parent
+                bottomMargin: jumpBand.height
                 clip: true
                 model: typeof chat !== "undefined" ? chat.messages : null
                 spacing: 0
@@ -255,9 +270,12 @@ Rectangle {
 
                 // ---- auto-scroll that never fights the artist: follow the end only while the view is at the end
                 property bool stick: true
+                // a follow still under way (or stalled in a window that is not drawn) must never move the list later,
+                // after the artist (or a reveal) took it elsewhere
+                onStickChanged: if (!stick) { follow.stop(); following = false }
                 property bool following: false
                 property int unseen: 0
-                readonly property real endY: originY + contentHeight - height
+                readonly property real endY: Math.max(originY, originY + contentHeight - height + bottomMargin)   // a short conversation stays top-aligned
                 function nearEnd() { return contentY >= endY - Theme.space8 }
                 onMovingChanged: if (!moving && !following) { stick = nearEnd(); if (stick) unseen = 0 }
                 onDraggingChanged: if (dragging) { stick = false; follow.stop() }
@@ -269,25 +287,41 @@ Rectangle {
                 onHoldingChanged: if (!holding && stick) { unseen = 0; Qt.callLater(scrollToEnd) }
                 onContentHeightChanged: if (stick) Qt.callLater(scrollToEnd)
                 onHeightChanged: if (stick) Qt.callLater(scrollToEnd)
-                onCountChanged: if (stick) Qt.callLater(scrollToEnd)
+                onCountChanged: { if (count === 0) { stick = true; unseen = 0 } if (stick) Qt.callLater(scrollToEnd) }
                 function scrollToEnd() {
                     if (holding) return
                     if (!stick || endY <= contentY + 0.5 && endY >= contentY - 0.5) return
                     if (endY - contentY > height * 1.5 || endY < contentY || Theme.motionScale === 0) {
                         follow.stop()
-                        following = true; positionViewAtEnd(); following = false
+                        following = true; snapEnd(); following = false
                     } else {
                         follow.to = endY
                         follow.restart()
                     }
                 }
-                function jumpToEnd() { inputHold.stop(); pressHold.stop(); workedOn = false; stick = true; unseen = 0; positionViewAtEnd(); Qt.callLater(scrollToEnd) }
+                // positionViewAtEnd ignores bottomMargin: then the rest of the way, so the newest row clears the band
+                function snapEnd() { positionViewAtEnd(); contentY = endY }
+                function jumpToEnd() { inputHold.stop(); pressHold.stop(); workedOn = false; stick = true; unseen = 0; snapEnd(); Qt.callLater(scrollToEnd) }
                 NumberAnimation {
                     id: follow
                     target: list; property: "contentY"
                     duration: Theme.duration; easing.type: Theme.easing
                     onStarted: list.following = true
-                    onStopped: list.following = false
+                    onStopped: { list.following = false; if (list.stick) Qt.callLater(list.scrollToEnd) }   // the end moved meanwhile (L1)
+                }
+                // watchdog (L1): a list that should follow but is not at its end (a re-layout arrived while it was held,
+                // or a delegate resized after the last follow) catches up; while held, the pill says there is more below
+                readonly property bool behind: count > 0 && endY - contentY > Theme.space8
+                property bool lagging: false
+                // (an animation that has not reached the end in 400 ms is stalled, e.g. in a window that is not drawn: jump)
+                Timer {
+                    interval: 400; repeat: true
+                    running: list.stick && list.behind
+                    onTriggered: {
+                        if (!list.holding) { follow.stop(); list.following = true; list.snapEnd(); list.following = false }
+                        list.lagging = list.stick && list.behind && list.holding
+                    }
+                    onRunningChanged: if (!running) list.lagging = false
                 }
 
                 Keys.onPressed: function (event) {
@@ -331,35 +365,57 @@ Rectangle {
 
             FirstRun {
                 anchors.fill: parent
-                visible: root.count === 0
+                visible: root.count === 0 && !librarySection.visible
                 dropHover: drop.containsDrag
             }
+            // an empty conversation over footage that is already in (L4): no "drop footage", no ingest steps
+            EmptyState {
+                objectName: "emptyLibrary"
+                anchors.fill: parent
+                visible: root.count === 0 && librarySection.visible
+                icon: "sparkle"
+                title: "What shall we make?"
+                text: "Describe a cut, a look or a change to " + (chat.library && chat.library.name ? chat.library.name : "this footage")
+                      + ". Changes come back as versions you keep or let go."
+                dropTarget: drop.containsDrag
+            }
 
-            // "jump to latest": shown when the artist scrolled up and there is more below
+            // "jump to latest" lives in its own band under the list (never over a card): shown when the artist scrolled
+            // up, when new messages arrived while the list was held, or when a following list fell behind its end
+            Item {
+                id: jumpBand
+                objectName: "jumpBand"
+                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                height: jump.height + 2 * Theme.space2
+                visible: jump.shown
+                Rectangle { anchors.fill: parent; color: Theme.canvas }
+                Rectangle { anchors.top: parent.top; width: parent.width; height: Theme.borderWidth; color: Theme.hairline }
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = false }   // the band swallows clicks, not scrolling
+            }
             Rectangle {
                 id: jump
                 objectName: "jumpToLatest"
-                readonly property bool shown: (!list.stick || (list.holding && list.unseen > 0)) && list.count > 0 && list.endY - list.contentY > Theme.space8
+                readonly property bool shown: list.behind && (!list.stick || (list.holding && list.unseen > 0) || list.lagging)
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Theme.space4 + (shown ? 0 : -Theme.appearRise)
-                Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                anchors.verticalCenter: jumpBand.verticalCenter
                 opacity: shown ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+                visible: shown
                 height: Theme.controlHeight
                 width: jumpRow.implicitWidth + 2 * Theme.space5
                 radius: height / 2
                 color: jm.containsMouse ? Theme.controlHover : Theme.control
                 border.width: Theme.borderWidth
                 border.color: Theme.hairlineStrong
+                Accessible.role: Accessible.Button
+                Accessible.name: jumpText.text
+                Accessible.onPressAction: list.jumpToEnd()
                 Row {
                     id: jumpRow
                     anchors.centerIn: parent
                     spacing: Theme.space2
                     Icon { name: "chevron-down"; size: Theme.iconSize - 2; color: Theme.textPrimary; anchors.verticalCenter: parent.verticalCenter }
-                    UiText { color: Theme.textPrimary; anchors.verticalCenter: parent.verticalCenter
-                             text: list.unseen > 0 ? (list.unseen === 1 ? "1 new message" : list.unseen + " new messages") : "Latest" }
+                    UiText { id: jumpText; color: Theme.textPrimary; anchors.verticalCenter: parent.verticalCenter
+                             text: { var n = Math.min(list.unseen, list.count); return n > 0 ? (n === 1 ? "1 new message" : n + " new messages") : "Latest" } }
                 }
                 MouseArea { id: jm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: list.jumpToEnd() }
             }

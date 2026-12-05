@@ -536,6 +536,11 @@ public:
     bool plantMix(int tid, Mlt::Transition *t);
     bool removeMixWithUndo(int cid, Fun &undo, Fun &redo);
     bool removeMix(int cid);
+    /** @brief agentic fork (g4-1): edit the edges that same-track transitions join. The mixes whose second clips are listed are
+     *  taken out (the clips then meet at each mix's cut), edit runs on the abutting clips, and each mix is put back at its
+     *  second clip's new start with the same length, the same split around the cut and the same parameters. All in undo/redo;
+     *  on failure everything done here is undone and why says what stopped it (empty when edit itself failed). */
+    bool requestEditAcrossMixes(const QList<int> &secondClipIds, const std::function<bool(Fun &, Fun &)> &edit, Fun &undo, Fun &redo, QString *why);
     /**  @brief Returns a list of the master effects zones
      */
     QVariantList getMasterEffectZones() const;

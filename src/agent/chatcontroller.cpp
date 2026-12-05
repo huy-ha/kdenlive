@@ -37,6 +37,7 @@
 #include <QUuid>
 #include <QWidget>
 #include <QFile>
+#include <QSettings>
 #include <QFileInfo>
 QJsonObject agenticLibraryClips();
 #include <QJsonArray>
@@ -298,6 +299,24 @@ ChatMessageModel *ChatController::model()
     return &m_model;
 }
 
+bool ChatController::reduceMotion()
+{
+    static const bool value = [] {
+        const QByteArray env = qgetenv("KDENLIVE_REDUCE_MOTION");
+        if (!env.isEmpty()) {
+            return env == "1" || env == "true";
+        }
+#ifdef Q_OS_MACOS
+        // the system's own preference (CFPreferences domain com.apple.universalaccess, key reduceMotion)
+        const QSettings ua(QStringLiteral("com.apple.universalaccess"), QSettings::NativeFormat);
+        return ua.value(QStringLiteral("reduceMotion"), false).toBool();
+#else
+        return false;
+#endif
+    }();
+    return value;
+}
+
 bool ChatController::busy() const
 {
     return m_busy;
@@ -495,9 +514,11 @@ QString ChatController::call(const QString &tool, const QVariantMap &args, const
     if (ctx.origin.isEmpty()) {
         ctx.origin = QStringLiteral("qml");
     }
-    if (ctx.actor == QLatin1String("user") && ctx.proposalId.isEmpty() && !args.contains(QStringLiteral("proposalId"))) {
+    if (ctx.actor == QLatin1String("user")) {
         // the artist's own action on a card: it belongs to the artist, not to the agent task that posted the card (the
-        // card's task is kept apart, so a reader can still see which card it came from)
+        // card's task is kept apart, so a reader can still see which card it came from). This holds for proposal cards
+        // too: a Merge or a revision typed on a card a running task posted must never pass as that task's own call
+        // (repair2b: merge while the task still edits; a revision adopted into the finished task and lost)
         if (!ctx.taskId.isEmpty()) {
             ctx.origin += QStringLiteral(" card-of-task:") + ctx.taskId;
             ctx.taskId.clear();
@@ -1310,12 +1331,41 @@ void ChatController::registerTools()
             if (a.value(QLatin1String("card")).toString().isEmpty()) {
                 return TR::error(QStringLiteral("post needs card"));
             }
+            const QString kind = a.value(QLatin1String("card")).toString();
+            QVariantMap payload = a.value(QLatin1String("payload")).toObject().toVariantMap();
+            const QString pid = payload.value(QStringLiteral("proposalId")).toString();
+            if (kind == QLatin1String("proposal") && !pid.isEmpty()) {
+                // repair2b: a card posted while a task still works on its version (often by that very task) says so from
+                // the start: Merge / Discard wait until the task ends (markRevising clears the flag then)
+                if (!AgentRuntime::proposalHolder(pid).isEmpty()) {
+                    payload.insert(QStringLiteral("revising"), true);
+                }
+                // AC-1: proposal ids are numbered per document: the card remembers the document its version lives in
+                if (payload.value(QStringLiteral("document")).toString().isEmpty()) {
+                    payload.insert(QStringLiteral("document"), AgentTools::currentDocumentKey());
+                }
+                // G6-07: one card per version: a second post for the same proposal (of the same document) completes the
+                // card that exists; ui.proposal_card re-posts on purpose, without this tool
+                const QList<ChatMessage> &all = self->m_model.messages();
+                for (int i = all.size() - 1; i >= 0 && id.isEmpty(); --i) {
+                    const ChatMessage &m = all.at(i);
+                    if (m.kind == QLatin1String("card") && m.card == kind && m.payload.value(QStringLiteral("proposalId")).toString() == pid
+                        && m.payload.value(QStringLiteral("document")).toString() == payload.value(QStringLiteral("document")).toString()) {
+                        QVariantMap patch = payload;
+                        if (!m.payload.value(QStringLiteral("title")).toString().isEmpty()) {
+                            patch.remove(QStringLiteral("title")); // the card keeps its short title
+                        }
+                        const QString existing = m.id;
+                        self->updateCard(existing, patch, a.value(QLatin1String("state")).toString());
+                        return QJsonObject{{QStringLiteral("id"), existing}, {QStringLiteral("updated"), true}};
+                    }
+                }
+            }
             QVariantMap options{{QStringLiteral("id"), id},
                                 {QStringLiteral("state"), a.value(QLatin1String("state")).toString()},
                                 {QStringLiteral("taskId"), a.value(QLatin1String("taskId")).toString(ctx.taskId)},
                                 {QStringLiteral("text"), a.value(QLatin1String("text")).toString()}};
-            return QJsonObject{
-                {QStringLiteral("id"), self->postCard(a.value(QLatin1String("card")).toString(), a.value(QLatin1String("payload")).toObject().toVariantMap(), options)}};
+            return QJsonObject{{QStringLiteral("id"), self->postCard(kind, payload, options)}};
         }
         if (id.isEmpty()) {
             return TR::error(QStringLiteral("%1 needs id").arg(op));
@@ -1578,6 +1628,16 @@ static bool chatItemTakesKey(QQuickItem *item, const QKeyEvent *ke)
     if (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit")) {
         return true;
     }
+    // single-letter keys of a control that declares `takesLetters` (the grade-options grid: R refine, E adjust, L large,
+    // 1-9 a row, G6-12); the editor's own letter shortcuts (J K L play) would take them otherwise
+    if ((ke->key() >= Qt::Key_A && ke->key() <= Qt::Key_Z) || (ke->key() >= Qt::Key_0 && ke->key() <= Qt::Key_9)) {
+        for (QQuickItem *i = item; i; i = i->parentItem()) {
+            if (i->property("takesLetters").toBool()) {
+                return !(ke->modifiers() & Qt::AltModifier);
+            }
+        }
+        return false;
+    }
     switch (ke->key()) {
     case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down:
     case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Escape: case Qt::Key_Space:
@@ -1616,6 +1676,19 @@ bool ChatController::eventFilter(QObject *watched, QEvent *event)
         const int k = static_cast<QKeyEvent *>(event)->key();
         if (k == Qt::Key_Tab || k == Qt::Key_Backtab) {
             kb = true;
+        } else if (!kb && (k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Space
+                           || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_PageUp || k == Qt::Key_PageDown)) {
+            // keys acting on a control that a click focused (a slider, the grade grid, the trim lanes): show the focus
+            // ring, so the artist sees what the keys change (KA-6). Typing in a text field does not.
+            QQuickItem *focus = nullptr;
+            if (auto *qw = qobject_cast<QQuickWidget *>(watched)) {
+                focus = qw->quickWindow() ? qw->quickWindow()->activeFocusItem() : nullptr;
+            } else if (auto *qi = qobject_cast<QQuickItem *>(watched)) {
+                focus = qi->hasActiveFocus() ? qi : nullptr;
+            }
+            if (focus && !focus->inherits("QQuickTextInput") && !focus->inherits("QQuickTextEdit") && focus->objectName() != QLatin1String("messageList")) {
+                kb = true;
+            }
         }
     } else if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TabletPress || event->type() == QEvent::TouchBegin) {
         kb = false;

@@ -19,6 +19,12 @@ ColumnLayout {
     property var base: ({})
     property real baseKelvin: 5600
     property bool narrow: false
+    // a narrow chat column: the pad beside its two sliders, small, and the three groups behind one segmented control
+    // (Light: exposure and tone; White balance; Colour), so the picture and the controls fit a laptop list together
+    property bool dense: false
+    property int section: 0                  // dense: 0 light, 1 white balance, 2 colour
+    signal sectionChosen(int section)
+    function shows(i) { return !dense || section === i }
     property bool picking: false
     property bool pickBusy: false
     property bool pickAvailable: true        // grade.measure exists
@@ -49,9 +55,21 @@ ColumnLayout {
     function tempOf(k) { return (1e6 / baseKelvin - 1e6 / Math.max(1000, k)) / miredPerStep }
     readonly property int changedTone: ["contrast", "pivot", "shadows", "highlights"].filter(function (k) { var d = k === "contrast" ? 1 : k === "pivot" ? 0.18 : 0; return Math.abs(v(k, d) - b(k, d)) > 1e-6 }).length   // color-12
 
+    Segmented {
+        objectName: "colorSections"
+        visible: cc.dense
+        Layout.fillWidth: true
+        Accessible.name: "Colour controls"
+        model: [{ text: "Light", tooltip: "Exposure and tone" }, { text: "White balance", tooltip: "Temperature, tint, pick neutral" },
+                { text: "Colour", tooltip: "Saturation and colour balance" }]
+        currentIndex: cc.section
+        onActivated: (i) => { cc.section = i; cc.sectionChosen(i) }
+    }
+
     // ---------------------------------------------------------------- exposure
-    SectionHeader { text: "Exposure"; Layout.fillWidth: true }
+    SectionHeader { text: "Exposure"; Layout.fillWidth: true; visible: !cc.dense }
     Slider {
+        visible: cc.shows(0)
         Layout.fillWidth: true
         label: "Exposure"; unit: "st"
         from: -4; to: 4; step: 0.05; decimals: 2
@@ -63,7 +81,8 @@ ColumnLayout {
 
     // ---------------------------------------------------------------- white balance
     SectionHeader {
-        text: "White balance"; Layout.fillWidth: true; Layout.topMargin: Theme.space3
+        visible: cc.shows(1)
+        text: "White balance"; Layout.fillWidth: true; Layout.topMargin: cc.dense ? 0 : Theme.space3
         detail: Math.abs(cc.v("temp", 0)) < 0.05 && Math.abs(cc.v("tint", 0)) < 0.05 ? "" : cc.kelvinText(cc.v("temp", 0))
         Button {
             small: true; variant: "quiet"
@@ -79,8 +98,9 @@ ColumnLayout {
         }
     }
     GridLayout {   // wide: sliders | pad; narrow: the pad under the sliders, never hidden
+        visible: cc.shows(1)
         Layout.fillWidth: true
-        columns: cc.narrow || cc.width < 520 ? 1 : 2
+        columns: cc.dense || !(cc.narrow || cc.width < 520) ? 2 : 1
         columnSpacing: Theme.space5
         rowSpacing: Theme.space2
         ColumnLayout {
@@ -111,6 +131,7 @@ ColumnLayout {
                 onCommitted: (x) => cc.committed(cc.one("tint", x), "Tint " + cc.signedStr(x, 1) + (x > 0 ? " (magenta)" : x < 0 ? " (green)" : ""))
             }
             UiText {
+                visible: !cc.dense
                 Layout.leftMargin: Theme.labelWidth
                 role: "meta"
                 text: cc.narrow ? "Relative to " + Math.round(cc.baseKelvin) + " K" : "Relative to " + Math.round(cc.baseKelvin) + " K · Option drags in fine steps"
@@ -120,9 +141,9 @@ ColumnLayout {
         }
         TempTintPad {   // the two sliders as one 2-D control; the pad's -1..1 spans ±20 steps
             id: pad
-            Layout.alignment: cc.narrow ? Qt.AlignHCenter : Qt.AlignVCenter
-            Layout.preferredWidth: Theme.padSize * 3 / 4
-            Layout.preferredHeight: Theme.padSize * 3 / 4
+            Layout.alignment: cc.narrow && !cc.dense ? Qt.AlignHCenter : Qt.AlignVCenter
+            Layout.preferredWidth: cc.dense ? Theme.padSize / 2 : Theme.padSize * 3 / 4
+            Layout.preferredHeight: cc.dense ? Theme.padSize / 2 : Theme.padSize * 3 / 4
             readonly property real span: 20
             baseKelvin: cc.baseKelvin
             // the true value, also beyond the pad's span: the pad pins its puck at the edge and a drag starts from the true
@@ -136,9 +157,10 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- tone
-    SectionHeader { text: "Tone"; Layout.fillWidth: true; Layout.topMargin: Theme.space3
+    SectionHeader { text: "Tone"; Layout.fillWidth: true; Layout.topMargin: Theme.space3; visible: !cc.dense
                     detail: cc.changedTone > 0 ? cc.changedTone + " changed" : "" }
     Slider {
+        visible: cc.shows(0)
         Layout.fillWidth: true
         label: "Contrast"
         from: 0.5; to: 2; step: 0.01; decimals: 2
@@ -150,6 +172,7 @@ ColumnLayout {
         onCommitted: (x) => cc.committed(cc.one("contrast", x), "Contrast " + Math.round(x * 100) + " %")
     }
     Slider {
+        visible: cc.shows(0)
         Layout.fillWidth: true
         label: "Pivot"
         bipolar: false
@@ -162,6 +185,7 @@ ColumnLayout {
         onCommitted: (x) => cc.committed(cc.one("pivot", x), "Contrast pivot " + Math.round(x * 100) + " % grey")
     }
     Slider {
+        visible: cc.shows(0)
         Layout.fillWidth: true
         label: "Shadows"
         from: -1.8; to: 1.8; step: 0.02; decimals: 2
@@ -171,6 +195,7 @@ ColumnLayout {
         onCommitted: (x) => cc.committed(cc.one("shadows", x), "Shadows " + cc.signedStr(x, 2))
     }
     Slider {
+        visible: cc.shows(0)
         Layout.fillWidth: true
         label: "Highlights"
         from: -1.8; to: 1.8; step: 0.02; decimals: 2
@@ -181,8 +206,9 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- colour
-    SectionHeader { text: "Colour"; Layout.fillWidth: true; Layout.topMargin: Theme.space3 }
+    SectionHeader { text: "Colour"; Layout.fillWidth: true; Layout.topMargin: Theme.space3; visible: !cc.dense }
     Slider {
+        visible: cc.shows(2)
         Layout.fillWidth: true
         label: "Saturation"
         bipolar: false
@@ -195,6 +221,7 @@ ColumnLayout {
         onCommitted: (x) => cc.committed(cc.one("saturation", x), "Saturation " + Math.round(x * 100) + " %")
     }
     RowLayout {
+        visible: cc.shows(2)
         Layout.fillWidth: true
         Layout.topMargin: Theme.space2
         Disclosure {
@@ -214,6 +241,7 @@ ColumnLayout {
         }
     }
     Item {   // the wheels, behind the disclosure; height animates (DESIGN.md 10)
+        visible: cc.shows(2)
         Layout.fillWidth: true
         Layout.preferredHeight: cc.wheelsOpen ? wheels.implicitHeight + Theme.space3 : 0
         clip: true

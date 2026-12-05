@@ -18,7 +18,8 @@ FocusScope {
     // quarters of Theme.thumbHeight; below that the row scrolls (trackpad momentum, Left / Right) instead of shrinking
     readonly property real aspectSum: { var a = 0; for (var i = 0; i < model.length; ++i) a += aspectOf(model[i]); return a }
     readonly property real fitHeight: aspectSum > 0 ? (width - 2 * Theme.selectWidth - Theme.space2 * (model.length - 1)) / aspectSum : 0
-    property real thumbHeight: Math.floor(Math.max(Theme.thumbHeight / 3, Math.min(Theme.thumbHeight, fitHeight)))
+    property real maxThumbHeight: Theme.thumbHeight
+    property real thumbHeight: Math.floor(Math.max(Math.min(Theme.thumbHeight / 3, maxThumbHeight), Math.min(maxThumbHeight, fitHeight)))
     property real frameAspect: 0             // the sequence's display aspect (as the viewer frames it); 0 = from the frame
     function aspectOf(m) { return frameAspect > 0 ? Math.min(frameAspect, 2.4) : m && m.anamorphic ? 2.39 : 16 / 9 }
     property var resolve: function (u) { return u }

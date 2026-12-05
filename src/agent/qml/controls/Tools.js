@@ -110,6 +110,11 @@ function artistError(e) {
         [/no document/i, "There's no film open yet. Nothing changed.", false],
         [/unknown tool|no such tool|not registered/i, "This version of the editor can't do that yet. Nothing changed.", false]
     ]
+    // a dissolve or crossfade holds the edge (the trim tools' g4 refusals): say which, in film words; the frames go to Details
+    var mix = /(?:carries a|too short for the|the) (crossfade|dissolve)\b/i.exec(s)
+    if (mix && /trim|cannot|could not move|too short/i.test(s))
+        return { text: "The " + mix[1].toLowerCase() + " at that cut holds this edge, so nothing changed. Shorten the "
+                       + mix[1].toLowerCase() + " first, then try again.", gone: false, details: s }
     for (var i = 0; i < rules.length; ++i)
         if (rules[i][0].test(s)) return { text: rules[i][1], gone: rules[i][2], details: s }
     // a sentence that already speaks film is kept as it is; anything with a computer word, an id, a path or an argument

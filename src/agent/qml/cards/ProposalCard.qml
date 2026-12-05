@@ -23,7 +23,11 @@ import "../views/Labels.js" as Labels
 //     {duration: {before, after}, strips: {before: {source, frames}, after: {source, frames}},
 //      clips: [{op: trimmed|moved|added|removed|split|replaced, name, detail, before, after}],   thumbnails optional
 //      grades: [{name, detail, before, after}], audio: [{name, detail, before, after}]}       before/after: URL or text
-//   error                 when the agent could not finish the proposal
+//   error                 when the agent could not finish the proposal (incomplete: true for a stopped task's version)
+//   document              the document the version lives in (proposal ids are numbered per document); every call passes
+//                         it, and a card of a document that is not open offers to open it instead of acting (AC-1)
+//   revising              true while an agent task works on this version (set by the runtime): Merge / Discard wait
+//   raw proposal.diff data ({trimmed, moved, added, removed, duration: [before, after], ...}) is read too (AC-6, J-7)
 // ui: {expanded, confirmDiscard, revision (the last revision asked)}
 CardFrame {
     id: card
@@ -36,8 +40,10 @@ CardFrame {
     readonly property bool actionable: status === "open" && (interactive || (cardState === "error" && !targetGone && payloadProblem.length === 0))
     // the agent is revising THIS proposal (set by the runtime from the revise task, or our own call in flight):
     // merging or deleting it now would take a half-made sequence. The global chat.busy is deliberately not used.
-    readonly property bool revising: busyAction === "revise" || p.revising === true
-    readonly property string waitTip: "Wait for the revision to finish"
+    // (a stale flag in a card restored after a quit is ignored: nothing works while the chat is idle)
+    readonly property bool revising: busyAction === "revise" || (p.revising === true && typeof chat !== "undefined" && !!chat && chat.busy)
+    readonly property bool unfinishedOpen: status === "open" && cardState === "error" && actionable
+    readonly property string waitTip: "The assistant is still working on this version. It can be kept or let go when it has finished."
     readonly property bool retried: ui && ui.retried === true
     // header state for an open proposal, at every width (CardFrame has no word for "live"; done/error keep its own)
     readonly property string openWord: !open ? "" : revising ? "Revising" : previewing ? "Previewing" : "Ready to review"
@@ -47,12 +53,12 @@ CardFrame {
         text: card.openWord
         color: card.previewing || card.revising ? Theme.agentMark : Theme.text3
     }
-    readonly property var diff: p.diff || fetchedDiff
+    readonly property var diff: normalizeDiff(p.diff || fetchedDiff)
     readonly property var clips: diff && diff.clips ? diff.clips : []
     readonly property var grades: diff && diff.grades ? diff.grades : []
     readonly property var audio: diff && diff.audio ? diff.audio : []
-    readonly property bool previewing: localPreview !== undefined ? localPreview : p.previewing === true
-    property var localPreview: undefined     // optimistic Preview state until the payload confirms it
+    // busy-9: never optimistic; while proposal.preview waits its button spins and the header keeps the true state
+    readonly property bool previewing: p.previewing === true
     property var fetchedDiff: null
     property string diffError: ""
     property string actionError: ""
@@ -67,9 +73,46 @@ CardFrame {
 
     readonly property string durationText: diff && diff.duration && diff.duration.before
                                            ? Labels.cutName(p.original || "the cut") + " " + diff.duration.before + " → " + diff.duration.after : ""
+    // the args every proposal.* call of this card carries
+    function pargs(extra) {
+        var a = { proposalId: p.proposalId }
+        if (p.document) a.document = p.document
+        for (var k in (extra || {})) a[k] = extra[k]
+        return a
+    }
+    // the version lives in a document that is not open (the tools refuse it): offer to open that document
+    readonly property bool elsewhere: /^This version (is in the document|was made in a document)/.test(actionErrorRaw)
+    readonly property string documentName: { var d = p.document || ""; return d.indexOf("unsaved:") === 0 ? "" : d.replace(/^.*\//, "").replace(/\.kdenlive$/, "") }
+    function openDocument() {
+        if (!p.document || busyAction.length) return
+        actionError = ""; busyAction = "open"
+        call("project.open", { path: p.document }).then(function () { busyAction = ""; actionErrorRaw = "" },
+                                                        function (e) { fail("Couldn't open ‘" + documentName + "’", e) })
+    }
+    // proposal.diff's own data -> the rows this card lists (the runtime converts the same way, cardDiff)
+    function normalizeDiff(d) {
+        if (!d || d.clips !== undefined || (d.trimmed === undefined && d.moved === undefined && d.added === undefined && d.removed === undefined))
+            return d
+        var fps = 24000 / 1001, rows = []
+        function nm(v) { return (v && (v.name || v.clip)) || "" }
+        ;(d.trimmed || []).forEach(function (t) {
+            var f = t.frames || 0, head = t["in"] && t["in"][0] !== t["in"][1]
+            rows.push({ op: "trimmed", name: nm(t), detail: (f < 0 ? "−" : "+") + (Math.abs(f) / fps).toFixed(1) + " s at the " + (head ? "head" : "tail") + " (" + Math.abs(f) + " frames)" })
+        })
+        ;(d.added || []).forEach(function (v) { rows.push({ op: "added", name: nm(v) }) })
+        ;(d.removed || []).forEach(function (v) { rows.push({ op: "removed", name: nm(v) }) })
+        ;(d.graded || []).forEach(function (v) { rows.push({ op: "regraded", name: nm(v) }) })
+        // moves caused by a ripple are summarised, not listed (as the runtime does)
+        if (!rows.length) (d.moved || []).forEach(function (v) { rows.push({ op: "moved", name: nm(v) }) })
+        function tc(fr) { var s = Math.round(fr / fps); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
+        var out = { clips: rows, text: d.text || "" }
+        if (Array.isArray(d.duration) && d.duration.length === 2) out.duration = { before: tc(d.duration[0]), after: tc(d.duration[1]) }
+        if (d.gain && d.gain.length) out.audio = d.gain.map(function (g) { return { name: nm(g), before: Number(g.before || 0).toFixed(1) + " dB", after: Number(g.after || 0).toFixed(1) + " dB" } })
+        return out
+    }
     function clock(ms) { return ms ? Qt.formatTime(new Date(ms), "hh:mm") : "" }
-    function opMark(op) { return ({ trimmed: "↔", moved: "⇄", added: "+", removed: "−", split: "│", replaced: "↻" })[op] || "•" }
-    function opWord(op) { return ({ trimmed: "Trimmed", moved: "Moved", added: "Added", removed: "Removed", split: "Split", replaced: "Replaced" })[op] || op }
+    function opMark(op) { return ({ trimmed: "↔", moved: "⇄", added: "+", removed: "−", split: "│", replaced: "↻", regraded: "◐" })[op] || "•" }
+    function opWord(op) { return ({ trimmed: "Trimmed", moved: "Moved", added: "Added", removed: "Removed", split: "Split", replaced: "Replaced", regraded: "Regraded" })[op] || op }
     function isPicture(v) { return typeof v === "string" && /^(file:|qrc:|image:|https?:|\.|\/)|\.(jpg|jpeg|png)$/i.test(v) }
     function countsText() {
         var parts = []
@@ -87,27 +130,66 @@ CardFrame {
     }
     // plain words for the artist; the raw error goes to the tooltip (and the trace, through the tool call)
     property string actionErrorRaw: ""
-    function fail(what, e) { actionError = card.artistError(e, what); actionErrorRaw = String(e); busyAction = "" }
+    function fail(what, e) {
+        actionErrorRaw = String(e); busyAction = ""
+        if (elsewhere) { markElsewhere(); actionError = ""; return }
+        actionError = card.artistError(e, what)
+        if (/unknown proposal/.test(actionErrorRaw)) checkVersion(true)
+    }
+    // ---- is the version there? (README 2.9) A proposal card is checked by its id in the open document, not by a
+    // sequence: payload.sequence is the copy's NAME, and a merged copy is the current version, not a gone target
+    targetSequence: ""
+    function markElsewhere() {
+        markGone("This version is in another film" + (documentName.length ? ", ‘" + documentName + "’." : "."),
+                 documentName.length ? "Open ‘" + documentName + "’" : "")
+    }
+    onGoneAction: openDocument()
+    // force: a live card whose calls say the version is unknown is checked too (verify-versions: a card for a version
+    // that does not exist offered Merge)
+    function checkVersion(force) {
+        if (!p.proposalId || standInCard || typeof chat === "undefined" || !chat) return
+        backgroundCall("proposal.list", {}).then(function (r) {
+            // (a version made before its document was first saved is checked by the tools, by the document's uuid)
+            var mine = !p.document || !r.document || r.document === p.document || p.document.indexOf("unsaved:") === 0
+            if (!mine) { markElsewhere(); return }
+            var f = null, list = r.proposals || []
+            for (var i = 0; i < list.length; ++i) if (list[i].id === p.proposalId) f = list[i]
+            // (only a card restored from an earlier session: a card posted now is trusted, its calls say what is wrong)
+            if (!f && !restored && force !== true) return
+            if (!f) { markGone("This version is not in this film (it belongs to another film).", ""); return }
+            if (targetGone) clearGone()
+            // J-8: a restored card follows the version's real state
+            if (f.state !== status && cardId.length) {
+                var patch = { status: f.state }
+                if (f.state !== "open") patch.previewing = false
+                chat.updateCard(cardId, patch, f.state === "open" ? "live" : "done")
+            }
+        }, function () {})
+    }
+    Timer { id: checkTimer; interval: 60; running: !!card.p.proposalId; onTriggered: card.checkVersion() }
+    onTargetUpdated: (change) => { if (change && (change.cause === "document" || change.cause === "sequences" || change.cause === "undo" || change.cause === "redo")) checkTimer.restart() }
 
     // ------------------------------------------------------------------ actions (all tool calls)
     function fetchDiff() {
         if (!p.proposalId || p.diff) return
-        diffError = ""
-        call("proposal.diff", { proposalId: p.proposalId }).then(function (r) {
-            fetchedDiff = r
-            if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { diff: r }, "")
-        }, function (e) { diffError = String(e) || "error" })
+        diffError = ""; diffAsked = true
+        backgroundCall("proposal.diff", pargs()).then(function (r) {
+            var d = normalizeDiff(r) || {}
+            fetchedDiff = d
+            if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { diff: d }, "")
+        }, function (e) { diffAsked = false; diffError = String(e) || "error"; actionErrorRaw = String(e)
+                          if (elsewhere) markElsewhere()
+                          else if (/unknown proposal/.test(String(e))) checkVersion(true) })
     }
     function togglePreview() {
         if (!actionable || busyAction.length) return
         var show = !previewing
-        actionError = ""; busyAction = "preview"; localPreview = show
-        call("proposal.preview", { proposalId: p.proposalId, show: show }).then(function (r) {
+        actionError = ""; actionErrorRaw = ""; busyAction = "preview"
+        call("proposal.preview", pargs({ show: show })).then(function (r) {
             busyAction = ""
             if (typeof chat !== "undefined" && chat && cardId.length) chat.updateCard(cardId, { previewing: show }, "")
-            localPreview = undefined
             emitEvent(show ? "preview" : "preview_off", { proposalId: p.proposalId })
-        }, function (e) { localPreview = undefined; fail(show ? "Couldn't show the new version" : "Couldn't switch back", e) })
+        }, function (e) { fail(show ? "Couldn't show the new version" : "Couldn't switch back", e) })
     }
     // set when a merge stopped because the original changed since this version was made: the next click merges anyway
     property bool mergeNeedsForce: false
@@ -115,12 +197,12 @@ CardFrame {
         if (!open || revising || busyAction.length) return
         var force = mergeNeedsForce
         actionError = ""; busyAction = "merge"; mergeNeedsForce = false
-        call("proposal.merge", { proposalId: p.proposalId, force: force }).then(function (r) {
+        call("proposal.merge", pargs({ force: force })).then(function (r) {
             busyAction = ""
             saveUi({ expanded: true, confirmDiscard: false })   // stay open so "Undo merge" is in reach
             if (typeof chat !== "undefined" && chat && cardId.length)
                 chat.updateCard(cardId, { status: "merged", previewing: false, mergedAt: (r && r.mergedAt) || Date.now(),
-                                          archivedAs: (r && r.archivedAs) || p.archivedAs || "" }, "done")
+                                          archivedAs: (r && (r.archivedAs || (r.archived && r.archived.name))) || p.archivedAs || "" }, "done")
             emitEvent("merged", { proposalId: p.proposalId })
         }, function (e) {
             var msg = String(e)
@@ -136,7 +218,7 @@ CardFrame {
     function undoMerge() {
         if (status !== "merged" || busyAction.length) return
         actionError = ""; busyAction = "undo"
-        call("proposal.undo_merge", { proposalId: p.proposalId }).then(function (r) {
+        call("proposal.undo_merge", pargs()).then(function (r) {
             busyAction = ""
             if (typeof chat !== "undefined" && chat && cardId.length)
                 chat.updateCard(cardId, { status: "open", mergedAt: null, archivedAs: null, mergeNote: null }, "live")
@@ -147,7 +229,7 @@ CardFrame {
         if (!actionable || (open && revising) || busyAction.length) return
         if (!(ui && ui.confirmDiscard)) { saveUi({ confirmDiscard: true }); return }
         actionError = ""; busyAction = "discard"
-        call("proposal.discard", { proposalId: p.proposalId }).then(function (r) {
+        call("proposal.discard", pargs()).then(function (r) {
             busyAction = ""
             saveUi({ confirmDiscard: false, expanded: false })
             if (typeof chat !== "undefined" && chat && cardId.length)
@@ -160,7 +242,7 @@ CardFrame {
         actionError = ""; busyAction = "revise"
         saveUi({ revision: text })
         emitEvent("revise", { proposalId: p.proposalId, request: text })
-        call("proposal.revise", { proposalId: p.proposalId, request: text }).then(function () {
+        call("proposal.revise", pargs({ request: text })).then(function () {
             busyAction = ""; reviseField.clear()
             saveUi({ revision: text, revisionVia: "tool" })
         }, function (e) {
@@ -176,8 +258,14 @@ CardFrame {
             }
         })
     }
-    Component.onCompleted: fetchDiff()
-    onPayloadChanged: if (p && !p.diff && !fetchedDiff && !diffError.length) fetchDiff()
+    // G6-06: a card posted without a diff reads it once its payload is there (at creation the payload may arrive after
+    // Component.onCompleted, and no payloadChanged follows: the card read "Reading the changes..." for ever)
+    property bool diffAsked: false
+    Timer {
+        interval: 30
+        running: !!card.p.proposalId && !card.p.diff && !card.fetchedDiff && !card.diffError.length && !card.diffAsked
+        onTriggered: card.fetchDiff()
+    }
 
     // ------------------------------------------------------------------ body
     ColumnLayout {
@@ -387,7 +475,7 @@ CardFrame {
             Layout.fillWidth: true
             visible: card.actionError.length > 0
             wrapMode: Text.Wrap
-            color: Theme.danger
+            color: card.mergeNeedsForce ? Theme.textPrimary : Theme.danger   // AC-14: a question, not a failure
             text: card.actionError
         }
         Details {   // the raw cause of that failure: only here, never in a tooltip (VOCABULARY.md, item f)
@@ -400,15 +488,17 @@ CardFrame {
         PromptField {
             id: reviseField
             Layout.fillWidth: true
-            visible: card.open
-            placeholder: "Ask for a change to this version"
+            // repair2b: an unfinished version (a stopped task) can be continued from its card too; when that revision
+            // finishes well the card is ready to review again
+            visible: card.open || card.unfinishedOpen
+            placeholder: card.unfinishedOpen ? "Ask to continue this unfinished version" : "Ask for a change to this version"
             sendTooltip: "Ask for a revision"
             busy: card.busyAction === "revise"
             onSubmitted: (t) => card.revise(t)
         }
         UiText {
             Layout.fillWidth: true
-            visible: card.open && card.ui && (card.ui.revision || "").length > 0
+            visible: (card.open || card.unfinishedOpen) && card.ui && (card.ui.revision || "").length > 0
             role: "label"
             color: Theme.text3
             elide: Text.ElideRight

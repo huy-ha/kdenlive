@@ -94,6 +94,10 @@ class ChatController : public QObject
     Q_PROPERTY(bool keyboardFocus READ keyboardFocus NOTIFY keyboardFocusChanged)
 public:
     bool keyboardFocus() const { return m_keyboardFocus; }
+    // System Settings > Accessibility > Display > Reduce motion (macOS), read at start: Theme.motionScale is 0 then (KA-9).
+    // KDENLIVE_REDUCE_MOTION=1 / 0 overrides it (tests).
+    Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
+    static bool reduceMotion();
     bool eventFilter(QObject *watched, QEvent *event) override;
     static ChatController *self();
 
