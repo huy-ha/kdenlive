@@ -18,6 +18,7 @@
 #include <KActionCollection>
 #include <KLocalizedString>
 
+#include "agentinstant.h"
 #include <QAction>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -324,6 +325,15 @@ void AgentFrontend::init()
         command(QStringLiteral("chat_toggle_library"), i18n("Show or Hide Library"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), QStringLiteral("library"), false);
         command(QStringLiteral("chat_pin_card"), i18n("Pin or Unpin Card"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P), QStringLiteral("pin"), false);
         command(QStringLiteral("chat_show_pinned"), i18n("Show or Hide Pinned Cards"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), QStringLiteral("pinned"), false);
+        // [instant] the launchers (README 10.1): Trim, Colour, Levels, Looks, Library on ⌥⌘1..5
+        Instant::addMenuActions(menu, window, [window, menu](const QString &name, const QString &text, const QKeySequence &key) {
+            auto *a = new QAction(text, window);
+            a->setObjectName(name);
+            window->actionCollection()->addAction(name, a);
+            KActionCollection::setDefaultShortcut(a, key);
+            menu->addAction(a);
+            return a;
+        });
         menu->addSeparator();
         menu->addAction(action);
         // after the editor's own menus, before Settings / Help (on macOS Window and Help stay last)

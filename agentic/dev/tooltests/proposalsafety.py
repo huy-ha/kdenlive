@@ -57,8 +57,11 @@ def redo(ed, n=1):
         ed.ok("project.undo_stack", {"do": "redo"}, USER)
 
 
+CHAT = {"actor": "agent", "role": "chat", "origin": "proposalsafety"}   # the chat agent: it is the one that asks "undo that"
+
+
 def agent(task, proposal=None):
-    c = {"actor": "agent", "taskId": task, "origin": "proposalsafety"}
+    c = {"actor": "agent", "role": "editor", "taskId": task, "origin": "proposalsafety"}
     if proposal:
         c["proposalId"] = proposal
     return c
@@ -233,33 +236,42 @@ def main():
     check(set(kept) == set(before) and all(kept[c]["bin"] == cur_inner["bin"] for c in (nv["id"], na)), "those instances are untouched")
 
     print("5. history.undo_task: the task's own steps only")
+    # An editor agent changes a sequence only inside a version, and "undo that" is asked by the chat agent. So the
+    # task under test CONTINUES an open version (its steps are undone one by one; a task that created the version
+    # would have it discarded instead).
     s5 = sequence("Undo", two)
-    ids = [c["id"] for c in v1(ed, s5["uuid"])]
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[0], "db": -7}, agent("t-u1"))
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[1], "db": -8}, agent("t-u1"))
+    pu = ed.ok("proposal.begin", {"sequence": s5["uuid"], "request": "a version to continue"})["proposalId"]
+    cp = plist(ed)[pu]["copy"]
+    ids = [c["id"] for c in v1(ed, cp)]
+    r = ed.call("audio.set_gain", {"sequence": s5["uuid"], "clipId": v1(ed, s5["uuid"])[0]["id"], "db": -7}, agent("t-direct"))
+    check(not r["ok"] and "version" in (r.get("error") or ""), "an agent edit of the original outside any version is refused (%s)" % (r.get("error") or "")[:70])
+
+    def gains():
+        return [gain_of(ed, cp, c["partner"]) for c in v1(ed, cp)]
+
+    ed.ok("audio.set_gain", {"clipId": ids[0], "db": -7}, agent("t-u1", pu))
+    ed.ok("audio.set_gain", {"clipId": ids[1], "db": -8}, agent("t-u1", pu))
     e = ed.ok("debug.end_task", {"taskId": "t-u1"})
     check(e["lastTask"] == "t-u1" and e["steps"] == 2, "the task's two steps are recorded (%s)" % e)
-    r = ed.ok("history.undo_task", {}, agent("t-u2"))
+    r = ed.ok("history.undo_task", {}, CHAT)
     check(r.get("undoneSteps") == 2, "undo that: both steps undone")
-    g = [gain_of(ed, s5["uuid"], c["partner"]) for c in v1(ed, s5["uuid"])]
-    check(g == [0.0, 0.0], "gains back to 0 (%s)" % g)
+    check(gains() == [0.0, 0.0], "gains back to 0 (%s)" % gains())
     # the reviewers' case: the artist undoes one step of the task and makes an edit of their own
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[0], "db": -7}, agent("t-u3"))
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[1], "db": -8}, agent("t-u3"))
+    ed.ok("audio.set_gain", {"clipId": ids[0], "db": -7}, agent("t-u3", pu))
+    ed.ok("audio.set_gain", {"clipId": ids[1], "db": -8}, agent("t-u3", pu))
     ed.ok("debug.end_task", {"taskId": "t-u3"})
     undo(ed)
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[1], "db": -2}, USER)
-    r = ed.call("history.undo_task", {}, agent("t-u4"))
+    ed.ok("audio.set_gain", {"sequence": cp, "clipId": ids[1], "db": -2}, USER)
+    r = ed.call("history.undo_task", {}, CHAT)
     check(not r["ok"], "undo that after the artist's own undo and edit is refused (%s)" % (r.get("error") or r.get("result")))
-    g = [gain_of(ed, s5["uuid"], c["partner"]) for c in v1(ed, s5["uuid"])]
-    check(g == [-7.0, -2.0], "the artist's edit and the task's first step are still there (%s)" % g)
+    check(gains() == [-7.0, -2.0], "the artist's edit and the task's first step are still there (%s)" % gains())
     # an edit on top of the task's steps
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[0], "db": -9}, agent("t-u5"))
+    ed.ok("audio.set_gain", {"clipId": ids[0], "db": -9}, agent("t-u5", pu))
     ed.ok("debug.end_task", {"taskId": "t-u5"})
-    ed.ok("audio.set_gain", {"sequence": s5["uuid"], "clipId": ids[1], "db": -3}, USER)
-    r = ed.call("history.undo_task", {}, agent("t-u6"))
+    ed.ok("audio.set_gain", {"sequence": cp, "clipId": ids[1], "db": -3}, USER)
+    r = ed.call("history.undo_task", {}, CHAT)
     check(not r["ok"], "undo that with an edit of the artist's on top is refused")
-    check([gain_of(ed, s5["uuid"], c["partner"]) for c in v1(ed, s5["uuid"])] == [-9.0, -3.0], "nothing was undone")
+    check(gains() == [-9.0, -3.0], "nothing was undone")
 
     print("6. retitling one of two shoots of the same title")
     lib = os.path.join(a.out, "lib")

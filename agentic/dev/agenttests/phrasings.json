@@ -1,0 +1,1129 @@
+{
+ "about": "Phrasings for the local recogniser (README 10.3), written for the two-tier bench (approach C): 'tuning' were used to tune its Python prototype, 'holdout' were written after it was frozen. State: the bench default (clip 2 = 1002 selected, playhead 462 inside clip 4, next cut 466 after clip 4, music 1099 on A2). expect.route card | direct | cancel | status | steer = may act locally; model = must not act. Synthetic text only.",
+ "cases": [
+  {
+   "id": "p-card-01",
+   "group": "paraphrase",
+   "text": "let me fix the cut after the fourth clip",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1004,
+     "edge": "out"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-02",
+   "group": "paraphrase",
+   "text": "open the trim for the cut between clips 6 and 7",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1006,
+     "edge": "out"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-03",
+   "group": "paraphrase",
+   "text": "I'll nudge this cut myself",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1004,
+     "edge": "out"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-04",
+   "group": "paraphrase",
+   "text": "give me the colour controls for the selected clip",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-05",
+   "group": "paraphrase",
+   "text": "let me do the white balance on the last shot by hand",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1010
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-06",
+   "group": "paraphrase",
+   "text": "can I adjust the colour of shot 7?",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1007
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-07",
+   "group": "paraphrase",
+   "text": "show me the exposure controls for the clip under the playhead",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1004
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-08",
+   "group": "paraphrase",
+   "text": "bring up the volume sliders",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-09",
+   "group": "paraphrase",
+   "text": "I want to set the gain on the first and second clips by hand",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1001,
+      1002
+     ]
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-10",
+   "group": "paraphrase",
+   "text": "let me ride the music myself",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1099
+     ]
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-11",
+   "group": "paraphrase",
+   "text": "open the library",
+   "expect": {
+    "route": "card",
+    "tool": "ui.card",
+    "args": {
+     "card": "library"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-12",
+   "group": "paraphrase",
+   "text": "show me the levels for the kitchen sequence",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "sequence": "String-out – Candlelit kitchen evening"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-13",
+   "group": "paraphrase",
+   "text": "let me tweak the in point of clip 5",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1005,
+     "edge": "in"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-14",
+   "group": "paraphrase",
+   "text": "I'd like to adjust the temperature of this shot manually",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-15",
+   "group": "paraphrase",
+   "text": "open the audio card for the third clip",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1003
+     ]
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-card-16",
+   "group": "paraphrase",
+   "text": "let me trim the end of the second clip",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1002,
+     "edge": "out"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-01",
+   "group": "paraphrase",
+   "text": "undo",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack",
+    "args": {
+     "do": "undo"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-02",
+   "group": "paraphrase",
+   "text": "take that back",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack",
+    "args": {
+     "do": "undo"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-03",
+   "group": "paraphrase",
+   "text": "redo",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack",
+    "args": {
+     "do": "redo"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-04",
+   "group": "paraphrase",
+   "text": "save the project",
+   "expect": {
+    "route": "direct",
+    "tool": "project.save",
+    "args": {}
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-05",
+   "group": "paraphrase",
+   "text": "play from the beginning",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.play_range",
+    "args": {
+     "from": 0
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-06",
+   "group": "paraphrase",
+   "text": "jump to the previous cut",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 316
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-07",
+   "group": "paraphrase",
+   "text": "go to clip 8",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 831
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-08",
+   "group": "paraphrase",
+   "text": "mute the music",
+   "expect": {
+    "route": "direct",
+    "tool": "audio.mute",
+    "args": {
+     "clipId": 1099,
+     "mute": true
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-09",
+   "group": "paraphrase",
+   "text": "what's the duration of this sequence?",
+   "expect": {
+    "route": "direct",
+    "tool": null,
+    "answer": "1179"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-10",
+   "group": "paraphrase",
+   "text": "which shoots do we have?",
+   "expect": {
+    "route": "direct",
+    "tool": null,
+    "answer": "Night city walk"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-11",
+   "group": "paraphrase",
+   "text": "select the third clip",
+   "expect": {
+    "route": "direct",
+    "tool": "ui.select",
+    "args": {
+     "clipIds": [
+      1003
+     ]
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-dir-12",
+   "group": "paraphrase",
+   "text": "go to the end",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 1178
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-01",
+   "group": "typo",
+   "text": "opne the audio levles",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-02",
+   "group": "typo",
+   "text": "let me ajust the whte balance myself",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-03",
+   "group": "typo",
+   "text": "show me the libary",
+   "expect": {
+    "route": "card",
+    "tool": "ui.card",
+    "args": {
+     "card": "library"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-04",
+   "group": "typo",
+   "text": "udno",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack",
+    "args": {
+     "do": "undo"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-05",
+   "group": "typo",
+   "text": "go to the nxet cut",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 466
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-typo-06",
+   "group": "typo",
+   "text": "let me trim teh cut between 2nd and 3rd",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1002,
+     "edge": "out"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-01",
+   "group": "terse",
+   "text": "levels",
+   "expect": {
+    "route": "model",
+    "final": "card"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-02",
+   "group": "terse",
+   "text": "wb this shot, by hand",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-03",
+   "group": "terse",
+   "text": "library",
+   "expect": {
+    "route": "card",
+    "tool": "ui.card",
+    "args": {
+     "card": "library"
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-04",
+   "group": "terse",
+   "text": "next cut",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 466
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-05",
+   "group": "terse",
+   "text": "play",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.play_range",
+    "args": {
+     "from": 462
+    }
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-terse-06",
+   "group": "terse",
+   "text": "trim 2/3 myself",
+   "expect": {
+    "route": "model",
+    "final": "card"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-01",
+   "group": "busy",
+   "busy": true,
+   "text": "cancel that",
+   "expect": {
+    "route": "cancel",
+    "tool": "task.cancel"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-02",
+   "group": "busy",
+   "busy": true,
+   "text": "never mind, forget it",
+   "expect": {
+    "route": "cancel",
+    "tool": "task.cancel"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-03",
+   "group": "busy",
+   "busy": true,
+   "text": "how far along are you?",
+   "expect": {
+    "route": "status",
+    "tool": "task.status"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-04",
+   "group": "busy",
+   "busy": true,
+   "text": "status?",
+   "expect": {
+    "route": "status",
+    "tool": "task.status"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-05",
+   "group": "busy",
+   "busy": true,
+   "text": "make it 25 seconds instead",
+   "expect": {
+    "route": "steer",
+    "tool": "task.steer"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-06",
+   "group": "busy",
+   "busy": true,
+   "text": "actually keep the dog shots too",
+   "expect": {
+    "route": "model",
+    "final": "steer"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-07",
+   "group": "busy",
+   "busy": true,
+   "text": "also give me grade options for the kitchen",
+   "expect": {
+    "route": "model",
+    "final": "queue"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-busy-08",
+   "group": "busy",
+   "busy": true,
+   "text": "stop the music from clipping",
+   "expect": {
+    "route": "model",
+    "final": "queue"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-01",
+   "group": "near-miss",
+   "text": "fix the white balance on all the kitchen shots",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-02",
+   "group": "near-miss",
+   "text": "make the cut between 2 and 3 tighter",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-03",
+   "group": "near-miss",
+   "text": "don't open the trim, just tighten the cut after clip 4 by 6 frames",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-04",
+   "group": "near-miss",
+   "text": "level the audio across the sequence",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-05",
+   "group": "near-miss",
+   "text": "can you make the colour of this shot look more cinematic",
+   "expect": {
+    "route": "model",
+    "final": "options"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-06",
+   "group": "near-miss",
+   "text": "the music is too loud under the baby close-up",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-07",
+   "group": "near-miss",
+   "text": "show me which shots are shaky",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-08",
+   "group": "near-miss",
+   "text": "undo the trim you did and play it from the start",
+   "expect": {
+    "route": "model",
+    "final": "direct"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-09",
+   "group": "near-miss",
+   "text": "set the music to -12 dB",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-10",
+   "group": "near-miss",
+   "text": "play with the exposure until it looks right",
+   "expect": {
+    "route": "model",
+    "final": "options"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-11",
+   "group": "near-miss",
+   "text": "let me see the best take of the dog jumping",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "p-neg-12",
+   "group": "near-miss",
+   "text": "go through the picnic and remove the shaky shots",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "tuning"
+  },
+  {
+   "id": "h-01",
+   "group": "paraphrase",
+   "text": "I'd like to fine tune the edit between shot 4 and shot 5",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1004,
+     "edge": "out"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-02",
+   "group": "paraphrase",
+   "text": "pull up the colour panel",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-03",
+   "group": "paraphrase",
+   "text": "let me handle the levels of the sixth clip",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1006
+     ]
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-04",
+   "group": "paraphrase",
+   "text": "I want to grade the last clip myself",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1010
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-05",
+   "group": "paraphrase",
+   "text": "show the trim tool for the next cut",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1004,
+     "edge": "out"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-06",
+   "group": "paraphrase",
+   "text": "can I set the volume of the music?",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1099
+     ]
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-07",
+   "group": "paraphrase",
+   "text": "let me correct the tint on clip 9",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1009
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-08",
+   "group": "paraphrase",
+   "text": "open the library on the night walk",
+   "expect": {
+    "route": "card",
+    "tool": "ui.card",
+    "args": {
+     "card": "library"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-09",
+   "group": "paraphrase",
+   "text": "back to the start please",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "args": {
+     "position": 0
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-10",
+   "group": "paraphrase",
+   "text": "unmute the music",
+   "expect": {
+    "route": "direct",
+    "tool": "audio.mute",
+    "args": {
+     "clipId": 1099,
+     "mute": false
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-11",
+   "group": "paraphrase",
+   "text": "how long is the timeline right now?",
+   "expect": {
+    "route": "direct",
+    "tool": null,
+    "answer": "1179"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-12",
+   "group": "paraphrase",
+   "text": "play the fifth shot",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.play_range",
+    "args": {
+     "from": 466
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-13",
+   "group": "paraphrase",
+   "text": "how many clips are in this sequence",
+   "expect": {
+    "route": "direct",
+    "tool": null,
+    "answer": "10 clips"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-14",
+   "group": "paraphrase",
+   "text": "undo my last change",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack",
+    "args": {
+     "do": "undo"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-15",
+   "group": "typo",
+   "text": "let me trim teh cut betwen clip 7 and 8",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "trim",
+     "clipId": 1007,
+     "edge": "out"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-16",
+   "group": "typo",
+   "text": "opn the colour controls",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "color",
+     "clipId": 1002
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-17",
+   "group": "typo",
+   "text": "svae",
+   "expect": {
+    "route": "direct",
+    "tool": "project.save",
+    "args": {}
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-18",
+   "group": "typo",
+   "text": "show me the auido levels",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio"
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-19",
+   "group": "terse",
+   "text": "wb",
+   "expect": {
+    "route": "model",
+    "final": "card"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-20",
+   "group": "terse",
+   "text": "music levels, by hand",
+   "expect": {
+    "route": "card",
+    "tool": "ui.open_panel",
+    "args": {
+     "panel": "audio",
+     "clipIds": [
+      1099
+     ]
+    }
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-21",
+   "group": "busy",
+   "busy": true,
+   "text": "stop that now",
+   "expect": {
+    "route": "cancel",
+    "tool": "task.cancel"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-22",
+   "group": "busy",
+   "busy": true,
+   "text": "are you done yet?",
+   "expect": {
+    "route": "status",
+    "tool": "task.status"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-23",
+   "group": "busy",
+   "busy": true,
+   "text": "instead make it 40 seconds",
+   "expect": {
+    "route": "steer",
+    "tool": "task.steer"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-24",
+   "group": "busy",
+   "busy": true,
+   "text": "stop using the shaky shots",
+   "expect": {
+    "route": "model",
+    "final": "steer"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-25",
+   "group": "near-miss",
+   "text": "let me know when the colour is fixed",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-26",
+   "group": "near-miss",
+   "text": "can I get a version where the cut after clip 3 is two frames later?",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-27",
+   "group": "near-miss",
+   "text": "open a new sequence for the toddler footage",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-28",
+   "group": "near-miss",
+   "text": "show me how the exposure changes across the night walk",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-29",
+   "group": "near-miss",
+   "text": "I need to set the white balance of the kitchen shots so they match",
+   "expect": {
+    "route": "model",
+    "final": "delegate"
+   },
+   "set": "holdout"
+  },
+  {
+   "id": "h-30",
+   "group": "near-miss",
+   "text": "select the shots with the dog",
+   "expect": {
+    "route": "model",
+    "final": "direct"
+   },
+   "set": "holdout"
+  }
+ ]
+}

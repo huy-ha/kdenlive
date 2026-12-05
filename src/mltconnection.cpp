@@ -18,10 +18,69 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QTextStream>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <atomic>
 #include <clocale>
+#include <cstring>
+#include <mutex>
 #include <lib/localeHandling.h>
 #include <mlt++/MltFactory.h>
 #include <mlt++/MltRepository.h>
+
+namespace {
+// see MltConnection::setAvformatCacheFloor
+std::atomic<int> s_avformatAlive{0};
+std::atomic<int> s_avformatFloor{4};
+constexpr int kAvformatCacheHeadroom = 16;
+constexpr int kMltMaxCacheSize = 200; // MAX_CACHE_SIZE in mlt_cache.c: larger sizes are ignored
+
+void applyAvformatCacheSize()
+{
+    static std::mutex m; // creation and destruction happen on any thread
+    std::lock_guard<std::mutex> lock(m);
+    const int want = qBound(4, qMax(s_avformatFloor.load(), s_avformatAlive.load() + kAvformatCacheHeadroom), kMltMaxCacheSize);
+    if (mlt_service_cache_get_size(nullptr, "producer_avformat") != want) {
+        mlt_service_cache_set_size(nullptr, "producer_avformat", want);
+    }
+}
+
+void avformatProducerClosed(void *)
+{
+    --s_avformatAlive;
+    applyAvformatCacheSize();
+}
+
+void onProducerCreated(mlt_properties, void *, mlt_event_data eventData)
+{
+    auto *d = static_cast<mlt_factory_event_data *>(mlt_event_data_to_object(eventData));
+    if (!d || !d->name || !d->service || strncmp(d->name, "avformat", 8) != 0) {
+        return;
+    }
+    auto producer = *static_cast<mlt_producer *>(d->service);
+    if (!producer) {
+        return;
+    }
+    ++s_avformatAlive;
+    // its destructor runs when the producer's properties are closed
+    mlt_properties_set_data(MLT_PRODUCER_PROPERTIES(producer), "_kdenlive_avformat_alive", reinterpret_cast<void *>(1), 0, avformatProducerClosed, nullptr);
+    applyAvformatCacheSize();
+}
+} // namespace
+
+void MltConnection::setAvformatCacheFloor(int size)
+{
+    s_avformatFloor = qMax(4, size);
+    applyAvformatCacheSize();
+}
+
+int MltConnection::avformatProducersAlive()
+{
+    return s_avformatAlive.load();
+}
+
+int MltConnection::avformatCacheSize()
+{
+    return mlt_service_cache_get_size(nullptr, "producer_avformat");
+}
 
 static void mlt_log_handler(void *service, int mlt_level, const char *format, va_list args)
 {
@@ -95,6 +154,9 @@ MltConnection::MltConnection(const QString &mltPath)
     // After initialising the MLT factory, set the locale back from user default to C
     // to ensure numbers are always serialised with . as decimal point.
     m_repository = std::unique_ptr<Mlt::Repository>(Mlt::Factory::init());
+    // count the avformat producers alive, to size the cache for all of them (see setAvformatCacheFloor)
+    mlt_events_listen(mlt_factory_event_object(), nullptr, "producer-create-done", onProducerCreated);
+    applyAvformatCacheSize();
 
 #ifdef Q_OS_FREEBSD
     setlocale(MLT_LC_CATEGORY, nullptr);

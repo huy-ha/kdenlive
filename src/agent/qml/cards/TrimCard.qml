@@ -403,7 +403,26 @@ CardFrame {
             if ((side === "out" ? outFrame : inFrame) !== f) exactLater(side)
         }, function () { exactBusy[side] = false })
     }
+    // [two-tier, README 9.6] a change PENDING when the card opens (payload.preset {by | to, edge}): shown as the live,
+    // unapplied gesture; Apply (Return) commits it as one undo step, Drop (Escape) forgets it. Nothing is applied before.
+    readonly property var preset: p.preset || null
+    property bool presetPending: false   // not 'pending': that name is the card frame's (calls in flight)
+    property bool presetStarted: false
+    onCanTrimChanged: startPreset()
+    function startPreset() {
+        if (presetStarted || !preset || (ui && ui.presetDone) || !canTrim) return
+        presetStarted = true
+        var d = preset.by !== undefined ? preset.by : (preset.to !== undefined ? preset.to - position0 : 0)
+        if (!d) return
+        modeIndex = preset.edge === "in" ? 2 : 1          // the clip's own edge moves; later clips follow (ripple)
+        live = clampLive(d)
+        presetPending = true
+        Qt.callLater(function () { pad.forceActiveFocus() })
+    }
+    function applyPending() { if (!presetPending) return; presetPending = false; saveUi({ presetDone: true }); commit() }
+    function dropPending() { if (!presetPending) return; presetPending = false; saveUi({ presetDone: true }); cancelGesture() }
     Component.onCompleted: {
+        Qt.callLater(startPreset)       // the card's state arrives after creation
         confOut = dOut; confIn = dIn
         if (!outS.frameTemplate) want("out", outFrame)
         if (!inS.frameTemplate) want("in", inFrame)
@@ -429,7 +448,7 @@ CardFrame {
         if (!canTrim || loading) return
         errorText = ""
         live = clampLive(live + n)
-        nudgeCommit.restart()
+        if (!presetPending) nudgeCommit.restart()   // a pending change waits for Apply, nudged or not
     }
     // A burst of nudges = one call. The idle before committing is long enough for deliberate key presses
     // (three Slow durations, about 0.66 s); focus loss, Return, a mode change, play and navigation commit at once.
@@ -675,7 +694,7 @@ CardFrame {
         width: parent.width
         implicitHeight: col.implicitHeight
         activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus) card.refresh(); else if (card.live !== 0 && !card.dragging) card.commit()
+        onActiveFocusChanged: if (activeFocus) card.refresh(); else if (card.live !== 0 && !card.dragging && !card.presetPending) card.commit()
         // a press on the frames, the text or empty space of the card gives it the keys (controls on top take their own)
         MouseArea { anchors.fill: parent; z: -1; acceptedButtons: Qt.LeftButton; onPressed: (m) => { pad.forceActiveFocus(); m.accepted = true } }
         Keys.onPressed: (e) => {
@@ -685,6 +704,8 @@ CardFrame {
             else if (e.key === Qt.Key_Space) { card.playAround(); e.accepted = true }
             else if (e.key === Qt.Key_Up) { card.navigate(-1); e.accepted = true }
             else if (e.key === Qt.Key_Down) { card.navigate(1); e.accepted = true }
+            else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && card.presetPending) { card.applyPending(); e.accepted = true }
+            else if (e.key === Qt.Key_Escape && card.presetPending) { card.dropPending(); e.accepted = true }
             else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && card.live !== 0) { card.commit(); e.accepted = true }
             else if (e.key === Qt.Key_Escape && (card.dragging || card.live !== 0)) { scrubArea.cancelled = true; card.cancelGesture(); e.accepted = true }
         }
@@ -693,6 +714,30 @@ CardFrame {
             id: col
             width: parent.width
             spacing: Theme.space4
+
+            // ---- a pending change (asked for in the chat): the preview is on screen; nothing is applied yet
+            Rectangle {
+                objectName: "trimPending"
+                Layout.fillWidth: true
+                visible: card.presetPending
+                implicitHeight: pendRow.implicitHeight + 2 * Theme.space3
+                radius: Theme.radiusSmall
+                color: Theme.accentSoft
+                RowLayout {
+                    id: pendRow
+                    x: Theme.space4; y: Theme.space3
+                    width: parent.width - 2 * Theme.space4
+                    spacing: Theme.space3
+                    UiText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: "Ready to apply: " + (card.modeIndex === 2 ? card.inName + " starts " : card.outName + " ends ")
+                              + card.plural(card.live, "frame") + (card.live < 0 ? " earlier" : " later") + ".  Return applies, Esc drops it."
+                    }
+                    Button { small: true; text: "Drop"; tooltip: "Forget this change (Esc)"; onClicked: card.dropPending() }
+                    Button { small: true; primary: true; text: "Apply"; tooltip: "Make this change, one undo step (Return)"; onClicked: card.applyPending() }
+                }
+            }
 
             // ---- the cut lives in another document of the library: say where, offer to open it
             RowLayout {
@@ -934,18 +979,18 @@ CardFrame {
                     wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                 }
                 UiText {   // always holds its line, so an outcome appearing after a nudge does not move the card
+                    // the "working" sentence shares this line: a line of its own made every trim card grow when the chat
+                    // turned busy and pushed the cards below it away from under the pointer (busy-6, README 2.9 I)
+                    readonly property string working: card.agentWorking && card.canTrim
+                        ? (typeof chat !== "undefined" && chat && chat.busyText ? chat.busyText : "The editor is working") + "; your trims are applied in order." : ""
                     Layout.fillWidth: true; Layout.columnSpan: card.narrow ? 1 : 2
                     wrapMode: Text.Wrap
+                    // an outcome may wrap; the working sentence stays on the one reserved line
+                    maximumLineCount: card.errorText.length || card.limitText.length || card.notice ? 6 : 1
+                    elide: Text.ElideRight
                     text: (card.errorText.length ? card.errorText : card.limitText.length ? card.limitText
-                        : card.notice) || " "
-                    color: card.errorText.length ? Theme.danger : card.limitText.length ? Theme.warn : Theme.text2
-                }
-                Row {
-                    Layout.columnSpan: card.narrow ? 1 : 2
-                    visible: card.agentWorking && card.canTrim
-                    spacing: Theme.space2
-                    BusyDots { anchors.verticalCenter: parent.verticalCenter }
-                    UiText { text: (typeof chat !== "undefined" && chat && chat.busyText ? chat.busyText : "The editor is working") + "; your trims are applied in order."; color: Theme.agentMark }
+                        : card.notice ? card.notice : working) || " "
+                    color: card.errorText.length ? Theme.danger : card.limitText.length ? Theme.warn : card.notice ? Theme.text2 : Theme.agentMark
                 }
             }
         }

@@ -29,6 +29,11 @@ struct ToolContext
     QString proposalId;
     /** free-form origin tag, for example "socket", "qml:GradeOptionsCard", "mcp" */
     QString origin;
+    /** [two-tier] for actor agent: "chat" (the warm chat agent) or "editor" (a task's agent); set by the private
+        socket from the token, never taken from the client's JSON */
+    QString role;
+    /** [two-tier] set by ToolRegistry::call for a call made inside another tool's handler (not serialised) */
+    bool nested = false;
     /** filled in by the registry: unique id of this call (also used in the trace) */
     QString callId;
 
@@ -105,6 +110,8 @@ public:
 
     /** @brief Invoke a tool. @p done is called exactly once, possibly synchronously. Returns the call id. */
     QString call(const QString &name, const QJsonObject &args, const ToolContext &ctx, const ToolReply::Done &done);
+    /** [two-tier] as call(), for a socket client's request: never treated as nested, whatever the handler stack */
+    QString callFromClient(const QString &name, const QJsonObject &args, const ToolContext &ctx, const ToolReply::Done &done);
 
     /** @brief Tool list with schemas. @p agentOnly drops tools hidden from the agent; @p prefix filters by name. */
     QJsonArray describe(bool agentOnly = false, const QString &prefix = QString()) const;

@@ -61,6 +61,8 @@ public:
     /** Per-launch secrets of the private socket: give the agent one to the MCP bridge, the system one to the ingest
         pipeline (in the child's environment, never on a command line). */
     static QString agentToken();
+    /** [two-tier] token of the chat agent's bridge: actor agent, role chat (AgentRoles::chatTools only) */
+    static QString chatToken();
     static QString systemToken();
     /** Tools that exist only in developer mode (debug.*, input synthesis, widget introspection, screenshots, quit). */
     static bool isDeveloperTool(const QString &name);

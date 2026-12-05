@@ -1,0 +1,125 @@
+/*
+    SPDX-FileCopyrightText: 2026 huy-ha
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+#include "agentroles.h"
+#include "toolregistry.h"
+#include "tracerecorder.h"
+
+#include <QJsonArray>
+
+const QStringList &AgentRoles::chatTools()
+{
+    static const QStringList t{
+        // hands-on cards and the proposal card
+        QStringLiteral("ui.open_panel"), QStringLiteral("ui.card"), QStringLiteral("ui.proposal_card"),
+        // trivial direct actions
+        QStringLiteral("ui.select"), QStringLiteral("monitor.seek"), QStringLiteral("monitor.play_range"), QStringLiteral("monitor.pause"), QStringLiteral("project.undo_stack"),
+        QStringLiteral("history.undo_task"), QStringLiteral("project.save"), QStringLiteral("audio.mute"),
+        // reads
+        QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
+        QStringLiteral("library.list"), QStringLiteral("proposal.list"),
+        // the runtime's task table
+        QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status")};
+    return t;
+}
+
+bool AgentRoles::offered(const QString &role, const QString &tool, bool agentFlag)
+{
+    if (role == QLatin1String("chat")) {
+        return chatTools().contains(tool);
+    }
+    if (tool.startsWith(QLatin1String("task.")) || tool == QLatin1String("history.undo_task") || tool == QLatin1String("ui.proposal_card")) {
+        return false;
+    }
+    return agentFlag;
+}
+
+namespace {
+QStringList &injected()
+{
+    static QStringList l;
+    return l;
+}
+}
+
+void AgentRoles::setInjectedFailures(const QStringList &tools)
+{
+    injected() = tools;
+}
+
+QString AgentRoles::check(const QString &role, const QString &tool, const QJsonObject &args)
+{
+    if (role == QLatin1String("chat") && (injected().contains(tool) || injected().contains(QStringLiteral("*")))) {
+        return QStringLiteral("the editor could not run %1 (a failure injected by a test)").arg(tool);
+    }
+    if (role == QLatin1String("chat")) {
+        if (!chatTools().contains(tool)) {
+            return QStringLiteral("%1 is not available to the chat agent: start a task (task.start) for changes, or open a card").arg(tool);
+        }
+        if (tool == QLatin1String("project.undo_stack")) {
+            const QString d = args.value(QLatin1String("do")).toString();
+            if (!d.isEmpty() && d != QLatin1String("undo") && d != QLatin1String("redo")) {
+                return QStringLiteral("project.undo_stack: give do = undo or redo (or nothing to read the history)");
+            }
+        }
+        if (tool == QLatin1String("ui.card")) {
+            const QString card = args.value(QLatin1String("card")).toString();
+            if (card == QLatin1String("task") || card == QLatin1String("proposal") || card == QLatin1String("grade-options")) {
+                return QStringLiteral("the editor posts %1 cards itself").arg(card);
+            }
+        }
+        return QString();
+    }
+    // the editor agent (and an agent of an older bridge without a role)
+    if (tool.startsWith(QLatin1String("task."))) {
+        return QStringLiteral("%1 is for the chat agent; finish this task and say what else could be done").arg(tool);
+    }
+    if (tool == QLatin1String("history.undo_task") || tool == QLatin1String("project.undo_stack")) {
+        return QStringLiteral("%1 is not available to the editor agent: the artist undoes from the chat").arg(tool);
+    }
+    // [two-tier] (README 9.4 a) normalising a whole document touches every sequence at once and cannot be routed into one
+    // version: the editor agent normalises the task's sequence (audio.normalize without scope), which goes into the proposal
+    const QString scope = args.value(QLatin1String("scope")).toString();
+    if (tool == QLatin1String("audio.normalize_document")
+        || (tool == QLatin1String("audio.normalize") && (scope == QLatin1String("document") || scope == QLatin1String("library")))) {
+        return QStringLiteral("%1 refused: normalising every sequence of the document cannot go into one version; normalise the task's "
+                              "sequence (audio.normalize without scope), which goes into its proposal").arg(tool);
+    }
+    return QString();
+}
+
+QString AgentRoles::lookRefusal(const QString &tool, const QJsonObject &args)
+{
+    static const QString why = QStringLiteral("a look is the artist's choice: offer options with grade.options; the artist chooses");
+    if (tool == QLatin1String("grade.apply_option")) {
+        return why;
+    }
+    if (tool == QLatin1String("grade.set")) {
+        if (args.contains(QLatin1String("look"))) {
+            return why;
+        }
+        const QJsonObject g = args.value(QLatin1String("grade")).toObject();
+        if (g.contains(QLatin1String("look")) && !g.value(QLatin1String("look")).isNull()) {
+            return why;
+        }
+        for (const QJsonValue &v : args.value(QLatin1String("items")).toArray()) {
+            if (v.toObject().value(QLatin1String("grade")).toObject().contains(QLatin1String("look"))) {
+                return why;
+            }
+        }
+    }
+    return QString();
+}
+
+void AgentRoles::traceRefusal(const ToolContext &ctx, const QString &tool, const QString &rule, const QString &message)
+{
+    TraceRecorder::self()->record(QStringLiteral("policy.refusal"),
+                                  QJsonObject{{QStringLiteral("tool"), tool},
+                                              {QStringLiteral("rule"), rule},
+                                              {QStringLiteral("role"), ctx.role.isEmpty() ? QStringLiteral("editor") : ctx.role},
+                                              {QStringLiteral("task"), ctx.taskId},
+                                              {QStringLiteral("message"), message}},
+                                  ctx.actor);
+}

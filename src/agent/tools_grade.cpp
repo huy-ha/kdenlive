@@ -914,7 +914,7 @@ void registerGradeTools()
                          reply.fail(error.isEmpty() ? QStringLiteral("no sequence") : error);
                          return;
                      }
-                     pCore->projectManager()->syncTimeline(t->uuid(), true);
+                     syncTimelineLocked(t->uuid());
                      const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/audio");
                      QDir().mkpath(dir);
                      const QString mlt = dir + QStringLiteral("/programme.mlt");

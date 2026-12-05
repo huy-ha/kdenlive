@@ -696,7 +696,9 @@ void registerSequenceTools()
                 std::weak_ptr<TimelineItemModel> t;
                 QUuid uuid;
                 QPointer<KdenliveDoc> doc;
-                std::shared_ptr<DocUndoStack> stack;
+                // weak too: the undo stack's commands hold models of the document (some capture a shared_ptr to a
+                // timeline model), so a stack kept alive here would keep them past the closing of their document
+                std::weak_ptr<DocUndoStack> stack;
                 bool macro{false};
                 int pushes{0}; // our own commands inside the macro
                 int hold{0};
@@ -733,7 +735,9 @@ void registerSequenceTools()
                 auto closeMacro = [st]() {
                     if (st->macro) {
                         st->macro = false;
-                        st->stack->endMacro();
+                        if (auto stack = st->stack.lock()) {
+                            stack->endMacro();
+                        }
                     }
                 };
                 auto failNow = [&](const QString &e, bool rollback) {
@@ -741,10 +745,11 @@ void registerSequenceTools()
                     closeMacro();
                     // roll back what was appended, but only when the macro holds nothing but our own chunks (an edit the
                     // artist made in the classic interface meanwhile must not be undone with it) and is on top of the stack
-                    if (rollback && hadMacro && st->stack && st->stack->index() == st->stack->count() && st->stack->count() > 0) {
-                        const QUndoCommand *top = st->stack->command(st->stack->count() - 1);
+                    auto stack = st->stack.lock();
+                    if (rollback && hadMacro && stack && stack->index() == stack->count() && stack->count() > 0) {
+                        const QUndoCommand *top = stack->command(stack->count() - 1);
                         if (top && top->childCount() == st->pushes) {
-                            st->stack->undo();
+                            stack->undo();
                             ToolRegistry::self()->endHold(st->hold);
                             reply.fail(QStringLiteral("%1; nothing was appended (the %2 clips inserted before it were removed again)").arg(e).arg(st->ids.size()));
                             *step = nullptr;
@@ -807,8 +812,8 @@ void registerSequenceTools()
                     st->position = t->getClipPosition(id) + t->getClipPlaytime(id) + st->gap;
                 }
                 if (!newIds.isEmpty()) {
-                    if (!st->macro && st->stack) {
-                        st->stack->beginMacro(QStringLiteral("Append %1 clips").arg(st->items.size()));
+                    if (auto stack = st->stack.lock(); !st->macro && stack) {
+                        stack->beginMacro(QStringLiteral("Append %1 clips").arg(st->items.size()));
                         st->macro = true;
                     }
                     push(undo, redo, QStringLiteral("Append"));

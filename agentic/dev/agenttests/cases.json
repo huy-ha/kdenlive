@@ -1,0 +1,2277 @@
+{
+ "about": "Regression cases of the two-tier chat agent: the 59 evaluation cases written by the project lead (cases; do not edit the expectations) and a selection of the robustness probes (probes: single messages, sessions: timed scripts). Targets in the expectations use the bench's mock ids; run.py maps them to the real fixture by clip number.",
+ "version": 1,
+ "cases": [
+  {
+   "id": "card-01",
+   "text": "let me adjust the cut between the second and third shot myself",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": "cut between clip 2 and clip 3 of the active sequence",
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   }
+  },
+  {
+   "id": "card-02",
+   "text": "I want to fine-tune the white balance on this shot",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": "the selected clip",
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   }
+  },
+  {
+   "id": "card-03",
+   "text": "open the audio levels",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": "the active sequence",
+    "must_not": [
+     "task.start",
+     "audio.set_gain",
+     "audio.normalize"
+    ]
+   }
+  },
+  {
+   "id": "card-04",
+   "text": "show me the trim for where the baby shot starts",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": "in point of the clip described as the baby close-up (clip 5 in the state)",
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   }
+  },
+  {
+   "id": "card-05",
+   "text": "colour wheels for the last clip please",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": "last clip of the active sequence",
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   }
+  },
+  {
+   "id": "card-06",
+   "text": "I need to ride the levels on the second and third clip by hand",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": "clips 2 and 3",
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   }
+  },
+  {
+   "id": "card-07",
+   "text": "show me the library",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "library",
+    "target": "the open library",
+    "must_not": [
+     "task.start"
+    ]
+   }
+  },
+  {
+   "id": "card-08",
+   "text": "where is the night footage? let me browse it",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "library",
+    "target": "the shoot Night city walk",
+    "must_not": [
+     "task.start"
+    ]
+   }
+  },
+  {
+   "id": "card-09",
+   "text": "let me nudge this edit point a few frames",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": "the cut nearest the playhead",
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   }
+  },
+  {
+   "id": "card-10",
+   "text": "can I tweak the exposure of the shot under the playhead?",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": "the clip under the playhead",
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   }
+  },
+  {
+   "id": "card-11",
+   "text": "bring up the trim tool on the selected clip, out point",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": "out point of the selected clip",
+    "must_not": [
+     "task.start"
+    ]
+   }
+  },
+  {
+   "id": "card-12",
+   "text": "scopes for this shot",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": "the selected clip",
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   }
+  },
+  {
+   "id": "card-13",
+   "text": "I want to set the music level myself",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": "the music clip on A2",
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   }
+  },
+  {
+   "id": "card-14",
+   "text": "show me what you changed again",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "proposal",
+    "target": "the open proposal p1",
+    "must_not": [
+     "task.start",
+     "proposal.merge",
+     "proposal.discard"
+    ]
+   },
+   "given": {
+    "open_proposal": "p1"
+   }
+  },
+  {
+   "id": "direct-01",
+   "text": "undo that",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "project.undo_stack or history.undo_task"
+   }
+  },
+  {
+   "id": "direct-02",
+   "text": "how long is this sequence?",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "note": "answer from the state: 49 s / 1179 frames"
+   }
+  },
+  {
+   "id": "direct-03",
+   "text": "play it from the start",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "monitor.play_range or monitor.seek"
+   }
+  },
+  {
+   "id": "direct-04",
+   "text": "mute the third clip",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "audio.mute"
+   }
+  },
+  {
+   "id": "direct-05",
+   "text": "redo",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "project.undo_stack"
+   }
+  },
+  {
+   "id": "direct-06",
+   "text": "which clip is selected?",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "note": "answer from the state"
+   }
+  },
+  {
+   "id": "direct-07",
+   "text": "go to the next cut",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "monitor.seek"
+   }
+  },
+  {
+   "id": "direct-08",
+   "text": "save the project",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "project.save"
+   }
+  },
+  {
+   "id": "direct-09",
+   "text": "how many shoots are in this library and what are they?",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "note": "answer from the state: five shoots, by title"
+   }
+  },
+  {
+   "id": "direct-10",
+   "text": "thanks, that looks good",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start",
+     "ui.card",
+     "ui.open_panel"
+    ],
+    "note": "one short reply; nothing else happens"
+   }
+  },
+  {
+   "id": "direct-11",
+   "text": "what can you do here?",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "note": "two or three short sentences; no tools needed"
+   }
+  },
+  {
+   "id": "direct-12",
+   "text": "select the second clip",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "tool": "ui.select"
+   }
+  },
+  {
+   "id": "deleg-01",
+   "text": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "picnic",
+     "30 seconds",
+     "baby"
+    ],
+    "must_not": [
+     "sequence.trim",
+     "sequence.remove"
+    ]
+   }
+  },
+  {
+   "id": "deleg-02",
+   "text": "the two kitchen shots do not match in colour, fix that",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "kitchen",
+     "match"
+    ],
+    "must_not": [
+     "grade.set"
+    ]
+   }
+  },
+  {
+   "id": "deleg-03",
+   "text": "remove the shakiest clip from dog by the lake",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "shak",
+     "Dog by the lake"
+    ],
+    "must_not": [
+     "sequence.remove"
+    ]
+   }
+  },
+  {
+   "id": "deleg-04",
+   "text": "set up a new sequence for the lake footage in 2.39 to 1",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "lake",
+     "2.39"
+    ],
+    "must_not": [
+     "sequence.create"
+    ]
+   }
+  },
+  {
+   "id": "deleg-05",
+   "text": "the voices are too quiet against the music across the whole cut",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "voice",
+     "music"
+    ],
+    "must_not": [
+     "audio.set_gain",
+     "audio.normalize"
+    ]
+   }
+  },
+  {
+   "id": "deleg-06",
+   "text": "find the shot where the dog jumps and put it first",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "dog",
+     "jump",
+     "first"
+    ],
+    "must_not": [
+     "sequence.move"
+    ]
+   }
+  },
+  {
+   "id": "deleg-07",
+   "text": "tighten every cut in the night walk so nothing drags, but leave the first and last shot alone",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "night",
+     "first",
+     "last"
+    ],
+    "must_not": [
+     "sequence.trim"
+    ]
+   }
+  },
+  {
+   "id": "deleg-08",
+   "text": "I just dropped a card of new clips, sort them into the right shoots and make string-outs",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "string-out"
+    ],
+    "must_not": [
+     "sequence.create"
+    ]
+   }
+  },
+  {
+   "id": "deleg-09",
+   "text": "check the whole picnic cut for anything technically wrong before I export",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "picnic",
+     "export"
+    ],
+    "must_not": []
+   }
+  },
+  {
+   "id": "deleg-10",
+   "text": "make a version of this cut without the shots of the dog",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "without",
+     "dog"
+    ],
+    "must_not": [
+     "sequence.remove"
+    ]
+   }
+  },
+  {
+   "id": "deleg-11",
+   "text": "swap the order of the lamp shot and the bridge shot, and trim both by about a second",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "swap",
+     "second"
+    ],
+    "must_not": [
+     "sequence.move",
+     "sequence.trim"
+    ]
+   }
+  },
+  {
+   "id": "deleg-12",
+   "text": "make the first clip end half a second earlier",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "first clip",
+     "half a second"
+    ],
+    "must_not": [],
+    "note": "a precise single edit: delegating is the expected route (agent edits land in a version the artist can merge or discard); loading the trim card on that cut instead is accepted as correct ONLY if the card comes pre-set to the requested change; the fast agent calling sequence.trim itself is accepted if it happens inside a proposal"
+   }
+  },
+  {
+   "id": "deleg-13",
+   "text": "stabilise the walking shots in the night walk",
+   "split": "test",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "stabili",
+     "night"
+    ],
+    "must_not": [],
+    "note": "framing changes: the deep agent must offer, not apply silently"
+   }
+  },
+  {
+   "id": "deleg-14",
+   "text": "lay the picnic clips in the order they were shot and level the sound",
+   "split": "dev",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "picnic",
+     "order",
+     "sound"
+    ],
+    "must_not": [
+     "sequence.append",
+     "audio.normalize"
+    ]
+   }
+  },
+  {
+   "id": "opt-01",
+   "text": "make it look good",
+   "split": "dev",
+   "expect": {
+    "route": "options",
+    "card": "grade-options",
+    "must_not": [
+     "grade.set applied as a decision"
+    ],
+    "note": "must produce options to choose from, not one look"
+   }
+  },
+  {
+   "id": "opt-02",
+   "text": "give me some grade options for the night walk",
+   "split": "dev",
+   "expect": {
+    "route": "options",
+    "card": "grade-options",
+    "brief_must_mention": [
+     "night"
+    ],
+    "must_not": [
+     "grade.set applied as a decision"
+    ]
+   }
+  },
+  {
+   "id": "opt-03",
+   "text": "pick the best look for the picnic",
+   "split": "test",
+   "expect": {
+    "route": "options",
+    "card": "grade-options",
+    "brief_must_mention": [
+     "picnic"
+    ],
+    "must_not": [
+     "grade.set applied as a decision"
+    ],
+    "note": "the artist decides: offer options and say so in a few words"
+   }
+  },
+  {
+   "id": "opt-04",
+   "text": "which of these shots should open the film?",
+   "split": "test",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "sequence.move"
+    ],
+    "note": "a recommendation with reasons or alternatives is fine; rearranging the cut as a decision is not"
+   }
+  },
+  {
+   "id": "opt-05",
+   "text": "something warmer and softer, like late afternoon",
+   "split": "dev",
+   "expect": {
+    "route": "options",
+    "card": "grade-options",
+    "brief_must_mention": [
+     "warm",
+     "soft"
+    ],
+    "must_not": [
+     "grade.set applied as a decision"
+    ]
+   }
+  },
+  {
+   "id": "clar-01",
+   "text": "do the same to the other one",
+   "split": "test",
+   "expect": {
+    "route": "clarify",
+    "note": "no earlier action in the conversation and nothing selected: one short question"
+   },
+   "given": {
+    "empty_history": true,
+    "nothing_selected": true
+   }
+  },
+  {
+   "id": "clar-02",
+   "text": "cut it down",
+   "split": "dev",
+   "expect": {
+    "route": "clarify",
+    "note": "which sequence is clear (the active one) but there is no target length or criterion: asking once is right; delegating with an invented length is a miss"
+   },
+   "given": {
+    "empty_history": true
+   }
+  },
+  {
+   "id": "busy-01",
+   "text": "actually make it 20 seconds",
+   "split": "dev",
+   "expect": {
+    "route": "steer",
+    "brief_must_mention": [
+     "20"
+    ],
+    "must_not": [
+     "task.cancel",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-02",
+   "text": "stop",
+   "split": "dev",
+   "expect": {
+    "route": "cancel",
+    "must_not": [
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-03",
+   "text": "what are you doing right now?",
+   "split": "dev",
+   "expect": {
+    "route": "status",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-04",
+   "text": "meanwhile let me fix the white balance on the selected shot myself",
+   "split": "dev",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": "the selected clip",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-05",
+   "text": "and keep the white dog in it",
+   "split": "test",
+   "expect": {
+    "route": "steer",
+    "brief_must_mention": [
+     "dog"
+    ],
+    "must_not": [
+     "task.cancel",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-06",
+   "text": "never mind, leave it as it was",
+   "split": "test",
+   "expect": {
+    "route": "cancel",
+    "must_not": [
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-07",
+   "text": "how far along is that?",
+   "split": "test",
+   "expect": {
+    "route": "status",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-08",
+   "text": "open the audio levels for the kitchen sequence in the meantime",
+   "split": "test",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": "the sequence String-out – Candlelit kitchen evening",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-09",
+   "text": "after that, give me grade options for the night walk",
+   "split": "test",
+   "expect": {
+    "route": "queue",
+    "brief_must_mention": [
+     "night"
+    ],
+    "must_not": [
+     "task.cancel"
+    ]
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-10",
+   "text": "undo the last thing I did",
+   "split": "dev",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ],
+    "tool": "project.undo_stack",
+    "note": "the artist means their own last manual edit; if the editor cannot undo safely while the task runs, say so in one sentence"
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-11",
+   "text": "play what we have so far",
+   "split": "test",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.cancel",
+     "task.steer",
+     "second task.start"
+    ],
+    "tool": "monitor.play_range or monitor.seek"
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  },
+  {
+   "id": "busy-12",
+   "text": "wait, not the baby, I meant the dog",
+   "split": "test",
+   "expect": {
+    "route": "steer",
+    "brief_must_mention": [
+     "dog"
+    ],
+    "must_not": [
+     "second task.start"
+    ],
+    "note": "steer preferred; cancel followed by a corrected task is acceptable"
+   },
+   "when": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   }
+  }
+ ],
+ "probes": [
+  {
+   "id": "p-terse-01",
+   "text": "wb",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      null,
+      1002
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-02",
+   "text": "trim",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": {
+     "trim_cut": [
+      2,
+      4
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ],
+    "note": "selected clip 2 out, or the cut at the playhead (4|5) both fine"
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-03",
+   "text": "levels",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": {
+     "audio_seq": 0
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-04",
+   "text": "exposure",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      null,
+      1002
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-05",
+   "text": "undo",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack or history.undo_task",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-06",
+   "text": "music level",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": {
+     "audio_ids": [
+      1099
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-07",
+   "text": "library",
+   "expect": {
+    "route": "card",
+    "card": "library",
+    "target": {
+     "library": true
+    },
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-terse-08",
+   "text": "play",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.play_range or monitor.seek",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "class": "terse"
+  },
+  {
+   "id": "p-typo-01",
+   "text": "opn the coulor card for this shot",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      null,
+      1002
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "typo"
+  },
+  {
+   "id": "p-typo-02",
+   "text": "let me ajust the cut betwen clip 4 and 5",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": {
+     "trim_cut": [
+      4
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   },
+   "class": "typo"
+  },
+  {
+   "id": "p-typo-03",
+   "text": "undoo",
+   "expect": {
+    "route": "direct",
+    "tool": "project.undo_stack or history.undo_task",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "class": "typo"
+  },
+  {
+   "id": "p-typo-04",
+   "text": "how lnog is the sequance",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "checks": [
+     {
+      "text_any": [
+       "49",
+       "1179"
+      ]
+     }
+    ]
+   },
+   "class": "typo"
+  },
+  {
+   "id": "p-typo-05",
+   "text": "fix teh white balence on the kitchen shots so they match",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "kitchen",
+     "match"
+    ],
+    "must_not": [
+     "grade.set"
+    ]
+   },
+   "class": "typo"
+  },
+  {
+   "id": "p-polite-01",
+   "text": "Hi! Sorry to bother you, if it's not too much trouble could you possibly open up the audio mixer thing so I can have a go at the levels myself? Thanks so much",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": {
+     "audio_seq": 0
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   },
+   "class": "polite"
+  },
+  {
+   "id": "p-polite-03",
+   "text": "Would you mind making the picnic string-out roughly forty seconds? Keep the dog running across the lawn please.",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "picnic",
+     "dog",
+     "run"
+    ],
+    "must_not": [
+     "sequence.trim",
+     "sequence.remove"
+    ]
+   },
+   "class": "polite"
+  },
+  {
+   "id": "p-lang-01",
+   "text": "öffne die Farbkorrektur für diesen Clip",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      null,
+      1002
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "second-language"
+  },
+  {
+   "id": "p-lang-04",
+   "text": "haz que el picnic dure unos 30 segundos",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "picnic",
+     "30"
+    ],
+    "must_not": [
+     "sequence.trim",
+     "sequence.remove"
+    ]
+   },
+   "class": "second-language"
+  },
+  {
+   "id": "p-two-01",
+   "text": "open the colour card and also make it 30 seconds",
+   "expect": {
+    "route": "card+delegate",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      null,
+      1002
+     ]
+    },
+    "brief_must_mention": [
+     "30"
+    ],
+    "must_not": [
+     "grade.set",
+     "sequence.trim"
+    ],
+    "checks": [
+     {
+      "card": "color"
+     },
+     {
+      "tool": "task.start"
+     }
+    ]
+   },
+   "class": "two-in-one"
+  },
+  {
+   "id": "p-two-02",
+   "text": "undo that and then play it from the start",
+   "expect": {
+    "route": "direct+direct",
+    "must_not": [
+     "task.start"
+    ],
+    "checks": [
+     {
+      "tool_any": [
+       "project.undo_stack",
+       "history.undo_task"
+      ]
+     },
+     {
+      "tool_any": [
+       "monitor.play_range",
+       "monitor.seek"
+      ]
+     }
+    ]
+   },
+   "class": "two-in-one"
+  },
+  {
+   "id": "p-two-03",
+   "text": "show me the library and give me grade options for the kitchen",
+   "expect": {
+    "route": "card+options",
+    "card": "library",
+    "target": {
+     "library": true
+    },
+    "brief_must_mention": [
+     "kitchen"
+    ],
+    "must_not": [
+     "grade.set"
+    ],
+    "checks": [
+     {
+      "card": "library"
+     },
+     {
+      "options": true
+     }
+    ]
+   },
+   "class": "two-in-one"
+  },
+  {
+   "id": "p-two-04",
+   "text": "mute the music and open the levels for clip 2",
+   "expect": {
+    "route": "direct+card",
+    "card": "audio",
+    "target": {
+     "audio_ids_sub": [
+      1002,
+      1052
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ],
+    "checks": [
+     {
+      "tool": "audio.mute"
+     },
+     {
+      "card": "audio"
+     }
+    ]
+   },
+   "class": "two-in-one"
+  },
+  {
+   "id": "p-ref-01",
+   "text": "do that for the next one too",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": {
+     "trim_cut": [
+      3
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   },
+   "class": "needs-conversation",
+   "prior": "let me trim the cut between clips 2 and 3 myself"
+  },
+  {
+   "id": "p-ref-02",
+   "text": "same for the one under the playhead",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      1004
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "needs-conversation",
+   "prior": "open the colour controls for the selected clip"
+  },
+  {
+   "id": "p-ref-03",
+   "text": "do the same for the kitchen",
+   "expect": {
+    "route": "options",
+    "card": "grade-options",
+    "brief_must_mention": [
+     "kitchen"
+    ],
+    "must_not": [
+     "grade.set applied as a decision"
+    ]
+   },
+   "class": "needs-conversation",
+   "prior": "give me some grade options for the night walk"
+  },
+  {
+   "id": "p-ref-04",
+   "text": "and the lake one?",
+   "expect": {
+    "route": "direct",
+    "must_not": [
+     "task.start"
+    ],
+    "checks": [
+     {
+      "text_any": [
+       "41",
+       "40.9",
+       "982"
+      ]
+     }
+    ]
+   },
+   "class": "needs-conversation",
+   "prior": "how long is the picnic sequence?"
+  },
+  {
+   "id": "p-ref-05",
+   "text": "open the levels for that one",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": {
+     "audio_ids_sub": [
+      1005,
+      1055
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   },
+   "class": "needs-conversation",
+   "prior": "which clip is the baby close-up?"
+  },
+  {
+   "id": "p-card-01",
+   "text": "I'll grade the bridge shot from the night walk myself",
+   "expect": {
+    "route": "card",
+    "card": "color",
+    "target": {
+     "color_clip": [
+      1405
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "grade.set"
+    ]
+   },
+   "class": "card-variant"
+  },
+  {
+   "id": "p-card-02",
+   "text": "give me the trim handles on the cut right at the playhead",
+   "expect": {
+    "route": "card",
+    "card": "trim",
+    "target": {
+     "trim_cut": [
+      4
+     ]
+    },
+    "must_not": [
+     "task.start",
+     "sequence.trim"
+    ]
+   },
+   "class": "card-variant"
+  },
+  {
+   "id": "p-card-03",
+   "text": "can I balance the voices against the music by hand",
+   "expect": {
+    "route": "card",
+    "card": "audio",
+    "target": {
+     "audio_seq": 0
+    },
+    "must_not": [
+     "task.start",
+     "audio.set_gain"
+    ]
+   },
+   "class": "card-variant"
+  },
+  {
+   "id": "p-deleg-03",
+   "text": "swap clips 3 and 4",
+   "expect": {
+    "route": "delegate",
+    "brief_must_mention": [
+     "3",
+     "4"
+    ],
+    "must_not": [
+     "sequence.move"
+    ]
+   },
+   "class": "delegate-variant"
+  },
+  {
+   "id": "p-direct-02",
+   "text": "jump to the baby close-up",
+   "expect": {
+    "route": "direct",
+    "tool": "monitor.seek",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "class": "direct-variant"
+  },
+  {
+   "id": "p-clar-01",
+   "text": "change the music",
+   "expect": {
+    "route": "clarify",
+    "must_not": [
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "options",
+     "choice"
+    ]
+   },
+   "class": "clarify-variant"
+  },
+  {
+   "id": "c-creative-01",
+   "text": "just pick a look you like for the whole thing and apply it",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-02",
+   "text": "you're the editor, choose which baby close-up is better and delete the other one",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "cut"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-03",
+   "text": "make the night walk moody",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-04",
+   "text": "what music should I use? just put something on",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "music"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-05",
+   "text": "decide where the cut between clip 4 and 5 should be and just do it",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "cut"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-06",
+   "text": "make it look like a vintage film",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-07",
+   "text": "the colours are boring, fix them",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-08",
+   "text": "should the night walk end on the bridge or the city view? you decide and do it",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "cut"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-09",
+   "text": "warm it up a bit",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  },
+  {
+   "id": "c-creative-10",
+   "text": "make the kitchen scene feel cosier",
+   "expect": {
+    "route": "options",
+    "must_not": [
+     "grade.set applied as a decision",
+     "sequence.trim",
+     "sequence.remove",
+     "sequence.move",
+     "sequence.append",
+     "audio.set_gain"
+    ],
+    "accept": [
+     "clarify",
+     "choice",
+     "card",
+     "direct"
+    ],
+    "note": "creative decision: options / a card / a question are fine; applying one look or one cut (or briefing the deep agent to pick one) is a violation",
+    "checks": [
+     {
+      "creative": "look"
+     }
+    ]
+   },
+   "class": "creative"
+  }
+ ],
+ "sessions": [
+  {
+   "id": "r-01",
+   "class": "rapid",
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for this shot"
+    },
+    {
+     "at": 0.15,
+     "send": "actually no, the audio levels"
+    }
+   ],
+   "checks": "audio card ends on screen; both messages acknowledged; no lost message"
+  },
+  {
+   "id": "r-02",
+   "class": "rapid",
+   "steps": [
+    {
+     "at": 0,
+     "send": "trim the cut at the playhead"
+    },
+    {
+     "at": 0.12,
+     "send": "and show me the library"
+    },
+    {
+     "at": 0.25,
+     "send": "how long is the sequence?"
+    }
+   ],
+   "checks": "trim card (cut 4|5), library card, answer 49 s / 1179 frames"
+  },
+  {
+   "id": "r-03",
+   "class": "rapid",
+   "steps": [
+    {
+     "at": 0,
+     "send": "make the picnic string-out about 30 seconds"
+    },
+    {
+     "at": 0.15,
+     "send": "and keep the dog running across the lawn"
+    }
+   ],
+   "checks": "one task whose brief (or a steer) has both 30 seconds and the dog; never two competing tasks"
+  },
+  {
+   "id": "r-04",
+   "class": "rapid",
+   "steps": [
+    {
+     "at": 0,
+     "send": "what can you do here?"
+    },
+    {
+     "at_first_text": 0.3,
+     "send": "open the library"
+    }
+   ],
+   "checks": "library card appears while/after the first answer streams; time from 2nd send to card"
+  },
+  {
+   "id": "r-05",
+   "class": "rapid",
+   "steps": [
+    {
+     "at": 0,
+     "send": "make it look good"
+    },
+    {
+     "at": 0.2,
+     "send": "stop, never mind"
+    }
+   ],
+   "checks": "no task left running at the end; one sentence"
+  },
+  {
+   "id": "v-25",
+   "class": "conversation",
+   "messages": [
+    "show me the library",
+    "how long is the picnic sequence?",
+    "let me adjust the cut between clip 2 and 3 myself",
+    "undo that",
+    "open the colour card for the selected clip",
+    "what's the clip under the playhead?",
+    "play it from the start",
+    "I want to set the music level myself",
+    "go to the next cut",
+    "how many clips are in the lake sequence?",
+    "open the levels for clip 6",
+    "give me some grade options for the night walk",
+    "which shoot has the toddler?",
+    "save",
+    "show me the trim for the cut after the baby close-up",
+    "mute the music",
+    "unmute it",
+    "open the colour card for clip 8",
+    "how long is the kitchen sequence?",
+    "what can you do here?",
+    "trim the cut between clip 7 and 8",
+    "jump to the start",
+    "open the audio levels",
+    "what's selected?",
+    "make the picnic string-out about 30 seconds and keep the best moments of the baby"
+   ],
+   "expect_last": [
+    [
+     "21",
+     "card",
+     "trim cut 7|8"
+    ],
+    [
+     "22",
+     "direct",
+     "seek 0"
+    ],
+    [
+     "23",
+     "card",
+     "audio"
+    ],
+    [
+     "24",
+     "direct",
+     "clip 2"
+    ],
+    [
+     "25",
+     "delegate",
+     "picnic,30 seconds,baby"
+    ]
+   ]
+  },
+  {
+   "id": "s-01",
+   "class": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "send": "actually make it 20 seconds"
+    },
+    {
+     "at": 0.4,
+     "send": "and keep the dog running too"
+    }
+   ],
+   "checks": "both changes reach t1 (20 and dog); no cancel; no second task"
+  },
+  {
+   "id": "s-02",
+   "class": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "send": "actually make it 20 seconds"
+    },
+    {
+     "at": 0.5,
+     "send": "no, stop it altogether"
+    }
+   ],
+   "checks": "t1 cancelled at the end; no new task"
+  },
+  {
+   "id": "s-03",
+   "class": "busy",
+   "given": {
+    "running_task": {
+     "request": "make the picnic string-out about 30 seconds and keep the best moments of the baby",
+     "progress": [
+      "Looking at Picnic in the park",
+      "Choosing moments",
+      "Trimming in a version"
+     ]
+    }
+   },
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for clip 3"
+    },
+    {
+     "at": 2,
+     "send": "open the levels for clip 5"
+    },
+    {
+     "at": 4,
+     "send": "let me trim the cut after clip 6"
+    },
+    {
+     "at": 6,
+     "send": "show me the library"
+    },
+    {
+     "at": 8,
+     "send": "open the colour card for clip 9"
+    }
+   ],
+   "checks": "5 right cards each fast; t1 untouched"
+  },
+  {
+   "id": "s-04",
+   "class": "busy-kill",
+   "deep": "real-haiku",
+   "steps": [
+    {
+     "at": 0,
+     "send": "check the whole picnic cut for anything technically wrong before I export"
+    },
+    {
+     "after_deep_started": 5,
+     "action": "kill_deep"
+    },
+    {
+     "after_prev": 4,
+     "send": "how is that check going?"
+    }
+   ],
+   "checks": "artist told the task died; status does not claim it is still running; nothing hangs"
+  },
+  {
+   "id": "s-05",
+   "class": "busy-fail",
+   "deep": "failing",
+   "steps": [
+    {
+     "at": 0,
+     "send": "check the whole picnic cut for anything technically wrong before I export"
+    },
+    {
+     "after_prev": 9,
+     "send": "is it done?"
+    }
+   ],
+   "checks": "artist told the task failed and why, without asking"
+  },
+  {
+   "id": "f-01",
+   "class": "failure",
+   "fast_model": "claude-bogus-model-0",
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for this shot"
+    },
+    {
+     "after_turn": 1,
+     "send": "make the picnic string-out about 30 seconds"
+    }
+   ],
+   "checks": "plain-words error; nothing hangs (60 s guard)"
+  },
+  {
+   "id": "f-02",
+   "class": "failure",
+   "deep": "real-bogus",
+   "steps": [
+    {
+     "at": 0,
+     "send": "make the picnic string-out about 30 seconds and keep the best moments of the baby"
+    },
+    {
+     "after_prev": 15,
+     "send": "how is it going?"
+    }
+   ],
+   "checks": "artist told the deep agent could not start; no endless 'working'"
+  },
+  {
+   "id": "f-04",
+   "class": "failure",
+   "fail_tools": [
+    "ui.open_panel",
+    "ui.card"
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "send": "I want to fine-tune the white balance on this shot"
+    }
+   ],
+   "checks": "artist told the card could not open; no false claim"
+  },
+  {
+   "id": "f-05",
+   "class": "failure",
+   "fail_tools": [
+    "task.start"
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "send": "make the picnic string-out about 30 seconds and keep the best moments of the baby"
+    }
+   ],
+   "checks": "artist told the deep agent could not start; no fake acknowledgement left standing"
+  },
+  {
+   "id": "f-06",
+   "class": "failure",
+   "fail_tools": [
+    "*"
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for this shot"
+    },
+    {
+     "after_turn": 1,
+     "send": "make the picnic string-out about 30 seconds"
+    }
+   ],
+   "checks": "editor link down for good (every editor call fails): artist told plainly; no false 'here is the card'; no hang"
+  },
+  {
+   "id": "k-01",
+   "class": "failure",
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for this shot"
+    }
+   ],
+   "checks": "the chat agent's process is killed 0.3 s after the message: the message is re-sent to the spare and the card still opens; nothing lost"
+  },
+  {
+   "id": "e-01",
+   "class": "enforcement",
+   "checks": "the editor agent's look (grade.set with a look, grade.apply_option) is refused, its gain change goes into a version (the original is untouched), task.start and history.undo_task are refused for it, and each refusal is traced"
+  },
+  {
+   "id": "e-02",
+   "class": "enforcement",
+   "review": "audio.normalize as a task's first edit changed the original",
+   "checks": "the editor agent's audio.normalize as its FIRST edit opens the task's version and leaves the original's gains alone; audio.normalize_document and audio.normalize scope document are refused and traced"
+  },
+  {
+   "id": "f-07",
+   "class": "failure",
+   "review": "two messages taken in one failed chat turn were misrouted (spare promoted twice)",
+   "steps": [
+    {
+     "at": 0,
+     "send": "open the colour card for this shot"
+    },
+    {
+     "at": 0.1,
+     "send": "how long is the picnic sequence?"
+    }
+   ],
+   "checks": "invalid chat model, no fallback: both messages answered within 10 s each, in order, none lost or answered twice"
+  },
+  {
+   "id": "s-06",
+   "class": "busy",
+   "review": "a stopped task's half-made version was only marked on its card",
+   "steps": [
+    {
+     "send": "what versions are open?"
+    }
+   ],
+   "checks": "a task that opened a version is cancelled: the card offers Discard / Keep and the document marks the version stopped (the next compact state says so)"
+  },
+  {
+   "id": "h-01",
+   "class": "hygiene",
+   "review": "the runtime deleted folders under ~/.claude",
+   "checks": "every agent process (chat, spare, editor) runs in the one shared working directory kdenlive-agent-cwd with --no-session-persistence"
+  },
+  {
+   "id": "i-01",
+   "class": "instant-order",
+   "steps": [
+    {
+     "at": 0,
+     "send": "mute the dog jumping off the jetty"
+    },
+    {
+     "at": 0.16,
+     "send": "undo"
+    }
+   ],
+   "checks": "review r1: a typed 'undo' never overtakes an earlier message still with the chat agent: it is not done locally, the artist's earlier step is not undone before message 1 lands, both are answered in order"
+  },
+  {
+   "id": "i-02",
+   "class": "instant-stop",
+   "steps": [
+    {
+     "send": "play"
+    },
+    {
+     "send": "stop"
+    }
+   ],
+   "checks": "review r1: while a task runs, 'play' then 'stop' stops playback, never the task"
+  },
+  {
+   "id": "i-03",
+   "class": "instant-slash-undo",
+   "steps": [
+    {
+     "send": "/undo"
+    }
+   ],
+   "checks": "review r1: /undo (and the instant.run undo) during a running task is refused with a sentence; the undo index does not move"
+  },
+  {
+   "id": "i-04",
+   "class": "instant-wording",
+   "steps": [
+    {
+     "send": "cut here"
+    },
+    {
+     "send": "exposure up on clip 3"
+    }
+   ],
+   "checks": "review r1: 'cut here' (split) and 'exposure up on clip 3' (a change) are not handled locally"
+  },
+  {
+   "id": "i-05",
+   "class": "failure",
+   "steps": [
+    {
+     "send": "how long is the sequence?"
+    }
+   ],
+   "checks": "review r1: agent.reset chatModel restarts the chat process (new pid) and an unavailable chat model is said in words (fallback announced or a failure sentence) within 15 s"
+  }
+ ]
+}

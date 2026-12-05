@@ -167,7 +167,8 @@ def sec_split(chat, inst):
     time.sleep(0.5)
     s = by_id(chat)
     check('split: set-up, outgoing video and audio ungrouped', s[OUT].get('partner') is None, s[OUT])
-    chat.tool('sequence.trim', {'clipId': aOut, 'edge': 'out', 'by': 12, 'mode': 'roll'}, actor='agent', task='trimfix-split')
+    # as the artist's own card would (an agent edits only inside a version of a task: README 9)
+    chat.tool('sequence.trim', {'clipId': aOut, 'edge': 'out', 'by': 12, 'mode': 'roll'}, actor='user')
     s = by_id(chat)
     vend = s[OUT]['position'] + s[OUT]['duration']
     check('split (trim-2): an audio-only roll leaves the picture closed (video ends %d, next video starts %d)' % (vend, s[IN]['position']),
@@ -397,7 +398,7 @@ def sec_locked(chat, inst):
             time.sleep(1.5)
         calls = trim_calls(chat, s0)
         check('locked: a click on −5 sends nothing and changes nothing', not calls and by_id(chat)[v[0]['id']]['out'] == o0, len(calls))
-        r = chat.inst.call_raw('sequence.trim', {'clipId': v[0]['id'], 'edge': 'out', 'by': -5, 'mode': 'ripple'}, ctx={'actor': 'agent', 'taskId': 'trimfix'})
+        r = chat.inst.call_raw('sequence.trim', {'clipId': v[0]['id'], 'edge': 'out', 'by': -5, 'mode': 'ripple'}, ctx={'actor': 'user', 'origin': 'qml:trim'})
         check('locked (trim-8): the tool says the track is locked (not "no more media")', not r.get('ok') and 'V1 is locked' in str(r.get('error')), r.get('error'))
     finally:
         inst.call('debug.qml', {'target': 'timeline', 'expr': 'controller.setTrackLockedState(%s, false)' % tid})
@@ -415,7 +416,7 @@ def sec_discard(chat):
     chat.tool('proposal.discard', {'id': r['id']}, actor='user')
     time.sleep(1.5)
     rr = chat.inst.call_raw('sequence.trim', {'sequence': copy, 'clipId': cv[1]['id'], 'edge': 'out', 'by': -1, 'mode': 'ripple'},
-                            ctx={'actor': 'agent', 'taskId': 'trimfix-d2'})
+                            ctx={'actor': 'user', 'origin': 'qml:trim'})
     check('discard (trim-6): sequence.trim refuses a discarded proposal copy', not rr.get('ok') and 'discarded' in str(rr.get('error')), rr.get('error'))
 
 
