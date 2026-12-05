@@ -684,12 +684,13 @@ void AutomationServer::registerTools()
         t.effect = ToolSpec::Read;
         t.agent = false;
         t.description = QStringLiteral("Developer mode only: how many timeline models handed out to tools are still alive although their document was "
-                                       "closed or replaced (must be 0 once a switch has settled); also the avformat producers alive and MLT's avformat cache size.");
+                                       "closed or replaced (must be 0 once a switch has settled); also the avformat producers alive, MLT's avformat cache size and the MLT library loaded.");
         t.schema = TR::obj();
         t.run = [](const QJsonObject &, const ToolContext &) -> QJsonObject {
             return QJsonObject{{QStringLiteral("orphans"), AgentTools::orphanToolModels()},
                                {QStringLiteral("avformatProducers"), MltConnection::avformatProducersAlive()},
-                               {QStringLiteral("avformatCache"), MltConnection::avformatCacheSize()}};
+                               {QStringLiteral("avformatCache"), MltConnection::avformatCacheSize()},
+                               {QStringLiteral("mltLibrary"), MltConnection::mltLibraryPath()}};
         };
         registry->add(t);
         t = ToolSpec();
