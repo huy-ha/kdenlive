@@ -396,7 +396,9 @@ void AgentRuntime::init()
         // the artist asks again (Try again on a failed task card): a new task with the same words
         Task *t = rt->task(taskId);
         if (t && (t->state == QLatin1String("failed") || t->state == QLatin1String("cancelled"))) {
-            rt->startTask(t->brief, t->sequence, t->mode, t->words, t->messageId);
+            // copies: startTask may drop this old task from the front of the list while it still reads its arguments
+            const Task old = *t;
+            rt->startTask(old.brief, old.sequence, old.mode, old.words, old.messageId);
         }
     });
     connect(chat, &ChatController::reconnectRequested, rt, [rt]() {
@@ -1410,9 +1412,9 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
     }
     t.cardId = ChatController::self()->postCard(QStringLiteral("task"), payload,
                                                 {{QStringLiteral("state"), run ? QStringLiteral("pending") : QStringLiteral("running")}, {QStringLiteral("taskId"), t.id}});
-    m_tasks.append(t);
-    while (m_tasks.size() > 60 && m_tasks.first().state != QLatin1String("running") && m_tasks.first().state != QLatin1String("queued")) {
-        m_tasks.removeFirst();
+    m_tasks.push_back(t);
+    while (m_tasks.size() > 60 && m_tasks.front().state != QLatin1String("running") && m_tasks.front().state != QLatin1String("queued")) {
+        m_tasks.pop_front();
     }
     TraceRecorder::self()->record(QStringLiteral("task.lifecycle"), QJsonObject{{QStringLiteral("event"), run ? QStringLiteral("queued") : QStringLiteral("started")},
                                                                                {QStringLiteral("task"), t.id},
@@ -1425,7 +1427,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
         metric(messageId, "task_id", t.id);
     }
     if (!run) {
-        runTask(m_tasks.last());
+        runTask(m_tasks.back());
     }
     const Task *now = task(t.id);
     QJsonObject r{{QStringLiteral("id"), t.id}, {QStringLiteral("state"), now ? now->state : QStringLiteral("queued")}};
@@ -1932,9 +1934,9 @@ void AgentRuntime::registerTools()
             if (id.isEmpty() || !task(id)) {
                 id = m_runningId;
                 if (id.isEmpty()) {
-                    for (int i = m_tasks.size() - 1; i >= 0; --i) {
-                        if (m_tasks.at(i).state == QLatin1String("queued")) {
-                            id = m_tasks.at(i).id;
+                    for (auto it = m_tasks.crbegin(); it != m_tasks.crend(); ++it) {
+                        if (it->state == QLatin1String("queued")) {
+                            id = it->id;
                             break;
                         }
                     }
@@ -2010,7 +2012,7 @@ void AgentRuntime::registerTools()
                  {QStringLiteral("chatModel"), TR::str()}, {QStringLiteral("editorModel"), TR::str()}, {QStringLiteral("editorProgram"), TR::str()},
                  {QStringLiteral("chatFallbackModel"), TR::str()}, {QStringLiteral("editorFallbackModel"), TR::str()}, {QStringLiteral("cold"), TR::boolean()},
                  {QStringLiteral("failTools"), TR::array(TR::str())}}), [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
-            for (const Task &t : QList<Task>(m_tasks)) {
+            for (const Task &t : std::list<Task>(m_tasks)) {
                 if (t.state == QLatin1String("running") || t.state == QLatin1String("queued")) {
                     cancelTask(t.id);
                 }

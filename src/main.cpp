@@ -50,6 +50,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <KLocalizedString>
 #include <QApplication>
+#ifdef Q_OS_UNIX
+#include <sys/resource.h>
+#endif
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDir>
@@ -231,6 +234,20 @@ static void agenticCrashHandler(int sig)
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_UNIX
+    {
+        // every open media file takes descriptors (two per audio+video clip), and MLT's avformat cache is sized for every
+        // producer alive (MltConnection::setAvformatCacheFloor); a GUI launch on macOS starts with a soft limit of 256
+        struct rlimit rl;
+        if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
+            const rlim_t want = rl.rlim_max == RLIM_INFINITY ? rlim_t(10240) : std::min<rlim_t>(rl.rlim_max, 10240);
+            if (rl.rlim_cur < want) {
+                rl.rlim_cur = want;
+                setrlimit(RLIMIT_NOFILE, &rl);
+            }
+        }
+    }
+#endif
     if (qEnvironmentVariableIsSet("KDENLIVE_AUTOMATION_SOCKET")) {
         signal(SIGSEGV, agenticCrashHandler);
         signal(SIGBUS, agenticCrashHandler);

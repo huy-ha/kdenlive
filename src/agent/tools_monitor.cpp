@@ -89,7 +89,13 @@ struct Cell
     QString label;
 };
 
-/** @brief Render frames of an MLT XML file off the GUI thread; @p done runs on the GUI thread with the images. */
+/** @brief Render frames of an MLT XML file off the GUI thread; @p done runs on the GUI thread with the images.
+ *
+ * In this process (0.3 s for a frame; a melt process per request took 2.5 s). Loading a snapshot creates one avformat
+ * producer per clip, and each enters MLT's global "producer_avformat" cache next to the playing viewer's producers. With
+ * the cache smaller than the producers alive, that evicted states still in use, which MLT 7.43 then destroyed
+ * (mlt_cache_item_close() bug): the crashes in producer_open / libavcodec. MltConnection sizes the cache for every
+ * avformat producer alive, so creating these never evicts another one (agentic/dev/tooltests/playstress.py). */
 void renderFrames(const QString &xml, const QList<Cell> &cells, int width, int height, const std::function<void(const QList<QImage> &, const QString &)> &done)
 {
     // a private copy of the project profile: the XML producer must not change the application's profile

@@ -22,6 +22,7 @@
 
 #include <QApplication>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QUndoStack>
@@ -282,10 +283,46 @@ QUuid sequenceUuid(const QJsonValue &ref, QString *error)
     return QUuid();
 }
 
+namespace {
+struct HandedOut
+{
+    std::weak_ptr<TimelineItemModel> model;
+    QPointer<KdenliveDoc> doc;
+};
+QList<HandedOut> &handedOut()
+{
+    static QList<HandedOut> list; // GUI thread only (tools run there)
+    return list;
+}
+void noteHandedOut(const std::shared_ptr<TimelineItemModel> &t, KdenliveDoc *doc)
+{
+    auto &list = handedOut();
+    list.removeIf([](const HandedOut &h) { return h.model.expired(); });
+    for (const HandedOut &h : std::as_const(list)) {
+        if (h.model.lock() == t) {
+            return;
+        }
+    }
+    list.append({t, doc});
+}
+} // namespace
+
+int orphanToolModels()
+{
+    int n = 0;
+    for (const HandedOut &h : std::as_const(handedOut())) {
+        if (!h.model.expired() && (h.doc.isNull() || h.doc.data() != pCore->currentDoc())) {
+            ++n;
+        }
+    }
+    return n;
+}
+
 std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *error)
 {
     KdenliveDoc *doc = pCore->currentDoc();
     if (auto t = doc->getTimeline(uuid, true)) {
+        noteHandedOut(t, doc);
         return t;
     }
     const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
@@ -302,6 +339,8 @@ std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *erro
     auto t = doc->getTimeline(uuid, true);
     if (!t) {
         *error = QStringLiteral("could not load sequence %1").arg(sequenceName(uuid));
+    } else {
+        noteHandedOut(t, doc);
     }
     return t;
 }

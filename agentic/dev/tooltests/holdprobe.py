@@ -235,6 +235,7 @@ def main():
     check(not any(n.startswith("copy") for n in names) and "Many" not in str(info.get("folders", "")), "nothing was imported into document B (%s)" % names[:6])
     _, texts = undo_texts(ed, 10)
     check(not any(t.startswith("Import") for t in texts), "document B's undo history has no import step (%s)" % texts[-3:])
+    check(ed.ok("debug.orphan_models")["orphans"] == 0, "no timeline model of document A is kept alive by a tool")
 
     print("3. another document opened while a chunked append runs")
     ed.ok("project.open", {"path": doc_a, "discard": True})
@@ -254,6 +255,9 @@ def main():
     time.sleep(1.0)
     _, texts = undo_texts(ed, 10)
     check(not any(t.startswith("Append") for t in texts), "document B's undo history has no append step (%s)" % texts[-3:])
+    check(ed.ok("debug.orphan_models")["orphans"] == 0,
+          "the append keeps no timeline model of document A alive (it died with its document, not later with the tool)")
+
     ed.ok("debug.pace_chunks", {"pauseMs": -1, "maxItems": 0})
     ed.ok("app.ping")
     return finish()
