@@ -65,7 +65,7 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TERM="${TERM:-
     do_bundle() {
       ninja -C "$BLD" -j "$JOBS" install > "$LOG/install.log" 2>&1 || { echo "INSTALL FAILED (see $LOG/install.log)"; tail -20 "$LOG/install.log"; return 1; }
       local app="$BLD/bin/kdenlive.app/Contents"
-      ln -sfn "$KDEROOT/plugins" "$app/PlugIns"
+      # PlugIns: links into the Craft plugins, made by build-mlt.sh below (with this fork'"'"'s MLT modules)
       mkdir -p "$app/Resources"
       for d in "$KDEROOT"/share/*; do ln -sfn "$d" "$app/Resources/${d##*/}"; done
       # this build'"'"'s own data wins over what is in the Craft prefix, except for the shared trees it only adds a few files to
@@ -74,6 +74,9 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TERM="${TERM:-
       done
       for b in melt ffmpeg ffprobe ffplay; do [ -x "$KDEROOT/bin/$b" ] && ln -sfn "$KDEROOT/bin/$b" "$app/MacOS/$b"; done
       ln -sfn "$BLD/bin/kdenlive_render" "$app/MacOS/kdenlive_render"
+      # MLT with this fork'"'"'s fixes (agentic/dev/mlt): a private libmlt in the bundle, loaded before the Craft one
+      "$SRC/agentic/dev/mlt/build-mlt.sh" "$BLD/mlt" "$app" "$KDEROOT" "$app/MacOS/kdenlive" "$BLD/bin/kdenlive_render" \
+        || { echo "PRIVATE MLT FAILED"; return 1; }
       echo "bundle ready: $app/MacOS/kdenlive ($("$app/MacOS/kdenlive" --version 2>/dev/null | tail -1))"
     }
 

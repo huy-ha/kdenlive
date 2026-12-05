@@ -1,0 +1,73 @@
+diff --git a/src/framework/mlt_cache.c b/src/framework/mlt_cache.c
+index 938794a7..0a34fa5f 100644
+--- a/src/framework/mlt_cache.c
++++ b/src/framework/mlt_cache.c
+@@ -53,6 +53,7 @@ typedef struct mlt_cache_item_s
+     void *data;   /**< the opaque pointer to the cached data */
+     int size;     /**< the size of the cached data */
+     int refcount;              /**< a reference counter to control when destructor is called */
++    int is_garbage;            /**< the item was replaced in the active list and waits for its last release */
+     mlt_destructor destructor; /**< a function to release or destroy the cached data */
+ } mlt_cache_item_s;
+ 
+@@ -185,9 +186,23 @@ static void cache_object_close(mlt_cache cache, void *object, void *data)
+ void mlt_cache_item_close(mlt_cache_item item)
+ {
+     if (item) {
+-        pthread_mutex_lock(&item->cache->mutex);
+-        cache_object_close(item->cache, item->object, item->data);
+-        pthread_mutex_unlock(&item->cache->mutex);
++        mlt_cache cache = item->cache;
++        pthread_mutex_lock(&cache->mutex);
++        // Release exactly the reference this item gave out. (Closing by item->object and the
++        // item's *current* data released the reference of a newer data object when the item
++        // had been updated by mlt_cache_put() after an eviction, and never the old one.)
++        if (item->destructor && --item->refcount <= 0) {
++            item->destructor(item->data);
++            item->data = NULL;
++            item->destructor = NULL;
++            if (item->is_garbage) {
++                char key[19];
++                sprintf(key, "%p", (void *) item);
++                // frees the item
++                mlt_properties_set_data(cache->garbage, key, NULL, 0, NULL, NULL);
++            }
++        }
++        pthread_mutex_unlock(&cache->mutex);
+     }
+ }
+ 
+@@ -391,20 +406,25 @@ void mlt_cache_put(mlt_cache cache, void *object, void *data, int size, mlt_dest
+             mlt_properties_set_data(cache->active, key, item, 0, free, NULL);
+     }
+     if (item) {
+-        // If updating the cache item but not all references are released
+-        // copy the item to the garbage collection.
++        // If updating the cache item but not all references are released, move the item
++        // itself (the pointer the holders of those references have) to the garbage
++        // collection, keyed by its own address, and use a new item for the new data.
+         if (item->refcount > 0 && item->data) {
+-            mlt_cache_item orphan = calloc(1, sizeof(mlt_cache_item_s));
+-            if (orphan) {
++            mlt_cache_item fresh = calloc(1, sizeof(mlt_cache_item_s));
++            if (fresh) {
+                 mlt_log(NULL,
+                         MLT_LOG_DEBUG,
+                         "adding to garbage collection object %p data %p\n",
+                         item->object,
+                         item->data);
+-                *orphan = *item;
+-                sprintf(key, "%p", orphan->data);
+-                // We store in the garbage collection by data address, not the owner's!
+-                mlt_properties_set_data(cache->garbage, key, orphan, 0, free, NULL);
++                char gkey[19];
++                sprintf(gkey, "%p", (void *) item);
++                item->is_garbage = 1;
++                mlt_properties_set_data(cache->garbage, gkey, item, 0, free, NULL);
++                // detach the old item from the active list without freeing it
++                mlt_properties_set_data(cache->active, key, item, 0, NULL, NULL);
++                mlt_properties_set_data(cache->active, key, fresh, 0, free, NULL);
++                item = fresh;
+             }
+         }
+ 

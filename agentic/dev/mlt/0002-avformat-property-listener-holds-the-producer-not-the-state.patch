@@ -1,0 +1,83 @@
+diff --git a/src/modules/avformat/producer_avformat.c b/src/modules/avformat/producer_avformat.c
+index b638448d..439cbb42 100644
+--- a/src/modules/avformat/producer_avformat.c
++++ b/src/modules/avformat/producer_avformat.c
+@@ -168,7 +168,7 @@ static int video_codec_init(producer_avformat self, int index, mlt_properties pr
+ static void get_audio_streams_info(producer_avformat self);
+ static mlt_audio_format pick_audio_format(int sample_fmt);
+ static int pick_av_pixel_format(int *pix_fmt, int full_range);
+-static void property_changed(mlt_service owner, producer_avformat self, char *name);
++static void property_changed(mlt_service owner, mlt_producer producer, char *name);
+ 
+ static void init_mutexes(producer_avformat self)
+ {
+@@ -285,8 +285,11 @@ mlt_producer producer_avformat_init(mlt_profile profile, const char *service, ch
+                                       0,
+                                       (mlt_destructor) producer_avformat_close);
+                 mlt_properties_set_int(properties, "mute_on_pause", 0);
++                // Listen with the producer, not with this state: the cache can destroy the state
++                // (eviction, on any thread) while a property is being set; property_changed()
++                // takes a reference to the producer's current state for the time it uses it.
+                 mlt_events_listen(properties,
+-                                  self,
++                                  producer,
+                                   "property-changed",
+                                   (mlt_listener) property_changed);
+             }
+@@ -2064,7 +2067,7 @@ static int pick_av_pixel_format(int *pix_fmt, int full_range)
+     return 0;
+ }
+ 
+-static void property_changed(mlt_service owner, producer_avformat self, char *name)
++static void property_changed_state(producer_avformat self, const char *name)
+ {
+     if (self && name && self->parent) {
+         mlt_properties properties = MLT_PRODUCER_PROPERTIES(self->parent);
+@@ -2116,6 +2119,33 @@ static void property_changed(mlt_service owner, producer_avformat self, char *na
+     }
+ }
+ 
++static void property_changed(mlt_service owner, mlt_producer producer, char *name)
++{
++    (void) owner;
++    if (!producer || !name)
++        return;
++    // Only the properties property_changed_state() handles: other ones need no state.
++    if (strcmp("color_range", name) && strcmp("force_full_range", name)
++        && strcmp("set.force_full_luma", name) && strcmp("force_progressive", name)
++        && strcmp("force_tff", name) && strcmp("autorotate", name) && strcmp("lut", name)
++        && strcmp("video_index", name) && strcmp("vstream", name))
++        return;
++    if (!strcmp("video_index", name) || !strcmp("vstream", name)) {
++        // needs no state
++        mlt_properties properties = MLT_PRODUCER_PROPERTIES(producer);
++        if (mlt_properties_get_int(properties, "_probe_complete"))
++            mlt_properties_set_int(properties, "_probe_complete", 0);
++        return;
++    }
++    mlt_cache_item cache_item = mlt_service_cache_get(MLT_PRODUCER_SERVICE(producer),
++                                                      "producer_avformat");
++    producer_avformat self = mlt_cache_item_data(cache_item, NULL);
++    // Without a cached state there is nothing to update: a new state reads the properties.
++    if (self)
++        property_changed_state(self, name);
++    mlt_cache_item_close(cache_item);
++}
++
+ struct sliced_pix_fmt_conv_t
+ {
+     int width, height, slice_w;
+@@ -4612,10 +4642,9 @@ static void producer_avformat_close(producer_avformat self)
+ {
+     mlt_log_debug(NULL, "producer_avformat_close\n");
+ 
+-    pthread_mutex_lock(&self->close_mutex);
+-    if (self->parent && self->parent->close)
+-        mlt_events_disconnect(MLT_PRODUCER_PROPERTIES(self->parent), self);
+-    pthread_mutex_unlock(&self->close_mutex);
++    // No listener to disconnect: the "property-changed" listener belongs to the producer (see
++    // producer_avformat_init), and self->parent may already be gone when a state that a frame
++    // held is destroyed after its producer.
+ 
+     // Cleanup av contexts
+     av_packet_unref(&self->pkt);

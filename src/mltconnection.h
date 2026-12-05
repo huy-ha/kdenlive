@@ -37,14 +37,17 @@ public:
     /** @brief The smallest size wanted for MLT's global "producer_avformat" cache (the timeline's formula).
      *
      * The size actually set is at least the number of avformat producers alive (plus headroom, at most MLT's maximum of
-     * 200): creating or using a producer must never evict the state of another one that a frame still uses. MLT 7.43's
-     * cache destroys such a state while it is in use (mlt_cache_item_close() releases by the item's current data, so
-     * after an eviction and a re-put the old frame's release takes the new state's reference): crashes in producer_open
-     * and libavcodec on consumer threads whenever more producers exist than the cache holds. */
+     * 200), so that producers are rarely closed and reopened. This is for speed only. Safety comes from the patched MLT
+     * this fork bundles (agentic/dev/mlt): stock MLT 7.43's cache destroys an evicted producer's state while a frame
+     * still uses it (mlt_cache_item_close() releases by the item's current data, so after an eviction and a re-put the
+     * old frame's release takes the new state's reference), which crashed consumer threads in producer_avformat,
+     * libavformat and libavcodec whenever more producers were in use than the cache holds. */
     static void setAvformatCacheFloor(int size);
     /** @brief Avformat producers alive, and the cache size set (for diagnostics). */
     static int avformatProducersAlive();
     static int avformatCacheSize();
+    /** @brief The file of the MLT framework library this process loaded (the bundled patched one, or Craft's). */
+    static QString mltLibraryPath();
 
 protected:
     /** @brief Open connection to the MLT framework

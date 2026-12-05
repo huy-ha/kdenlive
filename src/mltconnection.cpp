@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "mltconnection.h"
+#include <dlfcn.h>
 #include "core.h"
 #include "kdenlivesettings.h"
 #include "mainwindow.h"
@@ -37,7 +38,11 @@ void applyAvformatCacheSize()
 {
     static std::mutex m; // creation and destruction happen on any thread
     std::lock_guard<std::mutex> lock(m);
-    const int want = qBound(4, qMax(s_avformatFloor.load(), s_avformatAlive.load() + kAvformatCacheHeadroom), kMltMaxCacheSize);
+    // KDL_AVFORMAT_CACHE_SIZE forces a fixed size: a small one makes evictions of producers in use constant, which is
+    // how the stress tests check that the MLT cache fix (agentic/dev/mlt) is in place.
+    static const int forced = qEnvironmentVariableIntValue("KDL_AVFORMAT_CACHE_SIZE");
+    const int want = forced > 0 ? qMin(forced, kMltMaxCacheSize)
+                                : qBound(4, qMax(s_avformatFloor.load(), s_avformatAlive.load() + kAvformatCacheHeadroom), kMltMaxCacheSize);
     if (mlt_service_cache_get_size(nullptr, "producer_avformat") != want) {
         mlt_service_cache_set_size(nullptr, "producer_avformat", want);
     }
@@ -75,6 +80,15 @@ void MltConnection::setAvformatCacheFloor(int size)
 int MltConnection::avformatProducersAlive()
 {
     return s_avformatAlive.load();
+}
+
+QString MltConnection::mltLibraryPath()
+{
+    Dl_info info;
+    if (dladdr(reinterpret_cast<void *>(&mlt_cache_item_close), &info) && info.dli_fname) {
+        return QString::fromLocal8Bit(info.dli_fname);
+    }
+    return QString();
 }
 
 int MltConnection::avformatCacheSize()
