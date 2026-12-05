@@ -87,6 +87,17 @@ def seq_clips(chat, track=None):
     return chat.tool('sequence.get', a).get('clips', [])
 
 
+# The list's floating "Latest" pill covers the bottom ~30 px of the conversation whenever it is not scrolled to the end, and
+# a card taller than the list (the colour card) is never at the end: the kit's ensure_visible may leave a control under
+# the pill, where a click jumps to the latest message instead. Scroll controls into view clear of it.
+PILL_CLEAR = 40
+
+
+def show(chat, cid, ctl):
+    """Scroll the control (a Rect from controls()) fully into the list, clear of the 'Latest' pill; its settled Rect."""
+    return chat.ensure_visible(cid, item=ctl, margin=PILL_CLEAR)
+
+
 def undo_index(chat):
     return chat.tool('project.undo_stack', {}).get('index')
 
@@ -241,7 +252,7 @@ def sec_color(chat):
     pad = chat.controls(cid, type='TempTintPad')
     if pad:
         u0 = undo_index(chat)
-        chat.click_control(pad[0])
+        chat.click_control(show(chat, cid, pad[0]))
         time.sleep(1.0)
         t2 = chat.tool('grade.get', {'clipId': clip})['grades'][0]['grade'].get('temp')
         check('color: a click on the pad writes nothing, temp stays 24.4 (E, color-2)', undo_index(chat) == u0 and abs(t2 - 24.4) < 0.01, (u0, undo_index(chat), t2))
@@ -381,13 +392,15 @@ def sec_wheels(chat):
     chat.ensure_visible(cid)
     disc = [d for d in chat.controls(cid, type='Disclosure')] or chat.controls(cid, text='Colour balance')
     if disc:
-        chat.click_control(disc[0])
+        d = show(chat, cid, disc[0])
+        lab = [x for x in Chat.inside(chat.card_items(cid), d, type='UiText') if x.get('text') == 'Colour balance']
+        chat.click_control(lab[0] if lab else d)     # the label: the row's centre may be under the pill
         time.sleep(0.8)
-        chat.ensure_visible(cid)
     wheels = chat.controls(cid, type='ColorWheel')
     check('wheels: three wheels shown', len(wheels) == 3, len(wheels))
     keys = ('exposure', 'shadows', 'highlights', 'balance')
     for w in wheels:
+        w = show(chat, cid, w)
         size = min(w['w'], w['h'])
         for label, (x, y) in (('puck', (w['x'] + size * 0.45, w['y'] + size * 0.4)), ('strip', (w['x'] + w['w'] - 8, w['y'] + size * 0.5))):
             g0 = grade_of(chat, clip)
@@ -400,7 +413,7 @@ def sec_wheels(chat):
     # a drag on the Mid strip writes only exposure, starting from the true 2.0 (not from the strip's clamped end)
     mid = [w for w in wheels if 'Mid' in str(w.get('label'))]
     if mid:
-        w = mid[0]
+        w = show(chat, cid, mid[0])
         size = min(w['w'], w['h'])
         sx = w['x'] + w['w'] - 8
         g0 = grade_of(chat, clip)
@@ -414,7 +427,7 @@ def sec_wheels(chat):
     # arrow keys on the Shadows wheel: one undo step, balance only
     sh = [w for w in wheels if w.get('label') == 'Shadows']
     if sh:
-        w = sh[0]
+        w = show(chat, cid, sh[0])
         size = min(w['w'], w['h'])
         chat.click(w['x'] + size * 0.5, w['y'] + size * 0.5)
         time.sleep(0.5)
@@ -441,7 +454,7 @@ def sec_keys(chat):
     time.sleep(1.2)
     chat.ensure_visible(cid)
     for lab, step, key in (('Exposure', 0.05, 'exposure'), ('Saturation', 0.01, 'saturation')):
-        e = [x for x in chat.controls(cid, type='Slider') if x.get('label') == lab][0]
+        e = show(chat, cid, [x for x in chat.controls(cid, type='Slider') if x.get('label') == lab][0])
         chat.click_control(e)
         time.sleep(0.5)
         v0 = grade_of(chat, clip).get(key, 0 if key == 'exposure' else 1)
@@ -464,7 +477,7 @@ def sec_audio9(chat):
     items, rows = audio_rows(chat, aid)
     clip = str(chat.card_eval(aid, 'card.payload.clips[0].clipId !== undefined ? card.payload.clips[0].clipId : card.payload.clips[0].id'))
     row = rows[0]
-    s = Chat.inside(items, row, type='Slider')[0]
+    s = show(chat, aid, Chat.inside(items, row, type='Slider')[0])
     chat.click(s['x'] + s['w'] * 0.5, s.cy)
     time.sleep(0.6)
     results = []
@@ -617,9 +630,7 @@ def sec_restart(chat, inst, start_kw, rounds=3):
     chat.ensure_visible(c)
     sl = [x for x in chat.controls(c, type='Slider') if x.get('label') == 'Saturation']
     if sl:
-        chat.ensure_visible(c, item=sl[0])
-        sl = [x for x in chat.controls(c, type='Slider') if x.get('label') == 'Saturation']
-        chat.click_control(sl[0])
+        chat.click_control(show(chat, c, sl[0]))
         time.sleep(0.4)
         chat.key('Right')
         time.sleep(1.5)

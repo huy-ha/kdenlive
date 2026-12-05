@@ -125,8 +125,10 @@ ColumnLayout {
             Layout.preferredHeight: Theme.padSize * 3 / 4
             readonly property real span: 20
             baseKelvin: cc.baseKelvin
-            Binding on temp { value: Math.max(-1, Math.min(1, cc.v("temp", 0) / pad.span)) }
-            Binding on tint { value: Math.max(-1, Math.min(1, cc.v("tint", 0) / pad.span)) }
+            // the true value, also beyond the pad's span: the pad pins its puck at the edge and a drag starts from the true
+            // value (clamping here made a 3 px drag cut 12000 K to 9500 K)
+            Binding on temp { value: cc.v("temp", 0) / pad.span }
+            Binding on tint { value: cc.v("tint", 0) / pad.span }
             function patch(t, n) { return { temp: Math.round(t * span * 10) / 10, tint: Math.round(n * span * 10) / 10 } }
             onEdited: (t, n) => cc.edited(patch(t, n))
             onCommitted: (t, n) => cc.committed(patch(t, n), "White balance " + cc.kelvinText(t * span) + ", tint " + cc.signedStr(n * span, 1))
