@@ -168,6 +168,12 @@ void TimelineTabs::connectCurrent(int ix)
 
 void TimelineTabs::doConnectCurrent(int ix, bool openInMonitor)
 {
+    // agentic fork: switching sequences changes the previous tractor (transparent background) and the monitor's
+    // producer: the consumer reads neither meanwhile (see Monitor::park())
+    std::unique_ptr<MonitorParker> parker;
+    if (openInMonitor && pCore->currentDoc() && !pCore->currentDoc()->loading && !pCore->currentDoc()->closing && !pCore->closing) {
+        parker = std::make_unique<MonitorParker>();
+    }
     QMutexLocker lk(&m_lock);
     Q_EMIT selectionStateChanged({});
     QUuid previousTab = QUuid();

@@ -14,7 +14,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "scopes/sharedframe.h"
 #include "widgets/timecodedisplay.h"
 
+#include <QElapsedTimer>
 #include <QMutex>
+#include <QPointer>
 #include <QTimer>
 #include <QToolBar>
 #include <QWidgetAction>
@@ -78,6 +80,19 @@ public:
 
     QTimer refreshMonitorTimer;
     bool locked{false};
+    /** @brief agentic fork: stop reading the displayed producer before its timeline is replaced, closed or rebuilt.
+     *
+     * MLT's contract: a running consumer's read-ahead thread walks the whole graph (tractor, multitrack, track tractors,
+     * transitions) without the GUI thread's locks; a graph that is closed or restructured must first be disconnected
+     * from a stopped consumer, as ProjectManager::closeCurrentDocument() does with setProducer(QUuid(), nullptr).
+     * park() stops the consumer (joining its thread) and leaves it on a black clip; setProducer() calls made while
+     * parked are recorded instead of restarting it. unpark() applies the last recorded one (or re-attaches the timeline
+     * shown before, if it is still open), at the position and play state it had. Nestable; see MonitorParker. */
+    void park();
+    void unpark();
+    /** @brief Stop the consumer for real (purge, mlt_consumer_stop joins its threads); used at quit */
+    void stopConsumer();
+    bool isParked() const { return m_parkDepth > 0; }
     void resetProfile();
     /** @brief Rebuild consumers after a property change */
     void resetConsumer(bool fullReset);
@@ -296,6 +311,18 @@ private:
     QAction *m_markIn;
     QAction *m_markOut;
     QUuid m_displayedUuid;
+    int m_parkDepth{0};
+    QElapsedTimer m_parkTimer;
+    struct Parked
+    {
+        QUuid uuid;
+        int position{0};
+        bool playing{false};
+        bool pending{false};
+        QUuid pendingUuid;
+        std::shared_ptr<Mlt::Producer> pendingProducer;
+        int pendingPosition{-1};
+    } m_parked;
     bool m_dirty{false};
     QMutex m_openMutex;
     QString m_activeControllerId;
@@ -472,4 +499,19 @@ Q_SIGNALS:
     void effectRotationChanged(double rotation);
     void profileUpdated();
     void activeClipIdChanged();
+};
+
+/** @brief agentic fork: parks the project monitor for the lifetime of the object (see Monitor::park()). Use it around
+ *  every change that closes, replaces or rebuilds a timeline the project monitor may be reading. Nests; does nothing
+ *  without a GUI. */
+class MonitorParker
+{
+public:
+    MonitorParker();
+    ~MonitorParker();
+    MonitorParker(const MonitorParker &) = delete;
+    MonitorParker &operator=(const MonitorParker &) = delete;
+
+private:
+    QPointer<Monitor> m_monitor;
 };

@@ -6409,7 +6409,7 @@ bool TimelineModel::replantCompositions(int currentCompo, bool updateView)
     });
     // replant
     QScopedPointer<Mlt::Field> field(m_tractor->field());
-    field->lock();
+    m_tractor->lock();
 
     // Unplant track compositing
     mlt_service nextservice = mlt_service_get_producer(field->get_service());
@@ -6451,7 +6451,7 @@ bool TimelineModel::replantCompositions(int currentCompo, bool updateView)
         mlt_service consumer = mlt_service_consumer(transition.get_service());
         Q_ASSERT(consumer != nullptr);
         if (ret != 0) {
-            field->unlock();
+            m_tractor->unlock();
             return false;
         }
     }
@@ -6492,7 +6492,7 @@ bool TimelineModel::replantCompositions(int currentCompo, bool updateView)
             mlt_service consumer = mlt_service_consumer(transition.get_service());
             Q_ASSERT(consumer != nullptr);
             if (ret != 0) {
-                field->unlock();
+                m_tractor->unlock();
                 return false;
             }
         }
@@ -6506,7 +6506,7 @@ bool TimelineModel::replantCompositions(int currentCompo, bool updateView)
     }
     qDeleteAll(audioCompositions);
 
-    field->unlock();
+    m_tractor->unlock();
     if (updateView) {
         QModelIndex modelIndex = makeCompositionIndexFromID(currentCompo);
         notifyChange(modelIndex, modelIndex, ItemATrack);

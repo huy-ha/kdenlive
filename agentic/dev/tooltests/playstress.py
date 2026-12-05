@@ -14,6 +14,16 @@ Synthetic media only (ffmpeg test patterns with tones; two of them 4K so that de
 sequence of 30 clips on two video tracks (their audio on the audio tracks), a second sequence, a proposal copy, all open
 in tabs. Then the project monitor loops playback while --threads client threads hammer the chosen operations.
 Exit code 0 when the application survived every run; 1 when it crashed (the crash log path is printed).
+
+Teardown reproducer (sequences closed, rebuilt, switched and the document replaced while the viewer plays; it crashed on
+consumer_read_ahead_thread in mlt_tractor.c producer_get_frame until the project monitor was parked around those
+changes, Monitor::park()):
+
+  python3 agentic/dev/tooltests/playstress.py --build ... --instance hunt --out DIR --runs 3 --minutes 5 --threads 12 \
+      --ops restore,switch,save,undo,frame_full,sheet
+
+--stall N measures what the parking costs the artist (playback stop per switch, undo/redo of a copy, restore).
+Quitting while tools render: quitstress.py.
 """
 import argparse
 import glob
@@ -256,6 +266,41 @@ def timing(st, n):
             print("   TIMING %-8s %-55s median %.2f s  worst %.2f s  (%d calls, %d failed)" % ("playing" if playing else "idle", name, ts[len(ts) // 2], ts[-1], n, fails), flush=True)
 
 
+def stall(st, n):
+    """How long the artist's playback stops for the operations that park the project monitor (Monitor::park(): the
+    consumer is stopped before a timeline is closed, rebuilt, switched or the document replaced, and restarted after).
+    The application logs each park ("project monitor parked N ms"); one operation at a time, the viewer playing."""
+    import re
+    rnd = random.Random(9)
+
+    def parked(since):
+        r = st.ok("debug.log", {"since": since, "grep": "project monitor parked"})
+        return [int(m) for m in re.findall(r"parked (\d+) ms", r.get("text", ""))], int(r.get("lastSeq", since))
+
+    seq = int(st.ok("debug.log", {"tail": 1}).get("lastSeq", 0))
+    ops = [("sequence switch (sequence.activate)", lambda: st.call("sequence.activate", {"sequence": rnd.choice(st.seqs[1:] or st.seqs)}, USER)),
+           ("undo + redo of the proposal copy", lambda: (st.call("project.undo_stack", {"do": "undo"}, USER), st.call("project.undo_stack", {"do": "redo"}, USER))),
+           ("document restore (project.open, same file)", lambda: st.call("project.open", {"path": st.doc, "discard": True}))]
+    for name, fn in ops:
+        ms, wall = [], []
+        for _ in range(n):
+            st.call("sequence.activate", {"sequence": st.seqs[0]}, USER)
+            time.sleep(0.6)  # the viewer takes a newly shown sequence 250 ms later (Monitor::updateTimelineProducer), pausing it
+            st.play()
+            time.sleep(1.0)
+            _, seq = parked(seq)
+            t0 = time.monotonic()
+            fn()
+            wall.append(time.monotonic() - t0)
+            time.sleep(0.5)
+            got, seq = parked(seq)
+            ms += got
+            st.refresh()
+        ms.sort()
+        wall.sort()
+        print("   STALL %-45s parks %3d  median %4d ms  worst %4d ms  (call median %.2f s)" % (name, len(ms), ms[len(ms) // 2] if ms else 0, ms[-1] if ms else 0, wall[len(wall) // 2]), flush=True)
+
+
 def crash_reports_since(t):
     d = os.path.expanduser("~/Library/Logs/DiagnosticReports")
     return sorted(p for p in glob.glob(os.path.join(d, "kdenlive-*.ips")) if os.path.getmtime(p) >= t)
@@ -283,6 +328,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--timing", type=int, default=0, help="instead of the stress: time N calls each of the exact-frame tools, idle and playing")
+    ap.add_argument("--stall", type=int, default=0, help="instead of the stress: measure the playback stall of N sequence switches, "
+                    "undo/redo of a sequence copy and document restores")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     ops = [o for o in a.ops.split(",") if o]
@@ -317,6 +364,11 @@ def main():
                 continue
             st.dead = "during setup: %s" % e
         elapsed = 0.0
+        if a.stall and not st.dead:
+            stall(st, a.stall)
+            if a.build:
+                app_ctl(a, "stop")
+            continue
         if a.timing and not st.dead:
             timing(st, a.timing)
             if a.build:

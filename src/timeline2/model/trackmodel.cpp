@@ -2638,9 +2638,9 @@ void TrackModel::syncronizeMixes(bool finalMove)
             qDebug() << "=== CLIPS: " << firstClip << " / " << secondClipId << " ARE MISSING!!!!";
             Mlt::Transition &transition = *static_cast<Mlt::Transition *>(m_sameCompositions[secondClipId]->getAsset());
             QScopedPointer<Mlt::Field> field(m_track->field());
-            field->lock();
+            m_track->lock();
             field->disconnect_service(transition);
-            field->unlock();
+            m_track->unlock();
             toDelete << secondClipId;
             m_mixList.remove(firstClip);
             continue;
@@ -2659,9 +2659,9 @@ void TrackModel::syncronizeMixes(bool finalMove)
         Mlt::Transition &transition = *static_cast<Mlt::Transition *>(m_sameCompositions[secondClipId]->getAsset());
         if (mixIn == mixOut) {
             QScopedPointer<Mlt::Field> field(m_track->field());
-            field->lock();
+            m_track->lock();
             field->disconnect_service(transition);
-            field->unlock();
+            m_track->unlock();
             toDelete << secondClipId;
             m_mixList.remove(firstClip);
         } else {
@@ -2784,9 +2784,9 @@ bool TrackModel::loadMix(Mlt::Transition *t)
         cid2 = getClipByPosition(out, reverse ? 1 : 0);
         if (cid1 < 0 || cid2 < 0) {
             QScopedPointer<Mlt::Field> field(m_track->field());
-            field->lock();
+            m_track->lock();
             field->disconnect_service(*t);
-            field->unlock();
+            m_track->unlock();
             return false;
         }
     } else {
@@ -2802,9 +2802,9 @@ bool TrackModel::loadMix(Mlt::Transition *t)
             (m_allClips[cid1]->getPosition() + m_allClips[cid1]->getPlaytime()) > (m_allClips[cid2]->getPosition() + m_allClips[cid2]->getPlaytime())) {
             // Impossible mix, remove
             QScopedPointer<Mlt::Field> field(m_track->field());
-            field->lock();
+            m_track->lock();
             field->disconnect_service(*t);
-            field->unlock();
+            m_track->unlock();
             return false;
         }
     }
@@ -2900,9 +2900,9 @@ void TrackModel::switchMix(int cid, const QString &composition, Fun &undo, Fun &
         int out = transition.get_out();
         int mixCutPos = transition.get_int("kdenlive:mixcut");
         QScopedPointer<Mlt::Field> field(m_track->field());
-        field->lock();
+        m_track->lock();
         field->disconnect_service(transition);
-        field->unlock();
+        m_track->unlock();
         m_sameCompositions.erase(cid);
         if (auto ptr = m_parent.lock()) {
             std::unique_ptr<Mlt::Transition> t = TransitionsRepository::get()->getTransition(composition);
@@ -2931,9 +2931,9 @@ void TrackModel::switchMix(int cid, const QString &composition, Fun &undo, Fun &
         int in = transition.get_in();
         int out = transition.get_out();
         QScopedPointer<Mlt::Field> field(m_track->field());
-        field->lock();
+        m_track->lock();
         field->disconnect_service(transition);
-        field->unlock();
+        m_track->unlock();
         m_sameCompositions.erase(cid);
         if (auto ptr = m_parent.lock()) {
             std::unique_ptr<Mlt::Transition> t = TransitionsRepository::get()->getTransition(currentAsset);

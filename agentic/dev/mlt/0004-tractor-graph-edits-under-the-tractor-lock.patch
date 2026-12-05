@@ -1,0 +1,125 @@
+diff --git a/src/framework/mlt_field.c b/src/framework/mlt_field.c
+index 70e98a50..463ab443 100644
+--- a/src/framework/mlt_field.c
++++ b/src/framework/mlt_field.c
+@@ -168,6 +168,9 @@ mlt_properties mlt_field_properties(mlt_field self)
+ 
+ int mlt_field_plant_filter(mlt_field self, mlt_filter that, int track)
+ {
++    // A consumer reads the graph under the tractor's lock (mlt_service_get_frame): change it under the same lock
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self->tractor));
++
+     // Connect the filter to the last producer
+     int result = mlt_filter_connect(that, self->producer, track);
+ 
+@@ -183,6 +186,7 @@ int mlt_field_plant_filter(mlt_field self, mlt_filter that, int track)
+         mlt_events_fire(mlt_field_properties(self), "service-changed", mlt_event_data_none());
+     }
+ 
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self->tractor));
+     return result;
+ }
+ 
+@@ -198,6 +202,9 @@ int mlt_field_plant_filter(mlt_field self, mlt_filter that, int track)
+ 
+ int mlt_field_plant_transition(mlt_field self, mlt_transition that, int a_track, int b_track)
+ {
++    // A consumer reads the graph under the tractor's lock (mlt_service_get_frame): change it under the same lock
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self->tractor));
++
+     // Connect the transition to the last producer
+     int result = mlt_transition_connect(that, self->producer, a_track, b_track);
+ 
+@@ -213,6 +220,7 @@ int mlt_field_plant_transition(mlt_field self, mlt_transition that, int a_track,
+         mlt_events_fire(mlt_field_properties(self), "service-changed", mlt_event_data_none());
+     }
+ 
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self->tractor));
+     return result;
+ }
+ 
+@@ -240,6 +248,8 @@ void mlt_field_close(mlt_field self)
+ 
+ void mlt_field_disconnect_service(mlt_field self, mlt_service service)
+ {
++    // Under the tractor's lock, as the plants: a consumer never sees the chain half re-linked
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self->tractor));
+     mlt_service p = mlt_service_producer(service);
+     mlt_service c = mlt_service_consumer(service);
+     int i;
+@@ -259,5 +269,6 @@ void mlt_field_disconnect_service(mlt_field self, mlt_service service)
+     default:
+         break;
+     }
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self->tractor));
+     mlt_events_fire(mlt_field_properties(self), "service-changed", mlt_event_data_none());
+ }
+diff --git a/src/framework/mlt_service.c b/src/framework/mlt_service.c
+index b0f3cb0a..8b2f94ab 100644
+--- a/src/framework/mlt_service.c
++++ b/src/framework/mlt_service.c
+@@ -97,7 +97,12 @@ int mlt_service_init(mlt_service self, void *child)
+         mlt_events_init(&self->parent);
+         mlt_events_register(&self->parent, "service-changed");
+         mlt_events_register(&self->parent, "property-changed");
+-        pthread_mutex_init(&((mlt_service_base *) self->local)->mutex, NULL);
++        // Recursive: a thread that holds a service's lock (around a graph edit, or in get_frame) may lock it again
++        pthread_mutexattr_t attr;
++        pthread_mutexattr_init(&attr);
++        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
++        pthread_mutex_init(&((mlt_service_base *) self->local)->mutex, &attr);
++        pthread_mutexattr_destroy(&attr);
+     }
+ 
+     return error;
+diff --git a/src/framework/mlt_tractor.c b/src/framework/mlt_tractor.c
+index 66c95114..d18cf31f 100644
+--- a/src/framework/mlt_tractor.c
++++ b/src/framework/mlt_tractor.c
+@@ -245,7 +245,11 @@ int mlt_tractor_connect(mlt_tractor self, mlt_service producer)
+ 
+ int mlt_tractor_set_track(mlt_tractor self, mlt_producer producer, int index)
+ {
+-    return mlt_multitrack_connect(mlt_tractor_multitrack(self), producer, index);
++    // A consumer reads the tracks under the tractor's lock (mlt_service_get_frame): change them under the same lock
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self));
++    int error = mlt_multitrack_connect(mlt_tractor_multitrack(self), producer, index);
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self));
++    return error;
+ }
+ 
+ /** Insert a producer before a specific track.
+@@ -261,6 +265,8 @@ int mlt_tractor_set_track(mlt_tractor self, mlt_producer producer, int index)
+ 
+ int mlt_tractor_insert_track(mlt_tractor self, mlt_producer producer, int index)
+ {
++    // The track list and the transitions' track indices change together, under the lock a consumer reads them with
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self));
+     int error = mlt_multitrack_insert(mlt_tractor_multitrack(self), producer, index);
+     if (!error) {
+         // Update the track indices of transitions and track filters.
+@@ -287,6 +293,7 @@ int mlt_tractor_insert_track(mlt_tractor self, mlt_producer producer, int index)
+             service = mlt_service_producer(service);
+         }
+     }
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self));
+     return error;
+ }
+ 
+@@ -300,6 +307,8 @@ int mlt_tractor_insert_track(mlt_tractor self, mlt_producer producer, int index)
+ 
+ int mlt_tractor_remove_track(mlt_tractor self, int index)
+ {
++    // The track list and the transitions' track indices change together, under the lock a consumer reads them with
++    mlt_service_lock(MLT_TRACTOR_SERVICE(self));
+     int error = mlt_multitrack_disconnect(mlt_tractor_multitrack(self), index);
+     if (!error) {
+         // Update the track indices of transitions and track filters.
+@@ -329,6 +338,7 @@ int mlt_tractor_remove_track(mlt_tractor self, int index)
+             service = mlt_service_producer(service);
+         }
+     }
++    mlt_service_unlock(MLT_TRACTOR_SERVICE(self));
+     return error;
+ }
+ 

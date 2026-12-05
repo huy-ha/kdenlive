@@ -21,6 +21,7 @@
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "macros.hpp"
+#include "monitor/monitor.h"
 #include "profiles/profilemodel.hpp"
 #include "project/projectmanager.h"
 #include "timeline2/model/groupsmodel.hpp"
@@ -393,6 +394,7 @@ void duplicateSequence(const QUuid &source, const QString &name, const QString &
         auto newClip = binClip(binId);
         if (newClip && newClip->clipType() == ClipType::Timeline) {
             // build the timeline model (a tab) so that it saves correctly, then go back to the sequence shown before
+            MonitorParker parked;
             const QUuid active = pCore->currentTimelineId();
             pCore->projectManager()->openTimeline(binId, -1, newClip->getSequenceUuid(), -1, true, nullptr, false);
             if (!active.isNull() && active != newClip->getSequenceUuid() && pCore->currentDoc()->getTimeline(active, true)) {
@@ -435,6 +437,7 @@ void duplicateSequence(const QUuid &source, const QString &name, const QString &
         return true;
     };
     UPDATE_UNDO_REDO_NOLOCK(reopenTab, closeTab, undo, redo);
+    parkMonitorAround(undo, redo);
     push(undo, redo, undoText);
     if (auto c = binClip(newId); c && c->statusReady()) {
         callBack(newId);
@@ -534,11 +537,13 @@ void registerSequenceTools()
             }
             const int video = qBound(0, integer(args, "videoTracks", 2), 20);
             const int audio = qBound(0, integer(args, "audioTracks", 2), 20);
+            MonitorParker parked;
             const QString id = ClipCreator::createPlaylistClipWithUndo(str(args, "name"), {audio, video}, folder, pCore->projectItemModel(), undo, redo);
             if (id.isEmpty() || id == QLatin1String("-1")) {
                 undo();
                 return fail(QStringLiteral("the sequence could not be created"));
             }
+            parkMonitorAround(undo, redo);
             push(undo, redo, QStringLiteral("Create sequence %1").arg(str(args, "name")));
             auto clip = binClip(id);
             const QUuid uuid = clip ? clip->getSequenceUuid() : QUuid();
