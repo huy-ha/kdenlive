@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <list>
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -189,7 +191,9 @@ private:
     /** human words for a tool step of the task card ("Looking at Picnic by the lake") */
     static QString humanStep(const QString &tool, const QJsonObject &input);
 
-    QList<Task> m_tasks;
+    // std::list: elements never move, so a Task * / Task & stays valid across appends (a QList reallocates and moved
+    // them: a pointer from task() was once used after an append). Only the trim in startTask() and agent reset erase.
+    std::list<Task> m_tasks;
     QString m_runningId;
     QPointer<AgentProcess> m_editor;      // the running task's process
     QPointer<AgentProcess> m_editorSpare; // pre-started for the next task

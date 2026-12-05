@@ -640,7 +640,7 @@ void registerLibraryTools()
                 int next{0};
                 QPointer<KdenliveDoc> doc;
                 std::weak_ptr<ProjectItemModel> model;
-                std::shared_ptr<DocUndoStack> stack;
+                std::weak_ptr<DocUndoStack> stack; // weak: see sequence.append (nothing of a closed document is kept alive here)
                 bool macro{false};
                 int hold{0};
                 QString folder;
@@ -724,11 +724,17 @@ void registerLibraryTools()
                 auto closeMacro = [state]() {
                     if (state->macro) {
                         state->macro = false;
-                        state->stack->endMacro();
+                        if (auto stack = state->stack.lock()) {
+                            stack->endMacro();
+                        }
                     }
                 };
                 auto stop = [&](const QString &e) {
                     closeMacro();
+                    // what was not pushed yet references the stopped document's models: drop it now, not when the
+                    // last copy of this state happens to go
+                    state->undo = []() { return true; };
+                    state->redo = []() { return true; };
                     ToolRegistry::self()->endHold(state->hold);
                     reply.fail(e);
                     *step = nullptr;
@@ -782,8 +788,8 @@ void registerLibraryTools()
                 }
                 if (!newIds.isEmpty()) {
                     // the chunk's clips (and, with the first, the folder it made) become part of the one undo step
-                    if (!state->macro && state->stack) {
-                        state->stack->beginMacro(QStringLiteral("Import %1 clips").arg(state->files.size()));
+                    if (auto stack = state->stack.lock(); !state->macro && stack) {
+                        stack->beginMacro(QStringLiteral("Import %1 clips").arg(state->files.size()));
                         state->macro = true;
                     }
                     push(state->undo, state->redo, QStringLiteral("Import"));

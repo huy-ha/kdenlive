@@ -34,6 +34,18 @@ public:
      */
     static void refreshLumas();
 
+    /** @brief The smallest size wanted for MLT's global "producer_avformat" cache (the timeline's formula).
+     *
+     * The size actually set is at least the number of avformat producers alive (plus headroom, at most MLT's maximum of
+     * 200): creating or using a producer must never evict the state of another one that a frame still uses. MLT 7.43's
+     * cache destroys such a state while it is in use (mlt_cache_item_close() releases by the item's current data, so
+     * after an eviction and a re-put the old frame's release takes the new state's reference): crashes in producer_open
+     * and libavcodec on consumer threads whenever more producers exist than the cache holds. */
+    static void setAvformatCacheFloor(int size);
+    /** @brief Avformat producers alive, and the cache size set (for diagnostics). */
+    static int avformatProducersAlive();
+    static int avformatCacheSize();
+
 protected:
     /** @brief Open connection to the MLT framework
         This constructor should be called only once

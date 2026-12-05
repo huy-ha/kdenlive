@@ -4,6 +4,7 @@
 */
 
 #include "timelinemodel.hpp"
+#include "mltconnection.h"
 #include "assets/model/assetparametermodel.hpp"
 #include "bin/model/markerlistmodel.hpp"
 #include "bin/model/markersortmodel.h"
@@ -5376,7 +5377,7 @@ void TimelineModel::registerTrack(std::shared_ptr<TrackModel> track, int pos, bo
     m_iteratorTable[id] = it;
     endInsertRows();
     int cache = int(QThread::idealThreadCount()) + int(m_allTracks.size() + 1) * 2;
-    mlt_service_cache_set_size(nullptr, "producer_avformat", qMax(4, cache));
+    MltConnection::setAvformatCacheFloor(cache); // [crash] raised to the number of producers alive
 }
 
 void TimelineModel::registerClip(const std::shared_ptr<ClipModel> &clip, bool registerProducer)
@@ -5417,7 +5418,7 @@ Fun TimelineModel::deregisterTrack_lambda(int id)
             // Finish operation
             endRemoveRows();
             int cache = int(QThread::idealThreadCount()) + int(m_allTracks.size() + 1) * 2;
-            mlt_service_cache_set_size(nullptr, "producer_avformat", qMax(4, cache));
+            MltConnection::setAvformatCacheFloor(cache); // [crash] raised to the number of producers alive
         }
         return true;
     };

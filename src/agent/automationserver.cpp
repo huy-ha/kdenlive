@@ -19,10 +19,15 @@
 #include "doc/kdenlivedoc.h"
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "mainwindow.h"
+#include "mltconnection.h"
 #include "monitor/monitor.h"
 #include "profiles/profilemodel.hpp"
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
+
+namespace AgentTools {
+int orphanToolModels(); // tools_common.h
+}
 
 #include <KActionCollection>
 
@@ -672,6 +677,19 @@ void AutomationServer::registerTools()
         t.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
             ToolRegistry::setChunkPacing(a.value(QLatin1String("pauseMs")).toInt(-1), a.value(QLatin1String("maxItems")).toInt(0));
             return QJsonObject{{QStringLiteral("pauseMs"), a.value(QLatin1String("pauseMs")).toInt(-1)}, {QStringLiteral("maxItems"), a.value(QLatin1String("maxItems")).toInt(0)}};
+        };
+        registry->add(t);
+        t = ToolSpec();
+        t.name = QStringLiteral("debug.orphan_models");
+        t.effect = ToolSpec::Read;
+        t.agent = false;
+        t.description = QStringLiteral("Developer mode only: how many timeline models handed out to tools are still alive although their document was "
+                                       "closed or replaced (must be 0 once a switch has settled); also the avformat producers alive and MLT's avformat cache size.");
+        t.schema = TR::obj();
+        t.run = [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            return QJsonObject{{QStringLiteral("orphans"), AgentTools::orphanToolModels()},
+                               {QStringLiteral("avformatProducers"), MltConnection::avformatProducersAlive()},
+                               {QStringLiteral("avformatCache"), MltConnection::avformatCacheSize()}};
         };
         registry->add(t);
         t = ToolSpec();

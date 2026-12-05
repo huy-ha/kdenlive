@@ -96,6 +96,9 @@ std::shared_ptr<TimelineItemModel> resolveTimeline(const QJsonObject &args, cons
 /** @brief Resolve a sequence reference (uuid, bin id, name) to its uuid; empty value = active. */
 QUuid sequenceUuid(const QJsonValue &ref, QString *error);
 std::shared_ptr<TimelineItemModel> loadTimeline(const QUuid &uuid, QString *error);
+/** Timeline models the tools have handed out that are still alive although their document is closed or no longer the
+ *  current one (developer check: a tool must never keep the last reference to a model past its document). */
+int orphanToolModels();
 /** Make a sequence (or, in a proposal context with an empty name, the proposal's copy) the current timeline and
  *  bring the Project Monitor to the front, so the viewer follows what a card or tool just changed or showed. */
 void showSequenceInViewer(const QString &sequence, const ToolContext &ctx);
