@@ -41,7 +41,8 @@ CardFrame {
     // merging or deleting it now would take a half-made sequence. The global chat.busy is deliberately not used.
     // (a stale flag in a card restored after a quit is ignored: nothing works while the chat is idle)
     readonly property bool revising: busyAction === "revise" || (p.revising === true && typeof chat !== "undefined" && !!chat && chat.busy)
-    readonly property string waitTip: "Wait for the revision to finish"
+    readonly property bool unfinishedOpen: status === "open" && cardState === "error" && actionable
+    readonly property string waitTip: "The assistant is still working on this version. It can be kept or discarded when it has finished."
     readonly property bool retried: ui && ui.retried === true
     // header state for an open proposal, at every width (CardFrame has no word for "live"; done/error keep its own)
     readonly property string openWord: !open ? "" : revising ? "Revising" : previewing ? "Previewing" : "Ready to review"
@@ -483,15 +484,17 @@ CardFrame {
         PromptField {
             id: reviseField
             Layout.fillWidth: true
-            visible: card.open
-            placeholder: "Ask for a change to this proposal"
+            // repair2b: an unfinished version (a stopped task) can be continued from its card too; when that revision
+            // finishes well the card is ready to review again
+            visible: card.open || card.unfinishedOpen
+            placeholder: card.unfinishedOpen ? "Ask to continue this unfinished version" : "Ask for a change to this proposal"
             sendTooltip: "Ask for a revision"
             busy: card.busyAction === "revise"
             onSubmitted: (t) => card.revise(t)
         }
         UiText {
             Layout.fillWidth: true
-            visible: card.open && card.ui && (card.ui.revision || "").length > 0
+            visible: (card.open || card.unfinishedOpen) && card.ui && (card.ui.revision || "").length > 0
             role: "label"
             color: Theme.text3
             elide: Text.ElideRight

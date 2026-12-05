@@ -922,10 +922,9 @@ void resolveProposalSequence(QUuid &uuid, QString &bin)
         return;
     }
     if (!uuid.isNull()) {
-        const QString b = pm->getSequenceId(uuid);
-        if (!b.isEmpty()) {
-            bin = b;
-        }
+        // the uuid decides: a sequence no longer in the document leaves no bin id, so the record never resolves to
+        // whatever sequence the old (renumbered) bin id names now (repair2b, AC-2)
+        bin = pm->getSequenceId(uuid);
         return;
     }
     if (auto c = binClip(bin)) {

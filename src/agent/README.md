@@ -632,9 +632,14 @@ live in the document property `agentic:proposals` (saved with the document; chan
 merge / discard / undo_merge` take it: a version of a document that is not open is refused ("This version is in the
 document '<name>', which is not open ..."), never confused with the open document's proposal of the same id; the card
 says so and offers "Open '<name>'". While a queued or running agent task works on a version (a revision asked from its
-card, or a task that continued it: `AgentRuntime::proposalHolder`), `proposal.merge` and `proposal.discard` refuse it
-("The assistant is still working on this version ..."), and the card's `revising` flag (set by the runtime) shows
-"Revising" with Merge / Discard waiting. An agent's edit routed to a version that is no longer open is refused whatever
+card, the task that made it, or a task that continued it: `AgentRuntime::proposalHolder`), `proposal.merge` and
+`proposal.discard` refuse it ("The assistant is still working on this version ...") to the artist always (actor user),
+and the card's `revising` flag (set by the runtime, and by `ui.card` when a card is posted while its version is held)
+shows "Revising" with Merge / Discard waiting and saying why. A card's own calls always run as the artist without the
+posting task's id (`ChatController::call`), so a revision typed on a card a task posted starts a new task on that
+version; an unfinished version (a stopped task) can be continued from its card the same way, and is ready to review
+again when that revision ends well. Proposal records resolve their sequences by uuid only: a uuid no longer in the
+document leaves the record without a sequence (refused), never the sequence its old bin id names now. An agent's edit routed to a version that is no longer open is refused whatever
 sequence it names (a merged copy is the current version). A version from a task that was cancelled or failed is marked
 on its card (`incomplete`, card state error, "Stopped after N steps; this version is unfinished."): Preview and Discard,
 no Merge. One card per version: a second `ui.card` post for the same proposal (and document) updates the card that

@@ -457,7 +457,8 @@ QString otherDocument(const QJsonObject &args)
 QString heldByTask(const QString &id, const ToolContext &ctx)
 {
     const QString holder = AgentRuntime::proposalHolder(id);
-    if (holder.isEmpty() || holder == ctx.taskId) {
+    // only the holding task itself, calling as the agent, passes; the artist (any card) never merges a version in work
+    if (holder.isEmpty() || (ctx.actor != QLatin1String("user") && holder == ctx.taskId)) {
         return QString();
     }
     return QStringLiteral("The assistant is still working on this version. Wait until it has finished (or stop it on its task card), then merge or discard it.");

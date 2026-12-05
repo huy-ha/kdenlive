@@ -12,6 +12,7 @@
 
 #include <KConfigGroup>
 #include <KSharedConfig>
+#include "agentruntime.h"
 #include "toolregistry.h"
 #include "tools_common.h"
 #include "tracerecorder.h"
@@ -510,9 +511,11 @@ QString ChatController::call(const QString &tool, const QVariantMap &args, const
     if (ctx.origin.isEmpty()) {
         ctx.origin = QStringLiteral("qml");
     }
-    if (ctx.actor == QLatin1String("user") && ctx.proposalId.isEmpty() && !args.contains(QStringLiteral("proposalId"))) {
+    if (ctx.actor == QLatin1String("user")) {
         // the artist's own action on a card: it belongs to the artist, not to the agent task that posted the card (the
-        // card's task is kept apart, so a reader can still see which card it came from)
+        // card's task is kept apart, so a reader can still see which card it came from). This holds for proposal cards
+        // too: a Merge or a revision typed on a card a running task posted must never pass as that task's own call
+        // (repair2b: merge while the task still edits; a revision adopted into the finished task and lost)
         if (!ctx.taskId.isEmpty()) {
             ctx.origin += QStringLiteral(" card-of-task:") + ctx.taskId;
             ctx.taskId.clear();
@@ -1222,6 +1225,11 @@ void ChatController::registerTools()
             QVariantMap payload = a.value(QLatin1String("payload")).toObject().toVariantMap();
             const QString pid = payload.value(QStringLiteral("proposalId")).toString();
             if (kind == QLatin1String("proposal") && !pid.isEmpty()) {
+                // repair2b: a card posted while a task still works on its version (often by that very task) says so from
+                // the start: Merge / Discard wait until the task ends (markRevising clears the flag then)
+                if (!AgentRuntime::proposalHolder(pid).isEmpty()) {
+                    payload.insert(QStringLiteral("revising"), true);
+                }
                 // AC-1: proposal ids are numbered per document: the card remembers the document its version lives in
                 if (payload.value(QStringLiteral("document")).toString().isEmpty()) {
                     payload.insert(QStringLiteral("document"), AgentTools::currentDocumentKey());

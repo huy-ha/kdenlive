@@ -399,11 +399,14 @@ CardFrame {
     function dropPending() { if (presetPending) saveUi({ presetDone: true }) }
 
     // ---------------------------------------------------------------- tool calls
-    function setGain(i, db, before) {
+    // delta: when given, the gain is changed by that much from what the project has (a gesture: audio-9)
+    function setGain(i, db, before, delta) {
         var r = rows.get(i)
         rows.setProperty(i, "busy", true)
         rows.setProperty(i, "error", "")
-        card.call("audio.set_gain", { sequence: payload.sequence || "", clipId: toolId(r.clipId), db: Math.round(db * 10) / 10 }).then(function (res) {
+        var a = { sequence: payload.sequence || "", clipId: toolId(r.clipId), db: Math.round(db * 10) / 10 }
+        if (delta !== undefined) { a.db = Math.round(delta * 10) / 10; a.relative = true }
+        card.call("audio.set_gain", a).then(function (res) {
             rows.setProperty(i, "busy", false)
             var got = res && res.clips && res.clips.length ? res.clips[0].gain : undefined
             if (typeof got === "number") rows.setProperty(i, "gain", got)   // what the project holds (clamped, rounded)
@@ -420,6 +423,29 @@ CardFrame {
         })
     }
     property var rowGainBefore: ({})       // clipId -> gain at the start of the current drag gesture (for revert)
+    // audio-9: a gesture (drag, key burst) is written as the change the artist made, step by step, relative to what the
+    // project has when it is written: an outside change made just before it that the card had not heard of yet
+    // (another card, the agent, a script, a loaded machine) is its base, not the row's older value. When the card hears
+    // of it mid-gesture the row is rebased (refreshFromProject); the steps made stay the same.
+    property var rowGestureDelta: ({})     // clipId -> the sum of the current gesture's steps (dB)
+    function gestureStep(index, clipId, db) {
+        var cur = rows.get(index)
+        if (rowGainBefore[clipId] === undefined) { rowGainBefore[clipId] = cur.gain; rowGestureDelta[clipId] = 0 }
+        rowGestureDelta[clipId] = (rowGestureDelta[clipId] || 0) + (db - cur.gain)
+        rows.setProperty(index, "gain", db)
+    }
+    function commitGesture(index, clipId, db) {
+        if (rowGainBefore[clipId] !== undefined) gestureStep(index, clipId, db)
+        var before = rowGainBefore[clipId]
+        var delta = rowGestureDelta[clipId] || 0
+        delete rowGainBefore[clipId]
+        delete rowGestureDelta[clipId]
+        if (before === undefined || Math.abs(delta) < 0.05) {     // no change worth a call: the row shows what the project has
+            if (before !== undefined) { rows.setProperty(index, "gain", before); revision++ }
+            return
+        }
+        setGain(index, before + delta, before, delta)
+    }
     function setMute(i, m) {
         var r = rows.get(i)
         rows.setProperty(i, "muted", m); rows.setProperty(i, "busy", true); rows.setProperty(i, "error", "")
@@ -740,18 +766,11 @@ CardFrame {
                 suggestion: { card.revision; return card.suggestionFor((card.payload.clips || [])[index] || {}, card.target) }
                 flag: card.openFlag(model.flag, model.clipFlag, model.quietFlag, model.note, model.measured, model.truePeak, model.gain)
                 onGainEdited: (db) => {
-                    if (card.rowGainBefore[clipId] === undefined) card.rowGainBefore[clipId] = gain
-                    rows.setProperty(index, "gain", db)
+                    card.gestureStep(index, clipId, db)
                     if (!dragTick.running) dragTick.start()     // the header follows at ~30 Hz, not per step
                 }
                 onGainCommitted: (db) => {
-                    var before = card.rowGainBefore[clipId]
-                    delete card.rowGainBefore[clipId]
-                    if (before === undefined || Math.abs(before - db) < 0.05) {     // no change worth a call: the row shows what the project has
-                        if (before !== undefined) { rows.setProperty(index, "gain", before); card.revision++ }
-                        return
-                    }
-                    card.setGain(index, db, before)
+                    card.commitGesture(index, clipId, db)
                 }
                 onMuteToggled: (m) => card.setMute(index, m)
                 onPlayRequested: card.play(index)

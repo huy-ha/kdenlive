@@ -27,10 +27,15 @@ Sections (each prints PASS / FAIL lines; the exit code is the number of failures
   choice    AC-12, J-2: six options are all shown; choosing one sends the answer to the agent as a message
   queue     a revision is cancelled while a second one waits: the card says Revising (not Failed) while the second runs,
             and is ready to review with Merge when it ends
+  own       a version card posted by its own running task: Merge disabled and says why, the tool refuses (with the task's
+            id, as a card of that task sends it), Merge available when the task ends
+  cardrev   the revise field on that task's card starts a new task on the version: Revising, then Ready to review
+  cancelrev a revision is cancelled, a later one finishes: the card recovers from 'unfinished' and offers Merge
   bogus     a card for a version that does not exist offers no Merge (it is marked as not in the document)
   notice    AC-13: a long notice line wraps, and opened details with more than 12 rows say how many are not shown
   reload    AC-2: after save, quit and start (with the records' bin ids no longer matching, as after a renumbering),
-            every version keeps its own copy and original (resolved by sequence uuid), and Preview shows the right one
+            every version keeps its own copy and original (resolved by sequence uuid), and Preview shows the right one;
+            discarding a version whose copy uuid is gone never renames the sequence its old bin id names now
 (held also checks that a disabled Merge is drawn neutral, not in the accent colour.)
 """
 import argparse
@@ -450,6 +455,116 @@ def sec_queue(chat):
         pass
 
 
+# ---------------------------------------------------------------------------------------------------------------- own
+def _start_task(chat, words):
+    if MAIN and active(chat) != MAIN:
+        chat.tool('sequence.activate', {'sequence': MAIN})
+        time.sleep(0.5)
+    before = {t['id'] for t in tasks(chat)}
+    known = set(plist(chat))
+    chat.as_user('task.start', {'brief': words, 'mode': 'edit', 'words': words})
+    tcard = new_task_id(chat, before)
+    tid = chat.message(tcard).get('taskId') if tcard else None
+    pid = wait_for(lambda: next((p for p, r in plist(chat).items() if p not in known and r['state'] == 'open'), None), 40, 0.3)
+    return tcard, tid, pid
+
+
+def _merge_state(chat, cid):
+    chat.ensure_visible(cid)
+    return button(chat, cid, 'Merge')
+
+
+def sec_own(chat):
+    """repair2b: a version card posted by its OWN running task cannot be kept (button and tool) until the task ends"""
+    tcard, tid, pid = _start_task(chat, 'Tighten the first three cuts.')
+    check('own: the task makes a version', bool(tid and pid), (tcard, tid, pid))
+    if not pid:
+        return
+    p = plist(chat)[pid]
+    cid = chat.post_card('proposal', {'title': 'Tighten', 'request': p['request'], 'proposalId': pid, 'sequence': p['name'],
+                                      'original': p['originalName'], 'summary': 'early', 'status': 'open'}, task=tid)
+    time.sleep(1.5)
+    running = chat.message(tcard).get('state') in ('running', 'live', 'pending')
+    check('own: the task still runs when its card is posted', running, chat.message(tcard).get('state'))
+    mb = _merge_state(chat, cid)
+    check('own: Merge is disabled while its own task works on the version', mb is not None and mb.get('enabled') is False, mb)
+    check('own: the disabled Merge says why', mb is not None and 'still working' in (mb.get('tooltip') or ''), mb and mb.get('tooltip'))
+    check('own: the header says Revising', ev(chat, cid, 'card.openWord') == 'Revising', ev(chat, cid, 'card.openWord'))
+    shot(chat, cid, 'own-held')
+    if mb:
+        chat.click_control(mb)
+        time.sleep(1.5)
+    check('own: a real click on Merge keeps the version open', plist(chat)[pid]['state'] == 'open', plist(chat)[pid]['state'])
+    refused = None
+    try:
+        chat.as_user('proposal.merge', {'proposalId': pid}, task=tid)
+    except Exception as e:  # noqa: BLE001
+        refused = str(e)
+    check('own: proposal.merge from the card (with its task id) is refused in a plain sentence', refused is not None and 'still working' in refused, refused)
+    check('own: still open after the refused merge', plist(chat)[pid]['state'] == 'open', plist(chat)[pid]['state'])
+    t = wait_task_end(chat, tcard, 150)
+    check('own: the task ends', t is not None, t and t.get('state'))
+    ok = wait_for(lambda: (_merge_state(chat, cid) or {}).get('enabled') is not False and ev(chat, cid, 'card.openWord') == 'Ready to review', 15, 0.5)
+    check('own: Merge is available the moment the task ends', bool(ok), (_merge_state(chat, cid), ev(chat, cid, 'card.openWord')))
+    return pid, cid, tcard
+
+
+def sec_cardrev(chat, pid, cid, tcard):
+    """repair2b: the revise field on a card made by an agent task starts work on that version"""
+    before = {t['id'] for t in tasks(chat)}
+    revise_by_card(chat, cid, 'Also trim the fourth clip by six frames.')
+    t2 = new_task_id(chat, before, 25)
+    check('cardrev: a revision typed on the task\'s card starts a new task', bool(t2), [t['id'] for t in tasks(chat)])
+    if not t2:
+        return
+    check('cardrev: the new task works on that version', chat.message(t2)['payload'].get('proposalId') == pid
+          or wait_for(lambda: chat.message(t2)['payload'].get('proposalId') == pid, 10), chat.message(t2)['payload'].get('proposalId'))
+    w = wait_for(lambda: ev(chat, cid, 'card.openWord') == 'Revising', 15, 0.3)
+    check('cardrev: the card says Revising', bool(w), ev(chat, cid, 'card.openWord'))
+    t = wait_task_end(chat, t2, 150)
+    check('cardrev: the revision ends', t is not None and t.get('state') == 'done', t and t.get('state'))
+    ok = wait_for(lambda: ev(chat, cid, 'card.openWord') == 'Ready to review' and (_merge_state(chat, cid) or {}).get('enabled') is not False, 15, 0.5)
+    check('cardrev: the card ends ready to review with Merge', bool(ok), (ev(chat, cid, 'card.openWord'), _merge_state(chat, cid)))
+    shot(chat, cid, 'cardrev-done')
+
+
+def sec_cancelrev(chat):
+    """repair2b: a version whose revision was cancelled recovers when a LATER revision finishes"""
+    pid = new_proposal(chat, 'a version revised after a stop', trims=1)
+    cid = post(chat, pid, 'Revised after a stop', summary='One trim.')
+    before = {t['id'] for t in tasks(chat)}
+    revise_by_card(chat, cid, 'Trim every clip by six frames, one at a time.')
+    t1 = new_task_id(chat, before)
+    time.sleep(3.0)
+    chat.ensure_visible(t1)
+    cb = button(chat, t1, 'Cancel')
+    if cb:
+        chat.click_control(cb)
+    wait_task_end(chat, t1, 40)
+    failed = wait_for(lambda: chat.message(cid).get('state') == 'error', 10)
+    check('cancelrev: after the stop the version reads unfinished', bool(failed), chat.message(cid).get('state'))
+    before = {t['id'] for t in tasks(chat)}
+    chat.ensure_visible(cid)
+    revise_by_card(chat, cid, 'Also trim the second clip by six frames.')
+    t2 = new_task_id(chat, before, 25)
+    check('cancelrev: the later revision starts', bool(t2))
+    if not t2:
+        return
+    w = wait_for(lambda: chat.message(cid).get('state') != 'error' and ev(chat, cid, 'card.openWord') == 'Revising', 20, 0.3)
+    check('cancelrev: while it runs the card says Revising, not Failed', bool(w), (chat.message(cid).get('state'), ev(chat, cid, 'card.openWord')))
+    t = wait_task_end(chat, t2, 150)
+    check('cancelrev: the later revision ends well', t is not None and t.get('state') == 'done', t and t.get('state'))
+    ok = wait_for(lambda: chat.message(cid).get('state') != 'error' and ev(chat, cid, 'card.openWord') == 'Ready to review'
+                  and (_merge_state(chat, cid) or {}).get('enabled') is not False, 15, 0.5)
+    m = chat.message(cid)
+    check('cancelrev: the card recovers (ready to review, Merge offered)', bool(ok), (m.get('state'), m['payload'].get('error'), ev(chat, cid, 'card.openWord')))
+    shot(chat, cid, 'cancelrev-done')
+    try:
+        chat.as_user('proposal.discard', {'proposalId': pid})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ---------------------------------------------------------------------------------------------------------------- bogus
 def sec_bogus(chat):
     cid = chat.post_card('proposal', {'title': 'Ghost', 'request': 'nothing', 'proposalId': 'p-nope', 'sequence': 'nope', 'original': 'nope',
@@ -490,7 +605,8 @@ def sec_reload(chat, inst):
     pd = new_proposal(chat, 'reload: discarded', trims=1)
     chat.as_user('proposal.discard', {'proposalId': pd})
     time.sleep(1.0)
-    before = {k: (norm(v['copy']), norm(v['original']), v['state']) for k, v in plist(chat).items()}
+    pe = new_proposal(chat, 'reload: its copy is lost', trims=1)   # repair2b: its copy's uuid is not in the reopened file
+    before = {k: (norm(v['copy']), norm(v['original']), v['state']) for k, v in plist(chat).items() if k != pe}
     check('reload: every record has its copy before saving', all(c and c != '00000000-0000-0000-0000-000000000000' for c, _, _ in before.values()), before)
     path = info(chat).get('url')
     chat.tool('project.save', {})
@@ -502,6 +618,9 @@ def sec_reload(chat, inst):
     def swap(recs):
         by = {r['id']: r for r in recs}
         by[pb]['copyBin'], by[pc]['copyBin'] = by[pc]['copyBin'], by[pb]['copyBin']
+        # a version whose copy is no longer in the document, while its old bin id now names another version's copy
+        by[pe]['copy'] = '{00000000-1111-2222-3333-444444444444}'
+        by[pe]['copyBin'] = by[pc]['copyBin']
         return recs
     recs = _doc_records(path, swap) if path else None
     check('reload: the saved records carry the copy\'s uuid', recs is not None and all(norm(r.get('copy')) not in ('', '00000000-0000-0000-0000-000000000000') for r in recs),
@@ -511,12 +630,25 @@ def sec_reload(chat, inst):
     if wait_for(lambda: info(chat2).get('url'), 60) != path:
         chat2.tool('project.open', {'path': path})
     wait_for(lambda: plist(chat2), 60)
-    after = {k: (norm(v['copy']), norm(v['original']), v['state']) for k, v in plist(chat2).items()}
+    after = {k: (norm(v['copy']), norm(v['original']), v['state']) for k, v in plist(chat2).items() if k != pe}
     check('reload (AC-2): every version keeps its own copy and original', after == before, {'before': before, 'after': after})
     chat2.as_user('proposal.preview', {'proposalId': pb, 'show': True})
     time.sleep(1.0)
     check('reload (AC-2): Preview shows the version\'s own copy', norm(active(chat2)) == before[pb][0], (active(chat2), before[pb][0]))
     chat2.as_user('proposal.preview', {'proposalId': pb, 'show': False})
+    time.sleep(0.5)
+    names = lambda: {norm(x.get('uuid')): x.get('name') for x in chat2.tool('sequence.list', {}).get('sequences', [])}  # noqa: E731
+    n0 = names()
+    err = None
+    try:
+        chat2.as_user('proposal.discard', {'proposalId': pe})
+    except Exception as e:  # noqa: BLE001
+        err = str(e)
+    time.sleep(1.0)
+    n1 = names()
+    hit = [n0.get(u) for u in (before[pb][0], before[pc][0]) if n0.get(u) != n1.get(u)]
+    check('reload (AC-2): discarding a version whose copy is gone never touches the sequence its old bin id names now',
+          not hit and plist(chat2)[pc]['state'] == 'open', (err, hit, [(n0.get(u), n1.get(u)) for u in (before[pb][0], before[pc][0])]))
     return chat2
 
 
@@ -575,7 +707,7 @@ def sec_choice(chat):
 def main():
     global SHOTS, CONTROL, MAIN
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only', default='diff,dup,held,merge,discard,otherdoc,cancel,choice,queue,bogus,notice,reload')
+    ap.add_argument('--only', default='diff,dup,held,merge,discard,otherdoc,cancel,choice,queue,own,cardrev,cancelrev,bogus,notice,reload')
     ap.add_argument('--keep', action='store_true')
     ap.add_argument('--shots', default=os.environ.get('VERSIONS_SHOTS', ''))
     a = ap.parse_args()
@@ -618,6 +750,10 @@ def main():
         run('cancel', sec_cancel, chat)
         run('choice', sec_choice, chat)
         run('queue', sec_queue, chat)
+        o = run('own', sec_own, chat)
+        if o:
+            run('cardrev', sec_cardrev, chat, *o)
+        run('cancelrev', sec_cancelrev, chat)
         run('bogus', sec_bogus, chat)
         run('notice', sec_notice, chat)
         run('reload', sec_reload, chat, inst)   # last: it restarts the instance

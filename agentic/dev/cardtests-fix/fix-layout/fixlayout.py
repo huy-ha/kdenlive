@@ -378,8 +378,11 @@ def sec_a11y2(chat):
     # KA-11: the grade grid is a named table, and its cells say which option is selected
     gid = chat.grade_options(timeout=120)
     chat.wait_complete(gid, timeout=120)
-    time.sleep(1.0)
-    tab = json.loads(chat.card_eval(gid, '(function(){ var out = []; var f = function(it){ try { if (it.visible && it.Accessible && (it.Accessible.role === 0x18 || it.Accessible.role === 0x1D)) out.push([it.Accessible.role, String(it.Accessible.name), it.Accessible.selected === true]) } catch (e) {} for (var k = 0; k < it.children.length; ++k) f(it.children[k]) }; f(card); return JSON.stringify(out) })()') or '[]')
+    # condition-based (repair2b): on a loaded machine the cells render a while after the card says complete
+    TAB_JS = '(function(){ var out = []; var f = function(it){ try { if (it.visible && it.Accessible && (it.Accessible.role === 0x18 || it.Accessible.role === 0x1D)) out.push([it.Accessible.role, String(it.Accessible.name), it.Accessible.selected === true]) } catch (e) {} for (var k = 0; k < it.children.length; ++k) f(it.children[k]) }; f(card); return JSON.stringify(out) })()'
+    read_tab = lambda: json.loads(chat.card_eval(gid, TAB_JS) or '[]')  # noqa: E731
+    _w(lambda: (lambda t: any(x[0] == 0x18 for x in t) and sum(1 for x in t if x[0] == 0x1D) >= 2 and all(x[1] for x in t if x[0] == 0x1D))(read_tab()), 20)
+    tab = read_tab()
     tables = [t for t in tab if t[0] == 0x18]
     cells = [t for t in tab if t[0] == 0x1D]
     check('a11y2 (KA-11): the grade grid is a table with a name', any(t[1].startswith('Grade options') for t in tables), tables)
@@ -387,9 +390,24 @@ def sec_a11y2(chat):
     chat.ensure_visible(gid)
     first = [c for c in chat.controls(gid, type='GradeCell')][0]
     chat.click_control(first)
-    time.sleep(1.5)
-    tab = json.loads(chat.card_eval(gid, '(function(){ var out = []; var f = function(it){ try { if (it.Accessible && it.Accessible.role === 0x1D && it.Accessible.selected === true) out.push(String(it.Accessible.name)) } catch (e) {} for (var k = 0; k < it.children.length; ++k) f(it.children[k]) }; f(card); return JSON.stringify(out) })()') or '[]')
+    SEL_JS = '(function(){ var out = []; var f = function(it){ try { if (it.Accessible && it.Accessible.role === 0x1D && it.Accessible.selected === true) out.push(String(it.Accessible.name)) } catch (e) {} for (var k = 0; k < it.children.length; ++k) f(it.children[k]) }; f(card); return JSON.stringify(out) })()'
+    read_sel = lambda: json.loads(chat.card_eval(gid, SEL_JS) or '[]')  # noqa: E731
+    _w(lambda: (lambda t: len(t) >= 1 and all(x.endswith(', selected') for x in t))(read_sel()), 10)
+    tab = read_sel()
     check('a11y2 (KA-11): after a click, the chosen option\'s cells are exposed as selected', len(tab) >= 1 and all(t.endswith(', selected') for t in tab), tab[:3])
+
+
+
+def _w(fn, limit, poll=0.4):
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        try:
+            if fn():
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(poll)
+    return False
 
 
 # ---------------------------------------------------------------------------------------------------------------- strip
