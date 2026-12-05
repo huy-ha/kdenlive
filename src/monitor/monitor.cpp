@@ -41,6 +41,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "qmlmanager.h"
 #include "scopes/monitoraudiolevel.h"
 #include "timeline2/model/snapmodel.hpp"
+#include "timeline2/model/timelineitemmodel.hpp"
 #include "timeline2/view/timelinecontroller.h"
 #include "timeline2/view/timelinewidget.h"
 #include "transitions/transitionsrepository.hpp"
@@ -3169,6 +3170,14 @@ void Monitor::updateTimelineProducer()
 
 void Monitor::setProducer(const QUuid uuid, std::shared_ptr<Mlt::Producer> producer, int pos)
 {
+    if (m_parkDepth > 0) {
+        // the timeline is being rebuilt: remember what to show, unpark() attaches it once the graph is complete
+        m_parked.pending = true;
+        m_parked.pendingUuid = uuid;
+        m_parked.pendingProducer = std::move(producer);
+        m_parked.pendingPosition = pos;
+        return;
+    }
     if (locked) {
         if (pos > -1) {
             m_glMonitor->getControllerProxy()->setPositionAdvanced(pos, true);
@@ -3178,7 +3187,14 @@ void Monitor::setProducer(const QUuid uuid, std::shared_ptr<Mlt::Producer> produ
     // Ensure no frame stays in the scope's queue
     m_audioMeterWidget->clear();
     if (producer) {
-        m_markerModel = pCore->currentDoc()->getGuideModel(pCore->currentTimelineId());
+        // the guides of the sequence shown; the current id can name a sequence that was just closed (an undo or redo
+        // that closes it, a version let go): KdenliveDoc::getGuideModel() would dereference a null timeline
+        KdenliveDoc *doc = pCore->currentDoc();
+        std::shared_ptr<TimelineItemModel> shown = doc ? doc->getTimeline(uuid, true) : nullptr;
+        if (!shown && doc) {
+            shown = doc->getTimeline(pCore->currentTimelineId(), true);
+        }
+        m_markerModel = shown ? shown->getGuideModel() : nullptr;
         m_audioMeterWidget->audioChannels = pCore->audioChannels();
     } else {
         m_markerModel.reset();
@@ -3189,6 +3205,85 @@ void Monitor::setProducer(const QUuid uuid, std::shared_ptr<Mlt::Producer> produ
         m_displayedUuid = uuid;
     }
     m_glMonitor->setProducer(std::move(producer), isActive() && isVisible(), pos);
+}
+
+void Monitor::park()
+{
+    if (m_parkDepth++ > 0) {
+        return;
+    }
+    m_parkTimer.start();
+    m_parked = Parked();
+    m_parked.uuid = m_displayedUuid;
+    m_parked.position = position();
+    m_parked.playing = isPlaying();
+    if (m_parked.playing) {
+        updatePlayAction(false);
+    }
+    m_glMonitor->park();
+}
+
+void Monitor::stopConsumer()
+{
+    updatePlayAction(false);
+    m_glMonitor->stop();
+}
+
+void Monitor::unpark()
+{
+    if (m_parkDepth == 0 || --m_parkDepth > 0) {
+        return;
+    }
+    Parked p = std::move(m_parked);
+    m_parked = Parked();
+    KdenliveDoc *doc = pCore->currentDoc();
+    if (pCore->closing || !doc || doc->closing) {
+        // the document goes: closeCurrentDocument() detaches the monitor itself
+        if (p.pending && !p.pendingProducer) {
+            setProducer(QUuid(), nullptr);
+        }
+        return;
+    }
+    QUuid uuid = p.uuid;
+    std::shared_ptr<Mlt::Producer> producer;
+    int pos = p.position;
+    if (p.pending && (!p.pendingProducer || doc->getTimeline(p.pendingUuid, true))) {
+        uuid = p.pendingUuid;
+        producer = p.pendingProducer;
+        if (uuid != p.uuid) {
+            pos = p.pendingPosition;
+        }
+    } else if (auto model = (p.pending ? nullptr : doc->getTimeline(p.uuid, true))) {
+        producer = model->producer();
+    } else if (pCore->window() && pCore->window()->getCurrentTimeline() && pCore->window()->getCurrentTimeline()->model() &&
+               doc->getTimeline(pCore->window()->getCurrentTimeline()->model()->uuid(), true)) {
+        // the sequence shown before is gone (its tab was closed, or the undo/redo parked around closed it): show the
+        // open one in front
+        auto current = pCore->window()->getCurrentTimeline()->model();
+        uuid = current->uuid();
+        producer = current->producer();
+        pos = -1;
+    }
+    if (!producer) {
+        if (p.pending) {
+            setProducer(QUuid(), nullptr);
+        }
+        return;
+    }
+    setProducer(uuid, producer, pos);
+    // only the active monitor may play (MonitorManager's rule): if the clip monitor took over while parked, resuming
+    // here would run two consumers and two SDL audio devices at once (and an audio callback can outlive quit)
+    const bool resume = p.playing && uuid == p.uuid && isActive() && !pCore->closing;
+    if (resume) {
+        switchPlay(true);
+    }
+    // the artist's stall: from the consumer's stop to the restart (a test reads this line from debug.log)
+    qInfo().noquote() << QStringLiteral("agentic: project monitor parked %1 ms%2 (was %3, %4 sequence, at %5)")
+                             .arg(m_parkTimer.elapsed())
+                             .arg(resume ? QStringLiteral(", playback resumed") : QString())
+                             .arg(p.playing ? QStringLiteral("playing") : QStringLiteral("paused"))
+                             .arg(uuid == p.uuid ? QStringLiteral("same") : QStringLiteral("another"))
+                             .arg(pos);
 }
 
 void Monitor::reconfigure()
@@ -3564,5 +3659,20 @@ void Monitor::rebuildAudio(int cid)
 {
     if (cid == m_controller->clipId().toInt()) {
         m_controller->discardAudioThumb(true);
+    }
+}
+
+MonitorParker::MonitorParker()
+{
+    if (pCore && pCore->monitorManager() && pCore->monitorManager()->projectMonitor()) {
+        m_monitor = pCore->monitorManager()->projectMonitor();
+        m_monitor->park();
+    }
+}
+
+MonitorParker::~MonitorParker()
+{
+    if (m_monitor) {
+        m_monitor->unpark();
     }
 }

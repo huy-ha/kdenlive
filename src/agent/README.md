@@ -307,6 +307,15 @@ Rules:
 
 * All handlers run on the GUI thread. Long work (analysis, baking LUTs, rendering) runs in a thread or child process;
   use `runAsync` and finish with the reply from the GUI thread (`QMetaObject::invokeMethod(qApp, ...)`).
+* Work that creates or holds MLT objects off the GUI thread (producers, frames, profiles) runs through
+  `AgentTools::startMltWork()`, checks `mltWorkCancelled()` between steps and releases every MLT object inside the
+  work: at quit `~MainWindow` cancels and joins that pool (at most 2 s) before `Mlt::Factory::close()` destroys the
+  factory and its caches. Never `QThreadPool::globalInstance()` for MLT work.
+* A change that closes, replaces, rebuilds or switches a timeline (a sequence tab opened or closed, the document
+  opened or created, the undo / redo of such a step) runs with the project monitor parked: `MonitorParker` (or
+  `parkMonitorAround(undo, redo)` for an undo step). The viewer's consumer reads the whole graph on its own thread;
+  parking stops it (joining that thread) and restarts it afterwards at the same position and play state.
+  `ProjectManager::openTimeline / closeTimeline` and the tab switch park by themselves.
 * Anything that may open a dialog or pump the event loop (import, open, new project) goes through
   `ToolRegistry::self()->defer(...)`: it runs after the call returned, holds back other calls until it finished, and is
   traced as `tool.deferred` with the undo index before and after.

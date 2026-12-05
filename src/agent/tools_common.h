@@ -14,6 +14,7 @@
 #include <QString>
 #include <QUuid>
 
+#include <functional>
 #include <memory>
 
 class TimelineItemModel;
@@ -147,6 +148,20 @@ QString animatedValue(const QString &value);
 void push(const Fun &undo, const Fun &redo, const QString &text);
 /** @brief Undo index (to report what a call did). */
 int undoIndex();
+/** @brief Wrap both directions of an undo step that adds, removes, closes or reopens a sequence so that each runs with
+    the project monitor parked (MonitorParker): its consumer never reads a graph the step closes or rebuilds. */
+void parkMonitorAround(Fun &undo, Fun &redo);
+
+// ---- workers that hold MLT objects --------------------------------------------------------------------------------
+/** @brief Run @p work on the pool of workers that create or hold MLT objects (producers, frames). Such work must not
+    outlive MLT: at quit shutdownMltWorkers() cancels and joins it before the factory and its caches are closed. Returns
+    false (and does not run it) once the shutdown began. */
+bool startMltWork(std::function<void()> work);
+/** @brief True once the shutdown began: a running worker stops at its next step and releases its MLT objects. */
+bool mltWorkCancelled();
+/** @brief At quit, before Mlt::Factory::close(): refuse new work, cancel, and wait up to @p timeoutMs for running
+    work. True when none is left (MLT may be closed); false when some is still inside MLT (it must then stay open). */
+bool shutdownMltWorkers(int timeoutMs);
 
 // ---- proposals (stored in the document property agentic:proposals, see tools_proposal.cpp) --------------------------
 struct Proposal

@@ -842,11 +842,26 @@ void MainWindow::loadContainerActions()
     connect(addMenu, &QMenu::triggered, this, &MainWindow::buildGenerator);
 }
 
+namespace AgentTools {
+bool shutdownMltWorkers(int timeoutMs);
+}
+
 MainWindow::~MainWindow()
 {
+    // agentic fork: the agent's workers that hold MLT producers and frames are cancelled and joined first; a frame
+    // released after Mlt::Factory::close() locks a destroyed cache (and an XML load runs into a closed factory)
+    const bool mltIdle = AgentTools::shutdownMltWorkers(2000);
     disconnect(qApp, &QApplication::focusChanged, this, &MainWindow::updateDeleteAction);
     QObject::disconnect(m_deleteActionStateConnection);
     pCore->prepareShutdown();
+    // agentic fork: Monitor::stop() below only pauses (VideoWidget::pause restarts the consumer). Stop both consumers
+    // for real before the timelines go, so no read-ahead thread or SDL audio callback outlives them or MLT
+    if (m_projectMonitor) {
+        m_projectMonitor->stopConsumer();
+    }
+    if (m_clipMonitor) {
+        m_clipMonitor->stopConsumer();
+    }
     delete m_timelineTabs;
     if (m_audioSpectrum) {
         delete m_audioSpectrum;
@@ -866,7 +881,9 @@ MainWindow::~MainWindow()
     delete m_loadingDialog;
     pCore->finishShutdown();
     qDeleteAll(m_transitions);
-    Mlt::Factory::close();
+    if (mltIdle) {
+        Mlt::Factory::close();
+    } // else: a worker is still inside MLT; the process exits with MLT open rather than pull it from under the worker
 }
 
 // virtual

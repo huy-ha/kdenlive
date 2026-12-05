@@ -100,7 +100,9 @@ void renderFrames(const QString &xml, const QList<Cell> &cells, int width, int h
 {
     // a private copy of the project profile: the XML producer must not change the application's profile
     mlt_profile clone = mlt_profile_clone(pCore->getProjectProfile().get_profile());
-    QThreadPool::globalInstance()->start([xml, cells, width, height, done, clone]() {
+    // on the MLT worker pool: joined at quit before MLT closes (shutdownMltWorkers), and every MLT object of the
+    // work (profile, producer, frames) is released inside this scope
+    const bool started = startMltWork([xml, cells, width, height, done, clone]() {
         QList<QImage> images;
         QString error;
         {
@@ -110,6 +112,10 @@ void renderFrames(const QString &xml, const QList<Cell> &cells, int width, int h
                 error = QStringLiteral("could not load the clip for rendering");
             } else {
                 for (const Cell &c : cells) {
+                    if (mltWorkCancelled()) {
+                        error = QStringLiteral("the application is quitting");
+                        break;
+                    }
                     const int pos = qBound(0, c.position, qMax(0, producer.get_length() - 1));
                     QImage img = KThumb::getFrame(&producer, pos, width, height);
                     if (img.isNull()) {
@@ -123,6 +129,11 @@ void renderFrames(const QString &xml, const QList<Cell> &cells, int width, int h
         QFile::remove(xml);
         QMetaObject::invokeMethod(qApp, [done, images, error]() { done(images, error); }, Qt::QueuedConnection);
     });
+    if (!started) {
+        mlt_profile_close(clone);
+        QFile::remove(xml);
+        done({}, QStringLiteral("the application is quitting"));
+    }
 }
 
 // ---- fast pictures: the ingest's cached frames through each clip's own grade LUT --------------------------------

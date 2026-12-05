@@ -15,15 +15,21 @@
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "macros.hpp"
 #include "mainwindow.h"
+#include "monitor/monitor.h"
 #include "monitor/monitormanager.h"
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "timeline2/model/trackmodel.hpp"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QThread>
+#include <QThreadPool>
+
+#include <atomic>
 #include <QTimer>
 #include <QUndoStack>
 #include <QWidget>
@@ -808,6 +814,61 @@ QJsonObject sequenceSummary(const QUuid &uuid)
 void push(const Fun &undo, const Fun &redo, const QString &text)
 {
     pCore->pushUndo(undo, redo, text);
+}
+
+void parkMonitorAround(Fun &undo, Fun &redo)
+{
+    undo = [u = undo]() {
+        MonitorParker parked;
+        return u();
+    };
+    redo = [r = redo]() {
+        MonitorParker parked;
+        return r();
+    };
+}
+
+namespace {
+std::atomic<bool> s_mltShutdown{false};
+QThreadPool *mltPool()
+{
+    // never destroyed: a static pool's destructor would wait without limit at exit for work the shutdown gave up on
+    static QThreadPool *pool = []() {
+        auto *p = new QThreadPool();
+        p->setMaxThreadCount(qMax(2, QThread::idealThreadCount())); // as many as the global pool had
+        return p;
+    }();
+    return pool;
+}
+} // namespace
+
+bool startMltWork(std::function<void()> work)
+{
+    if (s_mltShutdown.load()) {
+        return false;
+    }
+    mltPool()->start([work = std::move(work)]() {
+        if (!s_mltShutdown.load()) {
+            work();
+        }
+    });
+    return true;
+}
+
+bool mltWorkCancelled()
+{
+    return s_mltShutdown.load();
+}
+
+bool shutdownMltWorkers(int timeoutMs)
+{
+    s_mltShutdown.store(true);
+    mltPool()->clear(); // queued work that has not started never will
+    QElapsedTimer t;
+    t.start();
+    const bool done = mltPool()->waitForDone(timeoutMs);
+    qInfo() << "agentic: MLT workers" << (done ? "joined" : "STILL RUNNING (MLT left open)") << "after" << t.elapsed() << "ms";
+    return done;
 }
 
 int undoIndex()

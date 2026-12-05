@@ -2175,6 +2175,12 @@ bool ProjectManager::openTimeline(const QString &id, int ix, const QUuid &uuid, 
     if (!duplicate && existingModel == nullptr) {
         existingModel = m_project->getTimeline(uuid, true);
     }
+    // agentic fork: a reopened model gets its compositing rebuilt and its tab connected: nothing may read its graph
+    // meanwhile (see Monitor::park()); a document being loaded has no running consumer yet
+    std::unique_ptr<MonitorParker> parker;
+    if (!m_project->loading && !m_project->closing && !pCore->closing) {
+        parker = std::make_unique<MonitorParker>();
+    }
 
     // Disable autosave while creating timelines
     m_autoSaveTimer.stop();
@@ -2462,6 +2468,11 @@ bool ProjectManager::closeTimeline(const QUuid &uuid, bool onDeletion, bool clea
     if (model == nullptr) {
         qDebug() << "=== ERROR CANNOT FIND TIMELINE TO CLOSE: " << uuid << "\n\nHHHHHHHHHHHH";
         return false;
+    }
+    // agentic fork: the closed model's graph must not be read any more when it is soft-deleted (see Monitor::park())
+    std::unique_ptr<MonitorParker> parker;
+    if (!m_project->closing && !pCore->closing) {
+        parker = std::make_unique<MonitorParker>();
     }
     pCore->projectItemModel()->setExtraTimelineSaved(uuid.toString());
     if (onDeletion) {

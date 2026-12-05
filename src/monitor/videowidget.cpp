@@ -651,9 +651,7 @@ static void onThreadStopped(mlt_properties owner, VideoWidget *self, mlt_event_d
 
 int VideoWidget::setProducer(const QString &file)
 {
-    if (m_producer) {
-        m_producer.reset();
-    }
+    retireProducer();
     m_producer = std::make_shared<Mlt::Producer>(new Mlt::Producer(pCore->getProjectProfile(), nullptr, file.toUtf8().constData()));
     if (!m_producer || !m_producer->is_valid()) {
         m_producer.reset();
@@ -689,7 +687,7 @@ int VideoWidget::setProducer(const std::shared_ptr<Mlt::Producer> &producer, boo
         consumerPosition = m_consumer->position();
     }
     pause();
-    m_producer.reset();
+    retireProducer();
     if (producer) {
         m_producer = std::move(producer);
     } else {
@@ -698,6 +696,7 @@ int VideoWidget::setProducer(const std::shared_ptr<Mlt::Producer> &producer, boo
             m_displayEvent.reset();
             m_consumer->stop();
             m_consumer->purge();
+            releaseRetiredProducers();
             return false;
         }
         m_producer = m_blackClip;
@@ -1379,6 +1378,50 @@ void VideoWidget::stop()
         m_consumer->purge();
         if (!m_consumer->is_stopped()) {
             m_consumer->stop();
+        }
+    }
+    // the read-ahead thread is joined: nothing reads the producers replaced before
+    releaseRetiredProducers();
+}
+
+void VideoWidget::retireProducer()
+{
+    if (!m_producer) {
+        return;
+    }
+    if (m_producer != m_blackClip) {
+        m_retiredProducers.push_back(std::move(m_producer));
+        while (m_retiredProducers.size() > 2) {
+            // a frame request that started on it has finished once its service lock can be taken
+            auto oldest = std::move(m_retiredProducers.front());
+            m_retiredProducers.erase(m_retiredProducers.begin());
+            oldest->lock();
+            oldest->unlock();
+        }
+    }
+    m_producer.reset();
+}
+
+void VideoWidget::releaseRetiredProducers()
+{
+    if (m_consumer && !m_consumer->is_stopped()) {
+        return;
+    }
+    m_retiredProducers.clear();
+}
+
+void VideoWidget::park()
+{
+    // the application's own stop (zone reset, speed 0, purge, then mlt_consumer_stop(), which joins the read-ahead
+    // thread): when it returns no frame of the old producer is being built
+    stop();
+    // the consumer keeps a reference to what it is connected to: connect it to the black clip so that a restart from
+    // anywhere (a refresh timer, a pause) reads nothing of the timeline being rebuilt
+    QMutexLocker locker(&m_mltMutex);
+    if (m_blackClip) {
+        m_producer = m_blackClip;
+        if (m_consumer) {
+            m_consumer->connect(*m_producer.get());
         }
     }
 }

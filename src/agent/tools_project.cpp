@@ -452,6 +452,7 @@ void registerProjectTools()
                  }
                  const QString path = str(args, "path");
                  ToolRegistry::self()->defer([reply, profile, path, created]() {
+                     MonitorParker parked; // the document is replaced: nothing may read its timelines meanwhile (Monitor::park())
                      if (pCore->currentDoc()) {
                          pCore->currentDoc()->setModified(false);
                      }
@@ -485,6 +486,7 @@ void registerProjectTools()
                      return;
                  }
                  ToolRegistry::self()->defer([reply, path]() {
+                     MonitorParker parked; // the document is replaced: nothing may read its timelines meanwhile (Monitor::park())
                      if (pCore->currentDoc()) {
                          pCore->currentDoc()->setModified(false);
                      }
@@ -558,6 +560,7 @@ void registerProjectTools()
                      return;
                  }
                  ToolRegistry::self()->defer([reply, profile, created]() {
+                     MonitorParker parked; // the document is replaced: nothing may read its timelines meanwhile (Monitor::park())
                      KdenliveDoc *project = pCore->currentDoc();
                      auto &target = ProfileRepository::get()->getProfile(profile);
                      if (pCore->getCurrentProfile()->path() == profile && !project->profileChanged(profile)) {

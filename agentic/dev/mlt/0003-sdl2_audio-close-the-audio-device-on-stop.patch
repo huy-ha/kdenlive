@@ -1,0 +1,49 @@
+diff --git a/src/modules/sdl2/consumer_sdl2_audio.c b/src/modules/sdl2/consumer_sdl2_audio.c
+index 1fac31fe..62eb6e7e 100644
+--- a/src/modules/sdl2/consumer_sdl2_audio.c
++++ b/src/modules/sdl2/consumer_sdl2_audio.c
+@@ -66,6 +66,7 @@ struct consumer_sdl_s
+     pthread_mutex_t refresh_mutex;
+     int refresh_count;
+     int is_purge;
++    SDL_AudioDeviceID audio_device;
+ #ifdef _WIN32
+     int no_quit_subsystem;
+ #endif
+@@ -234,6 +235,16 @@ int consumer_stop(mlt_consumer parent)
+         pthread_mutex_lock(&self->audio_mutex);
+         pthread_cond_broadcast(&self->audio_cond);
+         pthread_mutex_unlock(&self->audio_mutex);
++
++        // Close the device this consumer opened. SDL_QuitSubSystem() below only closes it when the
++        // audio subsystem's reference count drops to zero: while another consumer keeps SDL audio
++        // initialised, the device stayed open with a callback whose userdata is this consumer, and
++        // consumer_close() then freed it under the callback (and every restart added a device).
++        // SDL_CloseAudioDevice() waits for a running callback to return.
++        if (self->audio_device) {
++            SDL_CloseAudioDevice(self->audio_device);
++            self->audio_device = 0;
++        }
+ #ifdef _WIN32
+         if (!self->no_quit_subsystem)
+ #endif
+@@ -346,6 +357,11 @@ static int consumer_play_audio(consumer_sdl self, mlt_frame frame, int init_audi
+         request.callback = sdl_fill_audio;
+         request.userdata = (void *) self;
+ 
++        if (self->audio_device) {
++            // reopened (audio_off was toggled): do not leave the previous device playing
++            SDL_CloseAudioDevice(self->audio_device);
++            self->audio_device = 0;
++        }
+         dev = sdl2_open_audio(&request, &got);
+         if (dev == 0) {
+             mlt_log_error(MLT_CONSUMER_SERVICE(self), "SDL failed to open audio\n");
+@@ -372,6 +388,7 @@ static int consumer_play_audio(consumer_sdl self, mlt_frame frame, int init_audi
+                          SDL_GetCurrentAudioDriver(),
+                          got.channels,
+                          got.freq);
++            self->audio_device = dev;
+             SDL_PauseAudioDevice(dev, 0);
+             init_audio = 0;
+             self->out_channels = got.channels;

@@ -96,6 +96,9 @@ public:
     bool loopClip(std::pair<int, int> inOut);
     void startConsumer();
     void stop();
+    /** @brief agentic fork: stop the consumer (its read-ahead thread is joined) and leave it on the black clip, so that
+     *  nothing of the previous producer is read until a new one is set; see Monitor::park() */
+    void park();
     int rulerHeight() const;
     /** @brief return current play producer's playing speed */
     double playSpeed() const;
@@ -194,6 +197,14 @@ protected:
     QMutex m_mltMutex;
     std::shared_ptr<Mlt::Consumer> m_consumer;
     std::shared_ptr<Mlt::Producer> m_producer;
+    /** agentic fork: producers the consumer was connected to before the current one. connect() drops the consumer's
+     * reference to the old producer while its read-ahead thread may still be inside that producer's get_frame; when it
+     * was the last reference (a sequence closed, a version let go, a document closed) the graph was freed under the
+     * thread. They are kept here until the consumer is stopped, or released two replacements later after waiting for
+     * any get_frame still running on them (the service lock that mlt_service_get_frame holds). */
+    std::vector<std::shared_ptr<Mlt::Producer>> m_retiredProducers;
+    void retireProducer();
+    void releaseRetiredProducers();
     int m_id;
     /** @brief The height of the qml ruler */
     int m_rulerHeight;

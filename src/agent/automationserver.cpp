@@ -243,6 +243,16 @@ AutomationServer::AutomationServer(Mode mode, QObject *parent)
 
 AutomationServer::~AutomationServer()
 {
+    // clients still connected at quit (the agent's bridge, a test): their sockets are child objects destroyed after
+    // our members; aborting them then emits disconnected() into handlers that use m_buffers. Close them while the
+    // members still exist, without the handlers.
+    const QList<QLocalSocket *> sockets = findChildren<QLocalSocket *>();
+    for (QLocalSocket *socket : sockets) {
+        socket->disconnect();
+        delete socket;
+    }
+    m_buffers.clear();
+    m_pending.clear();
     const QString name = m_server.fullServerName();
     m_server.close();
     if (!name.isEmpty()) {
@@ -785,6 +795,7 @@ void AutomationServer::registerTools()
                 if (pCore->currentDoc()) {
                     pCore->currentDoc()->setModified(false);
                 }
+                MonitorParker parked; // the document is replaced (Monitor::park())
                 pCore->projectManager()->openFile(QUrl::fromLocalFile(path));
                 *open = nullptr;
             };
@@ -1917,6 +1928,7 @@ QJsonObject AutomationServer::cmdOpen(const QJsonObject &args)
     }
     defer([path]() {
         if (pCore && pCore->projectManager()) {
+            MonitorParker parked; // the document is replaced (Monitor::park())
             pCore->projectManager()->openFile(QUrl::fromLocalFile(path));
         }
     });
@@ -1953,6 +1965,7 @@ QJsonObject AutomationServer::cmdNewProject(const QJsonObject &args)
     }
     defer([profile]() {
         if (pCore && pCore->projectManager()) {
+            MonitorParker parked; // the document is replaced (Monitor::park())
             pCore->projectManager()->newFile(profile, false);
         }
     });

@@ -3463,7 +3463,7 @@ void TimelineController::switchCompositing(bool enable)
     pCore->currentDoc()->setSequenceProperty(m_model->uuid(), QStringLiteral("compositing"), QString::number(enable));
     QScopedPointer<Mlt::Service> service(m_model->m_tractor->field());
     QScopedPointer<Mlt::Field> field(m_model->m_tractor->field());
-    field->lock();
+    m_model->m_tractor->lock();
     while ((service != nullptr) && service->is_valid()) {
         if (service->type() == mlt_service_transition_type) {
             Mlt::Transition t(mlt_transition(service->get_service()));
@@ -3492,7 +3492,7 @@ void TimelineController::switchCompositing(bool enable)
             }
         }
     }
-    field->unlock();
+    m_model->m_tractor->unlock();
     pCore->refreshProjectMonitorOnce();
 }
 

@@ -54,7 +54,11 @@ QImage ThumbnailProvider::requestImage(const QString &id, QSize *size, const QSi
             ~GuiRelease()
             {
                 if (p) {
-                    QMetaObject::invokeMethod(qApp, [c = std::move(p)]() mutable { c.reset(); }, Qt::QueuedConnection);
+                    // a raw holder, not a capture: at quit the queued call is never delivered and Qt destroys it in
+                    // ~QApplication, after Mlt::Factory::close(); a captured pointer would run ~ProjectClip (closing its
+                    // MLT producers) there and crash. Undelivered, the holder leaks at exit instead.
+                    auto *holder = new std::shared_ptr<ProjectClip>(std::move(p));
+                    QMetaObject::invokeMethod(qApp, [holder]() { delete holder; }, Qt::QueuedConnection);
                 }
             }
         } guard;

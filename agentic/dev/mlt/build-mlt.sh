@@ -20,13 +20,23 @@
 #   0002 producer_avformat: the "property-changed" listener held the producer's first state, which the cache destroys
 #        on eviction (any thread) while another thread sets a property on the producer (an XML load does): use after
 #        free in property_changed. The listener now holds the producer and takes a reference to its current state.
+#   0003 consumer_sdl2_audio: the audio device a consumer opened was never closed by it, only by SDL_QuitSubSystem
+#        when SDL audio's reference count reached zero. With both monitors' consumers alive, each stop/start of one
+#        (Kdenlive's monitor switches, our parking) left a device open whose callback points at that consumer: extra
+#        audio streams, and at quit a callback on the freed consumer (crash on the SDL audio thread). Now stop closes it.
+#   0004 framework: a running consumer reads a tractor's graph under the tractor's service lock (mlt_service_get_frame),
+#        but mlt_field plant/disconnect and mlt_tractor insert/remove/set_track changed it without that lock, so the
+#        read-ahead thread could walk a transition chain half re-linked, or transitions whose track indices still pointed
+#        at a removed track (crashes in transition_get_frame / tractor producer_get_frame while a sequence was edited,
+#        rebuilt or closed during playback). They now take the tractor's lock, and the service mutex is recursive so a
+#        caller that already holds it (Kdenlive's preview track, compositing replant) can still edit.
 #
 # Source: KDL_MLT_SRC (a git checkout of MLT) or a clone into WORK_DIR/src.
 set -eu
 WORK="${1:?work dir}"; APP="${2:?app Contents dir}"; CRAFT="${3:?Craft prefix}"; shift 3
 HERE="$(cd "$(dirname "$0")" && pwd)"
 COMMIT=7a3319fc6dbfa2fbf8fe90b5b94344a210ce4f8c
-OURS="libmltavformat.so"
+OURS="libmltavformat.so libmltsdl2.so"
 SRC="${KDL_MLT_SRC:-$WORK/src}"
 STAMP="$WORK/stamp"
 want="$COMMIT $(cat "$HERE"/*.patch "$0" | shasum | cut -c1-16)"
@@ -38,15 +48,16 @@ if [ "$(cat "$STAMP" 2>/dev/null)" != "$want" ] || [ ! -f "$OUT/lib/libmlt-7.7.d
   opts=$(grep -o 'option(\(MOD\|USE\|SWIG\)_[A-Z0-9_]*' "$SRC/CMakeLists.txt" | sed 's/option(/-D/; s/$/=OFF/')
   cmake -S "$SRC" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DCLANG_FORMAT=OFF -DBUILD_TESTING=OFF -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew \
-    -DCMAKE_PREFIX_PATH="$CRAFT" $opts -DMOD_AVFORMAT=ON -DUSE_AVDEVICE=ON > "$WORK/configure.log" 2>&1 \
+    -DCMAKE_PREFIX_PATH="$CRAFT" $opts -DMOD_AVFORMAT=ON -DUSE_AVDEVICE=ON -DMOD_SDL2=ON > "$WORK/configure.log" 2>&1 \
     || { git -C "$SRC" checkout -q -f "$COMMIT"; echo "MLT CONFIGURE FAILED (see $WORK/configure.log)"; exit 1; }
-  ninja -C "$WORK/build" mlt mltavformat > "$WORK/build.log" 2>&1 \
+  ninja -C "$WORK/build" mlt mltavformat mltsdl2 > "$WORK/build.log" 2>&1 \
     || { git -C "$SRC" checkout -q -f "$COMMIT"; echo "MLT BUILD FAILED (see $WORK/build.log)"; exit 1; }
   git -C "$SRC" checkout -q -f "$COMMIT"   # leave the checkout clean
   echo "$want" > "$STAMP"
 fi
-mod="$(find "$OUT" -name "$OURS" | head -1)"
-[ -n "$mod" ] || { echo "MLT BUILD: no $OURS in $OUT"; exit 1; }
+for m in $OURS; do
+  [ -n "$(find "$OUT" -name "$m" | head -1)" ] || { echo "MLT BUILD: no $m in $OUT"; exit 1; }
+done
 
 install_file() { cp -f "$1" "$2.new" && codesign -f -s - "$2.new" 2>/dev/null; mv -f "$2.new" "$2"; }
 mkdir -p "$APP/Frameworks"
