@@ -312,7 +312,19 @@ Rectangle {
     property real appearOpacity: 1
     property real appearShift: 0
     transform: Translate { y: frame.appearShift }
+    // inView: some of the card is inside the conversation's viewport (a delegate in the list's cache buffer is visible
+    // but off screen). Cards gate their periodic animations on it (perf-3). Pinned cards and previews count as in view.
+    property Item _cfView: null
+    readonly property bool inView: {
+        if (!visible) return false
+        var v = _cfView
+        if (!v) return true
+        var cy = v.contentY, vh = v.height              // dependencies: re-evaluated as the list scrolls or resizes
+        var p = frame.mapToItem(v, 0, 0)
+        return p.y + frame.height > 0 && p.y < vh
+    }
     Component.onCompleted: {
+        for (var it = frame.parent; it; it = it.parent) if (it.objectName === "messageList") { _cfView = it; break }
         if (animateAppear && Theme.motionScale > 0) appear.start()
         if (!expanded) headerTimer.restart()
         // a card restored from the saved conversation, or any card with a target: check it now (C)
@@ -373,7 +385,7 @@ Rectangle {
                 Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
                 Icon { anchors.centerIn: parent; name: frame.icon; visible: !kindSpinner.running
                        color: frame.cardState === "error" ? Theme.danger : Theme.text2 }
-                Spinner { id: kindSpinner; anchors.centerIn: parent; running: frame.pending || frame.cardState === "running"; color: Theme.agentMark }
+                Spinner { id: kindSpinner; anchors.centerIn: parent; running: (frame.pending || frame.cardState === "running") && frame.inView; color: Theme.agentMark }
             }
             UiText {
                 id: titleText

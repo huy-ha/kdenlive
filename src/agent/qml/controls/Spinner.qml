@@ -17,7 +17,8 @@ Item {
     implicitHeight: size
     visible: running
     property int step: 0
-    Timer { interval: Theme.durationSpinnerStep; repeat: true; running: sp.running && sp.visible; onTriggered: sp.step = (sp.step + 1) % 8 }
+    // still while the application is in the background: each step re-renders the whole chat widget (perf-3)
+    Timer { interval: Theme.durationSpinnerStep; repeat: true; running: sp.running && sp.visible && Qt.application.state === Qt.ApplicationActive; onTriggered: sp.step = (sp.step + 1) % 8 }
     Repeater {
         model: 8
         Rectangle {

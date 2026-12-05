@@ -21,7 +21,7 @@ Row {
             color: dots.color
             opacity: 0.25
             SequentialAnimation on opacity {
-                running: dots.running && dots.visible
+                running: dots.running && dots.visible && Qt.application.state === Qt.ApplicationActive   // perf-3
                 loops: Animation.Infinite
                 PauseAnimation { duration: index * Theme.durationFast }
                 NumberAnimation { to: 1; duration: Theme.durationPulse / 2; easing.type: Theme.easing }

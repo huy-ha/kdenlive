@@ -28,6 +28,7 @@ FocusScope {
     property bool measuring: false
     property bool busy: false          // a call for this row is in flight
     property bool interactive: true
+    property bool gone: false          // the clip is no longer in the sequence: a record, nothing to play or set
     property bool narrow: false
     property bool alternate: false
     property string badge: ""          // e.g. "1.6×" for an anamorphic source
@@ -95,8 +96,13 @@ FocusScope {
         clip: true
         UiText { id: nameText; role: "value"; text: row.name; height: parent.height
                  width: Math.min(implicitWidth, parent.width * 0.5) }
-        UiText { role: "label"; color: Theme.text3; height: parent.height; visible: !row.narrow || row.flag.length === 0 && row.error.length === 0
-                 text: row.meta + (row.tooQuiet && row.flag.length === 0 ? (row.meta.length ? " · " : "") + "too quiet to normalise (below −50 LUFS)" : "") }
+        UiText { id: metaText; role: "label"; color: Theme.text3; height: parent.height; visible: !row.narrow || row.flag.length === 0 && row.error.length === 0
+                 text: row.meta + (row.tooQuiet && row.flag.length === 0 ? (row.meta.length ? " · " : "") + "too quiet to normalise (below −50 LUFS)" : "")
+                 // elided with its full text on hover (a crossfade names the other clip); leaves room for a flag
+                 elide: Text.ElideRight; wrapMode: Text.NoWrap
+                 width: Math.min(implicitWidth, Math.max(0, (line1.width - x) * (row.flag.length || row.error.length ? 0.5 : 1)))
+                 Tooltip { text: metaText.text; shown: metaMouse.containsMouse && metaText.truncated }
+                 MouseArea { id: metaMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton } }
         Icon { visible: row.flag.length > 0 || row.error.length > 0; anchors.verticalCenter: parent.verticalCenter
                name: "warning"; size: Theme.iconSize - 3; color: row.error.length ? Theme.danger : Theme.warn }
         UiText { visible: row.flag.length > 0 || row.error.length > 0; height: parent.height
@@ -158,7 +164,7 @@ FocusScope {
         IconButton {
             icon: "play"; small: true
             anchors.verticalCenter: parent.verticalCenter
-            enabled: !row.noAudio
+            enabled: !row.noAudio && !row.gone
             tooltip: "Play this clip in the viewer"; shortcut: "P"
             onClicked: row.playRequested()
         }
@@ -182,6 +188,8 @@ FocusScope {
         width: row.controlsW
         Slider {
             id: slider
+            objectName: "gainSlider"
+            accessibleName: "Gain, " + row.name
             visible: !row.narrow && row.interactive && row.disabledReason.length === 0
             anchors.fill: parent
             labelWidth: 0

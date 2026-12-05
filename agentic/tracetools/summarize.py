@@ -365,7 +365,8 @@ def collect(sessions):
                     if e.get('msToChoose'):
                         st['choose_ms'].append(e['msToChoose'])
                 elif ev == 'refined':
-                    if e.get('prompt'):
+                    # J-10: only the artist's own refinement prompts are the artist's taste (the agent refines too)
+                    if e.get('prompt') and kind == 'user':
                         st['refines'].append(e['prompt'])
             elif t == 'proposal.lifecycle':
                 ev = e.get('event')

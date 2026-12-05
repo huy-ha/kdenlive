@@ -57,6 +57,9 @@ public:
 
     /** true when the request should change a sequence (and so runs inside a proposal). Kept for tests. */
     static bool wantsProposal(const QString &text);
+    /** the id of a queued or running task that works on this proposal (a revision, or a task that adopted it), or empty:
+     *  while one does, the version cannot be merged or discarded (G6-01) */
+    static QString proposalHolder(const QString &proposalId);
 
     struct Task
     {
@@ -194,6 +197,7 @@ private:
     // std::list: elements never move, so a Task * / Task & stays valid across appends (a QList reallocates and moved
     // them: a pointer from task() was once used after an append). Only the trim in startTask() and agent reset erase.
     std::list<Task> m_tasks;
+    mutable bool m_requestDuringIngest{false}; // J-1: a request arrived while an ingest ran: follow up when it ends
     QString m_runningId;
     QPointer<AgentProcess> m_editor;      // the running task's process
     QPointer<AgentProcess> m_editorSpare; // pre-started for the next task

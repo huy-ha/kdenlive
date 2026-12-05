@@ -42,22 +42,31 @@ CardFrame {
     readonly property string usageText: p.usage && p.usage.costUsd > 0 ? "$" + p.usage.costUsd.toFixed(p.usage.costUsd < 0.1 ? 3 : 2) : ""
     summary: cardState === "done" ? (p.outcome || "Finished") + (elapsedText.length ? "  ·  " + elapsedText : "") + (usageText.length ? "  ·  " + usageText : "")
            : cardState === "error" ? "Failed: " + (p.error || "the task stopped") + (usageText.length ? "  ·  " + usageText : "")
-           : cardState === "cancelled" ? (p.outcome || "Stopped") + (p.stoppedProposal && !p.keptProposal ? "  ·  a half-made version waits" : "")
+           : cardState === "cancelled" ? (p.outcome || "Stopped") + (elapsedText.length ? "  ·  " + elapsedText : "") + (usageText.length ? "  ·  " + usageText : "")
+                                         + (p.stoppedProposal && !p.keptProposal ? "  ·  a half-made version waits" : "")
            : cardState === "interrupted" ? "Interrupted when the editor quit" : ""
 
     // one format throughout: m:ss, h:mm:ss past an hour
+    // a task finishing, failing or stopping is said to VoiceOver (KA-8)
+    onCardStateChanged: {
+        var w = { done: "Task finished", error: "Task failed", cancelled: "Task stopped", interrupted: "Task interrupted" }[cardState]
+        if (w) card.Accessible.announce(w + ": " + (p.title || ""))
+    }
     function fmtElapsed(ms) {
         if (!(ms >= 0)) return ""
         function two(n) { return (n < 10 ? "0" : "") + n }
         var s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60)
         s = s % 60
+        if (h >= 100) return "over 99 h"        // a start time from another clock or a lost task: no '8727:05:16' (L16)
         return h > 0 ? h + ":" + two(m % 60) + ":" + two(s) : m + ":" + two(s)
     }
     // tasks that work in a proposal leave the original untouched; technical set-up applies directly
     readonly property bool inProposal: !!p.proposalId || /proposal/i.test(p.subtitle || "")
     readonly property bool retried: ui && ui.retried === true
     readonly property bool runningStep: running && steps.length > 0 && steps[steps.length - 1].state === "running"
-    readonly property string elapsedText: p.startedAt ? fmtElapsed((p.finishedAt || (running ? now : p.startedAt)) - p.startedAt) : ""
+    // an interrupted task has no finishedAt: its last step's time stands in (AC-10: it read 0:00)
+    readonly property real lastStepAt: { var t = 0; for (var i = 0; i < steps.length; ++i) t = Math.max(t, (steps[i].t0 || 0) + (steps[i].ms || 0)); return t }
+    readonly property string elapsedText: p.startedAt ? fmtElapsed((p.finishedAt || (running ? now : (lastStepAt > p.startedAt ? lastStepAt : p.startedAt))) - p.startedAt) : ""
 
     // one tick per second while running and on screen: the only periodic work of this card
     Timer { interval: 1000; repeat: true; running: card.running && card.visible && card.p.startedAt !== undefined
@@ -100,7 +109,9 @@ CardFrame {
             Layout.fillWidth: true
             visible: card.running || card.cancelling
             spacing: Theme.space3
-            BusyDots { Layout.alignment: Qt.AlignVCenter; running: card.running && card.visible }
+            // animated only while the card is on screen in an active window: a dot pulse re-renders the whole chat
+            // widget every frame (perf-3); a delegate in the list's cache buffer is "visible" but off screen
+            BusyDots { Layout.alignment: Qt.AlignVCenter; running: card.running && card.inView && Qt.application.state === Qt.ApplicationActive }
             UiText {
                 Layout.fillWidth: true
                 role: "body"
@@ -161,7 +172,7 @@ CardFrame {
                                 spacing: Theme.space3
                                 Item {
                                     Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
-                                    Spinner { anchors.centerIn: parent; running: stepRow.st === "running" && card.running; visible: running; color: Theme.agentMark }
+                                    Spinner { anchors.centerIn: parent; running: visible && card.inView && Qt.application.state === Qt.ApplicationActive; visible: stepRow.st === "running" && card.running; color: Theme.agentMark }
                                     Icon { anchors.centerIn: parent; visible: stepRow.st !== "running" || !card.running
                                            name: stepRow.st === "error" ? "close" : "check"; size: Theme.iconSize - 2
                                            color: stepRow.st === "error" ? Theme.danger : Theme.agentMark }
@@ -258,8 +269,8 @@ CardFrame {
                 color: Theme.textPrimary
                 wrapMode: Text.Wrap
                 text: card.cardState === "interrupted"
-                      ? (card.inProposal ? "The editor quit while this was running. Edits made so far are in the proposal; nothing else changed."
-                                         : "The editor quit while this was running. Changes made so far stay; use Undo to revert them.")
+                      ? (card.inProposal ? "The editor quit while this was running. Its version was kept only if the document was saved; the original did not change."
+                                         : "The editor quit while this was running. Changes that were not saved before the quit were not kept.")
                       : (card.p.error || "The task stopped.") + (card.inProposal ? " Nothing outside the proposal changed."
                                                                                   : " Changes made so far stay; use Undo to revert them.")
             }
@@ -271,6 +282,15 @@ CardFrame {
             role: "body"
             wrapMode: Text.Wrap
             text: card.p.outcome || ""
+        }
+        RowLayout {   // a stopped task says so in its body too, not only in the folded summary (KA-7)
+            objectName: "stoppedLine"
+            Layout.fillWidth: true
+            visible: card.cardState === "cancelled"
+            spacing: Theme.space2
+            Icon { name: "stop"; color: Theme.text2; Layout.alignment: Qt.AlignVCenter }
+            UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.Wrap
+                     text: (card.p.outcome && card.p.outcome !== "Cancelled" ? card.p.outcome : "Stopped") + (card.inProposal ? ". The version keeps what it did so far." : ".") }
         }
         UiText {   // the editor agent's own words (at most three sentences) and a model switch, said plainly
             Layout.fillWidth: true
@@ -299,7 +319,7 @@ CardFrame {
                 onClicked: card.cancel()
             }
             Button {
-                visible: card.cardState === "error" || card.cardState === "interrupted"
+                visible: card.cardState === "error" || card.cardState === "interrupted" || card.cardState === "cancelled"
                 text: "Try again"
                 icon: "reset"
                 enabled: !card.retried

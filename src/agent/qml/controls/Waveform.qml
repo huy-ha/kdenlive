@@ -11,6 +11,8 @@ Item {
     id: wf
     property url source
     property string title: "Luma"
+    Accessible.role: Accessible.Graphic
+    Accessible.name: "Luma waveform of the frame" + (title !== "Luma" ? " (" + title.replace("Luma · ", "") + ")" : "")
     implicitWidth: Theme.scopeSize * 2
     implicitHeight: Theme.scopeSize
     Rectangle { anchors.fill: parent; radius: Theme.radius; color: Theme.well; border.width: Theme.borderWidth; border.color: Theme.hairline }

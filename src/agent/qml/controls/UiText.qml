@@ -27,4 +27,9 @@ Text {
     wrapMode: role === "body" || role === "agent" ? Text.Wrap : Text.NoWrap
     verticalAlignment: Text.AlignVCenter
     opacity: enabled ? 1 : Theme.disabledOpacity
+    // VoiceOver reads every visible text (KA-1); set decorative: true for glyphs that only repeat what is said nearby
+    property bool decorative: false
+    Accessible.role: Accessible.StaticText
+    Accessible.name: textFormat === Text.PlainText ? text : String(text).replace(/<[^>]*>/g, "")
+    Accessible.ignored: decorative || !visible || !String(text).length
 }

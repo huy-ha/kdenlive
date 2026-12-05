@@ -12,6 +12,8 @@ import ".."
 //   points   [{cb, cr}] in -0.5..0.5 for a sparse plot (picked samples, a skin patch)
 //   skinHue  the measured skin hue in degrees, or NaN: draws a marker and skinOffset() gives the signed distance
 Item {
+    Accessible.role: Accessible.Graphic
+    Accessible.name: "Vectorscope of the frame, with the skin line"
     id: vs
     property url source
     property var points: []

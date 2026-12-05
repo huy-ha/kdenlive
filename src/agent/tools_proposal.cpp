@@ -21,6 +21,7 @@
 
 #include "tools_common.h"
 #include "tracerecorder.h"
+#include "agent/agentruntime.h"
 #include "agent/chatcontroller.h"
 #include "core.h"
 #include "mainwindow.h"
@@ -43,6 +44,8 @@
 #include <QCryptographicHash>
 #include <cmath>
 #include <QDateTime>
+#include <QFileInfo>
+#include <QTimer>
 #include <QJsonDocument>
 #include <QUndoCommand>
 
@@ -327,6 +330,16 @@ QJsonObject proposalJson(const Proposal &p)
     return o;
 }
 
+/** AC-1: a proposal card belongs to the open document (cards from before this stage name none) */
+bool sameDocument(const QVariantMap &payload)
+{
+    const QString doc = payload.value(QStringLiteral("document")).toString();
+    if (doc.isEmpty() || doc == currentDocumentKey()) {
+        return true;
+    }
+    return doc.startsWith(QLatin1String("unsaved:")) && pCore && pCore->currentDoc() && doc.mid(8) == pCore->currentDoc()->uuid().toString();
+}
+
 // every proposal card of this id shows the state the proposal really has, whatever path changed it
 // (the card's own buttons, the agent, history.undo_task, Edit > Undo / Redo)
 void syncProposalCards(const QString &id, const QString &state)
@@ -338,13 +351,16 @@ void syncProposalCards(const QString &id, const QString &state)
     QStringList cards;
     for (const ChatMessage &m : chat->model()->messages()) {
         if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == id &&
-            m.payload.value(QStringLiteral("status"), QStringLiteral("open")).toString() != state) {
+            m.payload.value(QStringLiteral("status"), QStringLiteral("open")).toString() != state && sameDocument(m.payload)) {
             cards << m.id;
         }
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    // AC-8 / J-5: an open version (after Undo merge or Edit > Undo) is "previewing" exactly when its copy is in front
+    Proposal rec;
+    const bool previewing = state == QLatin1String("open") && findProposal(id, &rec) && pCore && pCore->currentTimelineId() == rec.copy;
     for (const QString &card : std::as_const(cards)) {
-        QVariantMap patch{{QStringLiteral("status"), state}, {QStringLiteral("previewing"), false}, {QStringLiteral("revising"), false}};
+        QVariantMap patch{{QStringLiteral("status"), state}, {QStringLiteral("previewing"), previewing}, {QStringLiteral("revising"), false}};
         if (state == QLatin1String("discarded")) {
             patch.insert(QStringLiteral("discardedAt"), now);
         } else if (state == QLatin1String("merged")) {
@@ -355,6 +371,10 @@ void syncProposalCards(const QString &id, const QString &state)
             patch.insert(QStringLiteral("mergeNote"), QVariant());
         }
         chat->updateCard(card, patch, state == QLatin1String("open") ? QStringLiteral("live") : QStringLiteral("done"));
+        if (state == QLatin1String("merged")) {
+            // AC-9 / J-6: a merged card stays open, so "Undo merge" is in reach (a finished card folds by default)
+            chat->setCardUi(card, {{QStringLiteral("expanded"), true}});
+        }
     }
 }
 
@@ -366,7 +386,8 @@ void patchProposalCards(const QString &id, const QVariantMap &patch)
     }
     QStringList cards;
     for (const ChatMessage &m : chat->model()->messages()) {
-        if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == id) {
+        if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == id
+            && sameDocument(m.payload)) {
             cards << m.id;
         }
     }
@@ -410,6 +431,36 @@ QString proposalArg(const QJsonObject &args)
 {
     const QString id = args.value(QLatin1String("id")).toString();
     return id.isEmpty() ? args.value(QLatin1String("proposalId")).toString() : id;
+}
+
+// AC-1: proposal ids are numbered per document, so a card from another document of the library names its document; a
+// call for a version that lives in a document that is not open is refused (and never reaches a proposal that only
+// shares the id)
+QString otherDocument(const QJsonObject &args)
+{
+    const QString want = args.value(QLatin1String("document")).toString();
+    if (want.isEmpty() || !pCore || !pCore->currentDoc()) {
+        return QString();
+    }
+    if (want == currentDocumentKey() || (want.startsWith(QLatin1String("unsaved:")) && want.mid(8) == pCore->currentDoc()->uuid().toString())) {
+        return QString();
+    }
+    if (want.startsWith(QLatin1String("unsaved:"))) {
+        return QStringLiteral("This version was made in a document that is not open any more.");
+    }
+    return QStringLiteral("This version is in the document ‘%1’, which is not open. Open it to preview, merge or discard this version.")
+        .arg(QFileInfo(want).completeBaseName());
+}
+
+// G6-01: while an agent task works on a version (a revision from its card, or a task that continues it), it is neither
+// merged nor discarded: the agent's next edit would land in the current version without review, or in an archived copy
+QString heldByTask(const QString &id, const ToolContext &ctx)
+{
+    const QString holder = AgentRuntime::proposalHolder(id);
+    if (holder.isEmpty() || holder == ctx.taskId) {
+        return QString();
+    }
+    return QStringLiteral("The assistant is still working on this version. Wait until it has finished (or stop it on its task card), then merge or discard it.");
 }
 
 // ---- proposal lifecycle in the trace (proposal.lifecycle events) -------------------------------------------------
@@ -625,7 +676,11 @@ void registerProposalTools()
 {
     add(QStringLiteral("proposal.undo_merge"), ToolSpec::Edit,
         QStringLiteral("Undo the merge of a proposal, if it is the last change (otherwise use Edit > Undo)."),
-        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("document"), TR::str(QStringLiteral("the document the version was made in (cards pass it)"))}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString elsewhere = otherDocument(args);
+            if (!elsewhere.isEmpty()) {
+                return fail(elsewhere);
+            }
             QUndoStack *st = pCore ? pCore->undoStack().get() : nullptr;
             if (!st || !st->canUndo() || !st->undoText().startsWith(QLatin1String("Merge proposal"))) {
                 return fail(QStringLiteral("the merge is not the last change any more; use Edit > Undo"));
@@ -697,6 +752,9 @@ void registerProposalTools()
                          p.original = original;
                          p.originalBin = originalBin;
                          p.copyBin = newBin;
+                         if (auto c = binClip(newBin)) {
+                             p.copy = c->getSequenceUuid(); // AC-2: the stable reference, saved with the record
+                         }
                          p.taskId = taskId;
                          p.created = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
                          p.base = base;
@@ -813,14 +871,18 @@ void registerProposalTools()
                     out.append(proposalJson(p));
                 }
             }
-            return QJsonObject{{QStringLiteral("proposals"), out}};
+            return QJsonObject{{QStringLiteral("proposals"), out}, {QStringLiteral("document"), currentDocumentKey()}};
         });
 
     add(QStringLiteral("proposal.diff"), ToolSpec::Read,
         QStringLiteral("What a proposal changes against its original: clips added, removed, moved, trimmed (in/out before and after), regraded "
                        "(grade dicts), audio gain changes and other effect changes, and the length; as compact text (one line per change, for the "
                        "proposal card's summary) and as data (clip ids of the proposal, positions for before/after frames)."),
-        TR::obj({{QStringLiteral("id"), TR::str(QStringLiteral("proposal id"))}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str(QStringLiteral("proposal id"))}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("document"), TR::str(QStringLiteral("the document the version was made in (cards pass it)"))}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString elsewhere = otherDocument(args);
+            if (!elsewhere.isEmpty()) {
+                return fail(elsewhere);
+            }
             Proposal p;
             if (!findProposal(proposalArg(args), &p)) {
                 return fail(QStringLiteral("unknown proposal '%1'").arg(proposalArg(args)));
@@ -839,8 +901,12 @@ void registerProposalTools()
     add(QStringLiteral("proposal.preview"), ToolSpec::View,
         QStringLiteral("Show the proposal's sequence (side proposal, default) or the original (side original) in the timeline and viewer, to compare."),
         TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("show"), TR::boolean(QStringLiteral("false: show the original"))},
-                 {QStringLiteral("side"), enumOf({QStringLiteral("proposal"), QStringLiteral("original")})}}),
+                 {QStringLiteral("side"), enumOf({QStringLiteral("proposal"), QStringLiteral("original")})}, {QStringLiteral("document"), TR::str(QStringLiteral("the document the version was made in (cards pass it)"))}}),
         [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            const QString elsewhere = otherDocument(args);
+            if (!elsewhere.isEmpty()) {
+                return fail(elsewhere);
+            }
             Proposal p;
             if (!findProposal(proposalArg(args), &p)) {
                 return fail(QStringLiteral("unknown proposal '%1'").arg(proposalArg(args)));
@@ -864,16 +930,24 @@ void registerProposalTools()
                        "the 'Versions' bin folder. Technical changes made to the original after the proposal began (audio gains) are carried "
                        "into it; if something would be lost (edits or regrades in the original), the merge stops and says what, unless force "
                        "is true. One undo step (undo restores everything); the archived version can be reopened at any time."),
-        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("force"), TR::boolean()}}),
-        [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("document"), TR::str(QStringLiteral("the document the version was made in (cards pass it)"))}, {QStringLiteral("force"), TR::boolean()}}),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 return fail(gate);
+            }
+            const QString elsewhere = otherDocument(args);
+            if (!elsewhere.isEmpty()) {
+                return fail(elsewhere);
             }
             Proposal p;
             QString error;
             if (!openProposal(proposalArg(args), &p, &error)) {
                 return fail(error);
+            }
+            const QString held = heldByTask(p.id, ctx);
+            if (!held.isEmpty()) {
+                return fail(held);
             }
             const QString replacer = replacedBy(p);
             if (!replacer.isEmpty()) {
@@ -1030,15 +1104,23 @@ void registerProposalTools()
     add(QStringLiteral("proposal.discard"), ToolSpec::Edit,
         QStringLiteral("Reject a proposal: its sequence is archived as '<name> (discarded)' in 'Versions/Discarded' (deleting a sequence cannot be "
                        "undone in this application; archiving can), and the original is shown again. One undo step."),
-        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}}), [](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("proposalId"), TR::str()}, {QStringLiteral("document"), TR::str(QStringLiteral("the document the version was made in (cards pass it)"))}}), [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
             const QString gate = editGate();
             if (!gate.isEmpty()) {
                 return fail(gate);
+            }
+            const QString elsewhere = otherDocument(args);
+            if (!elsewhere.isEmpty()) {
+                return fail(elsewhere);
             }
             Proposal p;
             QString error;
             if (!openProposal(proposalArg(args), &p, &error)) {
                 return fail(error);
+            }
+            const QString held = heldByTask(p.id, ctx);
+            if (!held.isEmpty()) {
+                return fail(held);
             }
             traceProposal(QStringLiteral("discard"), p, QJsonObject{{QStringLiteral("diff"), diffForTrace(p)}});
             Fun undo = []() { return true; };
@@ -1071,6 +1153,22 @@ void registerProposalTools()
                 if (ChatController::self()) {
                     ChatController::self()->refreshContext();
                 }
+            }
+            // AC-7: the archived copy's tab closes (the sequence stays in Versions/Discarded and reopens from the bin, or
+            // from the card after an undo); later, so it never closes under the call that is running
+            if (pCore->window()) {
+                const QUuid copy = p.copy;
+                QTimer::singleShot(0, pCore->window(), [copy]() {
+                    if (!pCore->window() || pCore->currentTimelineId() == copy) {
+                        return;
+                    }
+                    for (const Proposal &x : proposals()) {
+                        if (x.copy == copy && x.state != QLatin1String("discarded")) {
+                            return; // undone in between
+                        }
+                    }
+                    pCore->window()->closeTimelineTab(copy, false);
+                });
             }
             return QJsonObject{{QStringLiteral("discarded"), p.id}, {QStringLiteral("archivedAs"), sequenceName(p.copy)}, {QStringLiteral("active"), sequenceName(pCore->currentTimelineId())}};
         });

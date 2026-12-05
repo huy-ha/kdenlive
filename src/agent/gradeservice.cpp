@@ -266,6 +266,20 @@ void GradeService::start()
     m_proc->start(m_python, {QStringLiteral("-I"), m_script});
 }
 
+void GradeService::restart()
+{
+    m_restartTimer->stop();
+    m_backoff = 0;
+    if (!m_proc || m_proc->state() == QProcess::NotRunning) {
+        start(); // also clears `failed`
+        return;
+    }
+    // a stopped or hung process: kill it; onFinished (not stopping) marks the bakes in flight dirty and restarts it
+    m_stopping = false;
+    m_failedStarts = 0;
+    m_proc->kill();
+}
+
 void GradeService::stop(int msecs)
 {
     m_restartTimer->stop();

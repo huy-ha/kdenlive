@@ -265,6 +265,20 @@ TEST_CASE("Agent tool families", "[AgentTools]")
         const QList<Proposal> other = listAfterMerge(list, QStringLiteral("p2"));
         CHECK(other.at(0).originalBin == QLatin1String("12"));
         CHECK(other.at(1).state == QLatin1String("merged"));
+        // AC-2: records are matched and rebased by sequence uuid (bin ids are renumbered when a document is reopened)
+        {
+            const QUuid o = QUuid::createUuid(), c1 = QUuid::createUuid(), c2 = QUuid::createUuid();
+            QList<Proposal> u{mk(QStringLiteral("p1"), QStringLiteral("open"), QStringLiteral("10"), QStringLiteral("11")),
+                              mk(QStringLiteral("p2"), QStringLiteral("open"), QStringLiteral("99"), QStringLiteral("12"))};
+            u[0].original = o;
+            u[0].copy = c1;
+            u[1].original = o; // same original, stale bin id
+            u[1].copy = c2;
+            const QList<Proposal> ua = listAfterMerge(u, QStringLiteral("p1"));
+            CHECK(ua.at(1).original == c1);
+            CHECK(ua.at(1).originalBin == QLatin1String("11"));
+            CHECK(Proposal::fromJson(u.at(1).toJson()).copy == c2);
+        }
         // a stored record keeps its base through the round trip
         Proposal b = list.at(0);
         b.base = QJsonObject{{QStringLiteral("layout"), QStringLiteral("0:0:0:9:10")}, {QStringLiteral("clips"), QJsonArray()}};

@@ -267,7 +267,9 @@ The shared mechanisms live in `CardFrame`, `Tools.js` and the controls; every ha
    commits and leaves edit mode. Keys reach a focused control, not the editor's shortcuts (Left / Right stepped the
    monitor instead of the slider): an item that handles keys declares `readonly property bool takesKeys: true` (the
    shared controls, `CardFrame` and the library browser do) and `ChatController::eventFilter` accepts the shortcut
-   override for plain arrows, Return, Escape, Space, Home / End, Page Up / Down; text fields take every key. During a
+   override for plain arrows, Return, Escape, Space, Home / End, Page Up / Down; text fields take every key. An item
+   with one-letter keys of its own (the grade-options grid: R, E, L, 1-9) also declares `takesLetters: true`, so the
+   editor's letter shortcuts (J K L) do not take them; Option+letter stays a shortcut. During a
    gesture of the artist's an outside change rebases it (the row shows the project's value plus the gesture so far, and
    the commit writes what is shown: `AudioCard.refreshFromProject`).
 7. **Honours its state (F).** Gate every edit control on `card.interactive` (false in done, interrupted, cancelled,
@@ -280,10 +282,39 @@ The chat itself: pinning by the card's own button reaches the pinned stack (`Cha
 artist is not following the end (scrolled up, or holding because the pointer rests on the list) new messages count in
 the "N new messages" pill, and "jump to latest" overrides the hold (J).
 
-What each card does now: audio re-reads every gain (`audio.measure all`) and drops replayed edits; colour re-reads the
+What each card does now: audio re-reads every gain and mute (`audio.measure all`) and drops replayed edits; its rows'
+clips are its `targetClipIds` (found again after a restart), a deleted clip's row becomes a read-only record and comes
+back live with Edit › Undo, and an Edit › Undo of its normalisation clears the outcome line; colour re-reads the
 grade of a one-clip card (`grade.get`; option cards with one grade per shot are not followed yet); trim re-reads its cut
-(`sequence.cut_info`); grade-options drops the Applied mark when the shown shots no longer carry the option's look;
+(`sequence.cut_info`); grade-options reads every shown shot back (`grade.get`, on every change and when a restored
+card opens): it drops the Applied mark when they no longer carry the option's look (an undo) or the target cannot be
+read (a deleted sequence), and when they carry it with other values (the option's colour card adjusted it) the row
+follows the project (`adjusted: true`, "Applied, adjusted"), so the row always shows what the sequence holds;
 proposal buttons are inert outside live (and error) states. Set-up and ingest cards do not subscribe yet.
+
+The grade-options card in particular (fix-options):
+* `grade.options` builds every option on each shot's TECHNICAL grade: a look the clips already carry is removed from
+  the base, so row A is never an earlier choice (`grade.more_options` does the same for cards made before). Arguments it
+  does not know are an error (`additionalProperties: false`); `clipIds` limits the card to those clips and choosing a
+  row applies to them only (`target.clipIds`); `target.allClipIds` lists every picture clip a row applies to, and
+  Adjust targets all of them (not only the shots shown). Inside a proposal, `target.kind` is `proposal`.
+* Framing: `payload.frameAspect` (the document's display aspect) sets the cells' aspect; `clips[i].fill` says the
+  sequence crops that shot to the frame (its transform.fill), so the cell crops too, otherwise it fits with bars, as
+  the viewer does (`monitor.frame` fast fits such a clip too). A shot's `pixelAspect` is the library's display aspect
+  over its cached frames' aspect (a file that declares 1.6x pixels still has squeezed frames). One or two shots are
+  drawn larger.
+* Previews that do not come: `LutSource.waitingSince` / `serviceFailed`; after 8 s (or at once when the colour
+  service could not start) the cells say "Preview late" / "No preview" instead of spinning, the footer says why, and
+  "Try again" calls `GradeService.restart()` (kills a hung service; it restarts and re-sends the bakes in flight).
+* Refine / More options: when the tool made the rows itself (its result has `option` / `added`), the local placeholder
+  goes at once. Words `grade.refine` does not understand give a "Words not understood" row without "Ask again" and a
+  footer that lists the words it knows; dismissing the row clears that footer line.
+* Pager and large view: a page starts at the first column not shown whole; the eye button gives the grid the keys;
+  the large view shows one frame as large as the area allows.
+
+The colour card's `targets[i]` may carry `frames` and `grades` (keyed by library clip id): `ui.open_panel color` adds a
+"This scene" target (the ingest's scene of the shot, when it holds other shots of the sequence) whose frames are one of
+each shot, each graded with its own grade plus the card's change.
 
 ### 2.6 Persisting UI state
 
@@ -295,13 +326,49 @@ flags, scroll positions), never pictures.
 ### 2.7 Telling the agent
 
 `card.emitEvent(name, data)` (`chat.cardEvent`) records what the artist chose ("selected option 2") in the trace and
-emits `cardEventEmitted`, which the agent runtime forwards to the running task. Use it for choices, not for every drag.
+emits `cardEventEmitted` (traced; nothing forwards it to a task). An answer the agent must act on goes to it as the
+artist's own message (`chat.send`): the choice card sends "<title>: <letter>: <label>" or "None of these: <reason>" when
+it is confirmed (J-2; `payload.noReply: true` keeps it local), so the answer starts or steers a task like anything typed.
+Use events for choices, not for every drag.
 
 ### 2.8 Who creates cards
 
 The agent (tool `ui.card` with `op: post`), pipelines in C++ (`ChatController::self()->postCard(...)`), other cards
 (`card.call("ui.card", {op: "post", ...})`) and fixtures. Updates go through `ui.card` `op: update` with a payload
 patch, or `chat.updateCard` from QML.
+
+### 2.10 Layout, motion and accessibility rules every card keeps (fix-layout)
+
+- **Nothing floats over a card.** The conversation's "Latest" / "N new messages" pill sits in an opaque band
+  (`jumpBand`) across the foot of the list, shown only with the pill; the list keeps its height and its
+  `bottomMargin` lets the newest row scroll clear of the band. A control is either visible (and every click reaches it)
+  or hidden by the band. While the list should follow its end but is not there (`stick` and `behind`), a watchdog
+  catches up every 400 ms once the list is not held; while it is held, the pill shows.
+- **A hands-on card fits the list of a laptop display** (chat list about 600 x 594 px at 1512 x 982): the picture and
+  the controls that change it are on screen together without scrolling. The colour card lays out side by side from
+  520 px (`side`: picture, frames and scopes on the left, the controls beside them) and two columns from 860 px (`wide`).
+  Below 520 px (`tight`, a narrowed chat column) it stays one column but the picture is capped at 150 px high, the
+  frames are half size, the scopes and skin readout fold behind a "Scopes" disclosure (`ui.scopes`), and the controls
+  sit behind one segmented control, Light (exposure, tone) / White balance / Colour (`ColorControls.dense`, the choice
+  kept in `ui.section`), with the temperature / tint pad beside its sliders: 550 px tall at 335 px wide.
+- **Periodic animation only where it is seen.** `CardFrame.inView` is true while part of the card is inside the
+  list's viewport (a delegate in the cache buffer is `visible` but off screen). Spinners, `BusyDots` and card
+  animations stop when the card is out of view or the application is not active: each animation frame re-renders the
+  whole chat widget. Never declare a card member named `inView` or `_cfView`.
+- **Reduce Motion**: `chat.reduceMotion` (System Settings > Accessibility > Display > Reduce motion, read at start;
+  `KDENLIVE_REDUCE_MOTION=1|0` overrides) makes `Theme.motionScale` 0. Never multiply a duration by `motionScale`
+  again, and never use a `Theme.duration*` as a timer interval that batches input (use a literal: it must not become 0).
+- **VoiceOver**: every `UiText` is static text named by its text (`decorative: true` for glyphs that repeat nearby
+  words); messages are read-only text named "You: ..." / "Assistant: ..."; a slider without a visible label sets
+  `accessibleName` ("Gain, C0056.MP4"); scopes and pictures carry a Graphic role and a name. The grade grid is a
+  Table; its cells are Cells named "Option B · Filmic soft, <clip>" (`GradeCell.spoken`) and expose `selected`.
+  Arriving proposal, choice and panel cards (by the message's `card` kind) and a task finishing, failing or stopping
+  are announced (`Accessible.announce`); `ChatView.lastAnnouncement` holds the last text for tests.
+- **Typing a value**: `NumberField` opens its editor with the number as displayed (6790 for "6790 K"), so an edit
+  stays in the units the artist sees.
+- **Contrast**: `Theme.text3` is at least 4.5:1 on every chat surface (#939393).
+- **Test support**: the automation `setprop` command accepts `[w, h]` for a QSize property and `[x, y, w, h]` for a
+  QRect, so a check can size the main window as on the filmmaker's display.
 
 ---
 
@@ -511,12 +578,12 @@ source of truth: `kdlctl.py tools` (or `{"cmd": "tools", "args": {"agent": true}
 | `grade.get` | grade dict, LUT path, enabled, `lutMissing` (the file is gone) and `lutOutdated` (baked from an older look or engine) of timeline clips or a bin clip; `grade.set` with the same grade re-bakes (the colour card does this itself, once per file, and says so) |
 | `grade.set` | set (or `merge`) a colorsci grade dict: validated, baked to a .cube, attached as the clip's LUT effect; the viewer updates |
 | `grade.remove` | remove the grade, or `enabled:false/true` to bypass |
-| `audio.measure` | EBU R128 (LUFS, true peak, LRA) of clips' source ranges, a file range, or the mixed `programme` |
+| `audio.measure` | EBU R128 (LUFS, true peak, LRA) of clips' source ranges (with each clip's `gain` and `muted`), a file range, or the mixed `programme` (audio only, the sequence's length or a `from` / `to` range such as a crossfade's overlap; a temporary folder per call; returns `from`, `to`, `seconds`) |
 | `audio.set_gain` | gain in dB (absolute or `relative`) on clips' audio (the volume effect) |
 | `audio.mute` | mute / unmute, keeping the gain |
-| `audio.normalize` | measure and set gains so clips reach a target (`broadcast` -23, `web` -16, `streaming` -14, `cinema` -27, or LUFS) under a true-peak ceiling |
+| `audio.normalize` | measure and set gains so clips reach a target (`broadcast` -23, `web` -16, `streaming` -14, `cinema` -27, or LUFS) under a true-peak ceiling; returns `undoIndex` (the stack index right after its step, for a card's own Undo) |
 | `proposal.begin` | duplicate a sequence as `<name> (proposal: <request>)`; returns `proposalId` |
-| `proposal.list` | proposals and their state (open, merged, discarded) |
+| `proposal.list` | proposals and their state (open, merged, discarded); `document`: the open document as cards name it (its path, or `unsaved:<uuid>`) |
 | `proposal.diff` | what a proposal changes: added, removed, moved, trimmed, regraded, gain, other effects, length; as `text` (one line per change) and data |
 | `proposal.preview` | show the proposal (or `side: original`) |
 | `proposal.merge` | the proposal becomes the current version; the previous one is archived as `<name> vN` in `Versions`; nested uses re-pointed |
@@ -560,6 +627,33 @@ source frames it plays, or a time-remapped instance with a shorter merged versio
 archives instead of deleting, because deleting a sequence clears this application's undo history. The proposal records
 live in the document property `agentic:proposals` (saved with the document; changed inside the undo steps).
 
+**Versions and the work on them (fix-versions).** Proposal ids are numbered per document, so every proposal card carries
+`document` (added by `ui.card` and the runtime: the document's path, or `unsaved:<uuid>`), and `proposal.diff / preview /
+merge / discard / undo_merge` take it: a version of a document that is not open is refused ("This version is in the
+document '<name>', which is not open ..."), never confused with the open document's proposal of the same id; the card
+says so and offers "Open '<name>'". While a queued or running agent task works on a version (a revision asked from its
+card, or a task that continued it: `AgentRuntime::proposalHolder`), `proposal.merge` and `proposal.discard` refuse it
+("The assistant is still working on this version ..."), and the card's `revising` flag (set by the runtime) shows
+"Revising" with Merge / Discard waiting. An agent's edit routed to a version that is no longer open is refused whatever
+sequence it names (a merged copy is the current version). A version from a task that was cancelled or failed is marked
+on its card (`incomplete`, card state error, "Stopped after N steps; this version is unfinished."): Preview and Discard,
+no Merge. One card per version: a second `ui.card` post for the same proposal (and document) updates the card that
+exists, keeping its short title; after a revision the runtime keeps the card's title and request and replaces the
+summary with the revision's. The card reads its changes itself when posted without a diff, in either shape (the card's
+`clips / duration {before, after}` or `proposal.diff`'s own `trimmed / moved / added / removed / gain / duration [a, b]`).
+A discarded version's timeline tab closes. A merged card stays open (ui.expanded) with Undo merge and the archived name;
+after Undo merge or Edit > Undo it says Previewing exactly when the copy is in front. A proposal card is verified by its
+id in the open document (`proposal.list`), not by `payload.sequence` (a name): a version that is not there marks the card
+gone; a restored card follows the version's real state, and a live card whose call answers "unknown proposal" is checked
+the same way (no Merge on a version that does not exist). When a new revision of a version that an earlier stopped task
+left unfinished starts (or is queued), its card goes back to live ("Revising"; `error` / `incomplete` removed), and when
+that revision ends well the card is ready to review with Merge; a stopped task does not mark the card unfinished while
+another task still holds the version. A disabled primary button is drawn neutral (Button.accentFill), never in the accent.
+Proposal records (`agentic:proposals`) store and resolve both sequences by uuid (`copy`, `original`); bin ids are
+renumbered when a document is reopened, so `copyBin` / `originalBin` only resolve records saved before the copy's uuid
+was stored (they are refreshed from the uuid on read and written back with the next store). `listAfterMerge` rebases
+sibling versions by uuid as well.
+
 **"Undo that".** `history.undo_task` undoes the last finished task's own steps only when they are provably the top of
 the undo stack: the registry records the identity of each undo command the task's calls pushed, and the tool refuses
 when the commands below the index are not exactly those, or when anything was undone since the task's first step (an
@@ -584,14 +678,37 @@ proposal, `proposalId`. `trim`: `clipId`, `clip` (facts), `edge`, `cut` (timelin
 `outgoing` (the neighbour's facts); the card itself is posted with the `sequence.cut_info` result: `{sequence: {id, name,
 duration}, fps, aspect (display aspect of the document), mode, cut: {id, index, count, track, position, locked (the tag of a
 locked track among the cut's clips and partners), split ({outEnd, inStart, track}: frames from the picture cut to the
-partners' cut, when they differ), out: {clipId, binId, name, in, end, mediaStart, mediaEnd, speed}, in: {... start,
-end ...}}}`. Source frames of a clip with a speed change are its timeline (warped) frames: `mediaEnd` is the source
+partners' cut, when they differ), mix / partnerMix ({kind: dissolve | crossfade, frames, length "1s 00f", from, to,
+track}: a same-track transition at the cut, or a crossfade of the partners spanning the picture cut), out: {clipId, binId,
+name, in, end, mediaStart, mediaEnd, speed}, in: {... start, end ...}}}`. Transitions (fix-trim2): the clips of a
+dissolve overlap; the cut is the frame the transition is aligned to (`sequence.get` gives each clip `mixEnd` {with, from,
+to, frames, cut, kind} and `mixStart` {from, to, frames, cut, kind}; `mixOut: true` stays), and `out.end` / `in.start`
+are the source frames AT that cut (also `expectOutEnd` / `expectInStart` and the result's `outEnd` / `inStart`), and
+`out.mediaEnd` / `in.mediaStart` leave the media the dissolve needs beyond the cut. A roll or ripple of an edge that a
+transition joins (`sequence.trim` roll / ripple, so every mode of `sequence.trim_cut` at a dissolve cut) moves the
+transition with the cut: it is taken out, the edge moves, it is put back at the new cut with its length, its split
+around the cut and its parameters, the partners' transition at the same edge too, all one undo step
+(TimelineModel::requestEditAcrossMixes, fork addition). When the media does not reach far enough for the whole
+transition the edit is refused and nothing changes. `trim` mode (one edge alone) still refuses such an edge. The card
+marks the transition on its lanes (the dissolve's band follows the cut) and says that it moves with the cut. A roll of
+a picture cut over an audio crossfade moves the picture only (the crossfade stays); a ripple there is refused. Ripple
+of a clip's free edge works when its other end is in a transition, as long as the clip keeps the whole transition plus
+one frame (TimelineModel::requestItemRippleResize, fork change; `sequence.trim` refuses earlier and names the
+transition). Colour card on a clip with picture effects beyond its grade and fill (g4-7): the payload carries
+`otherEffects` and `loading: true`; the frames are rendered through the sequence with the grade filters disabled (the
+card grades them itself) and patched in (`frames`, `framesRendered: true`, `loading: false`; on failure the cached
+frames stay). Inside a
+dissolve, `monitor.render_frame` of a clip shows that clip alone (its graded cached frame; `monitor.frame` arg `clip`),
+and `monitor.frame` `fast` declines (renders for real) inside a dissolve and on a clip with picture effects beyond the
+grade and the de-squeeze fill (a blur, a transform). Source frames of a clip with a speed change are its timeline (warped) frames: `mediaEnd` is the source
 length / speed, and the card shows source timecodes (frame × speed). One-sided (an edge no clip touches): `cut.edge`
 `out` | `in`, id `out:<clipId>` | `in:<clipId>`, `room` (free frames beyond the edge on the track; -1 = nothing after
 it), and the missing side is `{name: "End of the track" | "Gap" | "Start of the sequence", none: true}`; modes trim_out /
 ripple_out or ripple_in / trim_in. The card's exact frames are background refinements (`CardFrame.backgroundCall`): the
 card is complete once the fast frames and lanes are on screen. `color`: `clipId`, `clip`; `grade` (the current dict); `frames` (`src`, `label`, `where`: middle | start | end, `pixelAspect`, `anamorphic`); `targets`; `frameAspect` (the sequence's display aspect) and `fill` (the clip carries `transform.fill`: the de-squeezed picture fills the frame, cropped) so the card frames the picture exactly as the viewer does. A `binId` without `clipId` opens on the bin clip's first use in the sequence (refused in words when it is not used there). The card's views: Graded, Split, Before (the grade the card opened with, kept in `ui.before`), Log (the recorded log picture). `grade.measure` returns the `neutral` that makes the picked patch neutral AFTER the whole grade (look and balance included; temp / tint at 0, as the pick sets them) and the white balance alone as `neutral_technical`. `audio`:
-`clips` (audio clips' facts plus `gain`). [two-tier] `ui.open_panel` also takes `target` (resolved by the editor at call
+`clips` (audio clips' facts plus `gain`, `muted`, `duration_s`, the ingest's `thumb`, and `crossfadeOut` / `crossfadeIn`
+{clipId, from, to, frames, seconds} for clips that overlap in a crossfade), in timeline order (position, then track), and
+`fps`. [two-tier] `ui.open_panel` also takes `target` (resolved by the editor at call
 time, section 9.5; the result carries `resolved: {target, clipId, edge, clipIds, n, label}`) and a pending change
 (section 9.6): trim `by` / `to` (frames) -> payload `preset: {by | to, edge}`; audio `db` -> `preset: {db}`. A card with
 a preset shows it as an unapplied preview with Apply (primary, Return) and Drop (Escape); the card stores `ui.presetDone`

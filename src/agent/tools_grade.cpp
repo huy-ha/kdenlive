@@ -47,6 +47,8 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 namespace AgentTools {
@@ -447,6 +449,13 @@ double currentGain(const std::shared_ptr<EffectStackModel> &stack)
         return 0.;
     }
     return animatedValue(filterProperty(e, QStringLiteral("level"))).toDouble();
+}
+
+/** the clip is muted by audio.mute (its tagged volume effect at -100 dB) */
+bool isMuted(const std::shared_ptr<EffectStackModel> &stack)
+{
+    auto e = findEffect(stack, QStringLiteral("volume"), QStringLiteral("mute"));
+    return e && e->isAssetEnabled() && filterProperty(e, QStringLiteral("kdenlive:agentic")) == QLatin1String("mute");
 }
 
 double targetFor(const QJsonValue &v)
@@ -885,13 +894,16 @@ void registerGradeTools()
     addAsync(QStringLiteral("audio.measure"), ToolSpec::Read,
              QStringLiteral("Measure loudness (EBU R128: integrated LUFS, true peak dBTP, loudness range LU) of timeline clips' source ranges "
                             "(clipId / clipIds / all), of a file range (path with start and duration in seconds), or, with programme:true, of the "
-                            "mixed sequence (rendered with melt; slower). Asynchronous, cached. Also returns each clip's current gain in dB."),
+                            "mixed sequence as it plays (gains, mutes, crossfades; audio rendered with melt, a few seconds per minute), optionally of "
+                            "a range from / to (for example the overlap of a crossfade). Asynchronous, cached. Also returns each clip's current gain in dB and whether it is muted."),
              TR::obj([&]() {
                  QJsonObject p = audioTargets;
                  p.insert(QStringLiteral("path"), TR::path());
                  p.insert(QStringLiteral("start"), TR::num());
                  p.insert(QStringLiteral("duration"), TR::num());
                  p.insert(QStringLiteral("programme"), TR::boolean(QStringLiteral("measure the mixed sequence")));
+                 p.insert(QStringLiteral("from"), TR::any(QStringLiteral("programme only: start of the range to measure (frames or a time), default the start")));
+                 p.insert(QStringLiteral("to"), TR::any(QStringLiteral("programme only: end of the range (exclusive), default the end of the last clip")));
                  return p;
              }()),
              [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
@@ -914,13 +926,40 @@ void registerGradeTools()
                          reply.fail(error.isEmpty() ? QStringLiteral("no sequence") : error);
                          return;
                      }
+                     // the range: the sequence's own length (its black track runs far past the last clip, audio-6), or
+                     // from / to (frames or a time) for a part of it, such as the overlap of a crossfade (g4-9)
+                     const int length = t->duration();
+                     int from = 0;
+                     int to = length;
+                     if (args.contains(QLatin1String("from")) && !toFrames(args.value(QLatin1String("from")), &from, &error)) {
+                         reply.fail(error);
+                         return;
+                     }
+                     if (args.contains(QLatin1String("to")) && !toFrames(args.value(QLatin1String("to")), &to, &error)) {
+                         reply.fail(error);
+                         return;
+                     }
+                     from = qBound(0, from, length);
+                     to = qBound(from, to, length);
+                     if (to - from < 1) {
+                         reply.fail(QStringLiteral("nothing to measure: the sequence (or the range) is empty"));
+                         return;
+                     }
                      syncTimelineLocked(t->uuid());
-                     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/audio");
-                     QDir().mkpath(dir);
-                     const QString mlt = dir + QStringLiteral("/programme.mlt");
-                     const QString wav = dir + QStringLiteral("/programme.wav");
+                     const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/agentic/audio");
+                     QDir().mkpath(root);
+                     // the fixed files of earlier versions (shared by every instance and sequence): never used again
+                     QFile::remove(root + QStringLiteral("/programme.wav"));
+                     QFile::remove(root + QStringLiteral("/programme.mlt"));
+                     // one folder per call: concurrent measurements (other sequences, other instances) never share a file
+                     auto tmp = std::make_shared<QTemporaryDir>(root + QStringLiteral("/programme-XXXXXX"));
+                     if (!tmp->isValid()) {
+                         reply.fail(QStringLiteral("could not make a temporary folder for the programme audio"));
+                         return;
+                     }
+                     const QString mlt = tmp->filePath(QStringLiteral("programme.mlt"));
+                     const QString wav = tmp->filePath(QStringLiteral("programme.wav"));
                      seqClip->cloneProducerToFile(mlt);
-                     QFile::remove(wav);
                      auto *proc = new QProcess(qApp);
                      QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
                      const QString contents = QCoreApplication::applicationDirPath() + QStringLiteral("/..");
@@ -929,27 +968,39 @@ void registerGradeTools()
                      env.insert(QStringLiteral("MLT_PROFILES_PATH"), contents + QStringLiteral("/Resources/mlt/profiles/"));
                      proc->setProcessEnvironment(env);
                      proc->setProcessChannelMode(QProcess::MergedChannels);
-                     QObject::connect(proc, &QProcess::finished, qApp, [proc, reply, wav](int code, QProcess::ExitStatus) {
+                     const double rate = qMax(1.0, fps());
+                     const int ranged = (from > 0 || to < length) ? 1 : 0;
+                     QObject::connect(proc, &QProcess::finished, qApp, [proc, reply, wav, tmp, from, to, rate, ranged](int code, QProcess::ExitStatus) {
                          const QString out = QString::fromUtf8(proc->readAll());
                          proc->deleteLater();
                          if (!QFileInfo::exists(wav)) {
                              reply.fail(QStringLiteral("rendering the programme audio failed (melt exit %1): %2").arg(code).arg(out.right(300).simplified()));
                              return;
                          }
-                         loudnessCache().remove(QStringLiteral("%1|%2|%3|%4").arg(wav).arg(0., 0, 'f', 3).arg(0., 0, 'f', 3).arg(0));
-                         measureFile(wav, 0, 0, 0, [reply](const Loudness &l) {
+                         measureFile(wav, 0, 0, 0, [reply, wav, tmp, from, to, rate, ranged](const Loudness &l) {
+                             // the file is gone with its folder: its cache entry must not answer a later call
+                             loudnessCache().remove(QStringLiteral("%1|%2|%3|%4").arg(wav).arg(0., 0, 'f', 3).arg(0., 0, 'f', 3).arg(0));
+                             tmp->remove();
                              if (!l.ok) {
                                  reply.fail(l.error);
                              } else {
                                  QJsonObject o = loudnessJson(l);
                                  o.insert(QStringLiteral("programme"), true);
+                                 o.insert(QStringLiteral("from"), from);
+                                 o.insert(QStringLiteral("to"), to);
+                                 o.insert(QStringLiteral("seconds"), qRound((to - from) / rate * 10.) / 10.);
+                                 if (ranged) {
+                                     o.insert(QStringLiteral("range"), true);
+                                 }
                                  reply.ok(o);
                              }
                          });
                      });
+                     // audio only: video_off keeps the consumer from decoding pictures at all (vn only skips encoding them)
                      proc->start(QCoreApplication::applicationDirPath() + QStringLiteral("/melt"),
-                                 {mlt, QStringLiteral("-consumer"), QStringLiteral("avformat:%1").arg(wav), QStringLiteral("vn=1"), QStringLiteral("acodec=pcm_s16le"),
-                                  QStringLiteral("ar=48000"), QStringLiteral("channels=2")});
+                                 {mlt, QStringLiteral("in=%1").arg(from), QStringLiteral("out=%1").arg(to - 1), QStringLiteral("-consumer"),
+                                  QStringLiteral("avformat:%1").arg(wav), QStringLiteral("video_off=1"), QStringLiteral("vn=1"), QStringLiteral("real_time=-%1").arg(qMax(1, QThread::idealThreadCount() / 2)),
+                                  QStringLiteral("acodec=pcm_s16le"), QStringLiteral("ar=48000"), QStringLiteral("channels=2")});
                      return;
                  }
                  QList<Target> list;
@@ -967,11 +1018,13 @@ void registerGradeTools()
                  auto remaining = std::make_shared<int>(list.size());
                  for (const Target &x : std::as_const(list)) {
                      const double gain = currentGain(x.stack);
+                     const bool muted = isMuted(x.stack);
                      const int id = x.clipId;
-                     measureClip(t, id, [results, remaining, reply, id, gain](const Loudness &l) {
+                     measureClip(t, id, [results, remaining, reply, id, gain, muted](const Loudness &l) {
                          QJsonObject o = l.ok ? loudnessJson(l) : QJsonObject{{QStringLiteral("error"), l.error}};
                          o.insert(QStringLiteral("clipId"), id);
                          o.insert(QStringLiteral("gain"), gain);
+                         o.insert(QStringLiteral("muted"), muted); // cards follow an undone mute too (audio-1)
                          results->append(o);
                          if (--*remaining == 0) {
                              reply.ok(QJsonObject{{QStringLiteral("clips"), *results}});
@@ -1066,7 +1119,8 @@ void registerGradeTools()
             if (n == 0) {
                 return QJsonObject{{QStringLiteral("changed"), 0}};
             }
-            push(undo, redo, mute ? QStringLiteral("Mute %1 clips").arg(n) : QStringLiteral("Unmute %1 clips").arg(n));
+            push(undo, redo, n == 1 ? (mute ? QStringLiteral("Mute clip") : QStringLiteral("Unmute clip"))
+                                    : mute ? QStringLiteral("Mute %1 clips").arg(n) : QStringLiteral("Unmute %1 clips").arg(n));
             return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("muted"), mute}};
         });
 
@@ -1164,6 +1218,8 @@ void registerGradeTools()
                                  out.append(o);
                              }
                              push(undo, redo, QStringLiteral("Normalise audio to %1 LUFS").arg(target, 0, 'f', 0));
+                             // the undo-stack index right after this command: a card offers its own Undo while it is on top (audio-10)
+                             const int undoAt = undoIndex();
                              // say what was reached, never only the target: without a limiter the -1 dBTP ceiling caps loud-peaked clips
                              QString text;
                              if (nDone == 0) {
@@ -1176,7 +1232,8 @@ void registerGradeTools()
                              }
                              reply.ok(QJsonObject{{QStringLiteral("target"), target}, {QStringLiteral("peak"), ceiling}, {QStringLiteral("clips"), out},
                                                   {QStringLiteral("limited"), nLimited}, {QStringLiteral("text"), text},
-                                                  {QStringLiteral("reachedMin"), nDone ? lo : 0.}, {QStringLiteral("reachedMax"), nDone ? hi : 0.}});
+                                                  {QStringLiteral("reachedMin"), nDone ? lo : 0.}, {QStringLiteral("reachedMax"), nDone ? hi : 0.},
+                                                  {QStringLiteral("undoIndex"), undoAt}});
                          });
                      });
                  }

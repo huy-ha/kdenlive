@@ -40,7 +40,7 @@ QtObject {
     readonly property color textPrimary: "#e4e4e4"
     readonly property color textAgent: "#d6d6d6"     // the agent's prose: slightly softer than labels, read at length
     readonly property color text2: "#a6a6a6"         // labels, secondary
-    readonly property color text3: "#7a7a7a"         // tertiary meta, placeholders
+    readonly property color text3: "#939393"         // tertiary meta, placeholders: 4.8:1 on bar, 5.6:1 on canvas (L6: at least 4.5:1)
     readonly property color textDisabled: "#565656"
     readonly property color textOnAccent: "#ffffff"
     readonly property color textOnPicture: "#f0f0f0"
@@ -179,7 +179,8 @@ QtObject {
     property bool foldedStandIns: true
 
     // ======================================================================== motion (120-220 ms, ease-out, never blocking)
-    property real motionScale: 1.0                   // 0 for Reduce Motion; > 1 to capture motion frames
+    // 0 with the system's Reduce Motion (chat.reduceMotion, KA-9); > 1 to capture motion frames
+    property real motionScale: typeof chat !== "undefined" && chat && chat.reduceMotion === true ? 0 : 1.0
     readonly property int durationFast: Math.round(120 * motionScale)    // hover, colour, press
     readonly property int duration: Math.round(160 * motionScale)        // appear (rise + fade), selection, rotation
     readonly property int durationSlow: Math.round(220 * motionScale)    // expand / collapse by height

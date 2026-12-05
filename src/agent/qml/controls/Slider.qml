@@ -17,7 +17,8 @@ FocusScope {
     id: s
     // VoiceOver: "Temperature, slider, 5600 K"; increment / decrement move one step
     Accessible.role: Accessible.Slider
-    Accessible.name: s.label
+    Accessible.name: s.accessibleName
+    property string accessibleName: s.label     // a slider without a visible label names what it changes (KA-3)
     Accessible.description: s.format ? s.format(s.value) : String(s.value)
     Accessible.focusable: true
     Accessible.onIncreaseAction: s.set(s.value + s.step, true)

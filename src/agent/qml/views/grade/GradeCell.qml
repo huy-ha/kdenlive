@@ -13,8 +13,10 @@ import "../../controls"
 // Hovering reports `hovered`; the card decides about the loupe. Clicks are reported, never handled here.
 Item {
     id: cell
-    Accessible.role: Accessible.Graphic
-    Accessible.name: (cell.badge.length ? cell.badge + ", " : "") + cell.label
+    Accessible.role: Accessible.Cell
+    Accessible.name: (cell.badge.length ? cell.badge + ", " : "") + (cell.spoken.length ? cell.spoken : cell.label) + (cell.selected ? ", selected" : "")
+    Accessible.selectable: true
+    Accessible.selected: cell.selected   // KA-11: VoiceOver says which option is the chosen one
     property url source
     property Item lut: null
     property real pixelAspect: 1.0
@@ -25,8 +27,11 @@ Item {
     property bool dimmed: false
     property string badge: ""
     property string label: ""
+    property string spoken: ""           // VoiceOver's name for the cell when it shows no label (the option and the shot)
     property string failText: "Not available"   // what a failed cell says ("" for a neutral placeholder)
-    readonly property bool noPreview: lut === null && !busy && !failed && String(source).length > 0
+    property string note: ""             // previews are not coming (service stalled or failed): said instead of a spinner
+    property int fillMode: Image.PreserveAspectFit   // Crop: framed as the sequence shows a shot that fills the frame
+    readonly property bool noPreview: (lut === null && !busy || note.length > 0) && !failed && String(source).length > 0
     readonly property bool hovered: hover.hovered
     readonly property bool lutReady: lut !== null && lut.size > 1
     signal clicked()
@@ -42,7 +47,7 @@ Item {
         source: cell.source
         lut: cell.lutReady ? cell.lut : null
         pixelAspect: cell.pixelAspect
-        fillMode: Image.PreserveAspectFit
+        fillMode: cell.fillMode
         matte: Theme.well
         opacity: (cell.busy || !cell.lutReady || cell.dimmed) ? Theme.dimmedOpacity : 1
         Behavior on opacity { NumberAnimation { duration: Theme.durationFast * Theme.motionScale; easing.type: Theme.easing } }
@@ -50,7 +55,7 @@ Item {
 
     Spinner {
         anchors.centerIn: parent
-        visible: !cell.failed && String(cell.source).length > 0 && (cell.busy || (cell.lut !== null && !cell.lutReady))
+        visible: !cell.failed && !cell.note.length && String(cell.source).length > 0 && (cell.busy || (cell.lut !== null && !cell.lutReady))
         running: visible
         color: Theme.textOnPicture
     }
@@ -85,7 +90,7 @@ Item {
         anchors.centerIn: parent
         width: npText.implicitWidth + 2 * Theme.space3; height: npText.implicitHeight + Theme.space1
         radius: Theme.radiusFrame; color: Theme.scrimLight
-        UiText { id: npText; anchors.centerIn: parent; role: "meta"; color: Theme.textOnPicture; text: "No preview" }
+        UiText { id: npText; anchors.centerIn: parent; role: "meta"; color: Theme.textOnPicture; text: cell.note.length ? cell.note : "No preview" }
     }
 
     Rectangle { anchors.fill: parent; radius: Theme.radiusFrame; color: "transparent"

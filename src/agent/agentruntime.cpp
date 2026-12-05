@@ -106,6 +106,16 @@ QVariantMap cardDiff(const QJsonObject &d)
         }
     }
     QVariantMap out{{QStringLiteral("clips"), clips}, {QStringLiteral("text"), d.value(QLatin1String("text")).toString()}};
+    QVariantList audio; // G6-07: the version's gain changes are listed too
+    for (const QJsonValue &v : d.value(QLatin1String("gain")).toArray()) {
+        const QJsonObject g = v.toObject();
+        audio << QVariantMap{{QStringLiteral("name"), g.value(QLatin1String("name")).toString()},
+                             {QStringLiteral("before"), QStringLiteral("%1 dB").arg(g.value(QLatin1String("before")).toDouble(), 0, 'f', 1)},
+                             {QStringLiteral("after"), QStringLiteral("%1 dB").arg(g.value(QLatin1String("after")).toDouble(), 0, 'f', 1)}};
+    }
+    if (!audio.isEmpty()) {
+        out.insert(QStringLiteral("audio"), audio);
+    }
     const QJsonArray dur = d.value(QLatin1String("duration")).toArray();
     if (dur.size() == 2) {
         out.insert(QStringLiteral("duration"), QVariantMap{{QStringLiteral("before"), tc(dur.at(0).toDouble())}, {QStringLiteral("after"), tc(dur.at(1).toDouble())}});
@@ -114,6 +124,37 @@ QVariantMap cardDiff(const QJsonObject &d)
         out.insert(QStringLiteral("note"), QStringLiteral("%1 later clips moved up (ripple)").arg(moved));
     }
     return out;
+}
+
+/** every card of this proposal says whether an agent task is working on it (G6-01); the tools refuse merge / discard then */
+void markRevising(const QString &proposalId, bool on)
+{
+    ChatController *chat = ChatController::self();
+    if (proposalId.isEmpty() || !chat) {
+        return;
+    }
+    if (!on && !AgentRuntime::proposalHolder(proposalId).isEmpty()) {
+        return; // another queued or running task still works on this version: it stays "Revising"
+    }
+    QList<QPair<QString, bool>> cards; // card id, card was left "unfinished" by an earlier stopped task
+    for (const ChatMessage &m : chat->model()->messages()) {
+        if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal") && m.payload.value(QStringLiteral("proposalId")).toString() == proposalId) {
+            const bool stale = on && m.state == QLatin1String("error") && m.payload.value(QStringLiteral("status"), QStringLiteral("open")).toString() == QLatin1String("open");
+            if (stale || m.payload.value(QStringLiteral("revising")).toBool() != on) {
+                cards << qMakePair(m.id, stale);
+            }
+        }
+    }
+    for (const auto &c : std::as_const(cards)) {
+        if (c.second) {
+            // verify-versions: a version an earlier task left unfinished is being worked on again: it is live (Revising),
+            // not "Failed"; the new task's own end decides what it says next
+            chat->updateCard(c.first, {{QStringLiteral("revising"), on}, {QStringLiteral("error"), QVariant()}, {QStringLiteral("incomplete"), QVariant()}},
+                             QStringLiteral("live"));
+        } else {
+            chat->updateCard(c.first, {{QStringLiteral("revising"), on}});
+        }
+    }
 }
 
 QString shortTitle(const QString &text)
@@ -1138,6 +1179,12 @@ QString AgentRuntime::compactState() const
     if (!lib.value(QStringLiteral("name")).toString().isEmpty()) {
         L << QStringLiteral("Library \"%1\".").arg(lib.value(QStringLiteral("name")).toString());
     }
+    if (IngestManager::self() && IngestManager::self()->isRunning()) {
+        L << QStringLiteral("Footage the artist just dropped is being analysed right now (ingest running): it is not in the project yet and arrives when the "
+                                "set-up finishes. Never ask for the folder or say there is no footage; say it is being analysed, and the editor continues "
+                                "with the request once it is ready.");
+        m_requestDuringIngest = true;
+    }
     ToolContext ctx;
     ctx.actor = QStringLiteral("system");
     QString error;
@@ -1384,6 +1431,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
     if (!revisionOf.isEmpty()) {
         t.proposalId = revisionOf;
         t.revision = true;
+        markRevising(revisionOf, true); // G6-01: the card says "Revising" and its Merge / Discard wait, from now on
     }
     // what is needed of the running task is copied here: a pointer into m_tasks does not survive the append below
     // (the list may reallocate, and old tasks are dropped from its front)
@@ -1506,6 +1554,7 @@ void AgentRuntime::runTask(Task &t)
     }
     if (t.revision && !t.proposalId.isEmpty()) {
         ToolRegistry::adoptProposal(t.id, t.proposalId);
+        markRevising(t.proposalId, true);
         updateCard(t, {{QStringLiteral("proposalId"), t.proposalId}, {QStringLiteral("subtitle"), QStringLiteral("continuing the version under review")}});
     }
     AgentProcess *p = nullptr;
@@ -1568,6 +1617,14 @@ void AgentRuntime::sendTaskMessage(const QString &taskId)
             }
             if (t->revision) {
                 text += QStringLiteral("\n(This continues the version under review; your edits go into it. Do not merge it.)");
+            }
+            if (IngestManager::self() && IngestManager::self()->isRunning()) {
+                // J-1: a request typed while dropped footage is still being ingested: the agent knows, and a follow-up
+                // task starts when the ingest ends, whatever wakeAfterIngest says
+                text += QStringLiteral("\n(") + QStringLiteral("Footage the artist just dropped is being analysed right now (ingest running): it is not in the project yet and arrives when the "
+                                "set-up finishes. Never ask for the folder or say there is no footage; say it is being analysed, and the editor continues "
+                                "with the request once it is ready.") + QLatin1Char(')');
+                m_requestDuringIngest = true;
             }
             const QString state = AgentPrompt::stateBlock(pc);
             m_editor->sendMessage(text, {}, state);
@@ -1765,6 +1822,27 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
         }
     }
     ToolRegistry::forgetTask(t->id);
+    markRevising(t->proposalId, false);
+    if (!ok && !t->proposalId.isEmpty()) {
+        // AC-4: a proposal card the agent posted before it was stopped must not read "Ready to review" with its opening
+        // line as the summary: it says the version is unfinished (Preview / Discard stay, Merge is not offered)
+        const QString why = cancelled ? QStringLiteral("Stopped by the artist after %1 steps; this version is unfinished.").arg(t->steps.size())
+                                      : QStringLiteral("Stopped after %1 steps (%2); this version is unfinished.").arg(t->steps.size()).arg(t->error);
+        for (const ChatMessage &m : ChatController::self()->model()->messages()) {
+            if (m.kind == QLatin1String("card") && m.card == QLatin1String("proposal")
+                && m.payload.value(QStringLiteral("proposalId")).toString() == t->proposalId
+                && m.payload.value(QStringLiteral("status"), QStringLiteral("open")).toString() == QLatin1String("open")) {
+                const QString cid = m.id;
+                const QString pid = t->proposalId;
+                QTimer::singleShot(0, this, [cid, why, pid]() {
+                    if (!AgentRuntime::proposalHolder(pid).isEmpty()) {
+                        return; // a queued revision continues this version: its end decides (verify-versions)
+                    }
+                    ChatController::self()->updateCard(cid, {{QStringLiteral("error"), why}, {QStringLiteral("incomplete"), true}}, QStringLiteral("error"));
+                });
+            }
+        }
+    }
     // [two-tier] review (low): a half-made version stays marked in the document, so it is still known as stopped after a
     // restart (a task that ends well clears the mark); a quit while the task runs leaves the "unfinished" mark
     markVersion(t->proposalId, ok ? QString() : QStringLiteral("stopped"));
@@ -2093,7 +2171,8 @@ void AgentRuntime::registerTools()
                     const QString id = ChatController::self()->postCard(QStringLiteral("proposal"),
                                                                         {{QStringLiteral("proposalId"), p.id}, {QStringLiteral("title"), shortTitle(p.request)},
                                                                          {QStringLiteral("request"), p.request}, {QStringLiteral("sequence"), AgentTools::sequenceName(p.copy)},
-                                                                         {QStringLiteral("original"), AgentTools::sequenceName(p.original)}},
+                                                                         {QStringLiteral("original"), AgentTools::sequenceName(p.original)},
+                                                                         {QStringLiteral("document"), AgentTools::currentDocumentKey()}},
                                                                         {});
                     return QJsonObject{{QStringLiteral("cardId"), id}, {QStringLiteral("proposalId"), p.id}};
                 }
@@ -2105,7 +2184,9 @@ void AgentRuntime::registerTools()
 void AgentRuntime::onIngestFinished(const QString &libraryDir, bool setupOnly)
 {
     // the editor agent follows up after an ingest (a task in the table)
-    if (setupOnly || !ChatController::self()->agentConnected() || !agentic().readEntry("wakeAfterIngest", true)) {
+    const bool asked = m_requestDuringIngest; // J-1: the artist asked for something while this ingest ran
+    m_requestDuringIngest = false;
+    if (setupOnly || !ChatController::self()->agentConnected() || (!asked && !agentic().readEntry("wakeAfterIngest", true))) {
         return;
     }
     const QString text = QStringLiteral("[ingest finished] The footage of library \"%1\" is analysed and set up. Pictures are %2. Follow up with the artist now "
@@ -2127,6 +2208,22 @@ void AgentRuntime::checkAvailability()
     } else {
         ChatController::self()->setAgentAvailable(true);
     }
+}
+
+QString AgentRuntime::proposalHolder(const QString &proposalId)
+{
+    if (proposalId.isEmpty() || !s_self) {
+        return QString();
+    }
+    for (const Task &t : std::as_const(s_self->m_tasks)) {
+        if (t.state != QLatin1String("queued") && t.state != QLatin1String("running")) {
+            continue;
+        }
+        if (t.proposalId == proposalId || ToolRegistry::taskProposal(t.id) == proposalId) {
+            return t.id;
+        }
+    }
+    return QString();
 }
 
 bool AgentRuntime::wantsProposal(const QString &text)
@@ -2322,13 +2419,49 @@ void AgentRuntime::postProposal(const Task &task)
                     existing = m.id;
                 }
             }
+            AgentTools::Proposal rec;
+            const bool known = AgentTools::findProposal(t.proposalId, &rec);
+            if (known) {
+                // the names of the two sequences (AC-9: the card said "sequence 4:22 -> 4:22" and "'The original' is unchanged")
+                payload.insert(QStringLiteral("sequence"), AgentTools::sequenceName(rec.copy));
+                payload.insert(QStringLiteral("original"), AgentTools::sequenceName(rec.original));
+            }
+            if (t.revision) {
+                // G6-07: a revision keeps the card's own title and request (never the internal "Change the version under
+                // review ..." prompt); its summary says what the revision did
+                payload.insert(QStringLiteral("title"), shortTitle(known ? rec.request : t.brief));
+                payload.insert(QStringLiteral("request"), known ? rec.request : t.brief);
+                payload.insert(QStringLiteral("revisedAt"), double(nowMs()));
+            }
             if (!existing.isEmpty()) {
                 const QVariantMap old = ChatController::self()->message(existing).value(QLatin1String("payload")).toObject().toVariantMap();
-                if (!old.value(QStringLiteral("summary")).toString().isEmpty()) {
+                if (t.revision) {
+                    payload.remove(QStringLiteral("title"));
+                    payload.remove(QStringLiteral("request"));
+                    if (t.summary.isEmpty()) {
+                        payload.remove(QStringLiteral("summary"));
+                    }
+                } else if (!old.value(QStringLiteral("summary")).toString().isEmpty()) {
                     payload.remove(QStringLiteral("summary"));
                 }
-                ChatController::self()->updateCard(existing, payload);
+                if (payload.value(QStringLiteral("sequence")).toString().isEmpty()) {
+                    payload.remove(QStringLiteral("sequence"));
+                }
+                if (payload.value(QStringLiteral("original")).toString().isEmpty()) {
+                    payload.remove(QStringLiteral("original"));
+                }
+                // verify-versions: a version an earlier task left unfinished is complete now (the mark in the document was
+                // cleared by markVersion): the card is ready to review again, with Merge
+                QString state;
+                if (ChatController::self()->message(existing).value(QLatin1String("state")).toString() == QLatin1String("error")
+                    && old.value(QStringLiteral("status"), QStringLiteral("open")).toString() == QLatin1String("open")) {
+                    payload.insert(QStringLiteral("error"), QVariant());
+                    payload.insert(QStringLiteral("incomplete"), QVariant());
+                    state = QStringLiteral("live");
+                }
+                ChatController::self()->updateCard(existing, payload, state);
             } else {
+                payload.insert(QStringLiteral("document"), AgentTools::currentDocumentKey()); // AC-1
                 ChatController::self()->postCard(QStringLiteral("proposal"), payload, {{QStringLiteral("taskId"), t.id}});
             }
         }

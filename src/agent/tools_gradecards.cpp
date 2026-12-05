@@ -21,6 +21,7 @@
 #include "core.h"
 #include "monitor/monitor.h"
 #include "monitor/monitormanager.h"
+#include "profiles/profilemodel.hpp"
 
 #include <QDateTime>
 #include <QDir>
@@ -87,9 +88,19 @@ QString logFrame(const QString &clip, double seconds)
     return d.absoluteFilePath(files.at(i));
 }
 
+/** The pixel aspect of the clip's cached log frames: the picture's display aspect over the stored frames' aspect. A file
+    that declares its own non-square pixels (squeeze_applied 1, as players de-squeeze it) still has frames stored squeezed,
+    so the display aspect is the truth; squeeze_applied is the fallback for libraries without it (GO-4). */
 double squeezeOf(const QString &clip)
 {
     const QJsonObject c = libraryClips().value(clip).toObject();
+    const double aspect = c.value(QLatin1String("display")).toObject().value(QLatin1String("aspect")).toDouble(0);
+    const QJsonObject fr = c.value(QLatin1String("frames")).toObject();
+    const double fw = fr.value(QLatin1String("w")).toDouble(0), fh = fr.value(QLatin1String("h")).toDouble(0);
+    if (aspect > 0 && fw > 0 && fh > 0) {
+        const double s = qRound(aspect / (fw / fh) * 100.) / 100.;
+        return s > 1.01 ? s : 1.0;
+    }
     const double s = c.value(QLatin1String("display")).toObject().value(QLatin1String("squeeze_applied")).toDouble(1.0);
     return s > 0 ? s : 1.0;
 }
@@ -310,6 +321,47 @@ QString agenticLogFrame(const QString &binName, double seconds, double *squeeze)
     return libraryRoot().isEmpty() ? QString() : logFrame(clip, seconds);
 }
 
+/** The ingest's thumbnail of a bin clip (a file URL), empty without an ingest library or a thumbnail for it. */
+QString agenticThumbnail(const QString &binName)
+{
+    const QString root = libraryRoot();
+    if (root.isEmpty()) {
+        return QString();
+    }
+    const QString rel = libraryClips().value(stem(binName)).toObject().value(QLatin1String("thumbnail")).toObject().value(QLatin1String("path")).toString();
+    const QString path = rel.isEmpty() ? QString() : root + QLatin1Char('/') + rel;
+    return !path.isEmpty() && QFileInfo::exists(path) ? QUrl::fromLocalFile(path).toString() : QString();
+}
+
+/** The ingest's scene of a bin clip: {id, title, clips: [library clip ids]}, empty without a library or a scene (G6-10). */
+QJsonObject agenticSceneOf(const QString &binName)
+{
+    if (libraryRoot().isEmpty()) {
+        return {};
+    }
+    const QString clip = stem(binName);
+    QFile f(libraryRoot() + QStringLiteral("/library.json"));
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonObject lib = QJsonDocument::fromJson(f.readAll()).object();
+    for (const QJsonValue &sh : lib.value(QLatin1String("groups")).toObject().value(QLatin1String("shoots")).toArray()) {
+        for (const QJsonValue &sc : sh.toObject().value(QLatin1String("scenes")).toArray()) {
+            const QJsonObject o = sc.toObject();
+            if (o.value(QLatin1String("clips")).toArray().contains(clip)) {
+                return o;
+            }
+        }
+    }
+    return {};
+}
+
+/** The library clip id of a bin clip name (its stem). */
+QString agenticClipKey(const QString &binName)
+{
+    return stem(binName);
+}
+
 QString agenticLibraryRoot()
 {
     return libraryRoot();
@@ -339,8 +391,12 @@ void registerGradeCardTools()
         "never apply a look yourself. Returns the card id and the options (id, name).");
     options.schema = TR::obj({{QStringLiteral("sequence"), TR::str(QStringLiteral("sequence uuid or name; default the active one"))},
                               {QStringLiteral("shots"), TR::integer(QStringLiteral("number of shots shown, default 6"))},
+                              {QStringLiteral("clipIds"), TR::array(TR::integer(), QStringLiteral("only these timeline clips (the selected shots, or one shot): the "
+                                                                                                     "card shows them and choosing a row applies to them only"))},
                               {QStringLiteral("looks"), TR::array(TR::str(), QStringLiteral("look names (default: all)"))},
                               {QStringLiteral("title"), TR::str()}});
+    // GO-8: an argument this tool does not know (a misspelt clipIds) is an error, never silently the whole sequence
+    options.schema.insert(QStringLiteral("additionalProperties"), false);
     options.effect = ToolSpec::View;
     options.runAsync = [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
         if (libraryRoot().isEmpty()) {
@@ -359,11 +415,22 @@ void registerGradeCardTools()
             // one entry per distinct source clip in timeline order, then up to N spread over the sequence
             QList<QJsonObject> shots;
             QHash<QString, QList<int>> idsOf;
+            // GO-8: clipIds limits the card (and what choosing a row applies to) to those clips; an audio clip stands for
+            // its picture
+            QSet<int> only;
+            for (const QJsonValue &v : args.value(QLatin1String("clipIds")).toArray()) {
+                only.insert(v.toInt());
+            }
+            QJsonArray allV; // every picture clip the card applies to (Adjust on the applied row edits all of them, GO-3)
             for (const QJsonValue &v : seq.value(QLatin1String("clips")).toArray()) {
                 const QJsonObject c = v.toObject();
                 if (!c.value(QLatin1String("track")).toString().startsWith(QLatin1Char('V'))) {
                     continue;
                 }
+                if (!only.isEmpty() && !only.contains(c.value(QLatin1String("id")).toInt()) && !only.contains(c.value(QLatin1String("partner")).toInt(-2))) {
+                    continue;
+                }
+                allV.append(c.value(QLatin1String("id")).toInt());
                 const QString id = stem(c.value(QLatin1String("name")).toString());
                 if (!idsOf.contains(id)) {
                     shots << c;
@@ -376,7 +443,9 @@ void registerGradeCardTools()
                 pick << shots.at(shots.size() <= want ? i : int((i + 0.5) * shots.size() / want));
             }
             if (pick.isEmpty()) {
-                reply.fail(QStringLiteral("the sequence has no video clips"));
+                reply.fail(only.isEmpty() ? QStringLiteral("the sequence has no video clips")
+                                          : QStringLiteral("none of clipIds is a clip of this sequence (give timeline clip ids of '%1')")
+                                                .arg(seq.value(QLatin1String("name")).toString()));
                 return;
             }
             QJsonArray allIds;
@@ -386,12 +455,16 @@ void registerGradeCardTools()
                 }
             }
             TR::self()->call(QStringLiteral("grade.get"), QJsonObject{{QStringLiteral("sequence"), seq.value(QLatin1String("uuid"))}, {QStringLiteral("clipIds"), allIds}}, ctx,
-                             [args, reply, pick, idsOf, seq](bool, const QJsonObject &grades, const QString &) {
+                             [args, reply, pick, idsOf, seq, only, allV](bool, const QJsonObject &grades, const QString &) {
                 QHash<int, QJsonObject> gradeOf;
                 for (const QJsonValue &v : grades.value(QLatin1String("grades")).toArray()) {
                     gradeOf.insert(v.toObject().value(QLatin1String("clipId")).toInt(), v.toObject().value(QLatin1String("grade")).toObject());
                 }
                 const double fps = 24000.0 / 1001.0;
+                std::shared_ptr<TimelineItemModel> tl;
+                if (pCore && pCore->currentDoc()) {
+                    tl = pCore->currentDoc()->getTimeline(QUuid(seq.value(QLatin1String("uuid")).toString()), true);
+                }
                 QJsonArray clips;
                 QHash<QString, QJsonObject> base;
                 for (const QJsonObject &c : pick) {
@@ -403,6 +476,9 @@ void registerGradeCardTools()
                         ids.append(x);
                     }
                     QJsonObject g = gradeOf.value(idsOf.value(id).value(0));
+                    /* GO-1: the base of every option is the shot's TECHNICAL grade. A look the shot carries now (an earlier
+                       choice) is not part of it: row A would otherwise be that look, and choosing it would keep the look. */
+                    g.remove(QStringLiteral("look"));
                     if (g.isEmpty()) {
                         g = libraryClips().value(id).toObject().value(QLatin1String("grade")).toObject().value(QLatin1String("params")).toObject();
                         for (const char *k : {"session", "own_exposure", "notes", "gamma", "gamut"}) {
@@ -411,12 +487,19 @@ void registerGradeCardTools()
                     }
                     base.insert(id, g);
                     const int secs = int(mid);
+                    // GO-4 / GO-9: framed as the sequence shows the shot: a de-squeezed anamorphic shot that fills the
+                    // frame (its transform.fill) is cropped to the frame, as in the viewer, never letterboxed
+                    bool fill = false;
+                    if (tl && tl->isClip(idsOf.value(id).value(0))) {
+                        fill = findEffect(tl->getClipEffectStackModel(idsOf.value(id).value(0)), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
+                    }
                     clips.append(QJsonObject{{QStringLiteral("id"), id},
                                              {QStringLiteral("name"), c.value(QLatin1String("name")).toString()},
                                              {QStringLiteral("frame"), frame.isEmpty() ? QString() : QUrl::fromLocalFile(frame).toString()},
                                              {QStringLiteral("pixelAspect"), squeezeOf(id)},
                                              {QStringLiteral("tc"), QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))},
                                              {QStringLiteral("time"), qRound(mid * 100) / 100.0},
+                                             {QStringLiteral("fill"), fill},
                                              {QStringLiteral("clipIds"), ids}});
                 }
                 QStringList wanted;
@@ -450,15 +533,34 @@ void registerGradeCardTools()
                               QJsonObject{{QStringLiteral("name"), l.value(QLatin1String("name"))}, {QStringLiteral("strength"), 1.0}});
                 }
                 const QString seqName = seq.value(QLatin1String("name")).toString();
+                const auto &prof = pCore->getCurrentProfile();
+                const double frameAspect = double(prof->width()) * prof->sar() / qMax(1, prof->height());
+                QVariantMap target{{QStringLiteral("kind"), QStringLiteral("sequence")},
+                                   {QStringLiteral("id"), seq.value(QLatin1String("uuid")).toString()},
+                                   {QStringLiteral("sequence"), seq.value(QLatin1String("uuid")).toString()},
+                                   {QStringLiteral("label"), seqName},
+                                   {QStringLiteral("allClipIds"), allV.toVariantList()}};
+                if (!only.isEmpty()) {
+                    // the selected shots only: choosing a row applies to them, not to the whole sequence
+                    target.insert(QStringLiteral("clipIds"), allV.toVariantList());
+                    target.insert(QStringLiteral("label"), allV.size() == 1 ? QStringLiteral("this shot") : QStringLiteral("the %1 selected shots").arg(allV.size()));
+                }
+                if (!reply.context().proposalId.isEmpty()) {
+                    // GO-12: made inside a proposal: rows apply to the proposal's copy, and the card says so
+                    target.insert(QStringLiteral("kind"), QStringLiteral("proposal"));
+                    target.insert(QStringLiteral("id"), reply.context().proposalId);
+                    if (only.isEmpty()) {
+                        target.insert(QStringLiteral("label"), QStringLiteral("the proposal"));
+                    }
+                }
                 const QVariantMap payload{
                     {QStringLiteral("title"), args.value(QLatin1String("title")).toString(QStringLiteral("Grade options"))},
                     {QStringLiteral("scene"), seqName},
                     {QStringLiteral("clips"), clips.toVariantList()},
                     {QStringLiteral("options"), opts.toVariantList()},
-                    {QStringLiteral("target"), QVariantMap{{QStringLiteral("kind"), QStringLiteral("sequence")},
-                                                           {QStringLiteral("id"), seq.value(QLatin1String("uuid")).toString()},
-                                                           {QStringLiteral("sequence"), seq.value(QLatin1String("uuid")).toString()},
-                                                           {QStringLiteral("label"), seqName}}},
+                    {QStringLiteral("target"), target},
+                    {QStringLiteral("sequence"), seq.value(QLatin1String("uuid")).toString()},
+                    {QStringLiteral("frameAspect"), frameAspect},
                     {QStringLiteral("tools"), TR::self()->names()}};
                 const QString cardId = ChatController::self()->postCard(QStringLiteral("grade-options"), payload, {{QStringLiteral("taskId"), reply.context().taskId}});
                 shownAt().insert(cardId, QDateTime::currentMSecsSinceEpoch());
@@ -475,8 +577,10 @@ void registerGradeCardTools()
                                              {QStringLiteral("name"), v.toObject().value(QLatin1String("name"))}});
                 }
                 reply.ok(QJsonObject{{QStringLiteral("cardId"), cardId}, {QStringLiteral("options"), brief}, {QStringLiteral("shots"), clips.size()},
-                                     {QStringLiteral("text"), QStringLiteral("Posted a grade-options card with %1 options on %2 shots of '%3'. The artist chooses.")
-                                                                  .arg(opts.size()).arg(clips.size()).arg(seqName)}});
+                                     {QStringLiteral("text"), QStringLiteral("Posted a grade-options card with %1 options on %2 of '%3'%4. The artist chooses.")
+                                                                  .arg(opts.size())
+                                                                  .arg(clips.size() == 1 ? QStringLiteral("1 shot") : QStringLiteral("%1 shots").arg(clips.size()))
+                                                                  .arg(seqName, only.isEmpty() ? QString() : allV.size() == 1 ? QStringLiteral(" (only the clip asked for)") : QStringLiteral(" (only the %1 clips asked for)").arg(allV.size()))}});
             });
         });
     };
@@ -521,10 +625,16 @@ void registerGradeCardTools()
         }
         const QString letterName = option.value(QLatin1String("letter")).toString();
         const QString seqLabel = p.value(QLatin1String("target")).toObject().value(QLatin1String("label")).toString(p.value(QLatin1String("scene")).toString());
-        QJsonObject a{{QStringLiteral("all"), true},
-                      {QStringLiteral("exact"), exact},
+        // a card made for some clips (clipIds, GO-8) applies to those clips only; otherwise to the whole sequence
+        const QJsonArray limited = p.value(QLatin1String("target")).toObject().value(QLatin1String("clipIds")).toArray();
+        QJsonObject a{{QStringLiteral("exact"), exact},
                       {QStringLiteral("look"), option.value(QLatin1String("look")).toObject()},
                       {QStringLiteral("label"), QStringLiteral("Apply look %1 \u00b7 %2 to %3").arg(letterName, option.value(QLatin1String("name")).toString(), seqLabel)}};
+        if (limited.isEmpty()) {
+            a.insert(QStringLiteral("all"), true);
+        } else {
+            a.insert(QStringLiteral("clipIds"), limited);
+        }
         if (!option.value(QLatin1String("change")).toObject().isEmpty()) {
             a.insert(QStringLiteral("offset"), option.value(QLatin1String("change")).toObject());
         }
@@ -638,6 +748,11 @@ void registerGradeCardTools()
             have.insert(v.toObject().value(QLatin1String("id")).toString());
             if (v.toObject().value(QLatin1String("id")).toString() == QLatin1String("neutral")) {
                 neutral = v.toObject().value(QLatin1String("grades")).toObject();
+                for (auto it = neutral.begin(); it != neutral.end(); ++it) { // GO-1: cards made before the fix carried a look here
+                    QJsonObject g = it.value().toObject();
+                    g.remove(QStringLiteral("look"));
+                    it.value() = g;
+                }
             }
         }
         struct Cand { QString id, name, description; QJsonObject look, delta; };
@@ -739,6 +854,7 @@ struct Cut
 {
     QJsonObject out, in;
     int position = 0;
+    QJsonObject mix; // a same-track transition at the cut (the outgoing clip's mixEnd): the clips overlap for its length
 };
 QList<QJsonObject> trackClips(const QJsonObject &seq, const QString &track)
 {
@@ -757,8 +873,12 @@ QList<Cut> cutsOf(const QJsonObject &seq, const QString &track = QStringLiteral(
     QList<Cut> out;
     for (int i = 0; i + 1 < clips.size(); ++i) {
         const int end = clips.at(i).value(QLatin1String("position")).toInt() + clips.at(i).value(QLatin1String("duration")).toInt();
-        if (end == clips.at(i + 1).value(QLatin1String("position")).toInt()) {
-            out.append({clips.at(i), clips.at(i + 1), end});
+        const QJsonObject mix = clips.at(i).value(QLatin1String("mixEnd")).toObject();
+        if (!mix.isEmpty() && mix.value(QLatin1String("with")) == clips.at(i + 1).value(QLatin1String("id"))) {
+            // a dissolve / crossfade (g4-1, g4-5): the clips overlap; the cut is the frame the transition is aligned to
+            out.append({clips.at(i), clips.at(i + 1), mix.value(QLatin1String("cut")).toInt(), mix});
+        } else if (end == clips.at(i + 1).value(QLatin1String("position")).toInt()) {
+            out.append({clips.at(i), clips.at(i + 1), end, {}});
         }
     }
     return out;
@@ -862,6 +982,31 @@ QJsonObject sequenceOf(const QJsonObject &seq)
                        {QStringLiteral("duration"), seq.value(QLatin1String("duration"))}};
 }
 
+/* A transition at a cut, for the card and the agent (g4-6): its kind, length and where it lies. A roll or a ripple of the
+   cut a same-track transition joins moves the transition with the cut, same length and settings (sequence.trim, g4-1). */
+QJsonObject mixFacts(const QJsonObject &m, const QString &track)
+{
+    const int frames = m.value(QLatin1String("frames")).toInt();
+    const double rate = qMax(1.0, fps());
+    const int whole = int(qRound(rate));
+    QJsonObject o{{QStringLiteral("kind"), m.value(QLatin1String("kind"))}, {QStringLiteral("frames"), frames},
+                  {QStringLiteral("from"), m.value(QLatin1String("from"))}, {QStringLiteral("to"), m.value(QLatin1String("to"))},
+                  {QStringLiteral("track"), track},
+                  {QStringLiteral("length"), QStringLiteral("%1s %2f").arg(frames / qMax(1, whole)).arg(frames % qMax(1, whole), 2, 10, QLatin1Char('0'))}};
+    return o;
+}
+
+/** at a dissolve, the sides on the cut's own axis: the outgoing shot's source end and the incoming shot's source start at
+    the frame the dissolve is aligned to (each clip runs on past it for the dissolve) */
+int atCutOutEnd(const Cut &c)
+{
+    return c.out.value(QLatin1String("in")).toInt() + c.position - c.out.value(QLatin1String("position")).toInt();
+}
+int atCutInStart(const Cut &c)
+{
+    return c.in.value(QLatin1String("in")).toInt() + c.position - c.in.value(QLatin1String("position")).toInt();
+}
+
 QJsonObject cutPayload(const QJsonObject &seq, const QList<Cut> &cuts, int i, const ToolContext &ctx, const QString &track = QStringLiteral("V1"))
 {
     const Cut &c = cuts.at(i);
@@ -871,9 +1016,37 @@ QJsonObject cutPayload(const QJsonObject &seq, const QList<Cut> &cuts, int i, co
     // a split edit (L / J cut): the partners' cut is not at the picture cut. Say where it is, in frames from the cut.
     const QJsonObject po = clipById(seq, c.out.value(QLatin1String("partner")).toInt(-2));
     const QJsonObject pi = clipById(seq, c.in.value(QLatin1String("partner")).toInt(-2));
+    if (!c.mix.isEmpty()) {
+        cut.insert(QStringLiteral("mix"), mixFacts(c.mix, track));
+        // both shots on one time axis at the cut (the frame the dissolve is aligned to): the outgoing shot's last frame and
+        // the incoming shot's first frame AT the cut; the overlap shows as media beyond it
+        QJsonObject o = cut.value(QLatin1String("out")).toObject(), n = cut.value(QLatin1String("in")).toObject();
+        o.insert(QStringLiteral("end"), atCutOutEnd(c));
+        n.insert(QStringLiteral("start"), atCutInStart(c));
+        // the dissolve moves with the cut and needs its overlap of media beyond it: the card's limits leave room for that
+        o.insert(QStringLiteral("mediaEnd"), o.value(QLatin1String("mediaEnd")).toInt() - (c.out.value(QLatin1String("out")).toInt() + 1 - atCutOutEnd(c)));
+        n.insert(QStringLiteral("mediaStart"), n.value(QLatin1String("mediaStart")).toInt() + (atCutInStart(c) - c.in.value(QLatin1String("in")).toInt()));
+        cut.insert(QStringLiteral("out"), o);
+        cut.insert(QStringLiteral("in"), n);
+    }
+    // the partners' own cut: where a crossfade / dissolve joins them, the frame it is aligned to (not the overlap's ends)
+    // a crossfade under the picture cut: at the outgoing partner's end (or the incoming partner's start) and spanning the
+    // cut. The incoming clip need not be grouped with its sound (an audio-only crossfade is made by ungrouping).
+    QJsonObject pMix = po.value(QLatin1String("mixEnd")).toObject();
+    if (pMix.isEmpty() || c.position < pMix.value(QLatin1String("from")).toInt() || c.position > pMix.value(QLatin1String("to")).toInt()) {
+        pMix = pi.value(QLatin1String("mixStart")).toObject();
+    }
+    const bool partnersMixed = !pMix.isEmpty() && c.position >= pMix.value(QLatin1String("from")).toInt() && c.position <= pMix.value(QLatin1String("to")).toInt();
+    if (partnersMixed) {
+        cut.insert(QStringLiteral("partnerMix"), mixFacts(pMix, (po.isEmpty() ? pi : po).value(QLatin1String("track")).toString()));
+    }
     if (!po.isEmpty() || !pi.isEmpty()) {
-        const int oEnd = po.isEmpty() ? c.position : po.value(QLatin1String("position")).toInt() + po.value(QLatin1String("duration")).toInt();
-        const int iStart = pi.isEmpty() ? c.position : pi.value(QLatin1String("position")).toInt();
+        const int oEnd = po.isEmpty() ? c.position
+                                      : (!po.value(QLatin1String("mixEnd")).toObject().isEmpty() ? po.value(QLatin1String("mixEnd")).toObject().value(QLatin1String("cut")).toInt()
+                                                                                                  : po.value(QLatin1String("position")).toInt() + po.value(QLatin1String("duration")).toInt());
+        const int iStart = pi.isEmpty() ? c.position
+                                        : (!pi.value(QLatin1String("mixStart")).toObject().isEmpty() ? pi.value(QLatin1String("mixStart")).toObject().value(QLatin1String("cut")).toInt()
+                                                                                                      : pi.value(QLatin1String("position")).toInt());
         if (oEnd != c.position || iStart != c.position) {
             cut.insert(QStringLiteral("split"), QJsonObject{{QStringLiteral("outEnd"), oEnd - c.position}, {QStringLiteral("inStart"), iStart - c.position},
                                                            {QStringLiteral("track"), (po.isEmpty() ? pi : po).value(QLatin1String("track"))}});
@@ -1154,6 +1327,12 @@ void registerTrimCardTools()
                 }
                 outClip = cuts.at(i).out;
                 inClip = cuts.at(i).in;
+                if (!cuts.at(i).mix.isEmpty()) {
+                    /* g4-1: a dissolve joins this cut; sequence.trim moves it with the cut. The card knows the sides as source
+                       frames AT the cut (cut_info), not at the overlap's ends: compare and report on that axis. */
+                    outClip.insert(QStringLiteral("out"), atCutOutEnd(cuts.at(i)) - 1);
+                    inClip.insert(QStringLiteral("in"), atCutInStart(cuts.at(i)));
+                }
                 if (mode == QLatin1String("ripple_in")) {
                     t.insert(QStringLiteral("clipId"), inClip.value(QLatin1String("id")));
                     t.insert(QStringLiteral("edge"), QStringLiteral("in"));
@@ -1210,8 +1389,9 @@ void registerTrimCardTools()
                         reply.ok({});
                         return;
                     }
-                    reply.ok(QJsonObject{{QStringLiteral("outEnd"), c2.at(i).out.value(QLatin1String("out")).toInt() + 1},
-                                         {QStringLiteral("inStart"), c2.at(i).in.value(QLatin1String("in")).toInt()},
+                    const bool mixed = !c2.at(i).mix.isEmpty();
+                    reply.ok(QJsonObject{{QStringLiteral("outEnd"), mixed ? atCutOutEnd(c2.at(i)) : c2.at(i).out.value(QLatin1String("out")).toInt() + 1},
+                                         {QStringLiteral("inStart"), mixed ? atCutInStart(c2.at(i)) : c2.at(i).in.value(QLatin1String("in")).toInt()},
                                          {QStringLiteral("position"), c2.at(i).position},
                                          {QStringLiteral("sequenceDuration"), seq2.value(QLatin1String("duration"))},
                                          {QStringLiteral("cut"), cutId(c2.at(i))}});
@@ -1262,7 +1442,18 @@ void registerTrimCardTools()
                 if (f >= in && f < in + len) {
                     a.remove(QStringLiteral("binId"));
                     a.insert(QStringLiteral("sequence"), t->uuid().toString());
-                    a.insert(QStringLiteral("position"), t->getClipPosition(cid) + (f - in));
+                    const int at = t->getClipPosition(cid) + (f - in);
+                    a.insert(QStringLiteral("position"), at);
+                    /* inside a dissolve the sequence shows a blend of both shots; a side of a cut is one shot: its own
+                       graded picture (the cached frame of that second), never the blend */
+                    const std::pair<int, int> mixIn = t->getMixInOut(cid);
+                    const int end = t->getClipPosition(cid) + len;
+                    const bool inMix = (mixIn.first > -1 && at < mixIn.second) ||
+                                       (t->hasClipEndMix(cid) && at >= t->getClipPosition(t->getClipEndMixPartner(cid)) && at < end);
+                    if (inMix) {
+                        a.insert(QStringLiteral("clip"), cid);
+                        a.insert(QStringLiteral("quality"), QStringLiteral("fast"));
+                    }
                 }
             }
         }

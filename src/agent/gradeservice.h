@@ -105,6 +105,9 @@ public:
 
     /** Starts the service (also done lazily by the first call). Clears `failed`. */
     Q_INVOKABLE void start();
+    /** A service that stopped answering (or failed to start): kill it and start it again now; the bakes that were in
+        flight are sent again once it is ready (the cards' "Try again" when previews do not come, G6-11 / GO-5). */
+    Q_INVOKABLE void restart();
     /** Asks the service to exit without blocking; kills it if it is still running after `msecs`. */
     Q_INVOKABLE void stop(int msecs = 1000);
     /** Blocking variant for application shutdown (waits up to `msecs`, then kills). Also called by the destructor. */

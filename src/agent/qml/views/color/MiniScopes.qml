@@ -24,6 +24,8 @@ GridLayout {
     property string error: ""            // the last scope request failed: said in the titles and the skin readout
     property bool live: true             // grade.scopes exists; false: the traces are the ones the card came with
     property bool stacked: true          // wide card: waveform over vectorscope; narrow: side by side
+    property bool small: false           // beside the controls in a laptop-sized column: scopes at 3/4 size
+    readonly property real scope: small ? Math.round(Theme.scopeSize * 0.75) : Theme.scopeSize
     readonly property bool hasSkin: skin !== null && skin !== undefined && skin.faces > 0 && skin.hue !== undefined
     readonly property real skinOffset: hasSkin ? vec.skinOffset(skin.hue) : 0
     columns: stacked ? 1 : 2
@@ -33,8 +35,8 @@ GridLayout {
     Waveform {
         id: wf
         Layout.fillWidth: true
-        Layout.preferredHeight: Theme.scopeSize * 3 / 4
-        Layout.minimumWidth: Theme.scopeSize
+        Layout.preferredHeight: ms.scope * 3 / 4
+        Layout.minimumWidth: ms.scope
         title: !ms.live ? "Luma · not live" : ms.error.length ? "Luma · unavailable" : ms.stale ? "Luma · catching up" : "Luma"
         Image {   // the trace (the control's own Image does not retain while loading; this one does)
             // left margin clears the graticule numbers so they never sit on the trace
@@ -48,11 +50,11 @@ GridLayout {
     }
     RowLayout {
         spacing: Theme.space3
-        Layout.fillWidth: true
+        Layout.fillWidth: !ms.small
         Vectorscope {
             id: vec
-            Layout.preferredWidth: Theme.scopeSize
-            Layout.preferredHeight: Theme.scopeSize
+            Layout.preferredWidth: ms.scope
+            Layout.preferredHeight: ms.scope
             skinHue: ms.hasSkin ? ms.skin.hue : NaN
             Image {
                 anchors.fill: parent; anchors.margins: Theme.space2

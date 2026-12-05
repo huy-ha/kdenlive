@@ -24,11 +24,19 @@ Item {
     readonly property bool ready: lutItem !== null && lutItem.size > 1
     readonly property bool live: _service
     property bool _service: false
+    // when the table this source waits for was asked for (ms since the epoch; 0 = it is ready or nothing was asked):
+    // a card says in words when previews do not come (GO-5, G6-11)
+    property double waitingSince: 0
+    readonly property bool serviceFailed: _service && lutItem !== null && lutItem.serviceFailed === true
+    onReadyChanged: if (ready) waitingSince = 0
 
     function _push() {
-        if (_service && lutItem && grade && gradeId.length)
+        if (_service && lutItem && grade && gradeId.length) {
             lutItem.push(grade)
+            if (!ready && !waitingSince) waitingSince = Date.now()
+        }
     }
+    function retry() { waitingSince = 0; _push() }
     onGradeChanged: _push()
     onGradeIdChanged: if (_service && lutItem) { lutItem.gradeId = gradeId; _push() }
 

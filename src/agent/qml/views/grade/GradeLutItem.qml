@@ -11,4 +11,8 @@ GradeLut {
     width: 0
     height: 0
     function push(g) { return GradeService.setGrade(gradeId, g) }
+    // the service could not be started (GO-5): previews will not come until it is started again
+    readonly property bool serviceFailed: GradeService.failed
+    readonly property string serviceError: GradeService.lastError
+    function restartService() { GradeService.restart() }
 }
