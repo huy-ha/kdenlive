@@ -4,6 +4,7 @@
 */
 
 #include "tools_common.h"
+#include "checks.h"
 #include "keepsafe.h"
 #include "dialogguard.h"
 #include "chatcontroller.h"
@@ -71,6 +72,7 @@ void registerAll()
     registerGradeCardTools();
     registerSetupTools();
     registerKeepAndGuardTools();
+    registerCheckTools(); // [checks] README 14
     installDocumentSwitching();
 }
 

@@ -1346,3 +1346,84 @@ a pause (`_notes/flow/design-zero.md`; the policy per dialog comes from `_notes/
   (`qApp` property `kdenliveChatWorkspace`, read by bin.cpp), the fork's own undo texts are "Bring in N shots" and
   "Add N shots to the cut". A task whose reply is posted as prose folds to "Done" instead of repeating the reply.
 - Test: `agentic/dev/tooltests/footagearrival.py --socket S --out DIR` (synthetic media).
+
+## 14. The assistant checks the footage by itself (checks)
+
+The filmmaker: "i want the chat to always proactively run checks on the footage ... WB and footage tone within one
+section ... shakey footage that isn't too crazily shakey ... normalization of audio levels." Files:
+`agentic/autoedit/checks.py` (measures and proposes; a child process), `src/agent/checks.{h,cpp}` (schedule, ledger,
+card, tools), `qml/cards/ChecksCard.qml`.
+
+### 14.1 One shape for every check
+
+`checks.py: CHECKS[kind] = (needs, cost, check)`. *needs*: what it looks at (`picture`: 2 frames per second at 320 px,
+under each shot's current grade when it has one; `motion`: phase correlation of consecutive 256 px grey frames at the
+file's rate up to 30/s, at most 20 s per shot; `sound`: EBU R128 of the shot's range plus a 48 kHz scan for clipped
+runs). Measurements are cached per shot range (file identity + in / out), so a later pass costs only what changed.
+*cost*: cheap checks run in every pass; costly ones (shake: the motion pass, then the stabiliser's own analysis and the
+preview, only for the shots it flags) when the pass has budget left. *check(shots, measures, ctx) -> [finding]*:
+`{id, kind, fingerprint, sentence, where, shots, confidence, numbers, evidence, fix: {label, steps, undo}}`. `id` names
+the problem (kind + shot + range): the same problem keeps its id; `fingerprint` names the footage it was seen on (file
+identity, range): a declined finding comes back only when that changes. `fix.steps` are tool calls run as ONE step of
+the artist's undo (`setup.steps`); `fix.undo` is the compensating operation for a fix that was applied by itself.
+
+### 14.2 When they run (rule 4: nothing under the artist's hands)
+
+`FootageChecks::tick` (1 s, GUI thread, measured: `checks.state` `tickMeanUs` / `tickMaxUs`; starting a pass is
+counted apart, `launchMaxUs`). It does nothing while a tool runs, inside a deferred step or a nested event loop, or while
+a film is being opened (its loading message is up: a document half made is never read). The open film's cut signature
+(ids, ranges, positions) is read only while idle and only when the undo index or the active cut moved, or every 10 s
+(the arrival's changes leave no undo step); a change (footage arrived, a scene or the cut changed, another
+film opened) makes a pass due after 4 s of quiet. A due pass starts only when there has been no pointer press, drag, key
+or wheel for 3 s (an application event filter), nothing plays in either viewer and no tool is running; otherwise it is
+held (`deferredForInput`). The pass itself runs in a child process; fixes that apply by themselves wait for the next
+idle tick, one at a time. Outside developer mode passes run by themselves; in developer mode (tests) only when asked or
+after `checks.schedule {auto: true}` (`KDL_CHECKS_AUTO=1` at start), so other tests never see a card appear; the tick
+then does nothing at all. A pass remembers the film and the active cut it was started for; if either changed by the time it
+ends (another film opened, another version became active) its result is dropped (`stalePasses`) and a new pass is made
+due, and fixes waiting to apply by themselves are dropped when the active cut is no longer the one they were measured on.
+
+### 14.3 The checks and their ranges
+
+| kind | finding | fix | why these numbers |
+|---|---|---|---|
+| match | inside one section (the shot's shoot folder), a shot whose white balance (near-neutral pixels, u'v') or exposure (median luminance, stops) sits apart from the section's median shot (with two shots, the second is matched to the first) | "Match it": the opposite offset; `grade.set offset {temp, tint, exposure}` on a graded (log) shot, else a display-referred 3D table built from the grade engine's own white trim (`checks.set_effect avfilter.lut3d tag check-match`) | balance 2 to 12 temp / tint steps (one step = 0.002 u'v', about two MacAdam ellipses: two neutrals cut together read as different from about 2; past 12 the light itself changed); exposure 0.2 to 1.0 stop; at least 2 % of the picture near neutral. Black level is reported in the numbers, not fixed |
+| shake | jitter = the camera path minus its 0.5 s smoothing (point-reflected at the ends so a pan stays straight), RMS in % of the frame width | "Steady it a little": vid.stab (the stabiliser this editor has; the warp stabiliser of the notes is not in this tree) analysed on that shot's range in the background, applied with `checks.set_effect vidstab tag check-steady` (smoothing 12 or 18 frames, static zoom) | steady below 0.08 % (a tripod or gimbal); light 0.08 to 0.8 %; above 0.8 % or a crop over 6 % it would warp or crop badly: not offered. The crop shown is 2.2 x the 99th percentile of the jitter + 0.5 % |
+| levels | a shot 3 LU or more apart from the cut's median (after its gain); distorted sound (3 or more runs of 3 samples at full scale: told); almost no sound (below -45 LUFS: told); a jump of 6 LU or more at a cut between shots whose overall levels agree (told) | "Even the levels": one gain per shot (`audio.set_gain`), capped so the true peak stays under -1 dBTP; never riding a performance (one number per shot) | by itself (sound hygiene) only for a shot whose gain nobody set (0 dB), unless turned off (`checks.set kind levels always false`) |
+| focus | the centre's detail (high / low frequency energy) under 0.55 of the section's sharpest shot in 70 % of the frames, not while the camera moves fast | told only | |
+| clipping | on a graded (log) shot: highlights flattened at the top of the display (above 0.975: the grade engine rolls off softly and never reaches 1.0) in half the frames while the camera's file is below its clip code, or crushed shadows (below 0.012 in 3 % of the picture) | "Bring it back": `grade.set offset {highlights}` / `{shadows}`, the smallest of a few steps that clears it | a display-referred file holds no more than it shows: not offered there |
+
+### 14.4 How it speaks up (quietly)
+
+One `checks` card per batch, posted only when a pass found something NEW: its line ("I noticed two things in the
+picnic; they're here when you want them.", plus "I also evened the sound of one shot." for sound hygiene), one row per
+finding (a sentence that names the shot by its caption, or else by where it sits in its scene: "the third shot of the
+picnic", "the last shot of the film"; never a bare number or a file), a row opens to its evidence (before / after at
+the cut, the steadied two worst seconds as an animation, the levels with their numbers) and the answers "Match it" /
+"Steady it a little" / "Even the levels", "Not now", "Always do this". A later batch supersedes the earlier card (one
+live card). An answer replaces the buttons by one line in the same place (the row keeps its height). "Took care of"
+lists what fixed itself as a past-tense line (the finding's `done`: "Evened the sound of the second shot of the walk."), each with its own Undo (a compensating operation as the artist's act; never Command-Z: rule 3).
+No Tasks view exists in this tree: the interface for the task-thread work of another group is `checks.list` (each
+finding with status `ready` is a "Ready for review" task: title = sentence, body = evidence, actions = `checks.decide`).
+
+### 14.5 Ledger (per film)
+
+`<chat store or app data>/checks/<film key>/ledger.json`: `settings {kind: on}`, `auto {kind: always}`, `declined
+{fingerprint: when}`, `findings {id: finding + status}`, `cardId`, `lines`. Status: `ready`, `auto-pending`, `auto`,
+`done`, `declined`, `undone`, `auto-undone`. A ready finding that is no longer found is dropped (resolved). No film
+memory exists in this tree; the ledger is its stand-in and is private to this Mac.
+
+### 14.6 Tools
+
+`checks.run {scene?, kinds?}` (read, chat agent), `checks.list {status?}` (read, chat agent), `checks.set {kind, on?,
+always?}` (chat agent; it may not make a picture fix automatic: only the artist's own answer can), `checks.decide {id,
+do: fix | not_now | always | undo}` (cards; the artist's act), `checks.state`, `checks.schedule {auto, reset, dueNow}`
+(tests), `checks.set_effect` / `checks.remove_effect {clipId, effect, tag: check-*}` (the effects a fix adds).
+The chat agent's prompt says when to use them ("anything wrong with the footage?", "check this scene", "what did you
+notice?", "stop checking for shake").
+
+### 14.7 Tests
+
+`python3 agentic/autoedit/checks.py selftest`; `agentic/dev/tooltests/checkmedia.py DIR` makes the synthetic footage
+with known faults; `agentic/dev/cardtests-fix/fix-checks/checksfix.py` (KDL_BUILD set) runs the whole flow with real
+clicks (idle and input, each check's finding and evidence, fix and undo, Not now, Always, per-kind off, the idle cost).

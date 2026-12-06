@@ -21,7 +21,9 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
         QStringLiteral("library.list"), QStringLiteral("proposal.list"),
         // the runtime's task table
-        QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status")};
+        QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status"),
+        // [checks] what the assistant noticed in the footage (README 14)
+        QStringLiteral("checks.list"), QStringLiteral("checks.run"), QStringLiteral("checks.set")};
     return t;
 }
 
