@@ -1351,4 +1351,14 @@ void registerExportTools()
     });
 }
 
+bool anExportRuns()
+{
+    for (const Job &j : std::as_const(jobs())) {
+        if (isRunning(j)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace AgentTools

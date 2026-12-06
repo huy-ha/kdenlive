@@ -4,6 +4,7 @@
 */
 
 #include "tools_common.h"
+#include "checks.h"
 #include "keepsafe.h"
 #include "dialogguard.h"
 #include "chatcontroller.h"
@@ -73,6 +74,7 @@ void registerAll()
     registerLookFrameTools();
     registerLookWordTools();
     registerKeepAndGuardTools();
+    registerCheckTools(); // [checks] README 18
     installDocumentSwitching();
 }
 

@@ -216,7 +216,7 @@ LOOK_TABLES = LookTables()
 def bake_table(grade, size=33, exact=True):
     """(size**3, 3) float64 table in colorsci order (red fastest), identical to colorsci.bake_lut(grade, size).
     exact=False takes the look from a cached table (see LookTables); without a look both are identical."""
-    if not _staged():
+    if not _staged() or (grade or {}).get('gamma') == 'Rec.709':     # a display-referred trim: colorsci's own path
         return np.asarray(cs.bake_lut(dict(grade or {}), size), dtype=np.float64).reshape(-1, 3)
     g = cs.prepare_grade(dict(grade or {}))
     w = _layer_a(size, g)

@@ -130,7 +130,7 @@ def qml_strings():
 
 
 # ---------------------------------------------------------------------------------------------------------- static C++
-CPP_FILES = ["agentruntime.cpp", "agentinstant.cpp", "chatcontroller.cpp", "ingestmanager.cpp", "chatdock.cpp"]
+CPP_FILES = ["agentruntime.cpp", "agentinstant.cpp", "chatcontroller.cpp", "ingestmanager.cpp", "chatdock.cpp", "checks.cpp"]
 CPP_LIT = re.compile(r'(?:QStringLiteral|i18n|QLatin1String)\("((?:[^"\\]|\\.)*)"')
 # lines whose literals are for the models, the trace, logs or Details, never shown to the artist
 # TR::error / ToolRegistry::error: a tool's refusal, read by the models; it reaches the artist only through the guards

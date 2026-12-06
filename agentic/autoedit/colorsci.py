@@ -598,8 +598,9 @@ def validate_grade(grade, strict=False):
             else:
                 warnings.append("unknown key %r (ignored; prefix private keys with '_')" % k)
     g['version'] = version
-    if g['gamma'] != 'S-Log3':
-        errors.append("gamma: only 'S-Log3' input is implemented (got %r)" % (g['gamma'],))
+    if g['gamma'] not in ('S-Log3', 'Rec.709'):
+        errors.append("gamma: 'S-Log3' (camera log) or 'Rec.709' (a display-referred file: only temp, tint and exposure "
+                      "apply, as a white and exposure trim) (got %r)" % (g['gamma'],))
     if g['gamut'] not in PRIMARIES:
         errors.append('gamut: must be one of %s (got %r)' % (sorted(PRIMARIES), g['gamut']))
     for k, (lo, hi) in _RANGES.items():
@@ -891,10 +892,29 @@ def display_finish(rgb, grade, prepared=False):
     return bt1886_encode(rgb, g['display_gamma'])
 
 
+def display_trim_matrix(temp, tint, exposure):
+    """The grade's white trim (temp / tint steps, a working-space matrix) and exposure (stops) on linear Rec.709
+    display light: the whole grade of a display-referred file (gamma 'Rec.709')."""
+    w = white_shift_matrix(temp, tint)
+    return M_WORK_TO_709 @ w @ np.linalg.inv(M_WORK_TO_709) * (2.0 ** exposure)
+
+
+def display_trim(code, m):
+    """Display code values through a display_trim_matrix (BT.1886 decode, matrix, clip, encode)."""
+    lin = bt1886_decode(np.asarray(code, dtype=np.float64))
+    return np.clip(np.clip(lin @ np.asarray(m).T, 0.0, 1.0) ** (1 / 2.4), 0.0, 1.0)
+
+
 def grade_stages(code, grade):
     """Intermediate images for analysis tools: 'scene' (working-space Rec.2020 scene-linear after layer B),
     'display_linear' (linear Rec.709 display light after layer C), 'code' (final display code values)."""
     g = prepare_grade(grade)
+    if g['gamma'] == 'Rec.709':
+        # a display-referred file (README 18): its grade is a white and exposure trim only, nothing else applies
+        m = display_trim_matrix(float(g['temp']), float(g['tint']), float(g['exposure']))
+        out = display_trim(code, m)
+        lin = bt1886_decode(out)
+        return {'scene': lin, 'display_linear': lin, 'code': out}
     scene = apply_scene_grade(camera_to_working(code, g['gamut'], g['black'], g['flare'], g, prepared=True), g, prepared=True)
     disp = display_render(scene, g, prepared=True)
     return {'scene': scene, 'display_linear': disp, 'code': display_finish(disp, g, prepared=True)}

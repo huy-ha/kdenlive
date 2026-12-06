@@ -52,6 +52,8 @@ void registerLookFrameTools();
 /** [lookwords] looks.study / author / refine / list / keep (tools_lookwords.cpp); the film's own looks named in @p wanted as
     grade-options entries {name "slug@v", title, description, look {file, strength}}; mark a chosen film look as kept */
 void registerLookWordTools();
+/** [integration] an export is making its files right now (tools_export.cpp): the footage checks hold their idle passes */
+bool anExportRuns();
 QJsonArray filmLookOptions(const QString &root, const QStringList &wanted);
 void noteFilmLookChosen(const QJsonObject &look);
 /** [lookwords] {"look:slug@v": {feel, technical}} of film looks, from each version's entry (authored lines) */

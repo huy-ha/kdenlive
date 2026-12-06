@@ -42,6 +42,8 @@ KIT = os.environ.get('CARDTESTS_KIT', os.path.join(os.path.dirname(TREE), 'mac-p
 os.environ.setdefault('KDL_BUILD', os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE)))
 sys.path.insert(0, KIT)
 from common.instance import Instance, scratch_dir  # noqa: E402
+import common.instance as kit_instance  # noqa: E402
+kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')     # this tree's launcher and colour engine (not the kit's tree)
 from common.cards import Chat  # noqa: E402
 from common import library  # noqa: E402
 
