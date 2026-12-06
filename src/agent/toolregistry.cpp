@@ -784,7 +784,11 @@ bool independentTool(const QString &name)
                                      QStringLiteral("debug.pace_chunks"),
                                      // [flow-nothing-blocks] the guard's own state and the scripted corpus of dialogs
                                      QStringLiteral("guard.status"), QStringLiteral("guard.policy"), QStringLiteral("debug.dialog"), QStringLiteral("debug.close_dialog"), QStringLiteral("debug.as_artist"), QStringLiteral("debug.keep_thin"),
-                                     QStringLiteral("film.kept")};
+                                     QStringLiteral("film.kept"),
+                                     // [feature-request] a card and a note on disk: never touch the film
+                                     QStringLiteral("app.request_feature"), QStringLiteral("app.send_feature_request"),
+                                     // [model] a setting and a card: never touch the film
+                                     QStringLiteral("app.models"), QStringLiteral("app.choose_model")};
     return names.contains(name);
 }
 

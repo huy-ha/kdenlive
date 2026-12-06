@@ -26,6 +26,8 @@ set(kdenlive_SRCS
   agent/ingestmanager.cpp
   agent/tools_gradecards.cpp
   agent/tools_setup.cpp
+  agent/tools_feedback.cpp
+  agent/agentmodels.cpp
   agent/dialogguard.cpp
   agent/keepsafe.cpp
   PARENT_SCOPE)

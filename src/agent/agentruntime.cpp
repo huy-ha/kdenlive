@@ -16,6 +16,7 @@
 #include "toolregistry.h"
 #include "agenttargets.h"
 #include "agentinstant.h"
+#include "agentmodels.h"
 
 #include "core.h"
 #include "doc/kdenlivedoc.h"
@@ -229,6 +230,23 @@ QString editorModel()
     }
     // the older single-agent key "model" maps to the editor agent
     return setting("editorModel", "KDL_EDITOR_MODEL", setting("model", "KDL_AGENT_MODEL", QStringLiteral("claude-opus-5-5")));
+}
+
+/** [model] colour work (looks, grade options, matching): its own choice, else the editing model (README 9.10) */
+QString colourModel()
+{
+    for (const char *k : {"colourModel", "editorModel"}) {
+        if (!testOverrides().value(QLatin1String(k)).toString().isEmpty()) {
+            return testOverrides().value(QLatin1String(k)).toString();
+        }
+    }
+    for (const char *e : {"KDL_COLOUR_MODEL", "KDL_EDITOR_MODEL"}) {
+        if (!qEnvironmentVariableIsEmpty(e)) {
+            return qEnvironmentVariable(e);
+        }
+    }
+    const QString v = agentic().readEntry("colourModel", QString());
+    return v.isEmpty() ? editorModel() : v;
 }
 
 /** the prompt files live next to the sources in development (tuned without a rebuild), else in the bundle */
@@ -488,6 +506,7 @@ void AgentRuntime::init()
         }
     });
     rt->registerTools();
+    AgentModels::registerTools(); // [model]
     Instant::Layer::init(); // [instant] launchers, slash commands, the local recogniser (README 10)
     rt->checkAvailability();
     // the chat agent is started before the first message (and a spare beside it)
@@ -517,7 +536,7 @@ AgentProcess *AgentRuntime::newChatProcess()
         c.fallbackModel.clear(); // the program refuses a fallback equal to the model
     }
     c.maxTurns = setting("chatMaxTurns", "KDL_CHAT_MAX_TURNS", QStringLiteral("8")).toInt();
-    c.maxBudgetUsd = setting("chatMaxBudgetUsd", "KDL_CHAT_MAX_BUDGET_USD", QStringLiteral("3")).toDouble();
+    c.maxBudgetUsd = chatBudget();
     c.wallClockMs = 0; // the runtime's watchdog
     c.persistSession = false;
     c.chatMode = true;
@@ -533,6 +552,7 @@ AgentProcess *AgentRuntime::newChatProcess()
     }
     auto *p = new AgentProcess(c, this);
     p->setProperty("kdlStartedAt", nowMs());
+    p->setProperty("kdlModel", c.model); // [model] a changed choice replaces it at the next message
     return p;
 }
 
@@ -1096,6 +1116,22 @@ void AgentRuntime::onMessageSent(const QString &id, const QString &text, const Q
         fallbackToEditor(id, text, m_chatDisabledWhy, p.replyId);
         return;
     }
+    if (m_chat && m_pending.isEmpty() && m_chat->property("kdlModel").toString() != chatModel()) {
+        // [model] the artist chose another model for chatting: this message meets a process with that model
+        AgentProcess *old = m_chat;
+        m_chat = nullptr;
+        old->disconnect(this);
+        old->stop();
+        old->deleteLater();
+        if (m_spare && m_spare->property("kdlModel").toString() != chatModel()) {
+            m_spare->disconnect(this);
+            m_spare->stop();
+            m_spare->deleteLater();
+            m_spare = nullptr;
+        }
+        TraceRecorder::self()->record(QStringLiteral("agent.model_applied"), QJsonObject{{QStringLiteral("role"), QStringLiteral("chat")}, {QStringLiteral("model"), chatModel()}},
+                                      QStringLiteral("system"));
+    }
     ensureChat();
     if (!m_chat) {
         fallbackToEditor(id, text, m_chatDisabledWhy.isEmpty() ? QStringLiteral("The assistant is not available right now; editing works as usual. Try again") : m_chatDisabledWhy, p.replyId);
@@ -1425,6 +1461,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
     t.sequence = sequence;
     t.messageId = messageId;
     t.queuedAt = nowMs();
+    chooseTaskModel(t); // [model]
     t.libraryRoot = ChatController::self()->library().value(QStringLiteral("root")).toString();
     if (!revisionOf.isEmpty()) {
         t.proposalId = revisionOf;
@@ -1448,6 +1485,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
     QVariantMap payload{{QStringLiteral("title"), kind == QLatin1String("wake") ? brief.section(QLatin1Char('|'), 0, 0) : title},
                         {QStringLiteral("request"), words.join(QStringLiteral(" … "))},
                         {QStringLiteral("mode"), t.mode},
+                        {QStringLiteral("modelChoice"), QStringLiteral("%1 (%2, %3)").arg(AgentModels::plainName(t.model), AgentModels::roleLabel(t.work).toLower(), t.modelWhy)},
                         {QStringLiteral("steps"), QVariantList()},
                         {QStringLiteral("status"), waiting}};
     if (run) {
@@ -1498,7 +1536,8 @@ AgentProcess *AgentRuntime::newEditorProcess(const QString &taskId)
     cfg.socketPath = AutomationServer::socketPath();
     cfg.socketToken = AutomationServer::agentToken();
     cfg.taskId = taskId;
-    cfg.model = editorModel();
+    const Task *forTask = task(taskId);
+    cfg.model = forTask && !forTask->model.isEmpty() ? forTask->model : editorModel(); // [model] the task's model (README 9.10)
     cfg.fallbackModel = testOverrides().contains(QLatin1String("editorFallbackModel"))
         ? testOverrides().value(QLatin1String("editorFallbackModel")).toString()
         : setting("editorFallbackModel", "KDL_EDITOR_FALLBACK_MODEL", QStringLiteral("claude-sonnet-5-5"));
@@ -1522,6 +1561,7 @@ AgentProcess *AgentRuntime::newEditorProcess(const QString &taskId)
     }
     auto *proc = new AgentProcess(cfg, this);
     proc->setProperty("kdlStandIn", !standIn.isEmpty());
+    proc->setProperty("kdlModel", cfg.model);
     return proc;
 }
 
@@ -1560,6 +1600,13 @@ void AgentRuntime::runTask(Task &t)
         updateCard(t, {{QStringLiteral("proposalId"), t.proposalId}, {QStringLiteral("subtitle"), QStringLiteral("going on with the new version")}});
     }
     AgentProcess *p = nullptr;
+    if (m_editorSpare && !t.model.isEmpty() && m_editorSpare->property("kdlModel").toString() != t.model) {
+        // [model] the spare was started for another model: this task gets its own process
+        m_editorSpare->disconnect(this);
+        m_editorSpare->stop();
+        m_editorSpare->deleteLater();
+        m_editorSpare = nullptr;
+    }
     if (m_editorSpare && m_editorSpare->state() != AgentProcess::State::Finished) {
         p = m_editorSpare;
         m_editorSpare = nullptr;
@@ -1813,7 +1860,7 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
     }
     t->finishedAt = nowMs();
     t->state = cancelled ? QStringLiteral("cancelled") : ok ? QStringLiteral("done") : QStringLiteral("failed");
-    t->error = ok ? QString() : cancelled ? QStringLiteral("Stopped by the artist.") : plainFailure(error, editorModel(), false);
+    t->error = ok ? QString() : cancelled ? QStringLiteral("Stopped by the artist.") : plainFailure(error, t->model.isEmpty() ? editorModel() : t->model, false);
     t->summary = sentences(t->lastBlock, 3);
     if (!ok && !cancelled) {
         t->summary = t->error;
@@ -1850,7 +1897,7 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
     // restart (a task that ends well clears the mark); a quit while the task runs leaves the "unfinished" mark
     markVersion(t->proposalId, ok ? QString() : QStringLiteral("stopped"));
     QString modelNote;
-    const QString asked = editorModel();
+    const QString asked = t->model.isEmpty() ? editorModel() : t->model;
     if (!t->models.isEmpty() && !standIn
         && std::none_of(t->models.cbegin(), t->models.cend(), [&asked](const QString &m) { return m.startsWith(asked); })) {
         modelNote = QStringLiteral("model %1 answered; %2 was not available").arg(t->models.join(QStringLiteral(", ")), asked);
@@ -1986,12 +2033,23 @@ void AgentRuntime::registerTools()
                  {QStringLiteral("sequence"), TR::str(QStringLiteral("the sequence meant; default the active one"))},
                  {QStringLiteral("mode"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                                       {QStringLiteral("enum"), QJsonArray{QStringLiteral("edit"), QStringLiteral("options"), QStringLiteral("check")}}}},
+                 {QStringLiteral("work"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                      {QStringLiteral("enum"), QJsonArray{QStringLiteral("editing"), QStringLiteral("colour")}},
+                                                      {QStringLiteral("description"), QStringLiteral("colour: looks, grades, grade options, matching shots; else editing")}}},
+                 {QStringLiteral("model"), TR::str(QStringLiteral("only when the artist's message names a model for this request "
+                                                                  "('grade this with Opus'): Fable 5.2, Opus 5.5, Sonnet 5.5 or Haiku 5.5"))},
                  {QStringLiteral("words"), TR::str(QStringLiteral("tests only: the artist's words"))}},
                 {QStringLiteral("brief")}),
         [this, words](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
             const auto w = words(ctx, args.value(QLatin1String("words")).toString(args.value(QLatin1String("brief")).toString()));
-            return startTask(args.value(QLatin1String("brief")).toString(), args.value(QLatin1String("sequence")).toString(),
-                             args.value(QLatin1String("mode")).toString(QStringLiteral("edit")), {w.first}, w.second);
+            m_nextWork = args.value(QLatin1String("work")).toString();
+            if (m_nextWork == QLatin1String("color")) m_nextWork = QStringLiteral("colour");
+            m_nextModel = AgentModels::resolve(args.value(QLatin1String("model")).toString());
+            const QJsonObject r = startTask(args.value(QLatin1String("brief")).toString(), args.value(QLatin1String("sequence")).toString(),
+                                            args.value(QLatin1String("mode")).toString(QStringLiteral("edit")), {w.first}, w.second);
+            m_nextWork.clear();
+            m_nextModel.clear();
+            return r;
         });
     add(QStringLiteral("task.steer"), ToolSpec::Edit,
         QStringLiteral("Pass the artist's change of mind to the running task (it takes effect at its next step; the task card shows "
@@ -2089,6 +2147,17 @@ void AgentRuntime::registerTools()
                                {QStringLiteral("chatCostUsd"), m_chat ? m_chat->usage().costUsd : 0.0},
                                {QStringLiteral("chatModel"), chatModel()},
                                {QStringLiteral("editorModel"), editorModel()},
+                               {QStringLiteral("colourModel"), colourModel()},
+                               {QStringLiteral("editorArgs"), m_editor ? QJsonArray::fromStringList(m_editor->arguments()) : QJsonArray()},
+                               {QStringLiteral("editorSpareArgs"), m_editorSpare ? QJsonArray::fromStringList(m_editorSpare->arguments()) : QJsonArray()},
+                               {QStringLiteral("spareArgs"), m_spare ? QJsonArray::fromStringList(m_spare->arguments()) : QJsonArray()},
+                               {QStringLiteral("nextChatArgs"), [this]() {
+                                    // [model] the command line the next chat process gets (built, never started)
+                                    AgentProcess *probe = newChatProcess();
+                                    const QStringList a = probe->arguments();
+                                    probe->deleteLater();
+                                    return QJsonArray::fromStringList(a);
+                                }()},
                                {QStringLiteral("chatArgs"), m_chat ? QJsonArray::fromStringList(m_chat->arguments()) : QJsonArray()},
                                {QStringLiteral("standinControl"), qEnvironmentVariable("KDL_STANDIN_CONTROL")},
                                {QStringLiteral("running"), m_runningId}};
@@ -2098,7 +2167,7 @@ void AgentRuntime::registerTools()
                        "a disabled chat agent; chat: false keeps the current chat process."),
         TR::obj({{QStringLiteral("restart"), TR::boolean()}, {QStringLiteral("chat"), TR::boolean()}, {QStringLiteral("hideHistory"), TR::boolean()},
                  {QStringLiteral("chatModel"), TR::str()}, {QStringLiteral("editorModel"), TR::str()}, {QStringLiteral("editorProgram"), TR::str()},
-                 {QStringLiteral("chatFallbackModel"), TR::str()}, {QStringLiteral("editorFallbackModel"), TR::str()}, {QStringLiteral("cold"), TR::boolean()},
+                 {QStringLiteral("chatFallbackModel"), TR::str()}, {QStringLiteral("editorFallbackModel"), TR::str()}, {QStringLiteral("cold"), TR::boolean()}, {QStringLiteral("colourModel"), TR::str()},
                  {QStringLiteral("failTools"), TR::array(TR::str())}}), [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
             for (const Task &t : std::list<Task>(m_tasks)) {
                 if (t.state == QLatin1String("running") || t.state == QLatin1String("queued")) {
@@ -2114,7 +2183,7 @@ void AgentRuntime::registerTools()
             }
             m_pending.clear();
             // tests: overrides (models, the editor's program, injected tool failures) and a hidden artist history
-            for (const char *k : {"chatModel", "editorModel", "editorProgram", "chatFallbackModel", "editorFallbackModel"}) {
+            for (const char *k : {"chatModel", "editorModel", "editorProgram", "chatFallbackModel", "editorFallbackModel", "colourModel"}) {
                 if (args.contains(QLatin1String(k))) {
                     testOverrides().insert(QLatin1String(k), args.value(QLatin1String(k)));
                 }
@@ -2587,4 +2656,110 @@ void AgentRuntime::traceRouted(const QString &msgId)
     }
     e.insert(QStringLiteral("tools"), tools);
     TraceRecorder::self()->record(QStringLiteral("chat.routed"), e, QStringLiteral("user"));
+}
+
+// =====================================================================================================================
+// [model] the artist's choice of model per kind of work (README 9.10)
+// =====================================================================================================================
+
+QString AgentRuntime::modelFor(const QString &role) const
+{
+    return role == QLatin1String("chat") ? chatModel() : role == QLatin1String("colour") ? colourModel() : editorModel();
+}
+
+double AgentRuntime::perTaskBudget() const
+{
+    const KConfigGroup g = agentic();
+    return setting("maxBudgetUsd", "KDL_AGENT_MAX_BUDGET_USD", QString::number(g.readEntry("maxBudgetUsd", 1.5))).toDouble();
+}
+
+double AgentRuntime::chatBudget() const
+{
+    return setting("chatMaxBudgetUsd", "KDL_CHAT_MAX_BUDGET_USD", QStringLiteral("3")).toDouble();
+}
+
+QString AgentRuntime::artistWords(const ToolContext &ctx, const QString &fallback) const
+{
+    if (ctx.role == QLatin1String("chat")) {
+        const int i = currentPending();
+        if (i >= 0) {
+            return m_pending.at(i).text;
+        }
+    }
+    return fallback;
+}
+
+void AgentRuntime::modelChoiceChanged(const QString &role)
+{
+    if (role == QLatin1String("chat")) {
+        if (m_spare) {
+            m_spare->disconnect(this);
+            m_spare->stop();
+            m_spare->deleteLater();
+            m_spare = nullptr;
+            QTimer::singleShot(400, this, &AgentRuntime::ensureSpare);
+        }
+        return;
+    }
+    if (m_editorSpare) {
+        m_editorSpare->disconnect(this);
+        m_editorSpare->stop();
+        m_editorSpare->deleteLater();
+        m_editorSpare = nullptr;
+    }
+}
+
+void AgentRuntime::chooseTaskModel(Task &t)
+{
+    const QString words = t.words.join(QLatin1Char(' '));
+    if (t.mode == QLatin1String("setup")) {
+        t.work = QStringLiteral("editing");
+    } else if (!m_nextWork.isEmpty()) {
+        t.work = m_nextWork == QLatin1String("colour") ? QStringLiteral("colour") : QStringLiteral("editing");
+    } else {
+        t.work = AgentModels::isColourWork(words.isEmpty() ? t.brief : words) ? QStringLiteral("colour") : QStringLiteral("editing");
+    }
+    const QString role = t.work;
+    const QString usual = modelFor(role);
+    const bool fixed = !testOverrides().value(QLatin1String("editorModel")).toString().isEmpty()
+        || !testOverrides().value(QLatin1String("colourModel")).toString().isEmpty() || !qEnvironmentVariableIsEmpty("KDL_EDITOR_MODEL")
+        || (role == QLatin1String("colour") && !qEnvironmentVariableIsEmpty("KDL_COLOUR_MODEL"));
+    // a model for this one request: the artist's own words name it (the chat agent's argument counts only then)
+    const QStringList named = AgentModels::named(words);
+    const QStringList asked = AgentModels::asked(words);
+    QString once;
+    if (!m_nextModel.isEmpty()) {
+        if (named.contains(m_nextModel)) {
+            once = m_nextModel;
+        } else {
+            TraceRecorder::self()->record(QStringLiteral("policy.refusal"), QJsonObject{{QStringLiteral("tool"), QStringLiteral("task.start")},
+                                                                                       {QStringLiteral("rule"), QStringLiteral("model-is-the-artists")},
+                                                                                       {QStringLiteral("model"), m_nextModel},
+                                                                                       {QStringLiteral("words"), words.left(300)}},
+                                          QStringLiteral("agent"));
+        }
+    } else if (asked.size() == 1) {
+        once = asked.constFirst();
+    }
+    // "from now on use Haiku for colour" inside a work request: the artist's standing choice, stored for this role
+    if (!once.isEmpty() && !fixed && AgentModels::standing(words) && once == asked.value(0)) {
+        AgentModels::storeFromWords(role, once, words);
+    }
+    if (!once.isEmpty() && !fixed) {
+        t.model = once;
+        t.modelWhy = QStringLiteral("for this request");
+    } else {
+        t.model = usual;
+        t.modelWhy = fixed ? QStringLiteral("fixed for this session")
+            : !AgentModels::stored(role).isEmpty() || (role == QLatin1String("editing") && !agentic().readEntry("model", QString()).isEmpty())
+            ? QStringLiteral("your choice")
+            : QStringLiteral("usual");
+    }
+    TraceRecorder::self()->record(QStringLiteral("agent.model_choice"), QJsonObject{{QStringLiteral("task"), t.id},
+                                                                                   {QStringLiteral("role"), role},
+                                                                                   {QStringLiteral("model"), t.model},
+                                                                                   {QStringLiteral("scope"), t.modelWhy == QLatin1String("for this request") ? QStringLiteral("once") : QStringLiteral("standing")},
+                                                                                   {QStringLiteral("why"), t.modelWhy},
+                                                                                   {QStringLiteral("asked"), once}},
+                                  QStringLiteral("system"));
 }

@@ -381,6 +381,7 @@ QJsonObject agenticLibraryClips()
 
 namespace AgentTools {
 void registerTrimCardTools();
+void registerFeedbackTools();
 void registerGradeCardTools()
 {
     TR *r = TR::self();
@@ -860,6 +861,7 @@ void registerGradeCardTools()
     };
     r->add(scopes);
     registerTrimCardTools();
+    registerFeedbackTools();
     ChatController::self()->notifyToolsChanged();
 }
 

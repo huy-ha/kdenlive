@@ -18,6 +18,7 @@
 #include <QTimer>
 
 class AgentProcess;
+struct ToolContext;
 
 /** Settings and paths of the agentic front end (QSettings group "agentic"; each can be overridden by an environment
  *  variable for tests). */
@@ -62,6 +63,17 @@ public:
      *  while one does, the version cannot be merged or discarded (G6-01) */
     static QString proposalHolder(const QString &proposalId);
 
+    // ---- [model] the artist's choice of model per kind of work (agentmodels.*, README 9.10) ---------------------------
+    /** the model a role (chat | editing | colour) uses for its next process */
+    QString modelFor(const QString &role) const;
+    /** the per-task spending limit of an editor task (dollars) */
+    double perTaskBudget() const;
+    double chatBudget() const;
+    /** a stored choice changed: spare processes of that role are replaced, the next task or message uses it */
+    void modelChoiceChanged(const QString &role);
+    /** the artist's exact message this call of the chat agent answers (other callers: @p fallback) */
+    QString artistWords(const ToolContext &ctx, const QString &fallback) const;
+
     struct Task
     {
         QString id;
@@ -82,6 +94,9 @@ public:
         QString summary;        // the editor agent's own words at the end (at most three sentences)
         QString error;
         QStringList models;
+        QString work{QStringLiteral("editing")}; // [model] editing | colour: the role whose model runs it
+        QString model;          // [model] the model asked for this task (the artist's choice, for this request or standing)
+        QString modelWhy;       // [model] "for this request" | "your choice for colour" | "usual" | "fixed for this session"
         QJsonArray steps;
         double cost{0};
         qint64 queuedAt{0}, startedAt{0}, finishedAt{0};
@@ -206,4 +221,8 @@ private:
     QTimer m_liveness;
     QSet<QString> m_retitleOffered;
     QStringList m_hiddenHistory; // tests: agent.reset hideHistory
+    // [model] set by task.start around startTask(): the kind of work and a model for this one request
+    QString m_nextWork;
+    QString m_nextModel;
+    void chooseTaskModel(Task &t);
 };

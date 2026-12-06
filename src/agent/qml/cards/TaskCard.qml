@@ -314,6 +314,7 @@ CardFrame {
                 }
                 if (card.elapsedText.length) l.push("time    " + card.elapsedText)
                 if (card.usageText.length) l.push("cost    " + card.usageText)
+                if ((card.p.modelChoice || "").length) l.push("chosen  " + card.p.modelChoice)
                 if ((card.p.models || []).length) l.push("model   " + card.p.models.join(", "))
                 if ((card.p.modelNote || "").length) l.push("note    " + card.p.modelNote)
                 if ((card.p.proposalId || "").length) l.push("version " + card.p.proposalId)

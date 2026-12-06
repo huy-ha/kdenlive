@@ -262,7 +262,9 @@ try:
         if fx:
             check(p2.get('framesRendered') is True and fr and not chat.card_eval(cid, 'card.loading'), '9 g4-7: colour card on the clip with effects gets rendered frames',
                   (p2.get('otherEffects'), p2.get('framesRendered'), len(fr)))
-            cached = (pl.get('frames') or [{}])[0].get('src', '').replace('file://', '')
+            # the cached frame: the one the rendered frames replaced (when the render finished before the card opened,
+            # the first payload already holds the rendered frames, so the payload keeps the cached ones by name)
+            cached = ((p2.get('cachedFrames') or pl.get('frames') or [{}])[0].get('src', '') or '').replace('file://', '')
             got = fr[0].get('src', '').replace('file://', '') if fr else ''
             dd = compare.diff(cached, got)['mae'] if cached and got else None
             check(dd is not None and dd > 8, '9 g4-7: the rendered frame shows the effects (differs from the cached frame by %s)' % dd, (cached, got))

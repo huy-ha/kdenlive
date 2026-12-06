@@ -712,7 +712,7 @@ of a clip's free edge works when its other end is in a transition, as long as th
 one frame (TimelineModel::requestItemRippleResize, fork change; `sequence.trim` refuses earlier and names the
 transition). Colour card on a clip with picture effects beyond its grade and fill (g4-7): the payload carries
 `otherEffects` and `loading: true`; the frames are rendered through the sequence with the grade filters disabled (the
-card grades them itself) and patched in (`frames`, `framesRendered: true`, `loading: false`; on failure the cached
+card grades them itself) and patched in (`frames`, `framesRendered: true`, `cachedFrames` (the ingest frames they replace), `loading: false`; on failure the cached
 frames stay). Inside a
 dissolve, `monitor.render_frame` of a clip shows that clip alone (its graded cached frame; `monitor.frame` arg `clip`),
 and `monitor.frame` `fast` declines (renders for real) inside a dissolve and on a clip with picture effects beyond the
@@ -1114,6 +1114,57 @@ marked in the document, `h-01` shared working directory), `sessions.py`,
 passes (an editor crash fails it); no chat reply in cases or sessions over two sentences; first sign and card medians
 over the warm cases AND over all cases; with `--real-editor`, every sampled task finishes and an options task shows
 the options card or two or more versions.
+
+### 9.9 Feature requests from the chat
+
+"We should support XYZ, can you file a feature request": the chat agent calls `app.request_feature {title, text}` (chat
+role; posts a `feature-request` card, `cards/FeatureRequestCard.qml`, and sends nothing). The artist edits the name and
+the words and presses Send (Cmd+Return in the words) or Not now. Send calls `app.send_feature_request {title, text,
+cardId}`, which refuses every actor but `user`, and writes one Markdown file plus a JSON twin into `KDL_REQUESTS_DIR`,
+default `<app data>/feature-requests` (QStandardPaths::AppDataLocation), where the project lead
+reads them; nothing leaves the Mac. The card then folds to "Sent: <name>". Check:
+`agentic/dev/cardtests-fix/fix-request/request.py`.
+
+### 9.10 Which model does the work: the artist's choice from the chat (`agentmodels.*`)
+
+Three roles, each with its own model: **chat** (`chatModel`), **editing** (`editorModel`; the older key `model` still
+maps to it) and **colour** (`colourModel`: looks, grades, grade options, matching shots; empty = same as editing). The
+runtime classifies a task as colour work when `task.start` says `work: colour` or its words are colour words
+(`AgentModels::isColourWork`). Plain names only on screen: Fable 5.2 (claude-fable-5-2), Opus 5.5, Sonnet 5.5, Haiku
+5.5, each with one line on speed and cost (`AgentModels::catalog`).
+
+| tool | who | what |
+|---|---|---|
+| `app.models {}` | chat role, cards | posts the `models` card (`cards/ModelsCard.qml`): a row of names per role, the current one highlighted, a line per model, and one reserved line with the limit ("Fable 5.2 costs more: each request still stops at $1.50." when a role uses a costlier model than its usual one; "..., the chat at $3.00" / "the chat still stops at $3.00" for the Chatting row) |
+| `app.choose_model {role, model}` | chat role, the card (actor user) | stores a standing choice in the settings (`agentic/<role key>`); `model: usual` lets colour follow editing again; refreshes every models card (posts one when none is there) |
+| `task.start {..., work, model}` | chat role | `work` editing \| colour; `model` for this one request |
+
+**The model is the artist's choice (rule `model-is-the-artists`).** The chat agent's `app.choose_model` and
+`task.start model` count only when the artist's own message (the pending message, never the model's rendition) names
+that model ("Fable", "Opus 5.5", "the fastest model"); otherwise refused / ignored and traced as `policy.refusal`. A
+click on the card is the artist's. Words asking for exactly one model in a task's request, after a choosing word
+("grade this with Opus", "use Fable"), make that task run with it, once; the next task is back on the standing choice.
+A model the words rule out ("don't use Fable", "not with Haiku", "without Opus": a negation earlier in the same
+clause) never counts, neither from the words nor from the chat agent's argument; a mere mention ("would Opus be
+better?") is not a choice. A standing phrase in a work request ("make it warmer, and from now on use Opus for colour")
+also stores the choice for the task's role (`AgentModels::storeFromWords`, traced with `from: request`).
+
+**Applied without a restart.** Editor tasks: the task's model is fixed when it is queued (`Task::model`, `work`,
+`modelWhy`); a pre-started spare of another model is replaced. Chat: a changed choice replaces the spare at once and
+the chat process at the next artist message when nothing is pending (`agent.model_applied`). Order of precedence:
+test overrides (`agent.reset chatModel / editorModel / colourModel`) > environment (`KDL_CHAT_MODEL`,
+`KDL_EDITOR_MODEL`, `KDL_COLOUR_MODEL`; `KDL_EDITOR_MODEL` also fixes colour) > a model named for this request > the
+stored choice > the defaults of 9.1. A role fixed by the environment says "set for this session" on the card.
+The per-task limit (`maxBudgetUsd`, 1.5) applies whatever model runs; the chat process keeps its own
+(`chatMaxBudgetUsd`, 3), and the card's limit line names it when a costlier model chats.
+
+**Shown and traced.** The task card's Details carry `chosen  <name> (<role>, for this request | your choice | usual |
+fixed for this session)` next to the model that answered; never in its main text. Trace: `agent.model_choice`
+(standing: `role, model, before, words`, actor agent or user; per task: `task, role, model, scope once | standing,
+why`). `agent.debug` gives `colourModel`, `editorArgs`, `editorSpareArgs`, `spareArgs` and `nextChatArgs` (the
+command line the next chat process would get, built but not started). Check:
+`agentic/dev/cardtests-fix/fix-models/models.py` (stand-in editor; no paid call; claude-fable-5-2 is stored and shown,
+never run).
 
 ## 10. The instant layer: replies without a model (`agentinstant.*`)
 

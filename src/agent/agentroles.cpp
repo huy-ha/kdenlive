@@ -17,6 +17,10 @@ const QStringList &AgentRoles::chatTools()
         // trivial direct actions
         QStringLiteral("ui.select"), QStringLiteral("monitor.seek"), QStringLiteral("monitor.play_range"), QStringLiteral("monitor.pause"), QStringLiteral("project.undo_stack"),
         QStringLiteral("history.undo_task"), QStringLiteral("project.save"), QStringLiteral("audio.mute"),
+        // [feature-request] a draft card the artist sends or not
+        QStringLiteral("app.request_feature"),
+        // [model] the artist's choice of model per kind of work (README 9.10)
+        QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
         // reads
         QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
         QStringLiteral("library.list"), QStringLiteral("proposal.list"),
