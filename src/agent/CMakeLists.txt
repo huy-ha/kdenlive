@@ -28,4 +28,6 @@ set(kdenlive_SRCS
   agent/tools_setup.cpp
   agent/dialogguard.cpp
   agent/keepsafe.cpp
+  agent/tools_lookframes.cpp
+  agent/tools_lookwords.cpp
   PARENT_SCOPE)

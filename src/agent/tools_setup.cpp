@@ -353,7 +353,11 @@ void registerSetupTools()
                      reply.ok(QJsonObject{{QStringLiteral("steps"), QJsonArray()}, {QStringLiteral("failed"), 0}});
                      return;
                  }
-                 runAsOneStep(str(args, "label", QStringLiteral("Set-up")), steps, ctx, reply);
+                 // [lookfix] the steps are the caller's own calls (it named the tools): checked as the caller's
+                 ToolContext own = ctx;
+                 own.via.clear();
+                 own.asCaller = true;
+                 runAsOneStep(str(args, "label", QStringLiteral("Set-up")), steps, own, reply);
              });
 
     addAsync(QStringLiteral("audio.normalize_document"), ToolSpec::Edit,

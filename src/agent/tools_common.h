@@ -47,6 +47,16 @@ void registerShootTools();
 void applyShootTitlesToOpenDocument();
 void registerGradeCardTools();
 void registerSetupTools();
+/** grade.frames, grade.frames_full (tools_lookframes.cpp) */
+void registerLookFrameTools();
+/** [lookwords] looks.study / author / refine / list / keep (tools_lookwords.cpp); the film's own looks named in @p wanted as
+    grade-options entries {name "slug@v", title, description, look {file, strength}}; mark a chosen film look as kept */
+void registerLookWordTools();
+QJsonArray filmLookOptions(const QString &root, const QStringList &wanted);
+void noteFilmLookChosen(const QJsonObject &look);
+/** [lookwords] {"look:slug@v": {feel, technical}} of film looks, from each version's entry (authored lines) */
+QJsonObject filmLookLines(const QString &root, const QStringList &names);
+QJsonArray builtInLooks();
 /** audio.normalize over every sequence of the open document, one undo step (tools_setup.cpp) */
 void normalizeDocument(const QJsonObject &args, const ToolContext &ctx, const ToolReply &reply);
 

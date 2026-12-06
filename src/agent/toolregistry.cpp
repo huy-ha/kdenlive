@@ -993,7 +993,7 @@ void ToolRegistry::execute(const Queued &q)
     // [two-tier] (README 9.4 a) every change an editor agent makes to a sequence or its clips happens in a proposal:
     // a call that has no task to open one for is refused (technical set-up by the pipeline, actor system, stays direct)
     // (only for the agent's own calls, not for calls a tool makes inside its handler: s_stack is empty then)
-    if (q.ctx.actor == QLatin1String("agent") && !q.ctx.nested && q.ctx.role != QLatin1String("chat") && editsSequence(spec) && q.ctx.proposalId.isEmpty()
+    if (q.ctx.actor == QLatin1String("agent") && (!q.ctx.nested || q.ctx.asCaller) && q.ctx.role != QLatin1String("chat") && editsSequence(spec) && q.ctx.proposalId.isEmpty()
         && !q.args.contains(QLatin1String("proposalId")) && (q.ctx.taskId.isEmpty() || (!taskRequests().contains(q.ctx.taskId) && taskProposals().value(q.ctx.taskId).isEmpty()))) {
         const QString why = QStringLiteral("%1 refused: the assistant changes sequences only inside a version (proposal) of a task, and this call "
                                            "belongs to no task that can open one").arg(spec.name);
@@ -1052,7 +1052,10 @@ void ToolRegistry::execute(const Queued &q)
     QJsonObject args = q.args;
     QString invalid = validate(args, spec.schema.isEmpty() ? obj() : spec.schema);
     const bool chatRole = q.ctx.actor == QLatin1String("agent") && q.ctx.role == QLatin1String("chat");
-    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && !q.ctx.nested) {
+    // [lookfix] a call made on behalf of a tool (ToolContext::via, also from an async callback) is that tool's business:
+    // the tool itself passed the role filter, so the role filter and the bridge's offer list are not applied again
+    const bool onBehalf = !q.ctx.asCaller && (q.ctx.nested || !q.ctx.via.isEmpty());
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && !onBehalf) {
         // [two-tier] role policy (chat / editor) and the creative-decision guard (README 9.4 b), for the agent's own
         // calls (a tool's nested calls, such as sequence.cut_info inside ui.open_panel, are the tool's business)
         invalid = AgentRoles::check(q.ctx.role, spec.name, args);
@@ -1065,7 +1068,7 @@ void ToolRegistry::execute(const Queued &q)
             }
         }
     }
-    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && q.ctx.origin == QLatin1String("mcp") && !spec.agent
+    if (invalid.isEmpty() && q.ctx.actor == QLatin1String("agent") && q.ctx.origin == QLatin1String("mcp") && !spec.agent && !onBehalf
         && !(chatRole && AgentRoles::chatTools().contains(spec.name))) {
         // a direct call from the assistant (through the bridge) to a tool that is not offered to it: refuse here too,
         // the bridge's own filter is not the only guard (nested calls made by an agent tool keep working)
@@ -1150,10 +1153,14 @@ void ToolRegistry::execute(const Queued &q)
         }
     };
     s_stack.append({ctx, spec.name});
+    // [lookfix] the handler's calls are made on behalf of this tool (README 15, "on behalf"): see ToolContext::via
+    ToolContext hctx = ctx;
+    hctx.via = spec.name;
+    hctx.asCaller = false;
     if (isAsync) {
         ToolReply reply(finish);
         reply.setContext(ctx);
-        spec.runAsync(args, ctx, reply);
+        spec.runAsync(args, hctx, reply);
         // [flow-nothing-blocks] no silent waits: every deferred reply ends, at the latest after its time limit, in a
         // sentence (a reply that comes later is ignored: ToolReply answers once)
         if (!reply.finished()) {
@@ -1168,7 +1175,7 @@ void ToolRegistry::execute(const Queued &q)
             });
         }
     } else {
-        const QJsonObject result = spec.run ? spec.run(args, ctx) : error(QStringLiteral("tool has no handler"));
+        const QJsonObject result = spec.run ? spec.run(args, hctx) : error(QStringLiteral("tool has no handler"));
         if (result.contains(QLatin1String("__error"))) {
             finish(false, QJsonObject(), result.value(QLatin1String("__error")).toString());
         } else {

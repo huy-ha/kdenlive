@@ -14,6 +14,10 @@ const QStringList &AgentRoles::chatTools()
     static const QStringList t{
         // hands-on cards and the proposal card
         QStringLiteral("ui.open_panel"), QStringLiteral("ui.card"), QStringLiteral("ui.proposal_card"),
+        // [compare] looks side by side at the same moments: the artist chooses (README 14)
+        QStringLiteral("grade.compare"),
+        // [lookwords] the film's own looks, to offer one by name on another shoot (README 15)
+        QStringLiteral("looks.list"),
         // trivial direct actions
         QStringLiteral("ui.select"), QStringLiteral("monitor.seek"), QStringLiteral("monitor.play_range"), QStringLiteral("monitor.pause"), QStringLiteral("project.undo_stack"),
         QStringLiteral("history.undo_task"), QStringLiteral("project.save"), QStringLiteral("audio.mute"),

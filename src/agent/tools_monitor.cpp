@@ -421,11 +421,12 @@ int outHeight(int width)
 void renderColorFrames(const QString &cardId, const QUuid &sequence, int clipId, const QJsonArray &frames)
 {
     auto t = pCore->currentDoc()->getTimeline(sequence, true);
-    auto done = [cardId](const QJsonArray &f) {
+    auto done = [cardId, frames](const QJsonArray &f) {
         QVariantMap patch{{QStringLiteral("loading"), false}};
         if (!f.isEmpty()) {
             patch.insert(QStringLiteral("frames"), f.toVariantList());
             patch.insert(QStringLiteral("framesRendered"), true);
+            patch.insert(QStringLiteral("cachedFrames"), frames.toVariantList()); // the ingest's frames these replace (checks compare them)
         }
         ChatController::self()->updateCard(cardId, patch);
     };
