@@ -50,11 +50,15 @@ def _bin(name):
 FFMPEG, FFPROBE = _bin('ffmpeg'), _bin('ffprobe')
 
 PRESETS = {
-    # words the artist reads -> render.py settings; ext; audio handling
-    'keeping': {'words': 'for keeping', 'args': ['--codec', 'hevc', '--quality', '70'], 'ext': '.mov', 'audio': 'pcm'},
-    'sending': {'words': 'for sending', 'args': ['--codec', 'hevc', '--quality', '55', '--half'], 'ext': '.mp4', 'audio': 'aac'},
-    'master': {'words': 'master', 'args': ['--codec', 'prores'], 'ext': '.mov', 'audio': 'pcm'},
+    # words the artist reads -> picture options; ext; audio handling. "keeping": constant quality 82 (the session of
+    # 2026-12-05 measured about 45 to 60 Mb/s at 4K24 on clean pictures, against 16 Mb/s at 70, too thin to keep a
+    # 135 Mb/s camera file), the encoder's fast mode (the filmmaker: "fast encode looks very very similar to me"), no
+    # added grain. A look that adds noise-like texture (grain) keeps 82 too: lowering it is the artist's call.
+    'keeping': {'words': 'for keeping', 'codec': 'hevc', 'quality': 82, 'fast': True, 'half': False, 'ext': '.mov', 'audio': 'pcm'},
+    'sending': {'words': 'for sending', 'codec': 'hevc', 'quality': 60, 'fast': True, 'half': True, 'ext': '.mp4', 'audio': 'aac'},
+    'master': {'words': 'master', 'codec': 'prores', 'quality': None, 'fast': False, 'half': False, 'ext': '.mov', 'audio': 'pcm'},
 }
+ENGINE = os.environ.get('KDL_EXPORT_ENGINE', 'ffmpeg')     # the picture engine (see make_picture)
 FOLDER = {'keeping': 'For keeping', 'sending': 'For sending', 'master': 'Master'}
 
 
@@ -107,7 +111,7 @@ def source_fps(src):
         r = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate', '-of', 'csv=p=0', src],
                            capture_output=True, text=True)
         try:
-            f = Fraction(r.stdout.strip().split('\n')[0])
+            f = Fraction(r.stdout.strip().split('\n')[0].split(',')[0].strip())   # a turned file adds a side-data column
             _rates[src] = f if 1 <= f <= 1000 else FPS_F
         except (ValueError, ZeroDivisionError):
             _rates[src] = FPS_F
@@ -126,8 +130,59 @@ def _iso_class(clip):
     return 1 if iso < 6400 else 2 if iso < 12800 else 3
 
 
-def _render_args(job, preset):
-    args = ['--cache', job['cache'], '--grades', job['grades'], '--no-qc', '--loudness', 'off'] + PRESETS[preset]['args']
+def _preset_args(preset, canvas=None):
+    p = PRESETS[preset]
+    args = ['--codec', p['codec']] + (['--quality', str(p['quality'])] if p['quality'] else []) + (['--fast'] if p['fast'] else [])
+    if canvas:
+        args += ['--canvas', '%dx%d' % canvas]
+    return args + (['--half'] if p['half'] else [])
+
+
+_turns = {}
+
+
+def rotation(path):
+    """The file's display rotation in degrees: a phone filming upright stores a landscape frame tagged 90 or 270, and
+    ffmpeg turns the picture upright when it decodes (render.rotation is the same reading for the picture chain)."""
+    if path not in _turns:
+        r = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation:stream_tags=rotate',
+                            '-of', 'json', path], capture_output=True, text=True)
+        deg = 0
+        try:
+            st = (json.loads(r.stdout or '{}').get('streams') or [{}])[0]
+            for sd in st.get('side_data_list') or []:
+                if 'rotation' in sd:
+                    deg = int(round(float(sd['rotation'])))
+            if not deg and (st.get('tags') or {}).get('rotate'):
+                deg = int(st['tags']['rotate'])
+        except (ValueError, TypeError, IndexError):
+            deg = 0
+        _turns[path] = deg % 360
+    return _turns[path]
+
+
+def shown_size(path, w, h):
+    """(width, height) as the picture is shown: swapped for a file turned 90 or 270 degrees."""
+    return (int(h), int(w)) if path and rotation(path) in (90, 270) else (int(w), int(h))
+
+
+def clip_canvas(width, height, squeeze=1.0, widen=False):
+    """The frame of a whole clip: its own shape and size, an anamorphic one de-squeezed, never cropped to 16:9.
+    widen (for keeping, master): every line the sensor recorded is kept and the width grows by the squeeze
+    (3840x2160 at 1.6x -> 6144x2160); otherwise (for sending) the width is kept and the height divided
+    (3840x2160 at 1.6x -> 3840x1350). Both are the 2.84:1 the lens saw."""
+    sq = float(squeeze or 1.0)
+    w, h = int(width), int(height)
+    if sq > 1.01:
+        if widen:
+            w = int(round(w * sq))
+        else:
+            h = int(round(h / sq))
+    return w // 2 * 2, h // 2 * 2
+
+
+def _render_args(job, preset, canvas=None):
+    args = ['--cache', job['cache'], '--grades', job['grades'], '--no-qc', '--loudness', 'off'] + _preset_args(preset, canvas)
     if job.get('squeeze'):
         sq = os.path.join(job['_work'], 'squeeze.json')
         json.dump(job['squeeze'], open(sq, 'w'))
@@ -142,30 +197,133 @@ def _render_args(job, preset):
 _child = None
 
 
-def _run(cmd):
+def _kill_child(sig=signal.SIGTERM):
+    """The running step and everything it started (render.py's ffmpeg): its own process group."""
+    if _child is not None:
+        try:
+            os.killpg(_child.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+
+def _run(cmd, cancel=None):
     global _child
-    _child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
-    out, err = _child.communicate()
+    _child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, start_new_session=True)
+    if cancel is None:
+        out, err = _child.communicate()
+    else:
+        while True:
+            try:
+                out, err = _child.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel():
+                    _kill_child()
     rc, _child = _child.returncode, None
     return rc, out, err
 
 
-def render_shot(job, item, out_path, preset):
-    """One whole graded shot: render.py's picture, the original sound re-wrapped (or AAC without gain). Returns seconds."""
+class ExportError(RuntimeError):
+    """A failure: `kind` says which film sentence tells it (disk, source, picture, sound), `details` is the raw cause
+    (for the card's Details and the trace only, never the line the artist or the chat agent reads)."""
+
+    def __init__(self, kind, details):
+        RuntimeError.__init__(self, details)
+        self.kind, self.details = kind, (details or '').strip()[-1200:]
+
+
+def _kind_of(err, fallback):
+    e = (err or '').lower()
+    if 'no space left' in e or 'disk full' in e or 'enospc' in e:
+        return 'disk'
+    if 'no such file' in e or 'does not exist' in e or 'not found' in e and 'source' in e:
+        return 'source'
+    return fallback
+
+
+def make_picture(source, grade, out, options, progress=None, cancel=None):
+    """THE picture step, the one place an engine is chosen. Stable signature (the native exporter plugs in here):
+      source   {'clip', 'path', 'in_s', 'out_s', 'fps' (Fraction), 'width', 'height', 'squeeze', 'iso'}
+      grade    {'id': the grade's key in the grades file, 'look': name|None, 'look_strength': s|None}
+               (the grade dict, its look and its steady white-balance track 'wb_track' are in options['grades'])
+      out      the picture file to write (video only; the sound is joined by the caller)
+      options  {'codec', 'quality', 'fast', 'canvas': (w, h), 'cache', 'grades', 'squeeze_file', 'work'}
+      progress progress(fraction 0..1) or None;  cancel  cancel() -> True to stop now (raise ExportError('cancelled'))
+    Returns the seconds it took. Engines: 'ffmpeg' (render.py's chain); after the merge 'native' is one line here."""
+    if ENGINE != 'ffmpeg':
+        raise ExportError('picture', 'unknown export engine %r' % ENGINE)
+    return _picture_ffmpeg(source, grade, out, options, progress, cancel)
+
+
+def _picture_ffmpeg(source, grade, out, options, progress, cancel):
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix='pic_', dir=options['work'])
+    try:
+        edl = os.path.join(work, 'edl.json')
+        seg = {'clip': source['clip'], 'in_s': source['in_s'], 'out_s': source['out_s']}
+        if grade.get('id'):
+            seg['grade'] = grade['id']
+        json.dump({'title': source['clip'], 'segments': [seg]}, open(edl, 'w'))
+        args = ['--cache', options['cache'], '--grades', options['grades'], '--no-qc', '--loudness', 'off', '--codec', options['codec']]
+        if options.get('quality'):
+            args += ['--quality', str(options['quality'])]
+        if options.get('fast'):
+            args += ['--fast']
+        if options.get('canvas'):
+            args += ['--canvas', '%dx%d' % tuple(options['canvas'])]
+        if options.get('half'):
+            args += ['--half']
+        if options.get('squeeze_file'):
+            args += ['--squeeze', options['squeeze_file']]
+        if grade.get('look'):
+            args += ['--look', grade['look']]
+            if grade.get('look_strength') is not None:
+                args += ['--look-strength', str(grade['look_strength'])]
+        if progress:
+            progress(0.0)
+        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), edl, '--out', work, '--fps', _fps_arg(source['fps'])] + args, cancel)
+        if cancel and cancel():
+            raise ExportError('cancelled', 'stopped')
+        pic = [os.path.join(work, f) for f in os.listdir(work) if f.startswith('cut') and f.endswith(('.mp4', '.mov')) and '.partial' not in f]
+        if rc != 0 or not pic:
+            raise ExportError(_kind_of(err, 'picture'), err or 'render.py ended with %s' % rc)
+        shutil.move(pic[0], out)
+        if progress:
+            progress(1.0)
+        return time.time() - t0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def render_shot(job, item, out_path, preset, cancel=None):
+    """One whole graded shot: the picture (make_picture), the original sound re-wrapped (or AAC without gain). Returns seconds."""
     t0 = time.time()
     work = tempfile.mkdtemp(prefix='shot_', dir=job['_work'])
     try:
-        edl = os.path.join(work, 'edl.json')
-        seg = {'clip': item['clip'], 'in_s': item['in_s'], 'out_s': item['out_s']}
-        if item.get('grade'):
-            seg['grade'] = item['grade']          # a cut's segment carries the grade of its use in the cut
-        json.dump({'title': item.get('name', item['clip']), 'segments': [seg]}, open(edl, 'w'))
-        src0 = _clips(job)[item['clip']]['source_path']
-        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), edl, '--out', work, '--fps', _fps_arg(source_fps(src0))] + _render_args(job, preset))
-        pic = [os.path.join(work, f) for f in os.listdir(work) if f.startswith('cut') and f.endswith(('.mp4', '.mov')) and '.partial' not in f]
-        if rc != 0 or not pic:
-            raise RuntimeError('the picture could not be made: ' + (err or '').strip()[-400:])
-        src = _clips(job)[item['clip']]['source_path']
+        c = _clips(job)[item['clip']]
+        src = c['source_path']
+        if not os.path.exists(src):
+            raise ExportError('source', 'missing camera file: ' + src)
+        sq = float((job.get('squeeze') or {}).get(item['clip'], 1.0))
+        p = PRESETS[preset]
+        canvas = None                             # a cut's sample: the cut's canvas (render.py's)
+        if job['mode'] == 'clips':
+            canvas = clip_canvas(*shown_size(src, c.get('width') or 3840, c.get('height') or 2160), sq, widen=not p['half'])
+            if p['half']:
+                canvas = (canvas[0] // 4 * 2, canvas[1] // 4 * 2)
+        sqf = None
+        if job.get('squeeze'):
+            sqf = os.path.join(job['_work'], 'squeeze.json')
+            json.dump(job['squeeze'], open(sqf, 'w'))
+        ext = '.mov' if p['codec'] == 'prores' else '.mp4'
+        pic0 = os.path.join(work, 'picture' + ext)
+        make_picture({'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'fps': source_fps(src),
+                      'width': c.get('width'), 'height': c.get('height'), 'squeeze': sq,
+                      'iso': (c.get('camera_settings_at_start') or {}).get('iso')},
+                     {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
+                     {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
+                      'grades': job['grades'], 'squeeze_file': sqf, 'work': work}, None, cancel)
+        pic = [pic0]
         fps = source_fps(src)
         nfr = _frames(item['in_s'], item['out_s'], fps)
         dur = float(nfr / fps)
@@ -182,9 +340,11 @@ def render_shot(job, item, out_path, preset):
             cmd += ['-c:a', pcm] if PRESETS[preset]['audio'] == 'pcm' else ['-c:a', 'aac', '-b:a', '192k']
         cmd += ['-c:v', 'copy'] + (['-tag:v', 'hvc1'] if preset != 'master' else []) + ['-movflags', '+faststart', '-f',
                                                                                          'mov' if out_path.endswith('.mov') else 'mp4', part]
-        rc, _, err = _run(cmd)
+        rc, _, err = _run(cmd, cancel)
+        if cancel and cancel():
+            raise ExportError('cancelled', 'stopped')
         if rc != 0:
-            raise RuntimeError('the sound could not be joined: ' + err.strip()[-400:])
+            raise ExportError(_kind_of(err, 'sound'), err)
         os.replace(part, out_path)
         return time.time() - t0
     finally:
@@ -200,8 +360,9 @@ def _pcm_md5(path, start, dur, codec):
     return r.stdout.strip()
 
 
-def verify(out, src, in_s, out_s, untouched=True):
-    """Duration, frame count, Rec.709 tags, hvc1 (plays in QuickTime), the sound identical to the source. One line."""
+def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False):
+    """Duration, frame count, the frame's shape and size (the source's, de-squeezed), Rec.709 tags, hvc1 (plays in
+    QuickTime), the sound identical to the source. One line."""
     p = _probe(out)
     st = p.get('streams', [])
     v = next((s for s in st if s.get('codec_type') == 'video'), {})
@@ -215,6 +376,21 @@ def verify(out, src, in_s, out_s, untouched=True):
     got = int(v.get('nb_frames') or 0)
     if got != want:
         problems.append('%d frames instead of %d' % (got, want))
+    shape = None
+    if sv.get('width') and sv.get('height') and v.get('width') and v.get('height'):
+        sw, sh = shown_size(src, sv['width'], sv['height'])      # the frame as shown (a phone's upright clip)
+        want_ar = sw * float(squeeze or 1.0) / sh
+        got_ar = v['width'] / float(v['height'])
+        ww, wh = clip_canvas(sw, sh, squeeze, widen=not half)
+        if half:
+            ww, wh = ww // 4 * 2, wh // 4 * 2
+        if rotation(out) in (90, 270):          # an output that relies on a turn tag: compare as shown
+            v = dict(v, width=v['height'], height=v['width'])
+        shape = '%dx%d' % (v['width'], v['height'])
+        if abs(got_ar - want_ar) / want_ar > 0.01:
+            problems.append('its frame is %s (%.2f:1) instead of the camera\'s %.2f:1' % (shape, got_ar, want_ar))
+        elif (v['width'], v['height']) != (ww, wh):
+            problems.append('its frame is %s instead of %dx%d' % (shape, ww, wh))
     if any(v.get(k) != 'bt709' for k in ('color_primaries', 'color_transfer', 'color_space')):
         problems.append('the colour is not marked for ordinary screens')
     if v.get('codec_name') == 'hevc' and v.get('codec_tag_string') != 'hvc1':
@@ -240,12 +416,12 @@ def verify(out, src, in_s, out_s, untouched=True):
             sound = _pcm_md5(out, 0, d, pcm) == _pcm_md5(src, in_s, d, pcm)
         if not sound:
             problems.append('the sound is not identical to the camera\'s')
-    line = ('Checked: all %d frames, %.1f s, colour right for screens%s%s.' % (
-        got, dur, ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '',
+    line = ('Checked: all %d frames, %.1f s, its own frame%s, colour right for screens%s%s.' % (
+        got, dur, (' (%s)' % shape) if shape else '', ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '',
         ', the camera\'s sound exactly as recorded' if sound else '')
             if not problems else 'Something is wrong: ' + '; '.join(problems) + '.')
     return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'sound_identical': sound, 'problems': problems,
-            'fps': _fps_arg(fps)}
+            'fps': _fps_arg(fps), 'frame': shape}
 
 
 def _rate_of(v):
@@ -334,6 +510,44 @@ def _seconds(job):
     return sum(it['out_s'] - it['in_s'] for it in job['items'])
 
 
+def _speeds_path(job):
+    return job.get('speeds') or os.path.join(os.path.dirname(job['dest'].rstrip(os.sep)), '.export-speeds.json')
+
+
+def _speed_key(job, clip, preset):
+    """Shots that cost the same per second of film: engine, preset, ISO class (denoise), size of the frame (megapixels)."""
+    c = clip or {}
+    mp = int(round((c.get('width') or 3840) * (c.get('height') or 2160) / 1e6))
+    if job['mode'] == 'cut':
+        return '%s|%s|iso%d|cut' % (ENGINE, preset, _iso_class(c))
+    return '%s|%s|iso%d|%dMP' % (ENGINE, preset, _iso_class(c), mp)
+
+
+def load_speeds(job):
+    try:
+        return json.load(open(_speeds_path(job)))
+    except (OSError, ValueError):
+        return {}
+
+
+def record_speed(job, key, per_s=None, start_s=None, bytes_per_s=None):
+    """Measured speed per engine (README 15.6): kept between exports, the newest measurement weighs half."""
+    sp = load_speeds(job)
+    r = sp.get(key, {})
+    for k, v in (('per_s', per_s), ('start_s', start_s), ('bytes_per_s', bytes_per_s)):
+        if v is not None:
+            r[k] = round(v if r.get(k) is None else 0.5 * r[k] + 0.5 * v, 4)
+    r['n'] = r.get('n', 0) + 1
+    r['when'] = int(time.time())
+    sp[key] = r
+    try:
+        tmp = _speeds_path(job) + '.tmp'
+        json.dump(sp, open(tmp, 'w'), indent=1)
+        os.replace(tmp, _speeds_path(job))
+    except OSError:
+        pass
+
+
 def plan(job_path, sample=True):
     job = _prepare(job_path)
     outs = _outputs(job)
@@ -343,42 +557,52 @@ def plan(job_path, sample=True):
         shots = [dict(it) for it in job['items']]
     else:
         shots = [dict(s) for s in json.load(open(job['edl']))['segments']]
-    # shots cost the same per second within an ISO class (render.py denoises by ISO): one pair of samples per class
     classes = {}
     for sh in shots:
-        classes.setdefault(_iso_class(clips.get(sh['clip'])), []).append(sh)
+        classes.setdefault(_speed_key(job, clips.get(sh['clip']), job['preset']), []).append(sh)
     est_secs = est_bytes = None
+    measured = 'none'
     if sample:
-        # two measured samples (0.5 s and 1.5 s of the class's first shot, through the same chain) separate the start-up
-        # of a shot from the work per second of film
+        # a class already measured on this Mac (by an earlier export or plan of this engine) is not sampled again;
+        # otherwise two samples (0.5 s and 1.5 s of the class's first shot) separate a shot's start-up from the work
+        # per second of film
+        speeds = load_speeds(job)
         o = os.path.join(job['_work'], 'sample' + PRESETS[job['preset']]['ext'])
         est_secs = est_bytes = 0.0
+        start = 0.0
+        sampled = 0
         try:
-            for cls, members in classes.items():
-                first = members[0]
-                took = []
-                for length in (0.5, 1.5):
-                    it = dict(first, out_s=min(first['out_s'], first['in_s'] + length))
-                    took.append((it['out_s'] - it['in_s'], render_shot(job, it, o, job['preset'])))
-                (l1, t1), (l2, t2) = took
-                per = max((t2 - t1) / (l2 - l1), 0.05) if l2 > l1 else t2 / l2
-                start = max(t1 - l1 * per, 0.0)
-                rate = os.path.getsize(o) / l2
+            for key, members in classes.items():
+                r = speeds.get(key) or {}
+                if r.get('per_s') is None or r.get('bytes_per_s') is None:
+                    first = members[0]
+                    took = []
+                    for length in (0.5, 1.5):
+                        it = dict(first, out_s=min(first['out_s'], first['in_s'] + length))
+                        took.append((it['out_s'] - it['in_s'], render_shot(job, it, o, job['preset'])))
+                    (l1, t1), (l2, t2) = took
+                    per = max((t2 - t1) / (l2 - l1), 0.05) if l2 > l1 else t2 / l2
+                    record_speed(job, key, per, max(t1 - l1 * per, 0.0), os.path.getsize(o) / l2)
+                    r = load_speeds(job)[key]
+                    sampled += 1
                 secs = sum(m['out_s'] - m['in_s'] for m in members)
-                est_secs += per * secs + (start * len(members) if job['mode'] == 'clips' else 0.0)
-                est_bytes += rate * secs
+                start = r.get('start_s') or 0.0
+                est_secs += r['per_s'] * secs + (start * len(members) if job['mode'] == 'clips' else 0.0)
+                est_bytes += r['bytes_per_s'] * secs
             if job['mode'] == 'cut':
                 est_secs += start
         finally:
             if os.path.exists(o):
                 os.remove(o)
         est_bytes = int(est_bytes)
+        measured = 'sampled' if sampled else 'remembered'
     free = shutil.disk_usage(job['dest']).free
     fits = est_bytes is None or est_bytes * 1.1 < free
     res = {'preset': job['preset'], 'words': PRESETS[job['preset']]['words'], 'count': len(outs), 'seconds_of_film': round(total, 2),
            'bytes': est_bytes, 'seconds': None if est_secs is None else round(est_secs, 1), 'free_bytes': free, 'fits': fits,
            'dest': job['dest'], 'where': job.get('where') or _where(job['dest']), 'files': [os.path.basename(o) for _, o in outs],
-           'classes': len(classes)}
+           'classes': len(classes), 'engine': ENGINE, 'measured': measured,
+           'mbps': None if not est_bytes or not total else round(est_bytes * 8 / total / 1e6, 1)}
     what = ('%d %s' % (len(outs), 'shot' if len(outs) == 1 else 'shots')) if job['mode'] == 'clips' else 'the cut'
     res['line'] = 'Will make %s, about %s, in about %s, into %s.' % (what, _size(est_bytes), _dur(est_secs), job.get('where') or _where(job['dest']))
     if not fits:
@@ -404,6 +628,58 @@ def _where(d):
     return ' > '.join(parts)
 
 
+FAIL_WORDS = {
+    'disk': 'The disk is full, so %s could not be made. Free some room, then press Resume; the finished shots are kept.',
+    'source': 'The camera file of %s is not where it was. Put the footage back, then press Resume.',
+    'sound': 'The sound of %s could not be joined to the picture. Press Resume to try again; if it happens again, tell me here.',
+    'picture': 'The picture of %s could not be made. Press Resume to try again; if it happens again, tell me here.',
+}
+
+
+def _control(job):
+    """The artist's changes while it runs (export.change): {"job", "only": [clip], "first": [clip], "stop_after": true}."""
+    try:
+        c = json.load(open(os.path.join(job['_work'], 'control.json')))
+        return c if c.get('job') == job.get('id') else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _clear_stop_after(job, key='stop_after'):
+    c = _control(job)
+    if c.pop(key, None):
+        p = os.path.join(job['_work'], 'control.json')
+        json.dump(c, open(p + '.tmp', 'w'))
+        os.replace(p + '.tmp', p)
+
+
+def _order(outs, done, ctl):
+    """The shots still to make, in the order asked: "first" ones first, only the "only" ones (finished ones stay)."""
+    pending = [(i, it, o) for i, (it, o) in enumerate(outs) if os.path.basename(o) not in done]
+    only, first = ctl.get('only'), ctl.get('first') or []
+    left_out = []
+    if only:
+        left_out = [p for p in pending if p[1] is not None and p[1]['clip'] not in only]
+        pending = [p for p in pending if p[1] is None or p[1]['clip'] in only]
+    pending.sort(key=lambda p: (0 if p[1] is not None and p[1]['clip'] in first else 1, p[0]))
+    return pending, left_out
+
+
+def _watch_parent(stop, kill):
+    """The app that started it is gone (quit, crash, a forced kill): stop cleanly, never run on unseen."""
+    import threading
+    parent = os.getppid()
+
+    def loop():
+        while not stop['now']:
+            if os.getppid() != parent:
+                stop['now'] = stop['orphan'] = True
+                kill()
+                return
+            time.sleep(0.5)
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def run(job_path):
     job = _prepare(job_path)
     sp = os.path.join(job['_work'], 'state.json')
@@ -412,22 +688,25 @@ def run(job_path):
         st = {}                                   # another export's state in this place: start afresh
     st['job'] = job.get('id')
     st['dest'] = job['dest']
+    st['pid'] = os.getpid()
+    st['engine'] = ENGINE
+    st.pop('details', None)
     done = st.get('done', {})
     outs = _outputs(job)
-    stop = {'now': False}
+    stop = {'now': False, 'orphan': False}
+    _clear_stop_after(job, 'closing')            # the app's "closing" note belongs to the run it stopped
 
     def on_term(*_):
         stop['now'] = True
-        if _child is not None:
-            try:
-                _child.terminate()
-            except Exception:
-                pass
+        _kill_child()
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
+    signal.signal(signal.SIGHUP, on_term)
+    if os.environ.get('KDL_EXPORT_WATCH_PARENT', '1') != '0':
+        _watch_parent(stop, _kill_child)
 
     def save(state, **kw):
-        st.update(kw, state=state, done=done, total=len(outs), updated=time.time())
+        st.update(kw, state=state, done=done, total=kw.get('total', st.get('total', len(outs))), updated=time.time())
         tmp = sp + '.tmp'
         json.dump(st, open(tmp, 'w'), indent=1)
         os.replace(tmp, sp)
@@ -436,59 +715,97 @@ def run(job_path):
     work_s = st.get('work_s', 0.0)
     film_s = st.get('film_s', 0.0)
     clips = _clips(job) if job['mode'] == 'clips' else {}
-    for n, (it, out) in enumerate(outs, 1):
+    speeds = load_speeds(job)
+    seg_len = (lambda it: (it['out_s'] - it['in_s']) if it else _seconds(job))
+    stopped_as_asked = False
+    while True:
+        ctl = _control(job)
+        pending, left_out = _order(outs, done, ctl)
+        if not pending or stop['now']:
+            break
+        if ctl.get('stop_after') and st.get('made_this_run'):
+            stopped_as_asked = True
+            _clear_stop_after(job)
+            break
+        _, it, out = pending[0]
         key = os.path.basename(out)
-        if key in done and os.path.exists(out):
-            continue
-        left_film = sum((i['out_s'] - i['in_s']) if i else _seconds(job) for i, o in outs if os.path.basename(o) not in done)
-        save('running', n=n, current=key, work_s=work_s, film_s=film_s,
-             seconds_left=round(left_film * work_s / film_s, 1) if film_s else None,
-             line='Shot %d of %d' % (n, len(outs)))
+        total = len(done) + len(pending)
+        n = len(done) + 1
+        left_film = sum(seg_len(p[1]) for p in pending)
+        if film_s:
+            left = left_film * work_s / film_s
+        else:                                     # nothing made yet in this export: the speed measured before
+            r = speeds.get(_speed_key(job, clips.get(it['clip']) if it else None, job['preset'])) or {}
+            left = left_film * r['per_s'] + (r.get('start_s') or 0) * len(pending) if r.get('per_s') else None
+        save('running', n=n, total=total, current=key, work_s=work_s, film_s=film_s,
+             seconds_left=None if left is None else round(left, 1),
+             left_out=[os.path.basename(p[2]) for p in left_out],
+             line='Shot %d of %d' % (n, total))
+        cancel = (lambda: stop['now'])
         try:
             if job['mode'] == 'cut':
-                secs = _render_cut(job, out)
+                secs = _render_cut(job, out, cancel)
                 fps = _cut_fps(job)
                 frames = sum(_frames(s['in_s'], s['out_s'], fps) for s in json.load(open(job['edl']))['segments'])
                 v = verify_cut(out, frames, fps)
                 seg = _seconds(job)
             else:
-                secs = render_shot(job, it, out, job['preset'])
-                v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm')
+                secs = render_shot(job, it, out, job['preset'], cancel)
+                sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
+                v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm',
+                           squeeze=sq, half=PRESETS[job['preset']]['half'])
                 seg = it['out_s'] - it['in_s']
-        except RuntimeError as e:
+        except (RuntimeError, OSError) as e:
             if stop['now']:
                 break
-            save('failed', line='Shot %d could not be made: %s' % (n, e))
+            kind = getattr(e, 'kind', None) or ('disk' if 'No space' in str(e) else 'picture')
+            name = '“%s”' % os.path.splitext(key)[0]
+            save('failed', line=FAIL_WORDS.get(kind, FAIL_WORDS['picture']) % name, reason=kind,
+                 details=getattr(e, 'details', None) or str(e)[-1200:])
             return 1
         if stop['now']:
             break
         work_s, film_s = work_s + secs, film_s + seg
         done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out}
-        st.update(work_s=work_s, film_s=film_s)
-    if stop['now']:
-        save('stopped', line='Stopped after %d of %d. The finished ones are kept.' % (len(done), len(outs)))
+        st.update(work_s=work_s, film_s=film_s, made_this_run=True)
+        if job['mode'] == 'clips' and seg >= 1.0:
+            kk = _speed_key(job, clips.get(it['clip']), job['preset'])
+            r = speeds.get(kk) or {}
+            start = r.get('start_s') or 0.0
+            record_speed(job, kk, max((secs - start) / seg, 0.05), None, os.path.getsize(out) / seg)
+    st.pop('made_this_run', None)
+    if stop['now'] or stopped_as_asked:
+        total = len(done) + len(_order(outs, done, _control(job))[0])
+        why = ' when the app closed' if stop.get('orphan') or _control(job).get('closing') else ' as asked' if stopped_as_asked else ''
+        save('stopped', total=total, seconds_left=None,
+             line='Stopped%s after %d of %d. The finished ones are kept; Resume goes on.' % (why, len(done), total))
         return 0
     bad = [k for k, d in done.items() if not d['ok']]
     first_ok = next((d['check'] for d in done.values() if d['ok']), '')
+    pending, left_out = _order(outs, done, _control(job))
+    total = len(done)
     if job['mode'] == 'cut':
         line = ('Made and checked: ' + first_ok.replace('Checked: ', '')) if not bad else done[bad[0]]['check']
     else:
-        line = ('All %d made and checked.' % len(outs)) if not bad else '%d of %d have a problem: %s' % (len(bad), len(outs), done[bad[0]]['check'])
-    save('done', n=len(outs), seconds_left=0, line=line)
+        line = ('All %d made and checked.' % total) if not bad else '%d of %d have a problem: %s' % (len(bad), total, done[bad[0]]['check'])
+        if left_out:
+            line = line[:-1] + '; %d left out as asked.' % len(left_out)
+    save('done', n=total, total=total, seconds_left=0, line=line, left_out=[os.path.basename(p[2]) for p in left_out])
     return 0 if not bad else 3
 
 
-def _render_cut(job, out):
+def _render_cut(job, out, cancel=None):
     t0 = time.time()
     work = tempfile.mkdtemp(prefix='cut_', dir=job['_work'])
     try:
         args = [a for a in _render_args(job, job['preset']) if a not in ('--no-qc',)]
         i = args.index('--loudness')
         del args[i:i + 2]                       # the cut keeps render.py's programme loudness
-        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), job['edl'], '--out', work, '--no-qc', '--fps', _fps_arg(_cut_fps(job))] + args)
+        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), job['edl'], '--out', work, '--no-qc', '--fps', _fps_arg(_cut_fps(job))] + args,
+                          cancel)
         pic = [f for f in os.listdir(work) if f.startswith('cut') and f.endswith(('.mp4', '.mov')) and '.partial' not in f]
         if rc != 0 or not pic:
-            raise RuntimeError((err or '').strip()[-400:])
+            raise ExportError(_kind_of(err, 'picture'), err or 'render.py ended with %s' % rc)
         shutil.move(os.path.join(work, pic[0]), out)
         return time.time() - t0
     finally:
@@ -504,7 +821,8 @@ def main():
     elif cmd == 'run':
         sys.exit(run(sys.argv[2]))
     elif cmd == 'verify':
-        print(json.dumps(verify(sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), '--untouched' in sys.argv)))
+        sq = next((float(x.split('=', 1)[1]) for x in sys.argv if x.startswith('--squeeze=')), 1.0)
+        print(json.dumps(verify(sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), '--untouched' in sys.argv, sq, '--half' in sys.argv)))
     else:
         sys.exit(__doc__)
 

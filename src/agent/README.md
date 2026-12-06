@@ -1487,8 +1487,8 @@ button reaches, without a file dialog. Design (from the share-by-destination pla
   A take without sound stays silent. A cut keeps render.py's programme sound.
 - Frame rate: a clip keeps the camera file's own rate (the FX3's 25, 29.97, 50, 59.94, 119.88 ...: `render.py --fps`,
   checked against the camera's frame count); a cut is made at the film's rate (the document's profile).
-- Choices in film words: for keeping (4K HEVC 10-bit hvc1 .mov, quality 70, camera sound), for sending (half size
-  HEVC .mp4, AAC), master (ProRes 422 HQ .mov, camera sound).
+- Choices in film words: for keeping (HEVC 10-bit hvc1 .mov, quality 82, fast mode, camera sound), for sending (half
+  size HEVC .mp4, AAC), master (ProRes 422 HQ .mov, camera sound); whole clips at their own frame (15.5).
 - Where: `~/Movies/<film>/For keeping` (For sending, Master; `KDL_EXPORT_ROOT` replaces ~/Movies for tests), named
   after the shots (their captions) or the cut; a place that already holds another export gets " 2", " 3". Told as
   "Movies > film > For keeping".
@@ -1537,3 +1537,67 @@ Tests: `agentic/dev/tooltests/exportclips.py --out DIR` (offline, synthetic medi
 comparison, five frame rates, a cut, ISO classes, a phone's sound, a silent take); `agentic/dev/cardtests-fix/fix-export/
 export.py` (in the app, real clicks: plan, guard, Export / Stop / Resume with an edit meanwhile, the result checked
 independently, Show in Finder / Play, /share with Master / For sending clicks and a cut, the toolbar Share, heights).
+
+### 15.5 What changed after the verifier (spec items A1, A12, A13 of the 2026-12-05 session)
+
+Design, briefly: the export is the app's own work, so its state lives in one file the app can always read again
+(`<dest>/.export/state.json`, now with the process id, the engine, a film-word line and, apart from it, the raw cause),
+the artist's changes while it runs go into a second file export.py reads between shots (`control.json`), and the
+picture is made by one function whose signature does not depend on the engine.
+
+- **Frame (15.5.1).** A whole clip keeps its own frame shape and size: `render.py --canvas WxH` (new) receives the
+  clip's frame as shown (a phone's upright clip, stored landscape with a 90-degree turn, is 1080x1920), an anamorphic
+  one de-squeezed whole: for keeping and master every recorded line is kept and the width grows (3840x2160 at 1.6x ->
+  6144x2160); for sending the width is kept and the height divided (-> 3840x1350), then halved. Never cropped to a
+  16:9 or 2.39 canvas. A cut keeps
+  the cut's canvas. `verify` compares the output's shape (within 1 %) and size with the source's de-squeezed frame and
+  says "its frame is 640x360 (1.78:1) instead of the camera's 0.56:1" plainly.
+- **Presets (15.5.2).** For keeping: HEVC 10-bit, constant quality 82 (the session measured about 45 to 60 Mb/s at
+  4K24 on clean pictures; 70 gave about 16 Mb/s from a 135 Mb/s camera file), the encoder's fast mode
+  (`render.py --fast`: VideoToolbox `prio_speed`; "fast encode looks very very similar to me"), no added grain. For
+  sending: quality 60, half size, fast. Master: ProRes 422 HQ. The expected size is the measured one (sample or a
+  remembered speed of the same engine, preset, ISO class and frame size); the plan returns `mbps` as well.
+- **The engine (15.5.3).** `export.make_picture(source, grade, out, options, progress, cancel)` is the only place the
+  picture is made (`ENGINE` = `KDL_EXPORT_ENGINE`, default `ffmpeg` = render.py's chain). The native exporter of the
+  other team plugs in there (one branch: `if ENGINE == 'native': return native.export_clip(...)`), with its progress
+  callback and cancel. Measured speed is kept per engine in `speeds.json` (the app: `<jobs>/speeds.json`; key
+  `engine|preset|iso class|megapixels`, the newest measurement weighs half); `plan` reads it ("remembered", no sample,
+  under a second) and samples only classes never measured; `run` updates it after every shot and uses it for the time
+  left before its own first shot is done.
+- **An export belongs to the app (15.5.4).** At quit (`aboutToQuit`) a running export is stopped cleanly (finished shots
+  kept; `control.json` notes "closing" so the line says "Stopped when the app closed after 2 of 4. The finished ones
+  are kept; Resume goes on."). export.py watches its parent: when the app is gone (a crash, a forced kill) it stops by
+  itself within a second. Every step it starts (render.py, ffmpeg) runs in its own process group and is stopped as a
+  group: no orphan. After a restart `export.status` and a timer 4 s after start reconcile every job: a state file that
+  says running with no process becomes stopped; an export.py still alive from an earlier app (checked by its command
+  line, never just the pid) is stopped first; the card is brought to the real state (stopped / done / failed, Resume).
+  We chose stopping over "let it finish while the window is gone": the app could find it again, but an export running
+  with no window is invisible to the artist, and Resume loses nothing.
+- **Failures (15.5.5).** export.py raises `ExportError(kind, details)`; the state's `line` is one film sentence per kind
+  with what to do ("The camera file of “By the lake” is not where it was. Put the footage back, then press Resume.";
+  disk full; picture; sound), `reason` the kind, `details` the raw cause. The card shows the line; a Details button
+  (failed only) puts the raw cause in the line's place (the same two reserved lines: the height never changes).
+  `export.status` (the chat agent's view) never carries `details`; the raw cause goes to the trace (`export.failed`).
+- **Re-scoping while it runs (15.5.6).** `export.change {jobId?, only?, first?, stopAfterCurrent?, everything?}`: only /
+  first take a shoot's title (string) or shots (array), resolved as export.plan resolves them; it writes `control.json`,
+  which export.py reads before every shot: "just the piano clips" (the others are left out and named in the final line:
+  "All 2 made and checked; 2 left out as asked."), "do the baby clips first", "stop after this one" (used up once it
+  acts). The finished shots are always kept; on a stopped export the change waits for Resume.
+- **Two halves, one request (15.5.7).** There is no task model with children in this tree, so the second half is a
+  remembered follow-up: the chat agent calls `export.after_look` (same choices as export.plan) together with the look
+  half (task_start for options); it is kept in `<jobs>/followups.json`; when the artist chooses a look
+  (`grade.apply_option`, the artist's click) every waiting follow-up runs `export.plan` and the export card appears by
+  itself with its plan (the artist still presses Export). `export.status` says how many wait (`afterLook`). When the
+  task model with children of tree `flow` merges, the parent "grade, then export" holds the two as children and this
+  follow-up becomes the second child's start condition.
+
+| tool | who | what |
+|---|---|---|
+| `export.change {jobId?, only?, first?, stopAfterCurrent?, everything?}` | chat agent, anyone | re-scopes a running or stopped export; returns `changed` in words |
+| `export.after_look {what?, shoot?, clipIds?, all?, preset?}` | chat agent | remembers the export half of "grade, then export" |
+
+Tests: `exportclips.py` (now 55 checks, sections 11 to 15: a vertical and a 4:3 clip keep their frame and a cropped
+copy is caught; failure sentences with the raw cause apart; only / first / stop after; a forced kill of a stand-in app
+leaves no process and a "stopped when the app closed" state; presets, `make_picture`'s signature, the remembered
+speed); `agentic/dev/cardtests-fix/fix-export/sharefix.py` (in the app: quit and a SIGKILL during an export, restart,
+Resume; a moved camera file; export.change; export.after_look then a chosen look; `--agent` for the filmmaker's sentence).

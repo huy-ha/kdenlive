@@ -16,6 +16,16 @@
 8. the estimate is measured per ISO class (a denoised high-ISO shot costs more than a low-ISO one).
 9. another export into the same place does not resume the first one's state.
 10. a camera that records compressed sound (a phone's AAC): the whole clip keeps its own sound stream, checked.
+11. a whole clip keeps its own frame (a vertical phone clip, a 4:3 one): never cropped to 16:9; the check compares
+    the shape with the source's and catches a cropped copy.
+12. a failure is told in one film sentence with what to do (no file path, no ffmpeg text); the raw cause is kept apart
+    (state "details", for the card's Details and the trace).
+13. re-scoping while it runs (control.json, export.change): "just these", "these first", "stop after this one";
+    finished shots are kept, the rest is made on Resume.
+14. the app that started it dies (a forced kill): the export and everything it started stop within seconds, no
+    orphan; its state says stopped "when the app closed", and it resumes.
+15. presets ("for keeping" constant quality 82, the fast encoder mode, no added grain); the picture step is one
+    function with a stable signature (make_picture); the measured speed is remembered per engine and used next time.
 
   exportclips.py --out DIR
 """
@@ -129,15 +139,17 @@ def main():
     # 2. what was made
     for name, it in (('Kiro at the window.mov', ('C01', 0.0, 3.0)), ('C02.mov', ('C02', 0.5, 2.0)), ('Wide.mov', ('C03', 0.0, 3.0))):
         out = os.path.join(dest, name)
-        v = ex.verify(out, src[it[0]], it[1], it[2], untouched=True)
+        v = ex.verify(out, src[it[0]], it[1], it[2], untouched=True, squeeze=1.6 if it[0] == 'C03' else 1.0)
         check(v['ok'] and v['sound_identical'], '%s: frames, length, Rec.709, hvc1, the camera\'s sound bit for bit' % name, json.dumps(v))
         pr = ex._probe(out)
         vs = [x for x in pr['streams'] if x['codec_type'] == 'video'][0]
         au = [x for x in pr['streams'] if x['codec_type'] == 'audio'][0]
-        check(vs['width'] == 3840 and vs['codec_tag_string'] == 'hvc1' and au['codec_name'].startswith('pcm_s16'),
-              '%s: 4K HEVC hvc1 with PCM sound' % name, json.dumps(vs) + json.dumps(au))
+        check(vs['width'] == (1024 if name == 'Wide.mov' else 640) and vs['codec_tag_string'] == 'hvc1' and au['codec_name'].startswith('pcm_s16'),
+              '%s: its own size (not cropped or blown up to a 16:9 canvas), HEVC hvc1 with PCM sound' % name, json.dumps(vs) + json.dumps(au))
         if name == 'Wide.mov':
-            check(vs['height'] == 1608, 'the anamorphic shot is de-squeezed to 2.39:1', str(vs['height']))
+            check(vs['height'] == 480, 'the anamorphic 4:3 shot for keeping is de-squeezed whole, every line kept (640x480 at 1.6x -> 1024x480)', str(vs['height']))
+            check(ex.clip_canvas(640, 480, 1.6) == (640, 300) and ex.clip_canvas(3840, 2160, 1.6, widen=True) == (6144, 2160),
+                  'de-squeeze: for sending the height is divided (640x300), for keeping the width grows (3840x2160 -> 6144x2160)')
     check(ex.verify(os.path.join(dest, 'C02.mov'), src['C02'], 0.5, 2.0)['frames'] == 36, 'a trimmed shot has exactly its frames')
 
     # 4. the check catches mistakes
@@ -161,7 +173,7 @@ def main():
         pr = ex._probe(out)
         vs = [x for x in pr['streams'] if x['codec_type'] == 'video'][0]
         au = [x for x in pr['streams'] if x['codec_type'] == 'audio'][0]
-        check(vs['width'] == 1920 and au['codec_name'] == 'aac' and os.path.getsize(out) < os.path.getsize(first),
+        check(vs['width'] == 320 and au['codec_name'] == 'aac' and os.path.getsize(out) < os.path.getsize(first),
               'for sending is smaller, AAC', json.dumps(vs))
 
     # 6. frame rates: the clip's own rate is kept (the FX3 shoots 25 / 29.97 / 50 / 59.94 / 119.88)
@@ -187,7 +199,7 @@ def main():
             check(False, '%s fps: made' % words)
             continue
         vs = [x for x in ex._probe(out)['streams'] if x['codec_type'] == 'video'][0]
-        v = ex.verify(out, c['source_path'], 0.0, 1.5, untouched=False)
+        v = ex.verify(out, c['source_path'], 0.0, 1.5, untouched=False, half=True)
         from fractions import Fraction
         cam = int([x for x in ex._probe(c['source_path'])['streams'] if x['codec_type'] == 'video'][0]['nb_frames'])
         check(abs(float(Fraction(vs['avg_frame_rate'])) - float(Fraction(rate))) < 0.01 and v['ok'] and v['frames'] == int(vs['nb_frames']) == cam,
@@ -290,6 +302,168 @@ def main():
     so = os.path.join(ad, 'out2', 'S.mov')
     v = ex.verify(so, sp_, 0.0, 1.5) if os.path.exists(so) else {'ok': False}
     check(r.returncode == 0 and v['ok'], 'a silent take is made and checked', r.stderr[-300:] + json.dumps(v))
+
+    # 11. a whole clip keeps its own frame shape and size
+    vd = os.path.join(d, 'shape')
+    os.makedirs(os.path.join(vd, 'cache'), exist_ok=True)
+    vclips = []
+    for name, (w, h) in (('PHONE', (360, 640)), ('FOURBYTHREE', (480, 360))):
+        pth = os.path.join(vd, name + '.mov')
+        subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=%dx%d:rate=30000/1001:d=1.0' % (w, h), '-f', 'lavfi', '-i',
+                        'sine=f=300:d=1.0:sample_rate=48000', '-c:v', 'prores_ks', '-profile:v', '0', '-c:a', 'pcm_s16le', '-shortest', pth], check=True)
+        vclips.append({'clip': name, 'duration_s': 1.0, 'width': w, 'height': h, 'camera_settings_at_start': {'iso': 800}, 'source_path': pth})
+    json.dump(vclips, open(os.path.join(vd, 'cache', 'clips.json'), 'w'))
+    json.dump({'version': 2, 'grades': {c['clip']: {'exposure': 0.1} for c in vclips}}, open(os.path.join(vd, 'grades.json'), 'w'))
+    vj = os.path.join(vd, 'job.json')
+    json.dump({'title': 'Shapes', 'dest': os.path.join(vd, 'out'), 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(vd, 'cache'),
+               'grades': os.path.join(vd, 'grades.json'), 'items': [{'clip': c['clip'], 'name': c['clip']} for c in vclips]}, open(vj, 'w'))
+    r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', vj], capture_output=True, text=True)
+    for c in vclips:
+        out = os.path.join(vd, 'out', c['clip'] + '.mov')
+        vs = [x for x in ex._probe(out)['streams'] if x['codec_type'] == 'video'][0] if os.path.exists(out) else {}
+        v = ex.verify(out, c['source_path'], 0.0, 1.0) if os.path.exists(out) else {'ok': False}
+        check(r.returncode == 0 and (vs.get('width'), vs.get('height')) == (c['width'], c['height']) and v['ok'],
+              '%s: a %dx%d clip is made %dx%d (its own frame), checked' % (c['clip'], c['width'], c['height'], c['width'], c['height']),
+              r.stderr[-300:] + json.dumps(vs) + json.dumps(v))
+    cropped = os.path.join(d, 'cropped.mov')
+    subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-i', os.path.join(vd, 'out', 'PHONE.mov'), '-vf', 'crop=360:202,scale=640:360',
+                    '-c:v', 'hevc_videotoolbox', '-tag:v', 'hvc1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+                    '-c:a', 'copy', cropped], check=True)
+    v = ex.verify(cropped, vclips[0]['source_path'], 0.0, 1.0)
+    check(not v['ok'] and 'frame is 640x360' in v['line'], 'a vertical clip cropped to 16:9 is caught by the check', v['line'])
+    os.remove(cropped)
+    # a phone filming upright: the frame stored 640x360 with a 90-degree turn tag (how phones write it)
+    rd = os.path.join(d, 'rot')
+    os.makedirs(os.path.join(rd, 'cache'), exist_ok=True)
+    flat = os.path.join(rd, 'flat.mov')
+    rp = os.path.join(rd, 'UPRIGHT.mov')
+    subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:rate=30000/1001:d=1.0', '-f', 'lavfi', '-i',
+                    'sine=f=300:d=1.0:sample_rate=48000', '-c:v', 'prores_ks', '-profile:v', '0', '-c:a', 'pcm_s16le', '-shortest', flat], check=True)
+    subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-display_rotation', '90', '-i', flat, '-c', 'copy', rp], check=True)
+    rot_ok = ex.rotation(rp) in (90, 270)
+    json.dump([{'clip': 'UPRIGHT', 'duration_s': 1.0, 'width': 640, 'height': 360, 'camera_settings_at_start': {'iso': 800}, 'source_path': rp}],
+              open(os.path.join(rd, 'cache', 'clips.json'), 'w'))
+    json.dump({'version': 2, 'grades': {'UPRIGHT': {'exposure': 0.1}}}, open(os.path.join(rd, 'grades.json'), 'w'))
+    rj = os.path.join(rd, 'job.json')
+    json.dump({'title': 'Upright', 'dest': os.path.join(rd, 'out'), 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(rd, 'cache'),
+               'grades': os.path.join(rd, 'grades.json'), 'items': [{'clip': 'UPRIGHT', 'name': 'UPRIGHT'}]}, open(rj, 'w'))
+    r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', rj], capture_output=True, text=True)
+    ro = os.path.join(rd, 'out', 'UPRIGHT.mov')
+    vs = [x for x in ex._probe(ro)['streams'] if x['codec_type'] == 'video'][0] if os.path.exists(ro) else {}
+    shown = ex.shown_size(ro, vs.get('width') or 0, vs.get('height') or 0) if vs else (0, 0)
+    v = ex.verify(ro, rp, 0.0, 1.0) if os.path.exists(ro) else {'ok': False}
+    check(rot_ok and r.returncode == 0 and shown == (360, 640) and v['ok'],
+          'a phone clip filmed upright (stored 640x360, turned 90) is made upright 360x640, checked', r.stderr[-300:] + json.dumps(vs) + json.dumps(v))
+    # the cropped landscape copy of it (what the old export made) is caught
+    bad = os.path.join(rd, 'bad.mov')
+    subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-i', flat, '-c:v', 'hevc_videotoolbox', '-tag:v', 'hvc1', '-color_primaries', 'bt709',
+                    '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'copy', bad], check=True)
+    v = ex.verify(bad, rp, 0.0, 1.0)
+    check(not v['ok'] and 'frame is 640x360' in v['line'], 'an upright phone clip made as a 640x360 landscape frame is caught', v['line'])
+    shutil.rmtree(rd, ignore_errors=True)
+
+    # 12. a failure in film words; the raw cause apart
+    fd = os.path.join(d, 'fail')
+    os.makedirs(os.path.join(fd, 'cache'), exist_ok=True)
+    gone = dict(vclips[1], clip='GONE', source_path=os.path.join(fd, 'moved away', 'GONE.mov'))
+    json.dump([vclips[1], gone], open(os.path.join(fd, 'cache', 'clips.json'), 'w'))
+    json.dump({'version': 2, 'grades': {}}, open(os.path.join(fd, 'grades.json'), 'w'))
+    for label, items, look, want in (('a camera file that moved', [{'clip': 'GONE', 'name': 'By the lake'}], None, 'Put the footage back'),
+                                     ('a picture that fails', [{'clip': 'FOURBYTHREE', 'name': 'By the lake'}], 'no-such-look-anywhere', 'Press Resume')):
+        fj = os.path.join(fd, 'job.json')
+        shutil.rmtree(os.path.join(fd, 'out'), ignore_errors=True)
+        json.dump({'title': 'Fail', 'dest': os.path.join(fd, 'out'), 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(fd, 'cache'),
+                   'grades': os.path.join(fd, 'grades.json'), 'look': look, 'items': [dict(it, in_s=0.0, out_s=1.0) for it in items]}, open(fj, 'w'))
+        r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', fj], capture_output=True, text=True)
+        sf = json.load(open(os.path.join(fd, 'out', '.export', 'state.json')))
+        line = sf.get('line', '')
+        check(r.returncode == 1 and sf['state'] == 'failed' and want in line and '“By the lake”' in line and '/' not in line
+              and 'ffmpeg' not in line.lower() and 'error' not in line.lower() and len(line) < 160,
+              '%s: one film sentence with what to do' % label, line)
+        check(bool(sf.get('details')) and sf.get('reason') in ('source', 'picture'), '%s: the raw cause is kept apart (Details, trace)' % label,
+              json.dumps(sf)[:300])
+
+    # 13. re-scoping: only some, some first, stop after this one
+    cd_ = os.path.join(d, 'scope')
+    cj = json.load(open(jp))
+    cj.update(id='scope', dest=os.path.join(cd_, 'out'))
+    os.makedirs(os.path.join(cd_, 'out', '.export'), exist_ok=True)
+    sj = os.path.join(cd_, 'job.json')
+    json.dump(cj, open(sj, 'w'))
+    ctl = os.path.join(cd_, 'out', '.export', 'control.json')
+    json.dump({'job': 'scope', 'stop_after': True}, open(ctl, 'w'))
+    r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', sj], capture_output=True, text=True)
+    s1 = json.load(open(os.path.join(cd_, 'out', '.export', 'state.json')))
+    check(s1['state'] == 'stopped' and len(s1['done']) == 1 and 'as asked' in s1['line'] and not json.load(open(ctl)).get('stop_after'),
+          '"stop after this one": one shot made, stopped as asked, the wish used up', json.dumps(s1)[:300])
+    json.dump({'job': 'scope', 'only': ['C01', 'C03'], 'first': ['C03']}, open(ctl, 'w'))
+    r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', sj], capture_output=True, text=True)
+    s2 = json.load(open(os.path.join(cd_, 'out', '.export', 'state.json')))
+    made = sorted(s2['done'])
+    check(s2['state'] == 'done' and made == ['Kiro at the window.mov', 'Wide.mov'] and 'C02.mov' in s2.get('left_out', [])
+          and 'left out as asked' in s2['line'], '"just these": the others are left out, the finished one kept', json.dumps(s2)[:400])
+    json.dump({'job': 'scope', 'first': ['C03']}, open(ctl, 'w'))
+    shutil.rmtree(os.path.join(cd_, 'out'), ignore_errors=True)
+    os.makedirs(os.path.join(cd_, 'out', '.export'))
+    json.dump({'job': 'scope', 'first': ['C03']}, open(ctl, 'w'))
+    subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', sj], capture_output=True, text=True)
+    o = os.path.join(cd_, 'out')
+    mt = {f: os.path.getmtime(os.path.join(o, f)) for f in os.listdir(o) if not f.startswith('.')}
+    check(len(mt) == 3 and min(mt, key=mt.get) == 'Wide.mov', '"do these first": the asked shot is made first', json.dumps(mt))
+
+    # 14. the app dies: no orphan, stopped, resumable
+    od = os.path.join(d, 'orphan')
+    os.makedirs(os.path.join(od, 'cache'), exist_ok=True)
+    big = os.path.join(od, 'LONG.mov')
+    subprocess.run([ex.FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:rate=24000/1001:d=12', '-f', 'lavfi', '-i',
+                    'sine=f=300:d=12:sample_rate=48000', '-c:v', 'prores_ks', '-profile:v', '0', '-c:a', 'pcm_s16le', '-shortest', big], check=True)
+    oc = [{'clip': 'L%d' % k, 'duration_s': 12.0, 'width': 1920, 'height': 1080, 'camera_settings_at_start': {'iso': 800}, 'source_path': big}
+          for k in range(3)]
+    json.dump(oc, open(os.path.join(od, 'cache', 'clips.json'), 'w'))
+    json.dump({'version': 2, 'grades': {c['clip']: {} for c in oc}}, open(os.path.join(od, 'grades.json'), 'w'))
+    oj = os.path.join(od, 'job.json')
+    json.dump({'id': 'orphan', 'title': 'Orphan', 'dest': os.path.join(od, 'out'), 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(od, 'cache'),
+               'grades': os.path.join(od, 'grades.json'), 'items': [{'clip': c['clip']} for c in oc]}, open(oj, 'w'))
+    # a stand-in for the app: starts the export as the app does, then is killed with SIGKILL (no chance to clean up)
+    app = subprocess.Popen([sys.executable, '-c', 'import subprocess,sys,time; subprocess.Popen([sys.executable, "-u", %r, "run", %r]); time.sleep(600)'
+                            % (os.path.join(AUTOEDIT, 'export.py'), oj)])
+    osp = os.path.join(od, 'out', '.export', 'state.json')
+
+    def pids():
+        r = subprocess.run(['pgrep', '-f', od], capture_output=True, text=True)
+        return [int(x) for x in r.stdout.split() if int(x) != app.pid]
+    t0 = time.time()
+    while time.time() - t0 < 60 and not (os.path.exists(osp) and len(pids()) >= 2):
+        time.sleep(0.3)
+    running = pids()
+    os.kill(app.pid, signal.SIGKILL)
+    app.wait()
+    t0 = time.time()
+    while time.time() - t0 < 15 and pids():
+        time.sleep(0.3)
+    left = pids()
+    check(len(running) >= 2 and not left, 'a forced kill of the app: the export and what it started (render, ffmpeg) are gone within %.0f s'
+          % (time.time() - t0), 'before %s after %s' % (running, left))
+    so = json.load(open(osp)) if os.path.exists(osp) else {}
+    check(so.get('state') == 'stopped' and 'when the app closed' in so.get('line', ''), 'its state says stopped when the app closed', json.dumps(so)[:300])
+    check(not [f for f in os.listdir(os.path.join(od, 'out')) if 'partial' in f], 'nothing half made is left after the kill')
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    shutil.rmtree(od, ignore_errors=True)
+
+    # 15. presets, the engine function, speed remembered per engine
+    import inspect
+    check(ex.PRESETS['keeping']['quality'] == 82 and ex.PRESETS['keeping']['fast'] and '--grain' not in ex._preset_args('keeping'),
+          '"for keeping": constant quality 82, the fast mode, no added grain', json.dumps(ex.PRESETS['keeping']))
+    check(list(inspect.signature(ex.make_picture).parameters) == ['source', 'grade', 'out', 'options', 'progress', 'cancel'],
+          'the picture step is one function: make_picture(source, grade, out, options, progress, cancel)')
+    sp_path = ex._speeds_path(json.load(open(hj)) | {'dest': os.path.join(hd, 'out')})
+    speeds = json.load(open(sp_path)) if os.path.exists(sp_path) else {}
+    check(any(k.startswith('ffmpeg|keeping|') for k in speeds), 'the measured speed is remembered per engine', json.dumps(speeds)[:300])
+    t0 = time.time()
+    ph2 = ex.plan(hj)
+    check(ph2['measured'] == 'remembered' and ph2['seconds'] and time.time() - t0 < 2.0,
+          'the next plan reads the remembered speed (no sample, %.1f s)' % (time.time() - t0), json.dumps(ph2)[:300])
 
     print('\n%d passed, %d failed' % (PASSES, len(FAILS)))
     sys.exit(1 if FAILS else 0)

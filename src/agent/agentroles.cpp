@@ -23,6 +23,8 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
         // [export] the export card (the artist presses Export on it) and the exports' state
         QStringLiteral("export.plan"), QStringLiteral("export.status"), QStringLiteral("export.stop"),
+        // [sharefix] re-scoping a running export; the "then export" half of a two-part request
+        QStringLiteral("export.change"), QStringLiteral("export.after_look"),
         // reads
         QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
         QStringLiteral("library.list"), QStringLiteral("proposal.list"),

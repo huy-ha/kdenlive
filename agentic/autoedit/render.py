@@ -215,6 +215,35 @@ def lut_for(outdir, gid, grade, look, size, head, cache):
 # chains
 
 
+_turns = {}
+
+
+def rotation(path):
+    """The camera file's display rotation in degrees (a phone filming upright stores a landscape frame tagged 90 or
+    270); ffmpeg turns the picture upright when it decodes, so every size the chain works with must be the shown one."""
+    if path not in _turns:
+        probe = os.path.join(os.path.dirname(FFMPEG), 'ffprobe')
+        r = subprocess.run([probe if os.path.exists(probe) else 'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream_side_data=rotation:stream_tags=rotate', '-of', 'json', path], capture_output=True, text=True)
+        deg = 0
+        try:
+            st = (json.loads(r.stdout or '{}').get('streams') or [{}])[0]
+            for sd in st.get('side_data_list') or []:
+                if 'rotation' in sd:
+                    deg = int(round(float(sd['rotation'])))
+            if not deg and (st.get('tags') or {}).get('rotate'):
+                deg = int(st['tags']['rotate'])
+        except (ValueError, TypeError, IndexError):
+            deg = 0
+        _turns[path] = deg % 360
+    return _turns[path]
+
+
+def shown_size(path, w, h):
+    """(width, height) as the picture is shown: swapped for a file turned 90 or 270 degrees."""
+    return (int(h), int(w)) if path and rotation(path) in (90, 270) else (int(w), int(h))
+
+
 def crop_filter(w, h, sq, canvas_aspect):
     true_aspect = w * sq / h
     if true_aspect > canvas_aspect + 1e-6:       # wider than the canvas: crop the sides
@@ -298,6 +327,9 @@ def main():
     ap.add_argument('--only', default=None, help='render only these segments (1-based: "2,5,7-9")')
     ap.add_argument('--codec', choices=('hevc', 'prores'), default='hevc', help='hevc: HEVC Main10 VideoToolbox .mp4; prores: ProRes 422 HQ .mov master')
     ap.add_argument('--quality', type=int, default=HEVC_Q, help='VideoToolbox HEVC constant quality (1-100), default %d' % HEVC_Q)
+    ap.add_argument('--canvas', default=None, help='WxH: the output frame instead of the cut canvas (export.py: a whole clip keeps its own '
+                    'frame shape and size; --half halves it)')
+    ap.add_argument('--fast', action='store_true', help='VideoToolbox HEVC: prioritise encoding speed (prio_speed)')
     ap.add_argument('--lut-size', type=int, default=65)
     ap.add_argument('--denoise', choices=('auto', 'off'), default='auto')
     ap.add_argument('--deband', choices=('auto', 'on', 'off'), default='auto', help='auto: only on denoised segments')
@@ -326,8 +358,10 @@ def main():
 
     scope = any(float(squeeze.get(s['clip'], 1.0)) > 1.01 for s in all_segs)     # canvas from the WHOLE cut
     cw, ch = (3840, 1608) if scope else (3840, 2160)
+    if a.canvas:
+        cw, ch = (int(v) for v in a.canvas.lower().split('x'))
     if a.half:
-        cw, ch = cw // 2, ch // 2
+        cw, ch = cw // 4 * 2, ch // 4 * 2
     canvas_aspect = cw / ch
     lut_cache = {}
     look_mod = None
@@ -361,10 +395,10 @@ def main():
             with open(cmd, 'w') as fh:
                 fh.write(wbsteady.sendcmd_script(track, s['in_s'], s['out_s'] + 0.25))
             steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, s['in_s']))
-        chain = picture_chain(dn, crop_filter(c['width'], c['height'], sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
+        chain = picture_chain(dn, crop_filter(*shown_size(c.get('source_path'), c['width'], c['height']), sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
                               a.headroom == 'on', steady)
         still_chain = (lambda t, dn=dn, sq=sq, c=c, lut=lut, snippet=snippet, deband=deband, track=track: picture_chain(
-            dn, crop_filter(c['width'], c['height'], sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain, a.headroom == 'on',
+            dn, crop_filter(*shown_size(c.get('source_path'), c['width'], c['height']), sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain, a.headroom == 'on',
             wbsteady.levels_filter(track, t) if track else ''))
         gain = audio_gain(c, s.get('audio', 'keep'))
         gd = cs.validate_grade(g)[0]
@@ -428,7 +462,7 @@ def main():
     if a.codec == 'prores':
         venc = ['-c:v', 'prores_videotoolbox', '-profile:v', 'hq', '-pix_fmt', 'p210le']
     else:
-        venc = ['-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-q:v', str(a.quality), '-tag:v', 'hvc1']
+        venc = ['-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-q:v', str(a.quality), '-tag:v', 'hvc1'] + (['-prio_speed', '1'] if a.fast else [])
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-filter_threads', '4'] + inputs + [
         '-filter_complex', graph, '-map', '[v]', '-map', '[a]'] + venc + [
         '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',

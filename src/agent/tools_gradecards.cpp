@@ -393,6 +393,21 @@ namespace AgentTools {
 void registerTrimCardTools();
 void registerFeedbackTools();
 void registerExportTools();
+void exportLookChosen(const ToolContext &ctx, const QString &optionsCard); // [sharefix] tools_export.cpp: "grade, then export"
+void exportOptionsShown(const QString &optionsCard, const QString &taskId);   // [sharefix] binds a waiting "then export" to its card
+/** [sharefix] the newest looks card shown since `sinceMs` on which nothing is chosen yet ("" when none) */
+QString latestOpenOptionsCard(qint64 sinceMs)
+{
+    QString best;
+    qint64 at = sinceMs;
+    for (auto it = shownAt().cbegin(); it != shownAt().cend(); ++it) {
+        if (it.value() >= at && cardPayload(it.key()).value(QLatin1String("applied")).toObject().isEmpty()) {
+            best = it.key();
+            at = it.value();
+        }
+    }
+    return best;
+}
 void registerGradeCardTools()
 {
     TR *r = TR::self();
@@ -600,6 +615,7 @@ void registerGradeCardTools()
                     {QStringLiteral("tools"), TR::self()->names()}};
                 const QString cardId = ChatController::self()->postCard(QStringLiteral("grade-options"), payload, {{QStringLiteral("taskId"), reply.context().taskId}});
                 shownAt().insert(cardId, QDateTime::currentMSecsSinceEpoch());
+                exportOptionsShown(cardId, reply.context().taskId); // [sharefix]
                 {
                     QJsonArray traced;
                     for (const QJsonValue &v : opts) {
@@ -707,6 +723,7 @@ void registerGradeCardTools()
             ChatController::self()->updateCard(cardId, {{QStringLiteral("applied"), QVariantMap{{QStringLiteral("option"), option.value(QLatin1String("id")).toString()},
                                                                                    {QStringLiteral("clips"), n}}}});
             showSequenceInViewer(c.proposalId.isEmpty() ? seq : QString(), c);
+            exportLookChosen(c, cardId); // [sharefix] the "then export" waiting on THIS card shows its card now
             reply.ok(QJsonObject{{QStringLiteral("applied"), true}, {QStringLiteral("option"), option.value(QLatin1String("id"))}, {QStringLiteral("clips"), n}});
         });
     };

@@ -15,7 +15,7 @@ import "../controls"
 // payload:
 //   jobId, what ("cut" | "clips"), whatWords, preset ("keeping" | "sending" | "master"), request (export.plan's args),
 //   phase (planning | ready | running | stopped | done | problem | failed), line, warning, check, where, progress 0..1,
-//   n, total, made [{name, ok, check}]
+//   n, total, made [{name, ok, check}], details (failed: the raw cause, shown only behind Details)
 CardFrame {
     id: card
     readonly property var p: payload || ({})
@@ -27,6 +27,7 @@ CardFrame {
     readonly property bool exNamed: !!(exRequest.shoot || exRequest.clipIds || exRequest.all)
     readonly property var exPresets: ["keeping", "sending", "master"]
     property string exStatus: ""
+    property bool exDetails: false   // the raw cause of a failure, in the line's place (never moves anything)
 
     title: "Export"
     icon: "film"
@@ -64,12 +65,16 @@ CardFrame {
                                                               function (e) { card.exStatus = card.artistError(e, "It did not open") })
     }
 
-    // a card from an earlier session that was exporting: the work stopped with the app; say so (Resume goes on)
+    // a card from an earlier session that was exporting: export.status finds the real state (the state file and the
+    // process) and brings this card to it (stopped, done or failed, with Resume where it can go on)
     Component.onCompleted: {
         if (exRunning && p.jobId)
             backgroundCall("export.status", { jobId: p.jobId }).then(function (r) {
-                if (r.state !== "running" && typeof chat !== "undefined" && chat && cardId.length)
-                    chat.updateCard(cardId, { phase: "stopped", line: r.line || "Stopped when the app closed. The finished shots are kept." }, "live")
+                if (r.state === "running" || typeof chat === "undefined" || !chat || !cardId.length || card.exPhase !== "running")
+                    return
+                var ph = r.state === "done" ? "done" : r.state === "failed" ? "failed" : "stopped"
+                chat.updateCard(cardId, { phase: ph, line: r.line || "Stopped when the app closed. The finished ones are kept; Resume goes on.",
+                                          made: r.made || [] }, "live")
             }, function () {})
     }
 
@@ -109,7 +114,7 @@ CardFrame {
                 id: howSeg
                 objectName: "exportHow"
                 enabled: card.interactive && !card.exRunning && !card.pending
-                model: [{ text: "For keeping", tooltip: "Full 4K, the camera's sound exactly as recorded" },
+                model: [{ text: "For keeping", tooltip: "Full quality, each shot its own frame, the camera's sound exactly as recorded" },
                         { text: "For sending", tooltip: "Smaller, quick to send" },
                         { text: "Master", tooltip: "The highest quality, very large" }]
                 currentIndex: Math.max(0, card.exPresets.indexOf(card.p.preset || "keeping"))
@@ -121,7 +126,7 @@ CardFrame {
                 elide: Text.ElideRight
                 text: card.p.preset === "sending" ? "Smaller, quick to send."
                     : card.p.preset === "master" ? "The highest quality; very large."
-                    : "Full 4K; the camera's sound exactly as recorded."
+                    : "Full quality; the camera's sound exactly as recorded."
             }
         }
 
@@ -134,7 +139,7 @@ CardFrame {
             maximumLineCount: 2
             elide: Text.ElideRight
             verticalAlignment: Text.AlignTop
-            text: card.p.line || ""
+            text: card.exDetails && card.p.details ? card.p.details : (card.p.line || "")
         }
 
         ProgressBar {
@@ -150,9 +155,10 @@ CardFrame {
             objectName: "exportCheck"
             Layout.fillWidth: true
             elide: Text.ElideRight
-            color: card.p.warning || card.exPhase === "problem" || card.exPhase === "failed" ? Theme.danger : Theme.text2
+            color: card.p.warning || card.exPhase === "problem" ? Theme.danger : Theme.text2
             text: card.p.warning ? card.p.warning
                 : card.exFinished ? (card.p.check || "")
+                : card.exPhase === "failed" ? "Nothing half made is left; the finished ones are kept."
                 : card.p.where ? "Goes to " + card.p.where + "." : ""
         }
 
@@ -173,6 +179,13 @@ CardFrame {
                 elide: Text.ElideRight
                 color: Theme.danger
                 text: card.exStatus
+            }
+            Button {
+                objectName: "exportDetails"
+                small: true
+                text: card.exDetails ? "Hide details" : "Details"
+                visible: card.exPhase === "failed" && !!card.p.details
+                onClicked: card.exDetails = !card.exDetails
             }
             Button {
                 objectName: "exportShow"

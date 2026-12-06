@@ -792,7 +792,8 @@ bool independentTool(const QString &name)
                                      // [model] a setting and a card: never touch the film
                                      QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
                                      // [export] a background process and its card: never touch the film
-                                     QStringLiteral("export.stop"), QStringLiteral("export.status"), QStringLiteral("export.show")};
+                                     QStringLiteral("export.stop"), QStringLiteral("export.status"), QStringLiteral("export.show"),
+                                     QStringLiteral("export.change"), QStringLiteral("export.after_look")};
     return names.contains(name);
 }
 

@@ -17,6 +17,14 @@
 //   export.status {jobId?}    the job(s): state, shot n of m, seconds left, the check line, the files made
 //   export.show  {jobId, play?, file?}   shows the result in the Finder, or plays it (the artist's click)
 //   export.share {}           the toolbar's Share in the Chat workspace and /share: the card for the open cut
+//   export.change {jobId?, only?, first?, stopAfterCurrent?, everything?}   re-scopes a running (or stopped) export:
+//                             "just the piano clips", "do the baby clips first", "stop after this one" (README 15.7)
+//   export.after_look {what?, shoot?, clipIds?, all?, preset?, optionsCard?}   the second half of "grade them, then export": remembered;
+//                             when the artist chooses a look the export card appears by itself with the plan (15.8)
+//
+// An export belongs to the app (README 15.6): at quit it is stopped cleanly (finished shots kept); export.py also stops
+// by itself when the app is gone (a crash, a forced kill), and stops what it started; after a restart the card finds the
+// real state from the state file and the process (running, stopped, finished, failed) and offers Resume.
 //
 // Jobs live in KDL_EXPORT_JOBS, else <app data>/exports/<id>/ (job.json, grades.json, edl.json, meta.json); results
 // go to KDL_EXPORT_ROOT (tests), else ~/Movies, then <film>/<For keeping | For sending | Master>.
@@ -25,6 +33,7 @@
 
 #include "agent/agentruntime.h"
 #include "agent/chatcontroller.h"
+#include "agent/tracerecorder.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
@@ -45,7 +54,14 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
+#include <QTimer>
+
+#include <functional>
 #include <QUuid>
+
+#include <csignal>
+#include <sys/types.h>
 
 QString agenticLibraryRoot();
 
@@ -496,16 +512,88 @@ QJsonObject stateOf(const QString &jobId)
     return readJson(j.dest + QStringLiteral("/.export/state.json"));
 }
 
+bool isRunning(const Job &j)
+{
+    return j.run && j.run->state() != QProcess::NotRunning;
+}
+
+/** the export.py of @p pid is still alive (an app before this one started it); checked by its command line, not only
+ *  the number, so a reused pid is never touched */
+bool exportAlive(qint64 pid)
+{
+    if (pid <= 0 || ::kill(pid_t(pid), 0) != 0) {
+        return false;
+    }
+    QProcess ps;
+    ps.start(QStringLiteral("/bin/ps"), {QStringLiteral("-o"), QStringLiteral("command="), QStringLiteral("-p"), QString::number(pid)});
+    ps.waitForFinished(2000);
+    return QString::fromUtf8(ps.readAllStandardOutput()).contains(QStringLiteral("export.py"));
+}
+
+void writeControl(const Job &j, const std::function<void(QJsonObject &)> &change)
+{
+    const QString path = j.dest + QStringLiteral("/.export/control.json");
+    QJsonObject c = readJson(path);
+    if (c.value(QLatin1String("job")).toString() != j.id) {
+        c = QJsonObject{{QStringLiteral("job"), j.id}};
+    }
+    change(c);
+    QDir().mkpath(j.dest + QStringLiteral("/.export"));
+    writeJson(path, c);
+}
+
+/** the real state of a job this app is not running: a state file that says running with no process behind it (the app
+ *  quit or died) becomes stopped; a process still alive from an earlier app is stopped first (never left unseen).
+ *  Returns true when the state was changed. */
+bool reconcile(const QString &jobId)
+{
+    const Job &j = jobs().value(jobId);
+    if (isRunning(j)) {
+        return false;
+    }
+    const QString path = j.dest + QStringLiteral("/.export/state.json");
+    QJsonObject st = readJson(path);
+    if (st.value(QLatin1String("state")).toString() != QLatin1String("running")) {
+        return false;
+    }
+    const qint64 pid = qint64(st.value(QLatin1String("pid")).toDouble());
+    if (exportAlive(pid)) {
+        writeControl(j, [](QJsonObject &c) { c.insert(QStringLiteral("closing"), true); });
+        ::kill(pid_t(pid), SIGTERM); // export.py stops what it started and keeps the finished shots
+        for (int i = 0; i < 50 && exportAlive(pid); ++i) {
+            QThread::msleep(100);
+        }
+        if (exportAlive(pid)) {
+            ::kill(pid_t(pid), SIGKILL);
+        }
+        st = readJson(path);
+        TraceRecorder::self()->record(QStringLiteral("export.orphan"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("pid"), pid}});
+    }
+    if (st.value(QLatin1String("state")).toString() == QLatin1String("running")) {
+        const int made = st.value(QLatin1String("done")).toObject().size();
+        st.insert(QStringLiteral("state"), QStringLiteral("stopped"));
+        st.insert(QStringLiteral("seconds_left"), QJsonValue());
+        st.insert(QStringLiteral("line"), QStringLiteral("Stopped when the app closed after %1 of %2. The finished ones are kept; Resume goes on.")
+                                              .arg(made)
+                                              .arg(st.value(QLatin1String("total")).toInt()));
+        writeJson(path, st);
+    }
+    return true;
+}
+
 QJsonObject statusJson(const QString &jobId)
 {
     const Job &j = jobs().value(jobId);
     const QJsonObject st = stateOf(jobId);
     QString state = st.value(QLatin1String("state")).toString(QStringLiteral("ready"));
-    const bool running = j.run && j.run->state() != QProcess::NotRunning;
+    const bool running = isRunning(j);
     if (state == QLatin1String("running") && !running) {
         state = QStringLiteral("stopped");
     }
+    // never the raw cause (it goes to the card's Details and the trace): the line is one film sentence
     return QJsonObject{{QStringLiteral("jobId"), jobId},
+                       {QStringLiteral("reason"), st.value(QLatin1String("reason"))},
+                       {QStringLiteral("leftOut"), st.value(QLatin1String("left_out"))},
                        {QStringLiteral("cardId"), j.cardId},
                        {QStringLiteral("state"), running ? QStringLiteral("running") : state},
                        {QStringLiteral("n"), st.value(QLatin1String("n"))},
@@ -537,6 +625,7 @@ void loadJobs()
         j.request = meta.value(QLatin1String("request")).toObject();
         j.dest = meta.value(QLatin1String("dest")).toString();
         jobs().insert(id, j);
+        reconcile(id);
     }
 }
 
@@ -589,8 +678,10 @@ void startPlan(const QString &jobId)
         if (status != QProcess::NormalExit || code != 0 || r.isEmpty()) {
             const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed().section(QLatin1Char('\n'), -2);
             qWarning() << "export plan failed:" << err;
+            TraceRecorder::self()->record(QStringLiteral("export.failed"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("phase"), QStringLiteral("plan")},
+                                                                                      {QStringLiteral("details"), err}});
             update(jobId, {{QStringLiteral("phase"), QStringLiteral("failed")},
-                           {QStringLiteral("line"), QStringLiteral("It could not be measured, so it was not started.")},
+                           {QStringLiteral("line"), QStringLiteral("It could not be measured, so nothing was started. Choose again, or tell me here.")},
                            {QStringLiteral("details"), err.left(400)}});
             return;
         }
@@ -655,14 +746,128 @@ void onRunFinished(const QString &jobId)
     if (phase == QLatin1String("done")) {
         check = made.isEmpty() ? QString() : made.first().toMap().value(QStringLiteral("check")).toString();
     }
+    const QString details = st.value(QLatin1String("details")).toString();
+    if (phase == QLatin1String("failed")) {
+        // the raw cause: the trace and the card's Details only, never the line the artist and the chat agent read
+        TraceRecorder::self()->record(QStringLiteral("export.failed"), QJsonObject{{QStringLiteral("job"), jobId},
+                                                                                  {QStringLiteral("reason"), st.value(QLatin1String("reason"))},
+                                                                                  {QStringLiteral("details"), details}});
+    }
     update(jobId, {{QStringLiteral("phase"), phase},
                    {QStringLiteral("line"), line},
+                   {QStringLiteral("details"), phase == QLatin1String("failed") ? details : QString()},
                    {QStringLiteral("check"), check},
                    {QStringLiteral("made"), made},
                    {QStringLiteral("progress"), phase == QLatin1String("done") || phase == QLatin1String("problem") ? 1.0 : double(made.size()) / qMax(1, st.value(QLatin1String("total")).toInt(1))},
                    {QStringLiteral("where"), whereWords(jobs().value(jobId).dest)}},
            QStringLiteral("live"));
 }
+
+
+/** the card still shows "running" for a job that is not (an earlier app's card): bring it to the real state */
+void refreshCard(const QString &jobId)
+{
+    const Job &j = jobs().value(jobId);
+    if (isRunning(j) || j.cardId.isEmpty() || !ChatController::self()) {
+        return;
+    }
+    const QJsonObject p = ChatController::self()->message(j.cardId).value(QLatin1String("payload")).toObject();
+    const QString state = stateOf(jobId).value(QLatin1String("state")).toString();
+    if (p.value(QLatin1String("phase")).toString() == QLatin1String("running") && !state.isEmpty() && state != QLatin1String("running")) {
+        onRunFinished(jobId);
+    }
+}
+
+/** shots named in words (a shoot's title, chosen shots) -> the export's clip keys (library clip ids) */
+QStringList stemsOf(const QJsonValue &v, const ToolContext &ctx, QString *words, QString *error)
+{
+    QJsonObject a;
+    if (v.isString()) {
+        a.insert(QStringLiteral("shoot"), v.toString());
+    } else if (v.isArray()) {
+        a.insert(QStringLiteral("clipIds"), v.toArray());
+    } else if (v.isObject()) {
+        a = v.toObject();
+    }
+    if (a.isEmpty()) {
+        return {};
+    }
+    QStringList stems;
+    for (const QString &b : requestedShots(a, ctx, words, error)) {
+        if (auto c = binClip(b)) {
+            stems << shotStem(c);
+        }
+    }
+    return stems;
+}
+
+QString followupsPath()
+{
+    return jobsDir() + QStringLiteral("/followups.json");
+}
+
+} // namespace
+
+QString latestOpenOptionsCard(qint64 sinceMs); // tools_gradecards.cpp
+
+/** a looks card was shown: every waiting "then export" not yet tied to a card, and of the same task when both have one,
+ *  now waits on THIS card (a look chosen on an older card or on another shoot's card does not fire it) */
+void exportOptionsShown(const QString &optionsCard, const QString &taskId)
+{
+    QJsonObject f = readJson(followupsPath());
+    QJsonArray waiting = f.value(QLatin1String("waiting")).toArray();
+    bool changed = false;
+    for (int i = 0; i < waiting.size(); ++i) {
+        QJsonObject w = waiting.at(i).toObject();
+        const QString wt = w.value(QLatin1String("taskId")).toString();
+        if (!w.value(QLatin1String("card")).toString().isEmpty() || (!wt.isEmpty() && !taskId.isEmpty() && wt != taskId)) {
+            continue;
+        }
+        w.insert(QStringLiteral("card"), optionsCard);
+        waiting[i] = w;
+        changed = true;
+    }
+    if (changed) {
+        f.insert(QStringLiteral("waiting"), waiting);
+        writeJson(followupsPath(), f);
+        TraceRecorder::self()->record(QStringLiteral("export.followup"), QJsonObject{{QStringLiteral("event"), QStringLiteral("tied to looks")}, {QStringLiteral("card"), optionsCard}});
+    }
+}
+
+/** the artist chose a look on `optionsCard` (grade.apply_option): the "then export" waiting on that card shows its
+ *  export card, with the plan; the others keep waiting */
+void exportLookChosen(const ToolContext &ctx, const QString &optionsCard)
+{
+    QJsonObject f = readJson(followupsPath());
+    const QJsonArray waiting = f.value(QLatin1String("waiting")).toArray();
+    QJsonArray fire, keep;
+    for (const QJsonValue &v : waiting) {
+        (v.toObject().value(QLatin1String("card")).toString() == optionsCard ? fire : keep).append(v);
+    }
+    if (fire.isEmpty()) {
+        return;
+    }
+    f.insert(QStringLiteral("waiting"), keep);
+    writeJson(followupsPath(), f);
+    for (const QJsonValue &v : fire) {
+        const QJsonObject w = v.toObject();
+        ToolContext c;
+        c.actor = QStringLiteral("system");
+        c.origin = QStringLiteral("export.after_look");
+        c.taskId = w.value(QLatin1String("taskId")).toString();
+        c.proposalId = ctx.proposalId;
+        TraceRecorder::self()->record(QStringLiteral("export.followup"), QJsonObject{{QStringLiteral("event"), QStringLiteral("look chosen")},
+                                                                                    {QStringLiteral("card"), optionsCard},
+                                                                                    {QStringLiteral("request"), w.value(QLatin1String("request"))}});
+        TR::self()->call(QStringLiteral("export.plan"), w.value(QLatin1String("request")).toObject(), c, [](bool ok, const QJsonObject &, const QString &e) {
+            if (!ok) {
+                qWarning() << "export after the look:" << e;
+            }
+        });
+    }
+}
+
+namespace {
 
 QJsonObject planSchema()
 {
@@ -689,6 +894,16 @@ void doPlan(const QJsonObject &argsIn, const ToolContext &ctx, ToolReply reply)
     loadJobs();
     QJsonObject args = argsIn;
     const QString cardId = args.take(QStringLiteral("cardId")).toString();
+    if (ctx.origin != QLatin1String("export.after_look") && cardId.isEmpty()) {
+        // the export was asked for again directly (the artist chose to export as it is, or changed their mind):
+        // its card comes now, so a waiting "then export" would only bring a second one later
+        QJsonObject f = readJson(followupsPath());
+        if (!f.value(QLatin1String("waiting")).toArray().isEmpty()) {
+            f.insert(QStringLiteral("waiting"), QJsonArray());
+            writeJson(followupsPath(), f);
+            TraceRecorder::self()->record(QStringLiteral("export.followup"), QJsonObject{{QStringLiteral("event"), QStringLiteral("asked directly")}});
+        }
+    }
     if (!args.contains(QLatin1String("what"))) {
         args.insert(QStringLiteral("what"), args.contains(QLatin1String("shoot")) || args.contains(QLatin1String("clipIds")) || args.value(QLatin1String("all")).toBool()
                                               ? QStringLiteral("clips")
@@ -743,6 +958,7 @@ void doPlan(const QJsonObject &argsIn, const ToolContext &ctx, ToolReply reply)
     job.insert(QStringLiteral("id"), id);
     job.insert(QStringLiteral("dest"), j.dest);
     job.insert(QStringLiteral("where"), whereWords(j.dest));
+    job.insert(QStringLiteral("speeds"), QString(jobsDir() + QStringLiteral("/speeds.json"))); // measured per engine, kept
     writeJson(dir + QStringLiteral("/job.json"), job);
     const bool clips = args.value(QLatin1String("what")).toString() == QLatin1String("clips");
     QVariantMap payload{{QStringLiteral("title"), QStringLiteral("Export")},
@@ -841,6 +1057,7 @@ void registerExportTools()
         if (j.plan && j.plan->state() != QProcess::NotRunning) {
             j.plan->kill(); // the artist does not wait for the measurement
         }
+        reconcile(id); // an export an earlier app left: its real state first (never two at once)
         // the film as it is now (the moment it was asked); a resume keeps what the first start took
         const QJsonObject st = readJson(j.dest + QStringLiteral("/.export/state.json"));
         const bool resume = st.value(QLatin1String("job")).toString() == id && !st.value(QLatin1String("done")).toObject().isEmpty();
@@ -853,6 +1070,7 @@ void registerExportTools()
             job.insert(QStringLiteral("id"), id);
             job.insert(QStringLiteral("dest"), j.dest);
             job.insert(QStringLiteral("where"), whereWords(j.dest));
+            job.insert(QStringLiteral("speeds"), QString(jobsDir() + QStringLiteral("/speeds.json")));
             writeJson(j.dir + QStringLiteral("/job.json"), job);
         }
         auto *proc = new QProcess(qApp);
@@ -908,13 +1126,21 @@ void registerExportTools()
         loadJobs();
         const QString id = args.value(QLatin1String("jobId")).toString();
         if (!id.isEmpty()) {
-            return jobs().contains(id) ? statusJson(id) : TR::error(QStringLiteral("this export is no longer known"));
+            if (!jobs().contains(id)) {
+                return TR::error(QStringLiteral("this export is no longer known"));
+            }
+            reconcile(id);
+            refreshCard(id);
+            return statusJson(id);
         }
         QJsonArray list;
         for (const QString &k : jobs().keys()) {
+            reconcile(k);
+            refreshCard(k);
             list.append(statusJson(k));
         }
-        return QJsonObject{{QStringLiteral("exports"), list}};
+        const QJsonArray waiting = readJson(followupsPath()).value(QLatin1String("waiting")).toArray();
+        return QJsonObject{{QStringLiteral("exports"), list}, {QStringLiteral("afterLook"), waiting.size()}};
     };
     r->add(status);
 
@@ -963,6 +1189,166 @@ void registerExportTools()
     share.agent = false;
     share.runAsync = [](const QJsonObject &, const ToolContext &ctx, ToolReply reply) { doPlan(QJsonObject(), ctx, reply); };
     r->add(share);
+
+    ToolSpec change;
+    change.name = QStringLiteral("export.change");
+    change.description = QStringLiteral(
+        "Change a running (or stopped) export without losing the finished shots: only=<shoot title> or [shots] (\"just the piano clips\": the "
+        "others are left out), first=<shoot title> or [shots] (\"do the baby clips first\"), stopAfterCurrent=true (\"stop after this one\"), "
+        "everything=true (bring back what was left out). jobId: default the running export, else the latest.");
+    change.schema = TR::obj({{QStringLiteral("jobId"), TR::str()},
+                             {QStringLiteral("only"), QJsonObject{{QStringLiteral("description"), QStringLiteral("a shoot's title (string) or shots (array)")}}},
+                             {QStringLiteral("first"), QJsonObject{{QStringLiteral("description"), QStringLiteral("a shoot's title (string) or shots (array)")}}},
+                             {QStringLiteral("stopAfterCurrent"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+                             {QStringLiteral("everything"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}},
+                            {});
+    change.effect = ToolSpec::Read; // changes nothing in the film
+    change.run = [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+        loadJobs();
+        QString id = args.value(QLatin1String("jobId")).toString();
+        if (id.isEmpty()) {
+            QStringList keys = jobs().keys();
+            std::sort(keys.begin(), keys.end());
+            for (const QString &k : std::as_const(keys)) {
+                if (isRunning(jobs().value(k))) {
+                    id = k;
+                }
+            }
+            if (id.isEmpty() && !keys.isEmpty()) {
+                id = keys.last();
+            }
+        }
+        if (!jobs().contains(id)) {
+            return TR::error(QStringLiteral("there is no export to change"));
+        }
+        const Job &j = jobs().value(id);
+        if (readJson(j.dir + QStringLiteral("/job.json")).value(QLatin1String("mode")).toString() == QLatin1String("cut") &&
+            (args.contains(QLatin1String("only")) || args.contains(QLatin1String("first")))) {
+            return TR::error(QStringLiteral("this export is one film of the cut: it has no shots to choose"));
+        }
+        QStringList said;
+        QString err;
+        QStringList only, first;
+        QString onlyWords, firstWords;
+        if (args.contains(QLatin1String("only"))) {
+            only = stemsOf(args.value(QLatin1String("only")), ctx, &onlyWords, &err);
+            if (only.isEmpty()) {
+                return TR::error(err.isEmpty() ? QStringLiteral("no shots match that") : err);
+            }
+        }
+        if (args.contains(QLatin1String("first"))) {
+            first = stemsOf(args.value(QLatin1String("first")), ctx, &firstWords, &err);
+            if (first.isEmpty()) {
+                return TR::error(err.isEmpty() ? QStringLiteral("no shots match that") : err);
+            }
+        }
+        writeControl(j, [&](QJsonObject &c) {
+            if (args.value(QLatin1String("everything")).toBool()) {
+                c.remove(QStringLiteral("only"));
+                said << QStringLiteral("everything asked at first will be made");
+            }
+            if (!only.isEmpty()) {
+                c.insert(QStringLiteral("only"), QJsonArray::fromStringList(only));
+                said << QStringLiteral("only %1 will be made").arg(onlyWords);
+            }
+            if (!first.isEmpty()) {
+                c.insert(QStringLiteral("first"), QJsonArray::fromStringList(first));
+                said << QStringLiteral("%1 come next").arg(firstWords);
+            }
+            if (args.contains(QLatin1String("stopAfterCurrent"))) {
+                if (args.value(QLatin1String("stopAfterCurrent")).toBool()) {
+                    c.insert(QStringLiteral("stop_after"), true);
+                    said << QStringLiteral("it stops after the shot it is making");
+                } else {
+                    c.remove(QStringLiteral("stop_after"));
+                }
+            }
+        });
+        TraceRecorder::self()->record(QStringLiteral("export.change"), QJsonObject{{QStringLiteral("job"), id}, {QStringLiteral("args"), args}});
+        QString text = said.join(QStringLiteral("; "));
+        if (!text.isEmpty()) {
+            text[0] = text[0].toUpper();
+            text += QStringLiteral(". The finished shots are kept.");
+        }
+        if (!isRunning(j)) {
+            text += QStringLiteral(" It goes on when Resume is pressed.");
+        }
+        QJsonObject o = statusJson(id);
+        o.insert(QStringLiteral("changed"), text.trimmed());
+        return o;
+    };
+    r->add(change);
+
+    ToolSpec after;
+    after.name = QStringLiteral("export.after_look");
+    after.description = QStringLiteral(
+        "The second half of a request such as \"grade the clips, then export them\": remembered now, and when the artist chooses a look the "
+        "export card appears by itself with its plan (the artist still presses Export). Same choices as export_plan (what, shoot, clipIds, "
+        "all, preset). Use it together with the grading (task_start or options) in the same message.");
+    QJsonObject afterSchema = planSchema();
+    QJsonObject props = afterSchema.value(QLatin1String("properties")).toObject();
+    props.remove(QStringLiteral("cardId"));
+    props.insert(QStringLiteral("optionsCard"), TR::str(QStringLiteral("the looks card it waits for (default: the open one, else the next one shown)")));
+    afterSchema.insert(QStringLiteral("properties"), props);
+    after.schema = afterSchema;
+    after.effect = ToolSpec::Read;
+    after.run = [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+        QDir().mkpath(jobsDir());
+        QJsonObject f = readJson(followupsPath());
+        QJsonArray w = f.value(QLatin1String("waiting")).toArray();
+        QJsonObject req = args;
+        if (!req.contains(QLatin1String("what"))) {
+            req.insert(QStringLiteral("what"), req.contains(QLatin1String("shoot")) || req.contains(QLatin1String("clipIds")) || req.value(QLatin1String("all")).toBool()
+                                                   ? QStringLiteral("clips")
+                                                   : QStringLiteral("cut"));
+        }
+        QJsonObject entry{{QStringLiteral("request"), req}, {QStringLiteral("taskId"), ctx.taskId},
+                          {QStringLiteral("when"), QDateTime::currentDateTime().toString(Qt::ISODate)}};
+        // the looks may already be on screen (offered before this call in the same message): wait on that card;
+        // otherwise the next looks card shown ties it (exportOptionsShown)
+        const QString open = args.value(QLatin1String("optionsCard")).toString(latestOpenOptionsCard(QDateTime::currentMSecsSinceEpoch() - 5 * 60 * 1000));
+        if (!open.isEmpty()) {
+            entry.insert(QStringLiteral("card"), open);
+        }
+        w.append(entry);
+        f.insert(QStringLiteral("waiting"), w);
+        if (!writeJson(followupsPath(), f)) {
+            return TR::error(QStringLiteral("it could not be remembered"));
+        }
+        TraceRecorder::self()->record(QStringLiteral("export.followup"), QJsonObject{{QStringLiteral("event"), QStringLiteral("remembered")}, {QStringLiteral("request"), req}});
+        return QJsonObject{{QStringLiteral("remembered"), true}, {QStringLiteral("waiting"), w.size()},
+                           {QStringLiteral("text"), QStringLiteral("When the artist chooses a look, the export card appears by itself.")}};
+    };
+    r->add(after);
+
+    // an export belongs to the app: stopped cleanly at quit (the finished shots kept), told on its card after a restart
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, []() {
+        for (auto it = jobs().begin(); it != jobs().end(); ++it) {
+            Job &j = it.value();
+            if (j.plan && j.plan->state() != QProcess::NotRunning) {
+                j.plan->kill();
+            }
+            if (!isRunning(j)) {
+                continue;
+            }
+            writeControl(j, [](QJsonObject &c) { c.insert(QStringLiteral("closing"), true); });
+            QProcess *p = j.run;
+            QObject::disconnect(p, nullptr, qApp, nullptr);
+            p->terminate();
+            if (!p->waitForFinished(8000)) {
+                p->kill();
+                p->waitForFinished(2000);
+            }
+            TraceRecorder::self()->record(QStringLiteral("export.quit"), QJsonObject{{QStringLiteral("job"), it.key()}});
+        }
+    });
+    // after a restart: every job's real state, and its card brought to it, once the conversation is back
+    QTimer::singleShot(4000, qApp, []() {
+        loadJobs();
+        for (const QString &k : jobs().keys()) {
+            refreshCard(k);
+        }
+    });
 }
 
 } // namespace AgentTools

@@ -233,8 +233,14 @@ def main():
             au = [s for s in pr['streams'] if s['codec_type'] == 'audio']
             # which camera file: the shot's caption is a name; match by frame count and sound against every source
             cands = [s for s in src.values() if [x for x in probe(s)['streams'] if x['codec_type'] == 'video'][0]['nb_frames'] == v['nb_frames']]
-            ok = v['codec_tag_string'] == 'hvc1' and v['width'] == 3840 and all(v.get(k) == 'bt709' for k in ('color_primaries', 'color_transfer', 'color_space'))
-            check('result: %s is 4K, plays in QuickTime, Rec.709, every frame of the camera file' % f, ok and bool(cands), v)
+            sv = [x for x in probe(cands[0])['streams'] if x['codec_type'] == 'video'][0] if cands else {}
+            # its own frame: the camera's size (1920x1080 here), never cropped or blown up to a 16:9 4K canvas; the
+            # anamorphic one de-squeezed whole (for keeping 1920x1080 at 1.6x -> 3072x1080; for sending -> 1920x676)
+            own = (v['width'], v['height']) in ((sv.get('width'), sv.get('height')), (sv.get('width'), int(round(sv.get('height', 0) / 1.6)) // 2 * 2),
+                                                (int(round(sv.get('width', 0) * 1.6)) // 2 * 2, sv.get('height')))
+            ok = v['codec_tag_string'] == 'hvc1' and own and all(v.get(k) == 'bt709' for k in ('color_primaries', 'color_transfer', 'color_space'))
+            check('result: %s keeps its own frame (%sx%s), plays in QuickTime, Rec.709, every frame of the camera file' % (f, v['width'], v['height']),
+                  ok and bool(cands), v)
             if au:
                 same = any(pcm_md5(s) == pcm_md5(os.path.join(dest, f)) for s in cands)
                 n_sound += same
