@@ -21,6 +21,15 @@ layout(std140, binding = 0) uniform buf {
     float readout;   // test only: 0 normal; 1, 2, 3 = output channel R, G or B as 16-bit (hi byte in R, lo byte in G)
     float tetra;     // 1 = tetrahedral interpolation, 0 = trilinear
     float lineWidth; // wipe line width in texture coordinates
+    // [recipe] the photo recipe's local Highlights (agentic/autoedit/recipe.py), on the log picture BEFORE the LUT:
+    // an EV gain 2 hi gauss(ym, 0, 1.5) [ym >= -4] added as a log-code offset, ym = the edge-aware local mean of the
+    // code luminance (a self-guided filter: mean and variance of 5 x 5 taps over the radius, read from the mipmaps)
+    float khK;       // 0 = off; else 2 x highlights x 0.07695 (code per unit of the band weight)
+    float khConst;   // log2 luminance offset (Kelvin's exposed domain from the S-Log3 code)
+    float khRadiusX; // the guided filter's radius in texture coordinates
+    float khRadiusY;
+    float khEps;
+    float khLod;     // mip level whose texel is about half the tap spacing
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -91,11 +100,35 @@ vec3 falseColour(float y)
     return vec3(1.0, 0.1, 0.1);
 }
 
+const vec3 KH_LUM = vec3(0.2880711, 0.7118733, 0.0000556);   // ProPhoto luminance, as the export's colorchannelmixer
+
+vec3 localHighlights(vec2 uv, vec3 src)
+{
+    float m = 0.0;
+    float m2 = 0.0;
+    for (int i = -2; i <= 2; ++i) {
+        for (int j = -2; j <= 2; ++j) {
+            float y = dot(textureLod(source, uv + vec2(float(i) * khRadiusX, float(j) * khRadiusY) * 0.5, khLod).rgb, KH_LUM);
+            m += y;
+            m2 += y * y;
+        }
+    }
+    m /= 25.0;
+    float v = max(m2 / 25.0 - m * m, 0.0);
+    float a = v / (v + khEps);
+    float q = a * dot(src, KH_LUM) + (1.0 - a) * m;
+    float ym = 3.321928 * (1023.0 * q - 420.0) / 261.5 + khConst;
+    float off = khK * exp(-0.5 * (ym / 1.5) * (ym / 1.5)) * step(-4.0, ym);
+    return clamp(src + vec3(off), 0.0, 1.0);
+}
+
 void main()
 {
     vec2 uv = qt_TexCoord0;
     vec3 src = texture(source, uv).rgb;
     bool graded = lutSize > 1.5 && uv.x <= wipe;
+    if (graded && khK != 0.0)
+        src = localHighlights(uv, src);
     vec3 col = graded ? applyLut(src) : src;
 
     if (readout > 0.5) {

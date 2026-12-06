@@ -179,6 +179,8 @@ def _to_code(lin):
 
 def look_checks(look):
     """Frame-independent limits: levels of a grey ramp and skin swatches."""
+    if look.get('type') == 'recipe':
+        return _recipe_checks(look)
     out = {}
     v = np.linspace(0, 1, 513)
     ramp = np.stack([v ** 2.4] * 3, 1)
@@ -194,6 +196,16 @@ def look_checks(look):
     out['skin_swatch_shift'] = round(float(np.median(d)), 2)
     out['skin_swatch_max'] = round(float(np.max(d)), 2)
     return out
+
+
+def _recipe_checks(look):
+    """[recipe] The artist's photo recipe develops scene light: its levels on a grey camera ramp (S-Log3 code through a
+    neutral technical base). The skin limit does not apply: the recipe is the artist's own grade of their photos."""
+    import colorsci as cs
+    v = np.linspace(0.05, 0.9, 400)
+    o = cs.grade_transform(np.stack([v] * 3, 1), {'version': 2, 'look': look})
+    y = o @ np.array([0.2126, 0.7152, 0.0722])
+    return {'black': round(float(o.min()), 4), 'white': round(float(o.max()), 4), 'monotone': bool(np.all(np.diff(y) > -1e-6))}
 
 
 def frame_checks(root, look_ref, frames):
@@ -288,7 +300,7 @@ def check(root, look, frames=None):
         if 'frames' not in c:
             # never keep a look whose checks on the footage did not run
             return look, c, ['the look could not be tried on the footage, so it was not kept']
-    c['lint'] = [str(w) for w in (lk.lint(look) or [])]
+    c['lint'] = [] if look.get('type') == 'recipe' else [str(w) for w in (lk.lint(look) or [])]
     return look, c, verdict(c)
 
 

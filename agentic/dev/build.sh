@@ -74,6 +74,8 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TERM="${TERM:-
       done
       for b in melt ffmpeg ffprobe ffplay; do [ -x "$KDEROOT/bin/$b" ] && ln -sfn "$KDEROOT/bin/$b" "$app/MacOS/$b"; done
       ln -sfn "$BLD/bin/kdenlive_render" "$app/MacOS/kdenlive_render"
+      # the native exporter (Swift + Metal, agentic/autoedit/native): not fatal, fastexport.py falls back to ffmpeg
+      "$SRC/agentic/autoedit/native/build.sh" "$app/MacOS" || echo "native exporter not built: exports use the ffmpeg chain"
       # MLT with this fork'"'"'s fixes (agentic/dev/mlt): a private libmlt in the bundle, loaded before the Craft one
       "$SRC/agentic/dev/mlt/build-mlt.sh" "$BLD/mlt" "$app" "$KDEROOT" "$app/MacOS/kdenlive" "$BLD/bin/kdenlive_render" \
         || { echo "PRIVATE MLT FAILED"; return 1; }

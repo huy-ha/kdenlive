@@ -205,3 +205,11 @@ Everything per pixel uses only these operations: 3x3 matrices, `pow`, `log2`, `e
 - `white_shift_matrix`, `white_balance_matrix` and the three zone matrices are 3x3 constants.
 - The three-way balance is a per-pixel weighted sum of three matrices.
 - The look hook (`looks.apply_look`) must be ported separately.
+
+## Recipe looks (README 17)
+
+When a grade's `look` is a recipe look (`"type": "recipe"`, by reference or inline), `grade_stages` develops the
+technical base's scene stage (the grade with saturation, contrast, shadows and highlights trims neutral) with
+`recipe.develop` instead of layers C-E; `strength` mixes the result with the technical base's display code.
+`recipe_look(look)` tells. A 65-point LUT of it is less exact than of an ordinary grade (mean 1.2, p99 10 ten-bit codes
+on camera colours): the recipe has kinks (black anchor clamp, hard display white, the display gamma near black).

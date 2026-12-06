@@ -216,15 +216,16 @@ def crop_filter(w, h, sq, canvas_aspect):
     return ''
 
 
-def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True):
+def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, pre=''):
     """Everything from the decoded log picture to 10-bit BT.709 video-range Y'CbCr. `snippet` is looks.filtergraph()
-    output ('' or ',...,'), spliced verbatim after lut3d where frames are gbrp16le display code values."""
+    output ('' or ',...,'), spliced verbatim after lut3d where frames are gbrp16le display code values. `pre` is
+    looks.prefilter() output ('' or '...,'), spliced verbatim before lut3d on the gbrp16le log picture ([recipe])."""
     parts = [p for p in (dn, crop) if p]
     parts.append('scale=%d:%d:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:in_range=pc:out_range=pc' % (cw, ch))
     parts.append('format=gbrp16le')
     if deband:
         parts.append(DEBAND)
-    chain_head = ','.join(parts) + ',lut3d=file=%s:interp=tetrahedral' % lut
+    chain_head = ','.join(parts) + ',' + (pre or '') + 'lut3d=file=%s:interp=tetrahedral' % lut
     tail = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p10le'
     if grain:
         tail += ',noise=c0s=%d:allf=t' % grain
@@ -324,16 +325,18 @@ def main():
         dur = float(nfr / FPS_F)
         gid, g, look = effective_grade(grades, s, a.look, a.look_strength, gamma)
         lut = lut_for(a.out, gid, g, look, a.lut_size, a.headroom == 'on', lut_cache)
-        snippet = ''
+        snippet = pre = ''
         if look is not None:
             look_mod = look_mod or cs.load_look_module()
             snippet = look_mod.filtergraph(look, cw, ch)      # integration point: looks.filtergraph(look, width, height)
+            if hasattr(look_mod, 'prefilter'):
+                pre = look_mod.prefilter(look, g, cw, ch)     # [recipe] the photo recipe's local Highlights (before the LUT)
         sq = float(squeeze.get(s['clip'], 1.0))
         iso = c['camera_settings_at_start'].get('iso')
         dn = denoise_filter(iso, a.denoise)
         deband = a.deband == 'on' or (a.deband == 'auto' and bool(dn))
         chain = picture_chain(dn, crop_filter(c['width'], c['height'], sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
-                              a.headroom == 'on')
+                              a.headroom == 'on', pre=pre)
         gain = audio_gain(c, s.get('audio', 'keep'))
         gd = cs.validate_grade(g)[0]
         plan.append({'n': i + 1, 'clip': s['clip'], 'grade': gid, 'in_s': s['in_s'], 'out_s': s['out_s'], 'frames': nfr, 'start_frame': start_frame,

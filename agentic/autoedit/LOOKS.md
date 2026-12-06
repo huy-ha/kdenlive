@@ -225,3 +225,13 @@ above max(before, white) beyond 3/65535 (rounding of W in the check), mean bias 
 Glow and grain below the ceiling are unchanged (same blends as before). Hue-curve chart panels now autoscale.
 Known, left as is: OkLab uses Ottosson's published sRGB matrices (10 digits); colour-science's XYZ route differs by up to
 1.2e-4 (its own D65 / XYZ matrices), invisible.
+
+## Recipe looks (the artist's photo edits)
+
+A look with `"type": "recipe"` (recipe.py, README 17) is not an OkLab layer on display light: it replaces the engine's
+creative layers with a port of the artist's photo editor's develop pass (controls under `recipe`, the camera profile under
+`profile`). `apply_look` refuses it; use it as a grade's look (colorsci routes it). Its `spatial` may hold
+`local_highlights` (applied BEFORE the LUT: `looks.prefilter(look, grade, w, h)` returns the ffmpeg piece, spliced with
+`render.picture_chain(pre=...)`) besides `glow` and `grain` (after the LUT, as above; the ceiling guard uses display
+white). `spatial.grain.asked: true` marks grain the artist asked for: with the preference "no added grain" on
+(artistprefs.py) `load_look` and `filtergraph` leave every other look's grain out.

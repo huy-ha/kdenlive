@@ -895,9 +895,43 @@ def grade_stages(code, grade):
     """Intermediate images for analysis tools: 'scene' (working-space Rec.2020 scene-linear after layer B),
     'display_linear' (linear Rec.709 display light after layer C), 'code' (final display code values)."""
     g = prepare_grade(grade)
+    rl = recipe_look(g['look'])
+    if rl is not None:
+        # [recipe] the artist's photo recipe replaces layers C-E: it develops the technical base's scene light
+        # (recipe.py); its strength mixes with the technical base's own display code
+        import recipe as rc
+        base = {k: v for k, v in dict(g).items() if k != 'look'}
+        tb = prepare_grade(rc.technical_base(base))
+        scene = apply_scene_grade(camera_to_working(code, tb['gamut'], tb['black'], tb['flare'], tb, prepared=True), tb, prepared=True)
+        lin = rc.develop(scene, rl)
+        out = rc.display_code(lin, tb['display_gamma'])
+        s = float(rl.get('strength', 1.0))
+        if s != 1.0:
+            out = np.clip(_mix_code(grade_stages(code, base)['code'], out, s), 0.0, 1.0)
+        return {'scene': scene, 'display_linear': lin, 'code': out}
     scene = apply_scene_grade(camera_to_working(code, g['gamut'], g['black'], g['flare'], g, prepared=True), g, prepared=True)
     disp = display_render(scene, g, prepared=True)
     return {'scene': scene, 'display_linear': disp, 'code': display_finish(disp, g, prepared=True)}
+
+
+def _mix_code(a, b, s):
+    return a + s * (b - a)
+
+
+def recipe_look(look):
+    """[recipe] The full recipe look (with the reference's strength) when a grade's look is a recipe look, else None."""
+    if look is None:
+        return None
+    if isinstance(look, dict) and look.get('type') == 'recipe':
+        return look
+    if isinstance(look, dict) and set(look) <= {'name', 'file', 'strength'}:
+        try:
+            full, s = load_look_module().resolve_look(look)
+        except Exception:  # noqa: BLE001  (the ordinary look path reports a bad reference)
+            return None
+        if isinstance(full, dict) and full.get('type') == 'recipe':
+            return dict(full, strength=s)
+    return None
 
 
 def grade_transform(code, grade):

@@ -283,6 +283,75 @@ Reproductions in `scratchpad/colorist/test-render/r2_*` (smoke test `r2_smoke.py
   per channel (lutrgb), so saturated glow pixels above 94 % can shift hue slightly; headroom() itself scales by max(R,G,B).
 - qc.py `--step` cost is documented (above and in `--help`); the decode itself was not made cheaper.
 
+## Fast export (`fastexport.py` + `native/`, 2026-12-06)
+
+The export of whole graded clips ("export from the chat") runs through `fastexport.py`; API, design and the interface
+for the export feature: `src/agent/README.md` section 16 and the module's docstring. Two engines, one picture:
+
+```
+metal:  AVAssetReader (VideoToolbox decode, 4:2:2 10-bit full range, zero copy into Metal textures)
+        -> k_main: chroma upsampling + BT.709 to RGB16 exactly as swscale (lanczos3, phase 1/4) -> tetrahedral LUT(s),
+           N white-balance nodes mixed per frame (sendcmd's rule) -> glow bright pass
+        -> glow blur (ffmpeg gblur's recursive filter, at 1/f resolution) -> grain (vf_noise statistics) -> screen,
+           grain-merge, the look's white limiter, the headroom knee -> RGB16 to 4:2:0 10-bit video range (swscale's
+           bicubic chroma) written into the encoder's own buffers
+        -> AVAssetWriter HEVC Main10 hvc1 (gop 12, no reordering, quality q/100, fast mode unless "best")
+        -> ffmpeg remux: camera sound stream-copied, metadata copied, BT.709 tags
+ffmpeg: the render.py chain (render.picture_chain + looks.filtergraph) with -c:a copy, when the source is not 10-bit
+        4:2:2 full range at canvas size, or the chain has a step the kernels lack (denoise, deband, crop, curves ...),
+        or the tool is not built.
+```
+
+Pieces of at least 20 s are cut on the 12-frame GOP grid and encoded by two sessions at once, joined by stream copy
+(same frames as one session; the hardware encoder itself is not bit-deterministic: two identical runs can differ by codec noise on some frames, so compare pictures, not bytes). The native tool: `native/build.sh OUTDIR` (swiftc, 2 s), run by
+`agentic/dev/build.sh bundle` into the app's `Contents/MacOS`; Kernels.metal is compiled at start (0.4 s).
+
+Exactness (`agentic/dev/tooltests/exportspeed.py`, synthetic 1080p 10-bit 4:2:2, Metal output dumped before the encoder
+against ffmpeg's uncompressed output of the same graph, grain off; the lab notebook measured the same on the
+filmmaker's 4K clips: Y identical on 98.9 % of pixels, max 1 code):
+
+| case | Y mean / p99.9 | Cb, Cr p99.9 |
+|---|---|---|
+| strong glow (threshold 0.45), full-resolution glow | 0.079 / 1 | 1 / 1 |
+| three white-balance nodes mixed | 0.015 / 1 | 1 / 1 |
+| wide glow (honey-like: 0.55, radius 28), full resolution | 0.009 / 1 | 1 / 1 |
+| same, glow at 1/2 (automatic), away from the border | 0.010 / 1 | 1 / 1 |
+| same, glow at 1/2, whole frame | 0.018 / 4 | 1 / 1 |
+
+The glow is the one place where speed and exactness trade. ffmpeg's recursive blur treats the picture border
+differently at each resolution (simulated in 1D: a bright area touching the border differs by 0.8 % of the glow's peak
+at 1/4, 0.05 % away from the border), so a reduced-resolution glow departs by a few codes within two blur widths of the
+border when bright light touches it; elsewhere it is exact. `glow_scale='auto'` (default) keeps the blur at least 12
+pixels wide at the reduced size (4K honey glow, sigma 56: 1/4; 4K warm-pastel, 36: 1/2; 1080p: mostly full);
+`glow_scale=1` is exact everywhere and costs about half the speed at 4K with a glow look (synthetic 4K 10 s, honey-like
+glow, fast encode: 2.6 to 2.8x against 5.7x realtime).
+
+Speed (M3 Max, load 4 to 10, wall time from start to the checked file, including LUT bake, sound remux and checks):
+
+| piece | Metal | ffmpeg chain |
+|---|---|---|
+| FX3 6 s 4K, warm-pastel (glow + grain), fast encode | 1.6 to 2.3 s (2.6 to 3.7x) | 14.2 to 16.3 s (0.37 to 0.42x) |
+| same, glow at full resolution | 2.7 s (2.2x) | |
+| same, best encode | 1.9 to 2.0 s (3.0x) | |
+| synthetic 10 s 4K, honey-like glow, fast encode | 1.7 s (5.7x) | |
+| synthetic 6 s 1080p, glow | 0.7 to 1.0 s (6 to 9x) | 2.9 to 3.3 s (1.8 to 2.1x) |
+
+Short clips are dominated by about 1 s of fixed cost; long ones approach the encoder's ceiling (lab notebook: 4 to 6x
+realtime on 30 s pieces, ~150 frames/s of 4K Main10 in fast mode).
+
+Size: grain dominates (noise does not compress). FX3 6 s 4K, video bit rate: no grain 15.5 to 17 Mb/s at q70, 56 at
+q82; warm-pastel grain 80 at q70, 227 at q82. The fast encoder mode is 0.5 % smaller at -0.05 dB.
+
+Estimates before an export (`fastexport.estimate`, the speed book): seeded from the notebook and these numbers (with a
+wider range), then from this Mac's own exports. On the 6 s clip: first export, lab estimate 1.5 to 3.1 s / 31 to 91 MB,
+took 2.3 s / 60 MB; then measured estimates 1.6 to 3.1 s / 46 to 77 MB, took 1.7 s / 60 MB; ffmpeg lab 11.8 to 33 s,
+took 16.3 s. Exports shorter than 2 s are left out of the rates (one 1-frame sample once stretched a 3 s estimate to
+0.5 to 30 s).
+
+Safety: `out` equal to the source is refused; a file that fails its checks is deleted, never named; sources without
+sound go through both engines; temp files live in `~/Library/Caches/kdenlive/agentic/fastexport`, except the hidden
+`.<name>.partial.<ext>` beside the output, cleared by the next run of the same output if the app was killed.
+
 ## Notes for engineers building on this
 
 - Grade integration: `cs.load_grades`, `cs.validate_grade`, `cs.bake_lut(grade, size)`, `cs.write_cube`,
