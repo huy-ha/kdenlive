@@ -22,6 +22,10 @@ Markers in the artist's words, or in the file named by KDL_STANDIN_CONTROL, chan
   [standin:gain]   sets a gain on clip 1's audio (the editor must route it into the proposal)
   [standin:forbidden] tries task.start, history.undo_task and grade.apply_option (all must be refused)
   [standin:slow]   doubles the duration
+  [standin:lookwords] studies the footage and authors three looks (warm soft, honey with glow, and one that clips
+                   on purpose, which the checks must refuse) with looks.study / looks.author for the shoot named after
+                   "shoot=" in the words (default: the open cut)
+  [standin:refine=WORDS] refines the film look named after "look=" with WORDS (looks.refine)
   [standin:normalize] FIRST edit is audio.normalize (must open the proposal, never touch the original), then tries
                    audio.normalize_document and audio.normalize scope document (both must be refused)
 """
@@ -185,6 +189,7 @@ def run(first):
         sys.stdout.flush()
         os._exit(3)
     did = []
+    looks_said = []  # looks are not made in a version: their own closing words
     if "[standin:normalize]" in words:
         ok, res = tool("audio.normalize", {})
         did.append("normalised the sound" if ok else "could not normalise: %s" % res)
@@ -204,7 +209,39 @@ def run(first):
         for name, args in (("task.start", {"brief": "x"}), ("history.undo_task", {}), ("grade.apply_option", {"option": 1})):
             ok, res = tool(name, args)
             did.append("%s %s" % (name, "ran" if ok else "was refused"))
-    if mode == "options":
+    if "[standin:lookwords]" in words:
+        import re as _re
+        where = {}
+        m = _re.search(r"shoot=([^\]\s]+)", words)
+        if m:
+            where["shoot"] = m.group(1)
+        tool("looks.study", dict(where))
+        soft = {"tone": {"strength": 1.0, "contrast": 0.96, "black": 0.02, "ceiling": 0.94, "softness": 0.6},
+                "tint": {"strength": 1.0, "points": [{"at": 0.0, "hue": 75, "chroma": 0.0}, {"at": 0.5, "hue": 78, "chroma": 0.008}, {"at": 1.0, "hue": 82, "chroma": 0.01}]},
+                "skin": {"strength": 1.0, "hue": 38, "width": 64, "limit": 0.01}}
+        honey = {"tone": {"strength": 1.0, "contrast": 1.03, "pivot": 0.42, "mid_lift": 0.035, "black": 0.03, "ceiling": 0.92, "softness": 0.7},
+                 "tint": {"strength": 1.0, "points": [{"at": 0.0, "hue": 75, "chroma": 0.0015}, {"at": 0.5, "hue": 86, "chroma": 0.016}, {"at": 1.0, "hue": 88, "chroma": 0.019}]},
+                 "saturation": {"strength": 1.0, "vs_lum": [[0.0, 0.8], [0.5, 1.03], [1.0, 0.8]]},
+                 "skin": {"strength": 1.0, "hue": 38, "width": 64, "limit": 0.01},
+                 "spatial": {"glow": {"amount": 0.28, "threshold": 0.55, "radius": 28, "tint": [1.0, 0.9, 0.76]}}}
+        harsh = {"tone": {"strength": 1.5, "contrast": 2.0, "pivot": 0.5, "black": 0.0, "ceiling": 1.0, "softness": 0.0},
+                 "tint": {"strength": 1.5, "points": [{"at": 0.0, "hue": 30, "chroma": 0.05}, {"at": 1.0, "hue": 30, "chroma": 0.05}]}}
+        ok, res = tool("looks.author", dict(where, words=words.split("[standin")[0].strip()[-200:] or "warm and soft", looks=[
+            {"name": "Soft", "feel": "Gentle and warm, like a quiet morning.", "technical": "A touch less contrast, lifted blacks, a light amber tint.", "look": soft},
+            {"name": "Honey", "feel": "Clearly warm and soft, highlights melt into a honey haze.", "technical": "Honey tint in mids and highlights, cream white at 92 %, a wide warm glow.", "look": honey},
+            {"name": "Harsh", "feel": "Hard and red.", "technical": "Doubled contrast and a heavy red tint.", "look": harsh}]))
+        made = len(res.get("looks", [])) if ok and isinstance(res, dict) else 0
+        shown = ok and isinstance(res, dict) and res.get("offered") is True
+        looks_said.append("I made %d new looks to compare; you choose" % made if made and shown
+                          else "I couldn't make the new looks: %s; nothing changed" % (res if not ok else "none could be shown"))
+    if "[standin:refine=" in words:
+        import re as _re
+        rw = _re.search(r"\[standin:refine=([^\]]+)\]", words).group(1)
+        m = _re.search(r"look=([^\]\s]+)", words)
+        ok, res = tool("looks.refine", {"look": m.group(1) if m else "honey", "words": rw})
+        looks_said.append("the look is %s now, next to the one before; you choose" % rw if ok and isinstance(res, dict) and res.get("offered")
+                          else "I couldn't refine the look; nothing changed")
+    if mode == "options" and "[standin:lookwords]" not in words and "[standin:refine=" not in words:
         tool("grade.options", {}, real=False)
         did.append("prepared options to choose from")
     if not wait():
@@ -216,6 +253,15 @@ def run(first):
     boundary()
     if "[standin:fail]" in words:
         result(False, "error_max_budget_usd", "")
+        T.running = False
+        return
+    if looks_said and not did:
+        summary = "; ".join(looks_said) + "."
+        summary = summary[:1].upper() + summary[1:]
+        if T.steers:
+            summary += " I also took your note into account: %s." % T.steers[-1].replace("[The artist adds, while you work:]", "").strip()[:80]
+        text_block(summary)
+        result(True, "success", summary)
         T.running = False
         return
     summary = "In a new version, I %s." % (" and ".join(did) or "looked through the cut")

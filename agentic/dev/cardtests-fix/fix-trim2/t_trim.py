@@ -267,7 +267,7 @@ try:
             cached = ((p2.get('cachedFrames') or pl.get('frames') or [{}])[0].get('src', '') or '').replace('file://', '')
             got = fr[0].get('src', '').replace('file://', '') if fr else ''
             dd = compare.diff(cached, got)['mae'] if cached and got else None
-            check(dd is not None and dd > 8, '9 g4-7: the rendered frame shows the effects (differs from the cached frame by %s)' % dd, (cached, got))
+            check(dd is not None and dd > 8 and cached != got, '9 g4-7: the rendered frame shows the effects (differs from the cached frame by %s)' % dd, (cached, got))
             check(chat.card_eval(cid, 'card.canEdit') is True, '9 g4-7: the card is editable once the frames are in')
         else:
             check(not p2.get('framesRendered') and not p2.get('otherEffects') and fr, '9 g4-7: a clip without effects keeps the cached frames (fast)', p2.get('otherEffects'))

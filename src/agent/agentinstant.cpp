@@ -631,8 +631,10 @@ Action looksDefault(const View &v)
     }
     Action a;
     a.local = true;
-    a.intent = QStringLiteral("card.looks");
-    a.tool = QStringLiteral("grade.options");
+    // [lookfix] the Looks launcher, /looks and "show me a few looks" open the compare view (README 16): the looks at the
+    // same moments, full quality (grade.compare posts the grade options as a look-compare card)
+    a.intent = QStringLiteral("card.compare");
+    a.tool = QStringLiteral("grade.compare");
     a.target = QStringLiteral("sequence");
     a.what = QStringLiteral("looks for %1").arg(v.sequence.isEmpty() ? QStringLiteral("the cut") : QStringLiteral("\"%1\"").arg(AgentTools::cutLabel(v.sequence)));
     return a;
@@ -891,6 +893,10 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
     if (name == QLatin1String("looks") || name == QLatin1String("options")) {
         return looksDefault(v);
     }
+    // [compare] the looks at the same moments of the open cut, full quality (README 16)
+    if (name == QLatin1String("compare")) {
+        return looksDefault(v);
+    }
     if (name == QLatin1String("footage") || name == QLatin1String("library")) { // "library": a silent old spelling
         return libraryDefault(v);
     }
@@ -963,6 +969,7 @@ QJsonArray commands(const View &v)
         {"levels", "Levels", "/levels [n|music]", "Levels of the selected shots, or of the whole cut", true, "⌥⌘3"},
         {"looks", "Looks", "/looks", "Looks for the cut: you choose", true, "⌥⌘4"},
         {"footage", "Footage", "/footage", "Show your footage", true, "⌥⌘5"},
+        {"compare", "Compare looks", "/compare", "A few looks at the same moments, full quality: you choose", false, ""},
         // room for Stabilise: {"stabilise", "Stabilise", "/stabilise [n]", "...", true, "⌥⌘6"},
         {"undo", "Undo", "/undo", "Undo your last step", false, "⌘Z"},
         {"redo", "Redo", "/redo", "Redo", false, "⇧⌘Z"},
@@ -1055,6 +1062,15 @@ Action recognise(const QString &textIn, const View &v)
         }
     } else {
         t = parts.value(0);
+    }
+    // [lookfix] the plain ways of asking to compare looks ("compare looks", "show me a few looks"): the look-compare card;
+    // before the word check, so only these phrasings are taken (a lone "compare" or "few" still goes to the chat agent)
+    static const QList<QPair<QRegularExpression, QString>> lookPhrases{
+        {QRegularExpression(QStringLiteral("\\b(?:a few|a couple of|couple of|some|several) looks\\b")), QStringLiteral("looks")},
+        {QRegularExpression(QStringLiteral("\\bcompar(?:e|ing) (?:the |some |a few |a couple of )?looks\\b")), QStringLiteral("show looks")},
+    };
+    for (const auto &j : lookPhrases) {
+        t.replace(j.first, j.second);
     }
     // typos (at most one, only toward a domain word, only when the word is not English)
     QStringList toks = t.split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -1573,6 +1589,8 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                     reply = QStringLiteral("Colour controls for %1.").arg(run.action.what);
                 } else if (in == QLatin1String("card.audio")) {
                     reply = QStringLiteral("Levels for %1.").arg(run.action.what);
+                } else if (in == QLatin1String("card.compare")) {
+                    reply = QStringLiteral("Here are the %1; you choose.").arg(run.action.what);
                 } else if (in == QLatin1String("card.looks")) {
                     reply = QStringLiteral("Here are the %1; you choose.").arg(run.action.what);
                 } else if (in == QLatin1String("card.library")) {

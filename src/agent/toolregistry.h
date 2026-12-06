@@ -34,6 +34,14 @@ struct ToolContext
     QString role;
     /** [two-tier] set by ToolRegistry::call for a call made inside another tool's handler (not serialised) */
     bool nested = false;
+    /** [lookfix] set by the registry on the context it hands to a tool's handler: that tool's name. A call made with that
+        context (also later, from an async callback, when the handler stack is empty) is made on behalf of a tool that
+        already passed the role filter, so the role filter is not applied again. Never serialised, never from a client */
+    QString via;
+    /** [lookfix] a step a tool runs on its caller's word (setup.steps: the caller names the tools): checked as the
+        caller's own call (role filter, look guard, version guard), whatever via / nested say. Cleared for the step's
+        handler's own calls. Never serialised, never from a client */
+    bool asCaller = false;
     /** filled in by the registry: unique id of this call (also used in the trace) */
     QString callId;
 

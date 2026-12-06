@@ -238,7 +238,7 @@ qt_add_resources(kdenlive "agentqml" PREFIX "/agent" BASE "agent/qml" FILES ${AG
 qt_add_resources(kdenlive "agentprompts" PREFIX "/agent/prompts" BASE "agent/prompts" FILES agent/prompts/chat_system.md agent/prompts/editor_system.md)
 # the grade preview's fragment shader (GradedFrame.qml loads qrc:/agent/shaders/lut3d.frag.qsb)
 find_package(Qt${QT_MAJOR_VERSION} REQUIRED COMPONENTS ShaderTools)
-qt_add_shaders(kdenlive "agentshaders" GLSL "300es,330" PREFIX "/agent" BASE agent FILES agent/shaders/lut3d.frag)
+qt_add_shaders(kdenlive "agentshaders" GLSL "300es,330" PREFIX "/agent" BASE agent FILES agent/shaders/lut3d.frag agent/shaders/lookfx.frag)
 # the built-in agent's MCP bridge lives next to the application executable
 add_subdirectory(agent/mcpbridge)
 add_dependencies(kdenlive kdenlive_agent_mcp)

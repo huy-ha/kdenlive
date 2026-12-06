@@ -132,7 +132,7 @@ def main():
     ui.shot("composer-launchers.png")
 
     # ---- launchers (pointer clicks)
-    expect = {"trim": "trim", "colour": "color", "levels": "audio", "looks": "grade-options", "footage": "library"}
+    expect = {"trim": "trim", "colour": "color", "levels": "audio", "looks": "look-compare", "footage": "library"}
     for rep in range(a.repeat):
         for name, card in expect.items():
             if rep > 0 and name in ("looks",):

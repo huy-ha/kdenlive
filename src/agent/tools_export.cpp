@@ -18,11 +18,11 @@
 //   export.show  {jobId, play?, file?}   shows the result in the Finder, or plays it (the artist's click)
 //   export.share {}           the toolbar's Share in the Chat workspace and /share: the card for the open cut
 //   export.change {jobId?, only?, first?, stopAfterCurrent?, everything?}   re-scopes a running (or stopped) export:
-//                             "just the piano clips", "do the baby clips first", "stop after this one" (README 15.7)
+//                             "just the piano clips", "do the baby clips first", "stop after this one" (README 15.5.6)
 //   export.after_look {what?, shoot?, clipIds?, all?, preset?, optionsCard?}   the second half of "grade them, then export": remembered;
-//                             when the artist chooses a look the export card appears by itself with the plan (15.8)
+//                             when the artist chooses a look the export card appears by itself with the plan (15.5.7)
 //
-// An export belongs to the app (README 15.6): at quit it is stopped cleanly (finished shots kept); export.py also stops
+// An export belongs to the app (README 15.5.4): at quit it is stopped cleanly (finished shots kept); export.py also stops
 // by itself when the app is gone (a crash, a forced kill), and stops what it started; after a restart the card finds the
 // real state from the state file and the process (running, stopped, finished, failed) and offers Resume.
 //

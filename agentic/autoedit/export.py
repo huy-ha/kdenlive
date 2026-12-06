@@ -531,7 +531,7 @@ def load_speeds(job):
 
 
 def record_speed(job, key, per_s=None, start_s=None, bytes_per_s=None):
-    """Measured speed per engine (README 15.6): kept between exports, the newest measurement weighs half."""
+    """Measured speed per engine (README 15.5.3): kept between exports, the newest measurement weighs half."""
     sp = load_speeds(job)
     r = sp.get(key, {})
     for k, v in (('per_s', per_s), ('start_s', start_s), ('bytes_per_s', bytes_per_s)):

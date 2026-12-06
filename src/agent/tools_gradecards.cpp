@@ -408,6 +408,12 @@ QString latestOpenOptionsCard(qint64 sinceMs)
     }
     return best;
 }
+// [lookwords] the built-in looks, for looks.list
+QJsonArray builtInLooks()
+{
+    return lookList();
+}
+
 void registerGradeCardTools()
 {
     TR *r = TR::self();
@@ -433,7 +439,10 @@ void registerGradeCardTools()
                               {QStringLiteral("clipIds"), TR::array(TR::integer(), QStringLiteral("only these timeline clips (the selected shots, or one shot): the "
                                                                                                      "card shows them and choosing a row applies to them only"))},
                               {QStringLiteral("looks"), TR::array(TR::str(), QStringLiteral("look names (default: all)"))},
-                              {QStringLiteral("title"), TR::str()}});
+                              {QStringLiteral("title"), TR::str()},
+                              // [compare] grade.compare posts the same options as a look-compare card with its frames (README 16)
+                              {QStringLiteral("card"), TR::str(QStringLiteral("grade-options (default) or look-compare"))},
+                              {QStringLiteral("extra"), TR::obj({}, {}, QStringLiteral("more payload fields for the card"))}});
     // GO-8: an argument this tool does not know (a misspelt clipIds) is an error, never silently the whole sequence
     options.schema.insert(QStringLiteral("additionalProperties"), false);
     options.effect = ToolSpec::View;
@@ -583,6 +592,12 @@ void registerGradeCardTools()
                               l.value(QLatin1String("description")).toString().section(QLatin1Char('.'), 0, 0), QStringLiteral("look"),
                               QJsonObject{{QStringLiteral("name"), l.value(QLatin1String("name"))}, {QStringLiteral("strength"), 1.0}});
                 }
+                // [lookwords] the film's own looks named in `looks` ("honey", "honey@2"), referred to by their version's file
+                for (const QJsonValue &v : filmLookOptions(libraryRoot(), wanted)) {
+                    const QJsonObject l = v.toObject();
+                    addOption(QStringLiteral("look:") + l.value(QLatin1String("name")).toString(), l.value(QLatin1String("title")).toString(),
+                              l.value(QLatin1String("description")).toString(), QStringLiteral("look"), l.value(QLatin1String("look")).toObject());
+                }
                 const QString seqName = seq.value(QLatin1String("name")).toString();
                 const auto &prof = pCore->getCurrentProfile();
                 const double frameAspect = double(prof->width()) * prof->sar() / qMax(1, prof->height());
@@ -604,7 +619,7 @@ void registerGradeCardTools()
                         target.insert(QStringLiteral("label"), QStringLiteral("the new version"));
                     }
                 }
-                const QVariantMap payload{
+                QVariantMap payload{
                     {QStringLiteral("title"), args.value(QLatin1String("title")).toString(QStringLiteral("Looks"))},
                     {QStringLiteral("scene"), AgentTools::cutLabel(seqName)},
                     {QStringLiteral("clips"), clips.toVariantList()},
@@ -613,7 +628,14 @@ void registerGradeCardTools()
                     {QStringLiteral("sequence"), seq.value(QLatin1String("uuid")).toString()},
                     {QStringLiteral("frameAspect"), frameAspect},
                     {QStringLiteral("tools"), TR::self()->names()}};
-                const QString cardId = ChatController::self()->postCard(QStringLiteral("grade-options"), payload, {{QStringLiteral("taskId"), reply.context().taskId}});
+                // [compare] the same options, shown by the look-compare card at the frames grade.compare picked
+                const bool compare = args.value(QLatin1String("card")).toString() == QLatin1String("look-compare");
+                const QVariantMap extra = args.value(QLatin1String("extra")).toObject().toVariantMap();
+                for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
+                    payload.insert(it.key(), it.value());
+                }
+                const QString cardId = ChatController::self()->postCard(compare ? QStringLiteral("look-compare") : QStringLiteral("grade-options"), payload,
+                                                                        {{QStringLiteral("taskId"), reply.context().taskId}});
                 shownAt().insert(cardId, QDateTime::currentMSecsSinceEpoch());
                 exportOptionsShown(cardId, reply.context().taskId); // [sharefix]
                 {
@@ -722,6 +744,7 @@ void registerGradeCardTools()
             }
             ChatController::self()->updateCard(cardId, {{QStringLiteral("applied"), QVariantMap{{QStringLiteral("option"), option.value(QLatin1String("id")).toString()},
                                                                                    {QStringLiteral("clips"), n}}}});
+            noteFilmLookChosen(option.value(QLatin1String("look")).toObject()); // [lookwords] the artist's choice is their own look
             showSequenceInViewer(c.proposalId.isEmpty() ? seq : QString(), c);
             exportLookChosen(c, cardId); // [sharefix] the "then export" waiting on THIS card shows its card now
             reply.ok(QJsonObject{{QStringLiteral("applied"), true}, {QStringLiteral("option"), option.value(QLatin1String("id"))}, {QStringLiteral("clips"), n}});

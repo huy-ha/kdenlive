@@ -70,6 +70,8 @@ void registerAll()
     registerShootTools();
     registerGradeCardTools();
     registerSetupTools();
+    registerLookFrameTools();
+    registerLookWordTools();
     registerKeepAndGuardTools();
     installDocumentSwitching();
 }

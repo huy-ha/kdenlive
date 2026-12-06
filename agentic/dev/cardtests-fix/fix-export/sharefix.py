@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 huy-ha
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-"""Export from the chat, the verifier's findings fixed (README 15.6 to 15.9), in the app, on synthetic footage:
+"""Export from the chat, the verifier's findings fixed (README 15.5.4 to 15.5.7), in the app, on synthetic footage:
 
   quit     the app quits while an export runs: nothing it started is left running; after a restart the card says it
            stopped when the app closed (not "Shot 2 of 4 · about 31 s left"), offers Resume, and Resume finishes it

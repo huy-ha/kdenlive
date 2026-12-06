@@ -1601,3 +1601,126 @@ copy is caught; failure sentences with the raw cause apart; only / first / stop 
 leaves no process and a "stopped when the app closed" state; presets, `make_picture`'s signature, the remembered
 speed); `agentic/dev/cardtests-fix/fix-export/sharefix.py` (in the app: quit and a SIGKILL during an export, restart,
 Resume; a moved camera file; export.change; export.after_look then a chosen look; `--agent` for the filmmaker's sentence).
+
+## 16. Comparing looks at the same frames (compare)
+
+The artist asks for "a few looks for the piano shoot"; the look-compare card shows the choices at exactly the same
+informative frames, at full quality, and the artist chooses.
+
+1. **Informative frames** (`grade.frames`, Read, async; library `agentic/autoedit/lookframes.py pick`). From what
+   footage arrival cached (library.json and the one-per-second 960 px log JPEGs) it picks 5 (at most 9) sharp frames
+   with roles: `skin` (skin-coloured pixels near the centre, by measured colour only: red >= green >= blue in a hue /
+   saturation band; never who it is), `wide` (detail spread over the frame), `bright`, `dark`, `colour` (saturation
+   and mixed light), and `start` / `middle` / `end` of a long take (>= 40 s) whose light changes; then the most
+   different remaining frames. Sharp = at least 60 % of the clip's best gradient energy. No video decode: JPEGs read
+   at 1/8 scale (draft), at most 480 per call, measures cached in `DIR/lookframes/measures.json`. Each frame carries
+   `why` in film words. `shoot` matches a shoot's id or title, also "piano" or "piano shoot" for a title containing it;
+   `sequence` (alone) takes the cut's shots.
+2. **Full quality** (`grade.frames_full`, Read, async; `lookframes.py full`). Each exact frame decoded once from the
+   camera original (VideoToolbox, software fallback), 16-bit PNG still in the camera's log encoding, content-addressed
+   (source path + size + mtime + time) in `DIR/lookframes/full/`, bounded to 2 GB (least recently used out), up to 4
+   in parallel in a worker process; the result carries the frame's width and height.
+3. **The card** (`grade.compare`, View, async; offered to the chat agent; `/compare` in the composer). It picks the
+   frames (shoot, scene, clips, or the open cut's shots), starts the full-quality decode, and posts the grade-options
+   card's own options (`grade.options` with `card: "look-compare"` and `extra`: frames, frameBase, library) as a
+   `look-compare` card (`cards/LookCompareCard.qml`, `views/grade/LookPicture.qml`). When the decode finishes it
+   writes `frames[i].full` (+ `fullWidth`, `fullHeight`) into the payload; `lookframes.py describe` then measures every
+   option on the same frames with the same grades (17-point tables) and stores with each option `feel` (one sentence:
+   a measured head, warm / cool, punchy / soft, quiet / rich, and the trait in which this look stands out among the
+   ones shown, never contradicting the base), `technical` (contrast, blacks, whites, saturation, balance, glow, grain
+   against the base), `spatial` (glow, grain, the look's white) and `measured`; plus `recommended` (never the base: no
+   new clipping or crushing, skin closest to its natural hue band, then the clearest change) and `recommendedWhy`. An
+   agent may pass its own `lines {option: {feel, technical}}`. While they are measured the rows say so in the same
+   two lines (nothing changes height).
+   * Pictures: one `LutSource` per (option, shot) through GradeService and `lut3d.frag`; the shown one is baked first,
+     the rest right after, so switching is a texture change (measured 6-11 ms from the key to the frame). The small
+     cached frame shows at once; the full-quality frame (decoded whole, shared through the image cache) covers it in
+     the same rectangle when ready. Glow and grain: `shaders/lookfx.frag` on a mipmapped `ShaderEffectSource` of the
+     graded picture (bright pass, blur, tint, screen with the look's amount; monochrome grain, std about 0.6 x amount at
+     the look's size at 1080 lines; the ceiling guard of `looks.filtergraph`). It approximates the render: the bright
+     pass is taken on blurred taps, so the glow around small bright points is a little weaker, and the grain is static.
+   * Keys (`takesKeys`, `takesLetters`): 1-9 a look, Up / Down the look, Left / Right the moment, B held (or the Before
+     button held) the technical base, G side by side, Z 100 % (one full-frame pixel per device pixel; a drag pans,
+     one position shared by every look), Escape leaves 100 % or side by side, Return uses the shown look.
+   * Using a look: `grade.apply_option` with the card's id (the grade-options apply path: the shots shown get the
+     exact grade, the others their own base with the look; one undo step, the artist's act). `payload.applied` marks
+     the row "In use"; after an undo (`targetUpdated` -> `grade.get`) the mark goes.
+   * Timings kept on the card for checks: `lcFirstPictureMs`, `lcFullMs`, `lcLastSwitchMs`, `lcMaxGapMs` (longest
+     gap of a 16 ms timer in the first 4 s: a stall of the interface).
+
+Tests: `agentic/dev/tooltests/lookframes.py --out DIR [--socket S]` (synthetic 4K 10-bit HEVC: pick, full, describe);
+`agentic/dev/cardtests-fix/fix-compare/compare.py` (the card on five synthetic 4K 10-bit HEVC clips through the real
+ingest: open and timings, a cut's shots, the two lines, keys, side by side, 100 % and panning, glow and grain, use and
+undo, /compare; `--agent` also asks the chat agent).
+
+## 17. New looks from the artist's words (lookwords)
+
+"The baby's videos should feel warm and fuzzy and soft"; "the piano videos should feel cinematic and moody": the chat
+starts the editor agent in options mode; it makes two to four new looks for that footage and offers them in the
+look-compare card (16). Looks are offered, never applied by an agent; the artist chooses.
+
+Design. A look is data (`agentic/autoedit/LOOKS.md`); the agent writes it, a worker process checks it, the film keeps it:
+* Store: the film's own data, never the repository: `<library>/looks/<slug>/v<N>.json` (one immutable file per version;
+  a grade refers to it as `{"file": path, "strength"}`, so refining never changes a look already in use) and
+  `<library>/looks/index.json` (title, feel, technical, the artist's words, what it is for, the group made together,
+  `current`, `kept`, every version with its words and checks).
+* Checks (`lookauthor.py`, each a number in the result): `looks.validate` (format, ranges, no folding hue map or chroma
+  curve); a grey ramp stays in 0..1 and monotone; skin swatches (OkLCh h 45-60, C .04-.10) move at most 6 deg on the
+  vectorscope in the median, 10 at worst; on the informative frames through each frame's technical base: at most 0.5 %
+  more pixels with a channel at the top or bottom than the base, and masked skin (colour only, not clipped, some
+  colour) at most 10 deg away from where the base puts it unless it moves towards the skin-tone line (123 deg), and
+  within 12 deg of the line or no further than the base was. A look that fails is refused with its reasons, in words.
+* One writer at a time: `author`, `refine` and `keep` hold an exclusive lock on `looks/.lock` from reading the index
+  to saving it (the expensive checks run before it; bounded: `KDL_LOOK_LOCK_WAIT` s, default 30, then refused in film
+  words with nothing changed), write the index by rename (a temporary file per process), number a new version from the index as it is then and the files
+  on disk, and create a version file only if it does not exist (`os.link`), so parallel calls never lose a look or
+  rewrite a version. The C++ side never writes the index itself: a choice in the card goes through `lookauthor.py keep`.
+* No look without its checks on the footage: while any shot of that footage has no preview pictures yet, the looks
+  wait (up to `KDL_LOOK_FRAME_WAIT` s, default 20) and the chat says so ("Waiting for the new footage's pictures to be
+  ready before making the looks.", a status line that goes when the work ends; `lookauthor.py` signals the wait on
+  stderr). At the limit the checks run on the pictures that exist; with none the request is refused in film words
+  ("the footage is still being prepared ..."), nothing stored.
+* Tools (registry; the editor agent has all but `looks.keep`; the chat agent has `looks.list`):
+  - `looks.study {shoot|scene|clips|sequence}` (Read): the informative moments (16) through their technical base as one
+    picture (`image`), what each measures (blacks, whites, saturation, warmth, skin angle), the format in brief, an
+    example look and the limits.
+  - `looks.author {words, looks: [{name, feel, technical, look}], shoot|...}` (View): checks, stores, and offers the
+    ones that pass through `grade.compare` with `looks = ["slug@1", ...]` and the agent's own two lines; returns the
+    card id, the looks and `rejected [{name, why}]`.
+  - `looks.refine {look, words | edited | between [a, b] | back_to N}` (View): "warmer", "cooler", "more / less
+    contrast", "softer", "moodier", "brighter", "more / less glow", "more / less grain", "richer / quieter colour"
+    ("a bit" halves a step, "much" doubles it), a whole edited look, half way between two film looks, or back to an
+    earlier version. A new version is checked like author and offered next to the version before ("Honey · warmer",
+    "Honey · earlier") and the other looks made with it.
+  - `looks.list` (Read): the film's looks (kept first, with versions) and the built-in ones.
+  - `looks.keep {look, version?, name?}` (the artist's act; refused for actor agent). Choosing a film look in the card
+    (`grade.apply_option`) does the same: the film keeps it as the artist's own look (`noteFilmLookChosen`,
+    `by_use`). An undo of that step (the look-compare card sees the shots no longer carry the look's file) releases it
+    (`looks.keep {look, release: true}` puts back what was kept before) and the card no longer says "In use"; a redo
+    keeps it again.
+  - Every film look on a card reads with its authored lines (`filmLookLines`: the version's own, else the look's;
+    a refinement adds "Refined: warmer."), in `looks.refine`'s card and in any `grade.compare` with a film look.
+  - Calls made on behalf of a tool ("on behalf"): the registry hands each handler a context with `via` = the tool's
+    name (`ToolContext::via`, never serialised, never taken from a client). A call made with it, also later from an
+    async callback when the handler stack is empty, is that tool's business: the role filter and the bridge's offer
+    list are not applied again (the agent policy still is). So the chat agent's `grade.compare` ("use the honey look
+    here") posts its options through `grade.options`, while a direct `grade.options` from the chat agent stays refused.
+    The exception: a tool that runs steps its caller names (`setup.steps`) runs them with `ToolContext::asCaller`, so
+    each step is checked as the caller's own call (role filter, look guard, version guard): an agent cannot apply a
+    look, or reach a tool it is not given, by wrapping it in `setup.steps`.
+  - `looks.refine`'s card shows, next to the refined look and its earlier version, every sibling look with its earlier
+    version when that sibling was refined in the last 15 minutes ("warmer" on three looks: each sits next to the one
+    before). Keep by use is idempotent: a second use while one is waiting keeps the state from before the first.
+  - The Looks launcher (⌥⌘4), `/looks`, `/compare` and the plain phrasings "compare looks", "show me a few looks"
+    open the compare view (`grade.compare`, intent `card.compare`) from the instant layer, without a model.
+* `grade.options` / `grade.compare` take film looks by name in `looks`: "honey" (its current version), "Honey" or "the
+  honey look" (its title), "honey@2" (a version). "Use the honey look here" = `grade.compare {looks: ["honey"], shoot}`.
+* Prompts: the editor's "New looks from the artist's words"; the chat's OPTIONS rule for a described feeling and its
+  hands-on rule for a film look by name.
+
+Tests: `agentic/dev/cardtests-fix/fix-lookwords/lookwords.py [--standin] [--agent]` (synthetic 4K footage of the
+compare checks: study, author with one look that must be refused, refine by words / between / back, use and keep,
+reuse by name, an agent cannot keep, undo releases the use, parallel calls, the chat agent's grade.compare, footage not
+ready, footage whose pictures arrive while the looks wait (the chat line), the launcher and phrasings, eight writers
+at once and a held lock; `--standin` the scripted editor through task.start (markers `[standin:lookwords]`,
+`[standin:refine=WORDS]` in `standin_editor.py`); `--agent` once with the real editor agent).
