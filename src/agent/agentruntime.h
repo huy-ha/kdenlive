@@ -185,6 +185,7 @@ private:
     void finishTask(const QString &taskId, bool ok, const QString &error);
     void postProposal(const Task &t);
     void updateCard(const Task &t, const QVariantMap &patch, const QString &state = QString());
+    void syncBoard(const Task &t) const; // [duet] taskboard.h
     QJsonObject taskJson(const Task &t) const;
     Task *task(const QString &id);
     Task *running();

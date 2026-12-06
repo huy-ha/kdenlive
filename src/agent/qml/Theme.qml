@@ -12,21 +12,84 @@ import QtQuick
 QtObject {
     id: theme
 
+    // ======================================================================== variant (duet, DESIGN.md D1)
+    // Two variants of ONE design: "dark" is the default, "light" only when the artist chooses it (chat.appearance);
+    // the app never switches by itself. The picture's surround (well, pictureEdge) is neutral grey in both.
+    // the chat object: the application's root context property, or (in the standalone preview, where a singleton cannot
+    // see the host's ids) the one ChatView hands over at start
+    property var chatRef: null
+    readonly property var _chat: chatRef ? chatRef : (typeof chat !== "undefined" && chat ? chat : null)
+    readonly property bool light: _chat ? _chat.appearance === "light" : false
+    readonly property string variant: light ? "light" : "dark"
+    readonly property string productName: _chat && _chat.productName ? _chat.productName : ""
+
+    // ---- duet surfaces and conversation
+    readonly property color page: canvas                                  // the conversation's page
+    readonly property color cardSurface: panel                            // action cards
+    readonly property color cardBorder: hairlineStrong
+    readonly property color bubbleTheirs: light ? "#eeece8" : "#2f2e2c"   // the assistant's bubbles (left)
+    readonly property color bubbleMine: light ? "#f9cdb9" : "#5a2e1f"     // the artist's bubbles (right)
+    readonly property color bubbleMineText: light ? "#1f1e1d" : "#f3e7e1"
+    readonly property color primaryFill: light ? "#1f1e1d" : "#ece9e5"    // the ONE primary pill of a card
+    readonly property color primaryHover: light ? "#3a3836" : "#ffffff"
+    readonly property color primaryText: light ? "#ffffff" : "#1c1b1a"
+    readonly property color secondaryFill: light ? "#ffffff" : "transparent"
+    readonly property color secondaryBorder: hairlineStrong
+    readonly property color presence: "#d97757"                           // the presence mark and the floating "+" only
+    readonly property color statusReady: light ? "#2f7d46" : "#6cc48a"     // "Ready for review"
+    readonly property color statusNeedsYou: light ? "#9a5b12" : "#e0a95a"  // "Needs you"
+    readonly property color statusWorking: light ? "#2f62b8" : "#7fa8ee"   // "Working"
+    readonly property color statusDone: text3
+    readonly property color newDot: light ? "#2f62b8" : "#5a9cf0"          // something new in a film or task
+    function statusColor(s) {
+        switch (s) {
+        case "ready": return statusReady
+        case "needs-you": return statusNeedsYou
+        case "working": return statusWorking
+        default: return statusDone
+        }
+    }
+    readonly property color presenceDisc: light ? "#1f1e1d" : "#2b2a29"   // the round disc behind the mark
+    readonly property color presenceLine: "#1c1b1a"                       // the mark's line on the terracotta
+    readonly property color sidebar: light ? "#f4f2ef" : "#161514"        // the films sidebar (one step darker than the page)
+    readonly property color rowSelected: light ? "#e8e5e0" : "#2b2a29"    // the selected sidebar row, the selected tab pill
+    readonly property color rowHover: light ? "#efede9" : "#232221"
+    readonly property color divider: light ? "#e4e1dc" : "#2a2928"        // pane dividers the artist drags
+    readonly property color dividerHover: light ? "#cfcac3" : "#4a4846"
+    readonly property string displayFamily: "Georgia"                     // the product's name only (a serif display face)
+    readonly property int fontSizeDisplay: 18
+    readonly property int tabBarHeight: 44
+    readonly property int sidebarRowHeight: 30
+    readonly property int threadWidth: 340
+    readonly property int threadMin: 300
+    readonly property int conversationMin: 460
+    readonly property int dividerWidth: 5
+    readonly property int radiusCard: 16             // action cards (the phone reference's 24 is too round at desktop scale)
+    readonly property int radiusBubble: 18
+    readonly property int radiusPill: 999            // buttons, inputs, tab bar: fully round
+    readonly property int pillHeight: 32
+    readonly property int sidebarWidth: 240
+    readonly property int sidebarMin: 200
+    readonly property int readingColumn: 720         // the conversation's centred column
+    readonly property int foldWidth: 760             // the chat pane below this: one column with the pill tab bar (sidebarMin + conversation)
+
     // ======================================================================== colours
     // ---- surfaces, neutral grey (R = G = B) because pictures sit next to them; darkest = closest to the picture
-    readonly property color well: "#111111"          // behind pictures, scopes, text fields
-    readonly property color canvas: "#181818"        // the chat column background
-    readonly property color panel: "#1e1e1e"         // card body, library body
-    readonly property color panelAlt: "#222222"      // alternate rows in tables, the user message block
-    readonly property color bar: "#282828"           // card title bar, column header, composer
+    readonly property color well: "#111111"          // behind pictures and scopes ONLY (neutral in both variants)
+    readonly property color field: light ? "#ffffff" : "#161514"         // text fields: the composer, search, numbers, names
+    readonly property color track: light ? "#e4e1dc" : "#111111"         // slider grooves, progress tracks
+    readonly property color canvas: light ? "#faf9f7" : "#1c1b1a"        // the chat column background
+    readonly property color panel: light ? "#ffffff" : "#242322"         // card body, library body
+    readonly property color panelAlt: light ? "#f4f2ef" : "#292827"      // alternate rows in tables, the user message block
+    readonly property color bar: light ? "#f4f2ef" : "#2b2a29"           // card title bar, column header, composer
     readonly property int burstIdleMs: 450              // a burst of arrow-key nudges commits once after this idle
     readonly property double sessionStart: Date.now()   // cards posted before this were restored from the store
-    readonly property color control: "#353535"       // button, segmented track, chip fill
-    readonly property color controlHover: "#404040"
-    readonly property color controlPressed: "#2b2b2b"
-    readonly property color controlSelected: "#4a4a4a" // the selected segment
-    readonly property color hairline: "#2e2e2e"      // separators inside a card
-    readonly property color hairlineStrong: "#3c3c3c" // borders of fields and cards
+    readonly property color control: light ? "#ffffff" : "#353433"       // button, segmented track, chip fill
+    readonly property color controlHover: light ? "#efede9" : "#403f3d"
+    readonly property color controlPressed: light ? "#e4e1dc" : "#2b2a29"
+    readonly property color controlSelected: light ? "#e8e5e0" : "#4a4846" // the selected segment
+    readonly property color hairline: light ? "#e8e5e0" : "#33312f"      // separators inside a card
+    readonly property color hairlineStrong: light ? "#ddd9d3" : "#403e3b" // borders of fields and cards
     readonly property color edge: "#0a0a0a"          // 1 px line under bars: the only elevation cue besides lightness
     readonly property color knob: "#d6d6d6"          // slider knobs, toggle thumbs, pucks
     readonly property color knobActive: "#ffffff"
@@ -37,10 +100,10 @@ QtObject {
     readonly property color gridLine: "#24ffffff"    // graticules and crosshairs on scopes and pads
 
     // ---- text
-    readonly property color textPrimary: "#e4e4e4"
-    readonly property color textAgent: "#d6d6d6"     // the agent's prose: slightly softer than labels, read at length
-    readonly property color text2: "#a6a6a6"         // labels, secondary
-    readonly property color text3: "#939393"         // tertiary meta, placeholders: 4.8:1 on bar, 5.6:1 on canvas (L6: at least 4.5:1)
+    readonly property color textPrimary: light ? "#1f1e1d" : "#ece9e5"
+    readonly property color textAgent: light ? "#2a2927" : "#dedad5"     // the agent's prose: slightly softer than labels, read at length
+    readonly property color text2: light ? "#5f5b55" : "#b0aba4"         // labels, secondary
+    readonly property color text3: light ? "#6e6a64" : "#9a958e"         // tertiary meta, placeholders: 4.8:1 on bar, 5.6:1 on canvas (L6: at least 4.5:1)
     readonly property color textDisabled: "#565656"
     readonly property color textOnAccent: "#ffffff"
     readonly property color textOnPicture: "#f0f0f0"

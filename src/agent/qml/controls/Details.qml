@@ -48,7 +48,7 @@ ColumnLayout {
         visible: dt.expanded && dt.block.length > 0
         implicitHeight: mono.implicitHeight + 2 * Theme.space3
         radius: Theme.radius
-        color: Theme.well
+        color: Theme.field
         TextEdit {
             id: mono
             objectName: "detailsText"

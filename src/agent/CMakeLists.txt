@@ -28,4 +28,13 @@ set(kdenlive_SRCS
   agent/tools_setup.cpp
   agent/dialogguard.cpp
   agent/keepsafe.cpp
-  PARENT_SCOPE)
+  agent/taskboard.cpp
+  agent/filmmemory.cpp
+  agent/longtasks.cpp
+  agent/notifier.cpp
+  )
+if(APPLE)
+  # [longtasks] native notifications and the Dock count
+  list(APPEND kdenlive_SRCS agent/notifier_mac.mm)
+endif()
+set(kdenlive_SRCS ${kdenlive_SRCS} PARENT_SCOPE)

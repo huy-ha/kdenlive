@@ -21,7 +21,16 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
         QStringLiteral("library.list"), QStringLiteral("proposal.list"),
         // the runtime's task table
-        QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status")};
+        QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status"),
+        // [duet] the task board and the look of the chat
+        QStringLiteral("task.board"), QStringLiteral("task.thread"), QStringLiteral("films.list"), QStringLiteral("ui.appearance"),
+        // [filmmemory] what is remembered about the film and the artist
+        QStringLiteral("memory.note"), QStringLiteral("memory.read"), QStringLiteral("memory.correct"), QStringLiteral("memory.forget"),
+        QStringLiteral("memory.made"), QStringLiteral("memory.tidy"), QStringLiteral("memory.space"), QStringLiteral("memory.films"),
+        QStringLiteral("memory.carry"), QStringLiteral("memory.show"),
+        // [longtasks] long tasks that answer for themselves, notifications
+        QStringLiteral("longtask.status"), QStringLiteral("longtask.control"), QStringLiteral("longtask.estimate"), QStringLiteral("longtask.plan"),
+        QStringLiteral("notify.list"), QStringLiteral("notify.settings")};
     return t;
 }
 

@@ -118,10 +118,8 @@ Rectangle {
         return true
     }
 
-    color: Theme.bar
+    color: Theme.page
     implicitHeight: col.implicitHeight + 2 * Theme.space4
-
-    Rectangle { anchors.top: parent.top; width: parent.width; height: Theme.borderWidth; color: Theme.edge }
 
     ColumnLayout {
         id: col
@@ -220,10 +218,10 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(Theme.composerMinHeight, Math.min(Theme.composerMaxHeight, field.contentHeight + 2 * Theme.space4))
                 Behavior on Layout.preferredHeight { enabled: Theme.motionScale > 0; NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
-                radius: Theme.radiusLarge
-                color: Theme.well
+                radius: Theme.radiusBubble
+                color: Theme.field
                 border.width: Theme.borderWidth
-                border.color: field.activeFocus ? Theme.accent : Theme.hairlineStrong
+                border.color: field.activeFocus ? Theme.focusRing : Theme.cardBorder
                 Behavior on border.color { ColorAnimation { duration: Theme.durationFast } }
                 Flickable {
                     id: flick
@@ -312,7 +310,7 @@ Rectangle {
                             elide: Text.ElideRight
                             text: composer.busy ? "Ask for something else  (Cmd+. stops)"
                                                 : composer.empty ? "Drop footage, or describe the film you want"
-                                                : "Describe what you want, or drop footage"
+                                                : "Message " + Theme.productName
                         }
                     }
                 }
@@ -347,12 +345,24 @@ Rectangle {
                         icon: "send"
                         variant: canSend ? "primary" : "default"
                         enabled: canSend
-                        iconColor: canSend ? Theme.textOnAccent : Theme.text3
+                        iconColor: canSend ? Theme.primaryText : Theme.text3
                         tooltip: "Send (Return)"
                         onClicked: composer.send()
                     }
                 }
             }
+        }
+        // [duet] the quiet line under the composer (its place is kept, so nothing moves when the hint below shows)
+        UiText {
+            objectName: "composerFootnote"
+            role: "meta"
+            Layout.fillWidth: true
+            // only on an empty conversation: the column's height belongs to the cards once work starts (fixlayout)
+            visible: composer.empty && !(field.activeFocus && field.length > 0)
+            horizontalAlignment: Text.AlignHCenter
+            color: Theme.text3
+            text: Theme.productName + " is AI and can make mistakes."
+            elide: Text.ElideRight
         }
         UiText {
             Layout.fillWidth: true

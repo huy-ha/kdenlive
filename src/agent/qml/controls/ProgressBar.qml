@@ -18,7 +18,7 @@ Item {
     implicitHeight: Theme.progressHeight
     implicitWidth: Theme.thumbWidth
     readonly property color fillColor: tone === "agent" ? Theme.agentMark : tone === "warn" ? Theme.warn : tone === "danger" ? Theme.danger : Theme.knob
-    Rectangle { id: track; anchors.fill: parent; radius: height / 2; color: Theme.well; border.color: Theme.hairline; border.width: Theme.borderWidth; clip: true
+    Rectangle { id: track; anchors.fill: parent; radius: height / 2; color: Theme.track; border.color: Theme.hairline; border.width: Theme.borderWidth; clip: true
         Rectangle {
             visible: !pb.indeterminate
             height: parent.height; radius: parent.radius

@@ -569,6 +569,11 @@ def filtergraph(look, width, height, strength=None):
         _num('strength', strength, 0, 1.5)
         s = float(strength)
     sp = look.get('spatial') or {}
+    try:  # [filmmemory] the artist's "no added grain" is honoured by every render (filmmemory.py)
+        import filmmemory
+        sp = filmmemory.honour_spatial(sp)
+    except ImportError:
+        pass
     glow = dict(GLOW_DEFAULT, **sp.get('glow', {}))
     grain = dict(GRAIN_DEFAULT, **sp.get('grain', {}))
     k = height / 1080.0

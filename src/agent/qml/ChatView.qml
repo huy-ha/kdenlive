@@ -4,6 +4,7 @@
 */
 import QtQuick
 import QtQuick.Layouts
+import QtCore
 import "."
 import "controls"
 import "views"
@@ -169,11 +170,13 @@ Rectangle {
         }
     }
     Component.onCompleted: {
+        if (typeof chat !== "undefined" && chat && !Theme.chatRef) Theme.chatRef = chat
         scanPinned()
         rebuildHistory()
         list.snapEnd()
         Qt.callLater(function () { root.ready = true })
         applyPreview()
+        loadLayout()
     }
     // the standalone preview's MockChat exposes its fixture; "preview" sets states a still frame cannot reach
     // (a drag hovering, text being typed). Never present in the application.
@@ -183,6 +186,8 @@ Rectangle {
         if (f.agentConnected === false) chat.agentConnected = false
         var p = f.preview || {}
         if (p.drop) { drop.demo = true; drop.count = p.dropCount || 1; drop.demoAttach = p.dropAttach === true }
+        if (p.tab) root.tab = p.tab
+        if (p.sidebarHidden !== undefined) root.sidebarHidden = p.sidebarHidden
         if (p.composerText) { composer.text = p.composerText; composer.focusField() }
         if (p.scrollTo !== undefined) Qt.callLater(function () { list.stick = false; list.positionViewAtIndex(p.scrollTo, ListView.Beginning) })
     }
@@ -199,6 +204,8 @@ Rectangle {
             else if (name === "library") { if (librarySection.visible) librarySection.flip() }
             else if (name === "pin") root.pinCurrentCard()
             else if (name === "pinned") { if (root.pinnedIds.length) pinnedStack.expanded = !pinnedStack.expanded }
+            else if (name.indexOf("tab:") === 0) root.chooseTab(name.substring(4))
+            else if (name === "sidebar") root.sidebarHidden = !root.sidebarHidden
         }
     }
     // the card the artist is in (keyboard focus inside it), else the newest card
@@ -214,11 +221,169 @@ Rectangle {
         if (id.length) setPinned(id, pinnedIds.indexOf(id) < 0)
     }
 
-    ColumnLayout {
+    // ======================================================================== [duet] panes (DESIGN.md D3)
+    // sidebar | conversation (or Tasks) | task thread, each boundary a divider the artist drags; a double-click on a
+    // divider folds the pane before it. Below Theme.foldWidth (or with the sidebar hidden) the chat folds to one
+    // column with the pill tab bar, and a thread opens over the conversation with a back chevron. The viewer and the
+    // cut are the docks beside the chat: they stay in view whatever the chat shows. Sizes and open panes are
+    // remembered per window and per film (chat.setLayoutMemory / the agentic setting chatLayout).
+    property var board: typeof chat !== "undefined" && chat && chat.board ? chat.board : null
+    property string tab: "chat"
+    property bool sidebarHidden: false
+    property real sidebarW: Theme.sidebarWidth
+    property real threadW: Theme.threadWidth
+    readonly property bool wide: width >= Theme.foldWidth && !sidebarHidden
+    readonly property string openThread: board ? board.openId : ""
+    readonly property bool threadBeside: openThread.length > 0 && width - (wide ? sidebarW : 0) - threadW >= Theme.conversationMin
+    readonly property bool threadOver: openThread.length > 0 && !threadBeside
+    function chooseTab(name) {
+        tab = name
+        if (name === "cut" && board) board.showCut()
+        if (name === "chat") Qt.callLater(focusComposer)
+    }
+    function showFilms() { if (width >= Theme.foldWidth) sidebarHidden = false; else drawerOpen = true }
+    function openThreadOf(id) { if (board) board.open(id) }
+    // choosing a film that is not in the cut room OFFERS to open it there (the artist's own act; one plain line on Undo)
+    property var filmOffer: null
+    function offerFilm(film, title) { filmOffer = { film: film, title: title || "that film" } }
+    function acceptFilmOffer() {
+        var f = filmOffer
+        filmOffer = null
+        if (f) Tools.call(chat, "films.open", { film: f.film }, { origin: "qml:FilmOffer" }).then(function () {}, function (e) { root.announce(String(e)) })
+    }
+    // ---- remembered layout: one JSON setting {"<film>": {sidebarW, threadW, sidebarHidden}} (per window: the app has one)
+    readonly property string filmKey: typeof chat !== "undefined" && chat && chat.library && chat.library.id ? chat.library.id : "default"
+    property bool _layoutLoaded: false
+    function loadLayout() {
+        var all = {}
+        try { all = JSON.parse(layoutStore.value("chatLayout", "{}")) } catch (e) { all = {} }
+        var l = all[filmKey] || all["default"] || {}
+        if (l.sidebarW) sidebarW = l.sidebarW
+        if (l.threadW) threadW = l.threadW
+        sidebarHidden = l.sidebarHidden === true
+        _layoutLoaded = true
+    }
+    function saveLayout() {
+        if (!_layoutLoaded) return
+        var all = {}
+        try { all = JSON.parse(layoutStore.value("chatLayout", "{}")) } catch (e) { all = {} }
+        all[filmKey] = { sidebarW: Math.round(sidebarW), threadW: Math.round(threadW), sidebarHidden: sidebarHidden }
+        all["default"] = all[filmKey]
+        layoutStore.setValue("chatLayout", JSON.stringify(all))
+    }
+    onFilmKeyChanged: loadLayout()
+    onSidebarHiddenChanged: saveLayout()
+    Timer { id: layoutSave; interval: 400; onTriggered: root.saveLayout() }
+    onSidebarWChanged: layoutSave.restart()
+    onThreadWChanged: layoutSave.restart()
+    Settings { id: layoutStore; category: "agentic" }
+
+    component Divider: Rectangle {
+        id: dv
+        property real minLeft: 0
+        signal dragged(real dx)
+        signal folded()
+        Layout.fillHeight: true
+        Layout.preferredWidth: Theme.dividerWidth
+        color: dma.containsMouse || dma.pressed ? Theme.dividerHover : "transparent"
+        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: Theme.borderWidth; height: parent.height; color: Theme.divider }
+        Accessible.role: Accessible.Separator
+        Accessible.name: "Drag to resize; double-click to fold"
+        MouseArea {
+            id: dma
+            anchors.fill: parent
+            anchors.leftMargin: -Theme.space2; anchors.rightMargin: -Theme.space2
+            hoverEnabled: true
+            cursorShape: Qt.SplitHCursor
+            property real x0: 0
+            onPressed: (m) => x0 = m.x
+            onPositionChanged: (m) => { if (pressed) dv.dragged(m.x - x0) }
+            onDoubleClicked: dv.folded()
+        }
+    }
+
+    RowLayout {
         anchors.fill: parent
         spacing: 0
 
-        ChatHeader { Layout.fillWidth: true; onRevealRequested: function (id) { root.revealCard(id) } }
+    Sidebar {
+        id: sidebar
+        visible: root.wide
+        Layout.fillHeight: true
+        Layout.preferredWidth: root.sidebarW
+        tab: root.tab
+        onTabRequested: (name) => root.chooseTab(name)
+        onCollapseRequested: root.sidebarHidden = true
+        onOpenRequested: (film, title) => root.offerFilm(film, title)
+        onNewFilmRequested: { root.chooseTab("chat"); root.announce("Drop the new film's footage on the conversation") }
+        onSearchRequested: root.chooseTab("chat")
+    }
+    Divider {
+        visible: root.wide
+        onDragged: (dx) => root.sidebarW = Math.max(Theme.sidebarMin, Math.min(root.width - Theme.conversationMin, root.sidebarW + dx))
+        onFolded: root.sidebarHidden = true
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: 0
+    Rectangle {   // the offer to open another film in the cut room
+        objectName: "filmOffer"
+        Layout.fillWidth: true
+        Layout.margins: Theme.space4
+        visible: !!root.filmOffer
+        implicitHeight: offerCol.implicitHeight + 2 * Theme.space5
+        radius: Theme.radiusCard
+        color: Theme.cardSurface
+        border.width: Theme.borderWidth
+        border.color: Theme.cardBorder
+        ColumnLayout {
+            id: offerCol
+            anchors.fill: parent
+            anchors.margins: Theme.space5
+            spacing: Theme.space4
+            UiText { Layout.fillWidth: true; role: "body"; font.weight: Theme.fontWeightMedium
+                     text: root.filmOffer ? "Open " + root.filmOffer.title + " in the cut room?" : "" }
+            UiText { Layout.fillWidth: true; role: "body"; color: Theme.text2
+                     text: "Your film stays as it is, kept. Undo starts fresh in the other one. Its tasks keep running either way." }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space4
+                Button { Layout.fillWidth: true; text: "Not now"; onClicked: root.filmOffer = null }
+                Button { objectName: "filmOfferOpen"; Layout.fillWidth: true; primary: true; text: "Open it"; onClicked: root.acceptFilmOffer() }
+            }
+        }
+    }
+    Item {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+    TasksView {
+        anchors.fill: parent
+        visible: root.tab === "tasks" && !root.threadOver
+        showTabs: !root.wide
+        onTabRequested: (name) => root.chooseTab(name)
+        onFilmsRequested: root.showFilms()
+        onThreadRequested: (id) => root.openThreadOf(id)
+    }
+    TaskThread {
+        anchors.fill: parent
+        visible: root.threadOver
+        showBack: true
+        onBackRequested: root.board.close()
+        onCloseRequested: root.board.close()
+        onRevealCard: (id) => { root.board.close(); root.tab = "chat"; root.revealCard(id) }
+    }
+    ColumnLayout {
+        id: conversationColumn
+        anchors.fill: parent
+        visible: root.tab !== "tasks" && !root.threadOver
+        spacing: 0
+
+        ChatHeader { Layout.fillWidth: true; onRevealRequested: function (id) { root.revealCard(id) }
+                     showTabs: !root.wide; tab: root.tab
+                     onTabRequested: (name) => root.chooseTab(name)
+                     onFilmsRequested: root.showFilms() }
 
         LibrarySection {
             id: librarySection
@@ -429,6 +594,39 @@ Rectangle {
             onCancelRequested: root.cancelRunning()
             onEscaped: list.forceActiveFocus()
         }
+    }
+    }
+    }
+
+    Divider {
+        visible: root.threadBeside
+        onDragged: (dx) => root.threadW = Math.max(Theme.threadMin, Math.min(root.width - Theme.conversationMin - (root.wide ? root.sidebarW : 0), root.threadW - dx))
+        onFolded: root.board.close()
+    }
+    TaskThread {
+        visible: root.threadBeside
+        Layout.fillHeight: true
+        Layout.preferredWidth: root.threadW
+        onCloseRequested: root.board.close()
+        onRevealCard: (id) => { root.tab = "chat"; root.revealCard(id) }
+    }
+    }
+
+    // ---- [duet] the films as a drawer over the folded column
+    property bool drawerOpen: false
+    MouseArea { anchors.fill: parent; visible: root.drawerOpen; onClicked: root.drawerOpen = false
+                Rectangle { anchors.fill: parent; color: Theme.scrimLight } }
+    Sidebar {
+        objectName: "filmsDrawer"
+        visible: root.drawerOpen && !root.wide
+        anchors.top: parent.top; anchors.bottom: parent.bottom
+        width: Math.min(Theme.sidebarWidth + Theme.space8, root.width * 0.85)
+        tab: root.tab
+        onTabRequested: (name) => { root.drawerOpen = false; root.chooseTab(name) }
+        onCollapseRequested: root.drawerOpen = false
+        onOpenRequested: (film, title) => { root.drawerOpen = false; root.offerFilm(film, title) }
+        onNewFilmRequested: { root.drawerOpen = false; root.chooseTab("chat") }
+        onSearchRequested: root.drawerOpen = false
     }
 
     // ---- files and folders from the Finder, anywhere on the column (Option: attach instead)

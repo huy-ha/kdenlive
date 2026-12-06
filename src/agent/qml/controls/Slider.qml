@@ -76,7 +76,7 @@ FocusScope {
             id: groove
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width; height: Theme.trackHeight; radius: height / 2
-            color: Theme.well
+            color: Theme.track
             border.width: Theme.borderWidth; border.color: Theme.hairline
         }
         Rectangle {   // gradient track for white balance

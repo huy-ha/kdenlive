@@ -31,7 +31,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight
             radius: Theme.radiusSmall
-            color: Theme.well
+            color: Theme.field
             border.width: Theme.borderWidth
             border.color: input.activeFocus ? Theme.accent : Theme.hairlineStrong
             TextInput {

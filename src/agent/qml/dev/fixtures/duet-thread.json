@@ -1,0 +1,815 @@
+{
+ "library": {
+  "id": "lake",
+  "name": "Summer at the lake",
+  "summary": {
+   "clips": 48,
+   "shoots": 5,
+   "duration": "20 min",
+   "attention": 3
+  },
+  "title": "Summer at the lake"
+ },
+ "status": {
+  "format": "3840x2160",
+  "fps": "23.976",
+  "pipeline": "S-Log3 > Rec.709"
+ },
+ "context": [
+  {
+   "kind": "sequence",
+   "label": "Shoot 2 string-out",
+   "id": "seq2"
+  },
+  {
+   "kind": "selection",
+   "label": "3 clips",
+   "ids": [
+    11,
+    12,
+    13
+   ]
+  }
+ ],
+ "messages": [
+  {
+   "kind": "user",
+   "text": "",
+   "time": 1796380200000,
+   "attachments": [
+    {
+     "name": "Lake weekend",
+     "kind": "folder"
+    },
+    {
+     "name": "Card B dump",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "kind": "card",
+   "card": "ingest",
+   "time": 1796380282000,
+   "state": "done",
+   "payload": {
+    "title": "Ingest",
+    "phase": "done",
+    "files": 48,
+    "summary": "48 clips in 5 shoots \u00b7 Sony a6500, S-Log3 \u00b7 15 anamorphic 1.6\u00d7 \u00b7 3 need attention"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-ingest"
+  },
+  {
+   "kind": "agent",
+   "text": "I found **5 shoots** (Friday evening, the jetty, the swim, dinner, the morning after). 15 clips were shot with the 1.6\u00d7 anamorphic lens; I de-squeezed them into their own 2.39:1 project. Three clips need your attention: two are badly underexposed and one has no audio.",
+   "time": 1796380282000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "library.ingest",
+      "args": "2 folders",
+      "ms": 41200,
+      "status": "ok",
+      "cardId": "c-ingest",
+      "cardTitle": "Ingest",
+      "cardKind": "ingest"
+     },
+     {
+      "tool": "project.new",
+      "args": "3840x2160 23.976",
+      "ms": 820,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "project.new",
+      "args": "2.39:1 anamorphic",
+      "ms": 790,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "sequence.create_stringout",
+      "args": "5 shoots",
+      "ms": 2300,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "grade.apply_base",
+      "args": "S-Log3 > Rec.709, 48 clips",
+      "ms": 3100,
+      "status": "ok",
+      "cardId": "",
+      "cardTitle": "",
+      "cardKind": ""
+     },
+     {
+      "tool": "audio.normalize",
+      "args": "\u221223 LUFS, 48 clips",
+      "ms": 1900,
+      "status": "ok",
+      "cardId": "c-setup",
+      "cardTitle": "Project set-up",
+      "cardKind": "setup"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "setup",
+   "time": 1796380323000,
+   "state": "done",
+   "payload": {
+    "title": "Project set-up",
+    "subtitle": "2 projects \u00b7 5 string-outs",
+    "summary": "UHD 23.976 and 2.39:1 anamorphic \u00b7 S-Log3 > Rec.709 \u00b7 audio at \u221223 LUFS"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-setup"
+  },
+  {
+   "kind": "user",
+   "text": "Show me a few looks for the jetty scene. Warm, but not orange.",
+   "time": 1796380364000,
+   "attachments": [
+    {
+     "kind": "context",
+     "contextKind": "sequence",
+     "label": "Shoot 2 string-out"
+    }
+   ]
+  },
+  {
+   "kind": "agent",
+   "text": "Here are the options across four shots of the jetty. **A** is the neutral technical grade; B to D are looks. Pick one, refine it with a prompt, or adjust it by hand.",
+   "time": 1796380405000,
+   "state": "done",
+   "taskId": "t1",
+   "payload": {
+    "tools": [
+     {
+      "tool": "grade.options",
+      "args": "scene 2, 4 shots, 4 looks",
+      "ms": 2600,
+      "status": "ok",
+      "cardId": "c-grade",
+      "cardTitle": "Grade options",
+      "cardKind": "grade-options"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "card",
+   "card": "grade-options",
+   "time": 1796380405000,
+   "state": "live",
+   "payload": {
+    "clips": [
+     {
+      "id": "S01",
+      "name": "Wide, shoreline",
+      "frame": "../dev/fixtures/grade-options/frames/f0.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:03:00"
+     },
+     {
+      "id": "S02",
+      "name": "Close, hands",
+      "frame": "../dev/fixtures/grade-options/frames/f1.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:05:00"
+     },
+     {
+      "id": "S03",
+      "name": "Medium, walk",
+      "frame": "../dev/fixtures/grade-options/frames/f2.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:07:00"
+     },
+     {
+      "id": "S04",
+      "name": "Dusk, porch",
+      "frame": "../dev/fixtures/grade-options/frames/f3.jpg",
+      "pixelAspect": 1.0,
+      "tc": "00:00:09:00"
+     }
+    ],
+    "options": [
+     {
+      "id": "tech",
+      "letter": "A",
+      "name": "Neutral technical",
+      "description": "Log decoded to Rec.709, exposure and white balance matched across shots",
+      "kind": "technical",
+      "look": {},
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/tech_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ]
+       }
+      }
+     },
+     {
+      "id": "o1",
+      "letter": "B",
+      "name": "Warm morning",
+      "description": "Golden mid-tones, cream highlights, gentle contrast",
+      "kind": "look",
+      "look": {
+       "balance": {
+        "shadows": [
+         0,
+         0
+        ],
+        "midtones": [
+         6,
+         1
+        ],
+        "highlights": [
+         4,
+         0
+        ]
+       },
+       "saturation": 1.05
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o1_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "balance": {
+         "shadows": [
+          0,
+          0
+         ],
+         "midtones": [
+          6,
+          1
+         ],
+         "highlights": [
+          4,
+          0
+         ]
+        },
+        "saturation": 1.05
+       }
+      }
+     },
+     {
+      "id": "o2",
+      "letter": "C",
+      "name": "Filmic soft",
+      "description": "Lifted blacks, rolled highlights, muted greens",
+      "kind": "look",
+      "look": {
+       "look": {
+        "name": "filmic-soft",
+        "strength": 1.0
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o2_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "look": {
+         "name": "filmic-soft",
+         "strength": 1.0
+        }
+       }
+      }
+     },
+     {
+      "id": "o3",
+      "letter": "D",
+      "name": "Cool contrast",
+      "description": "Cleaner whites, deeper shadows, cooler sky",
+      "kind": "look",
+      "look": {
+       "contrast": 1.2,
+       "saturation": 0.92,
+       "balance": {
+        "shadows": [
+         -4,
+         0
+        ],
+        "midtones": [
+         -3,
+         0
+        ],
+        "highlights": [
+         0,
+         0
+        ]
+       }
+      },
+      "luts": {
+       "S01": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S01.png",
+        "size": 33
+       },
+       "S02": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S02.png",
+        "size": 33
+       },
+       "S03": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S03.png",
+        "size": 33
+       },
+       "S04": {
+        "image": "../dev/fixtures/grade-options/luts/o3_S04.png",
+        "size": 33
+       }
+      },
+      "grades": {
+       "S01": {
+        "exposure": 0.1,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S02": {
+        "exposure": 0.4,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S03": {
+        "exposure": -0.2,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       },
+       "S04": {
+        "exposure": 0.8,
+        "neutral": [
+         0.0,
+         0.0
+        ],
+        "contrast": 1.2,
+        "saturation": 0.92,
+        "balance": {
+         "shadows": [
+          -4,
+          0
+         ],
+         "midtones": [
+          -3,
+          0
+         ],
+         "highlights": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "target": {
+     "kind": "sequence",
+     "id": "seq-2",
+     "label": "shoot 2 string-out"
+    },
+    "scene": "Beach",
+    "selected": "o1",
+    "title": "Grade options \u00b7 the jetty",
+    "subtitle": "Shoot 2 string-out"
+   },
+   "taskId": "t1",
+   "text": "",
+   "id": "c-grade"
+  }
+ ],
+ "agentReplies": [
+  "Applied option B to the jetty string-out. The original grade is kept in Versions."
+ ],
+ "toolResponses": {
+  "grade.apply_option": {
+   "ok": true,
+   "result": {
+    "applied": true,
+    "option": "o1",
+    "clips": 4,
+    "undoIndex": 12
+   },
+   "delayMs": 500
+  },
+  "grade.refine": {
+   "ok": true,
+   "result": {
+    "requestId": "rq1",
+    "taskId": "t2"
+   },
+   "delayMs": 300
+  },
+  "grade.more_options": {
+   "ok": true,
+   "result": {
+    "requestId": "rq2",
+    "taskId": "t3"
+   },
+   "delayMs": 300
+  },
+  "ui.card": {
+   "ok": true
+  }
+ },
+ "board": {
+  "film": "",
+  "counts": {
+   "ready": 1,
+   "needsYou": 1,
+   "working": 1,
+   "done": 1,
+   "unread": 2
+  },
+  "films": [
+   {
+    "id": "",
+    "title": "Everything",
+    "state": "1 waiting for you",
+    "unread": 2,
+    "everything": true
+   },
+   {
+    "id": "lake",
+    "title": "Summer at the lake",
+    "state": "1 under way",
+    "open": true,
+    "unread": 1,
+    "shoots": [
+     {
+      "id": "s1",
+      "title": "Picnic by the lake",
+      "shots": 14
+     },
+     {
+      "id": "s2",
+      "title": "Evening walk",
+      "shots": 9
+     }
+    ]
+   },
+   {
+    "id": "city",
+    "title": "City weekend",
+    "state": "1 waiting for you",
+    "unread": 1,
+    "shoots": [
+     {
+      "id": "s3",
+      "title": "Market morning",
+      "shots": 21
+     }
+    ]
+   },
+   {
+    "id": "garden",
+    "title": "Garden study",
+    "state": "14 shots graded \u00b7 export done",
+    "unread": 0
+   }
+  ],
+  "tasks": [
+   {
+    "id": "t1",
+    "title": "Pick a look for the evening walk",
+    "status": "needs-you",
+    "detail": "Three looks to compare",
+    "depth": 0,
+    "unread": true,
+    "film": "city"
+   },
+   {
+    "id": "t2",
+    "title": "Version 4: tighter opening",
+    "status": "ready",
+    "detail": "A version to keep or let go",
+    "depth": 0,
+    "unread": true,
+    "film": "lake"
+   },
+   {
+    "id": "t3",
+    "title": "Grade and export the picnic",
+    "status": "working",
+    "detail": "1 of 2 done",
+    "depth": 0,
+    "progress": 0.55,
+    "etaS": 240,
+    "film": "lake"
+   },
+   {
+    "id": "t3a",
+    "title": "Grade the picnic",
+    "parent": "t3",
+    "status": "ready",
+    "detail": "14 shots graded",
+    "depth": 1,
+    "film": "lake"
+   },
+   {
+    "id": "t3b",
+    "title": "Export the picnic",
+    "parent": "t3",
+    "status": "working",
+    "detail": "Shot 6 of 14",
+    "depth": 1,
+    "progress": 0.4,
+    "etaS": 240,
+    "film": "lake"
+   },
+   {
+    "id": "t4",
+    "title": "Bring in the market footage",
+    "status": "done",
+    "detail": "21 shots",
+    "depth": 0,
+    "film": "city"
+   }
+  ],
+  "threads": {
+   "t3": {
+    "thread": [
+     {
+      "kind": "user",
+      "text": "Grade the picnic shots so they match, then export them."
+     },
+     {
+      "kind": "agent",
+      "text": "On it. I will match the white balance across the shoot first, then export each shot at full quality."
+     },
+     {
+      "kind": "activity",
+      "text": "Measured the colour of 14 shots"
+     },
+     {
+      "kind": "activity",
+      "text": "Graded 14 shots"
+     },
+     {
+      "kind": "agent",
+      "text": "The grade is done. Exporting now: about 4 minutes left."
+     },
+     {
+      "kind": "user",
+      "text": "Keep the sky a little warmer on the last two."
+     },
+     {
+      "kind": "agent",
+      "text": "Noted. I will warm the last two before they export."
+     }
+    ]
+   }
+  },
+  "openId": "t3"
+ }
+}

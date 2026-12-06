@@ -26,6 +26,12 @@ Rectangle {
     property string busyText: typeof chat !== "undefined" ? (chat.busyText || "") : ""
     property bool agentConnected: typeof chat === "undefined" || chat.agentConnected
     signal revealRequested(string cardId)
+    // [duet] the folded column's tabs in the title row (ChatView sets showTabs and listens to the signals)
+    property bool showTabs: false
+    property string tab: "chat"
+    signal tabRequested(string name)
+    signal filmsRequested()
+    property var board: typeof chat !== "undefined" && chat && chat.board ? chat.board : null
 
     readonly property var summary: library.summary || null
     readonly property var arrival: status.arrival || null
@@ -80,7 +86,7 @@ Rectangle {
         return ""
     }
 
-    color: Theme.bar
+    color: Theme.page
     implicitHeight: Math.max(Theme.headerHeight, col.implicitHeight + 2 * Theme.space4)
 
     ColumnLayout {
@@ -95,7 +101,13 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space4
-            Icon { name: "film"; color: Theme.text2; Layout.alignment: Qt.AlignVCenter }
+            // [duet] our presence mark: resting, thinking (a reply is coming), working (a task is under way)
+            PresenceMark {
+                objectName: "presenceMark"
+                Layout.alignment: Qt.AlignVCenter
+                size: Theme.controlHeight
+                mode: !header.busy ? "resting" : (header.board && (header.board.counts.working || 0) > 0 ? "working" : "thinking")
+            }
             Item {   // the title; a click renames the film (its working title: library.title_film, actor user)
                 Layout.fillWidth: true
                 implicitHeight: titleText.implicitHeight
@@ -146,6 +158,18 @@ Rectangle {
                     Keys.onEscapePressed: visible = false
                     onActiveFocusChanged: if (!activeFocus && visible) commit()
                 }
+            }
+            TabBar {
+                compact: true
+                visible: header.showTabs
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: implicitWidth
+                Layout.preferredHeight: implicitHeight
+                tab: header.tab
+                waiting: header.board ? (header.board.counts.needsYou || 0) + (header.board.counts.ready || 0) : 0
+                news: header.board ? (header.board.counts.unread || 0) > 0 : false
+                onTabRequested: (name) => header.tabRequested(name)
+                onFilmsRequested: header.filmsRequested()
             }
             // the assistant at work, or resting (editing works either way)
             Row {
@@ -243,5 +267,5 @@ Rectangle {
             text: header.ready && header.ready.details ? header.ready.details : ""
         }
     }
-    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.edge }
+    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.hairline }
 }

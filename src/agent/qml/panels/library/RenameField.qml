@@ -12,7 +12,7 @@ Rectangle {
     property var clipData: ({})
     property bool _done: false
     radius: Theme.radiusSmall
-    color: Theme.well
+    color: Theme.field
     border.width: Theme.borderWidth
     border.color: Theme.accent
     implicitHeight: Theme.rowHeight - Theme.space2

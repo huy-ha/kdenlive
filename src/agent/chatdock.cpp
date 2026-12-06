@@ -5,6 +5,10 @@
 
 #include "chatdock.h"
 #include "agentruntime.h"
+#include "taskboard.h"
+#include "filmmemory.h"
+#include "longtasks.h"
+#include "notifier.h"
 #include "gradeservice.h"
 #include "ingestmanager.h"
 #include "tools_common.h"
@@ -276,6 +280,8 @@ void AgentFrontend::init()
                     want = u.isValid() && !u.isEmpty() ? QFileInfo(u.toLocalFile()).completeBaseName() : i18n("Your film");
                     // a film saved per frame shape is "<film> - 16x9": the shape is the editor's business
                     want.remove(QRegularExpression(QStringLiteral(" - \\d+x\\d+$")));
+                    // [duet] the product's name follows the film's (one setting: ChatController::productName)
+                    want += QStringLiteral(" \u2014 ") + ChatController::productName();
                 } else if (int(chat) != last) {
                     want = pCore->currentDoc()->description();
                 }
@@ -365,6 +371,10 @@ void AgentFrontend::init()
         }
         IngestManager::init();
         AgentRuntime::init();
+        TaskBoard::init(); // [duet] task threads, films, appearance
+        FilmMemory::init(); // [filmmemory] the film's memory and the artist's preferences
+        LongTasks::init(); // [longtasks] long tasks that answer for themselves (README 9.10)
+        Notifier::init(); // [longtasks] notifications across films (README 9.11)
         ChatController::self()->notifyToolsChanged();
     });
 
@@ -475,6 +485,11 @@ void AgentFrontend::init()
         command(QStringLiteral("chat_toggle_library"), i18n("Show or Hide Footage"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), QStringLiteral("library"), false);
         command(QStringLiteral("chat_pin_card"), i18n("Keep on Top or Let Go"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P), QStringLiteral("pin"), false);
         command(QStringLiteral("chat_show_pinned"), i18n("Show or Hide What Is Kept on Top"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), QStringLiteral("pinned"), false);
+        // [duet] the rooms of the chat and its sidebar (DESIGN.md D3)
+        command(QStringLiteral("chat_tab_chat"), i18n("Conversation"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_1), QStringLiteral("tab:chat"), true);
+        command(QStringLiteral("chat_tab_tasks"), i18n("Tasks"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_2), QStringLiteral("tab:tasks"), true);
+        command(QStringLiteral("chat_tab_cut"), i18n("The Cut"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_3), QStringLiteral("tab:cut"), true);
+        command(QStringLiteral("chat_toggle_sidebar"), i18n("Show or Hide the Films"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B), QStringLiteral("sidebar"), true);
         // [instant] the launchers (README 10.1): Trim, Colour, Levels, Looks, Library on ⌥⌘1..5
         Instant::addMenuActions(menu, window, [window, menu](const QString &name, const QString &text, const QKeySequence &key) {
             auto *a = new QAction(text, window);

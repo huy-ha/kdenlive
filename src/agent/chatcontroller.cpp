@@ -47,6 +47,7 @@ QJsonObject agenticLibraryClips();
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include "taskboard.h"
 #include <QTabWidget>
 
 using TR = ToolRegistry;
@@ -315,6 +316,39 @@ bool ChatController::reduceMotion()
 #endif
     }();
     return value;
+}
+
+QString ChatController::productName()
+{
+    // KDL_PRODUCT_NAME overrides it for tests; otherwise the agentic setting, default "Dailies"
+    const QString env = qEnvironmentVariable("KDL_PRODUCT_NAME");
+    if (!env.isEmpty()) {
+        return env;
+    }
+    return QSettings().value(QStringLiteral("agentic/productName"), QStringLiteral("Dailies")).toString();
+}
+
+QObject *ChatController::boardObject()
+{
+    return TaskBoard::self();
+}
+
+QString ChatController::appearance() const
+{
+    const QString env = qEnvironmentVariable("KDL_APPEARANCE");
+    const QString v = !env.isEmpty() ? env : QSettings().value(QStringLiteral("agentic/appearance"), QStringLiteral("dark")).toString();
+    return v == QLatin1String("light") ? v : QStringLiteral("dark");
+}
+
+void ChatController::setAppearance(const QString &variant)
+{
+    const QString v = variant == QLatin1String("light") ? variant : QStringLiteral("dark");
+    if (v == appearance()) {
+        return;
+    }
+    QSettings().setValue(QStringLiteral("agentic/appearance"), v);
+    qunsetenv("KDL_APPEARANCE");
+    Q_EMIT appearanceChanged();
 }
 
 bool ChatController::busy() const

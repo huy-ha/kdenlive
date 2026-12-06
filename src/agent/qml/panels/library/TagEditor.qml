@@ -37,7 +37,7 @@ B.Popup {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: Theme.controlHeight
-            radius: Theme.radiusSmall; color: Theme.well
+            radius: Theme.radiusSmall; color: Theme.field
             border.width: Theme.borderWidth; border.color: field.activeFocus ? Theme.accent : Theme.hairline
             TextInput {
                 id: field

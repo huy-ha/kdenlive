@@ -25,7 +25,7 @@ FocusScope {
         id: box
         anchors.fill: parent
         radius: Theme.radiusSmall
-        color: Theme.well
+        color: Theme.field
         border.width: Theme.borderWidth
         border.color: input.activeFocus || sf.demoState === "focus" ? Theme.accent : mouse.containsMouse ? Theme.hairlineStrong : Theme.hairline
         Behavior on border.color { ColorAnimation { duration: Theme.durationFast } }
