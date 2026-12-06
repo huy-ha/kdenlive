@@ -54,6 +54,8 @@ void registerLookFrameTools();
 void registerLookWordTools();
 /** [integration] an export is making its files right now (tools_export.cpp): the footage checks hold their idle passes */
 bool anExportRuns();
+/** [recipe] looks.from_photos, looks.variant, looks.prefer (tools_recipe.cpp) */
+void registerRecipeTools();
 QJsonArray filmLookOptions(const QString &root, const QStringList &wanted);
 void noteFilmLookChosen(const QJsonObject &look);
 /** [lookwords] {"look:slug@v": {feel, technical}} of film looks, from each version's entry (authored lines) */

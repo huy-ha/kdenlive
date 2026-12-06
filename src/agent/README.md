@@ -1805,3 +1805,113 @@ notice?", "stop checking for shake").
 `python3 agentic/autoedit/checks.py selftest`; `agentic/dev/tooltests/checkmedia.py DIR` makes the synthetic footage
 with known faults; `agentic/dev/cardtests-fix/fix-checks/checksfix.py` (KDL_BUILD set) runs the whole flow with real
 clicks (idle and input, each check's finding and evidence, fix and undo, Not now, Always, per-kind off, the idle cost).
+
+## 19. Fast export: the engine and how long it will take (fastexport)
+
+"The rendering takes so long ... really really optimize the export time"; "how long will exporting take?". The export
+from the chat (another stream: `agentic/autoedit/export.py` plan / run / verify, its tools and card) uses this engine
+for every clip, and says how long and how big before it starts from what this Mac has measured.
+
+Design.
+* Engine (`agentic/autoedit/fastexport.py`, Python, no app dependency): `plan_clip(source, grade, look, look_strength,
+  wb, options)` builds exactly the ffmpeg picture chain `render.py` would run (`render.effective_grade`, `lut_for`,
+  `picture_chain`, `looks.filtergraph`), reads its parameters back and decides the engine: `metal` (the native tool) when
+  the source is 10-bit 4:2:2 full range at canvas size and the chain has only grade LUT(s), glow, grain, the look's white
+  limiter and the headroom knee; else `ffmpeg` (that same chain), with the reasons kept (never shown to the artist).
+  `run(plan, out, progress, cancel)` exports, checks (frame count, HEVC Main10 BT.709 video-range tags, camera sound
+  identical to the source for whole clips) and only then gives the file its name; `export_clip` = both. A file that
+  fails its checks is removed (`ExportError`, nothing learnt); `out` equal to the source is refused (`ExportError`: the
+  camera file is never replaced); sources without sound export on both engines. Scratch (LUTs, configs, the
+  picture-only temp file) lives in `~/Library/Caches/kdenlive/agentic/fastexport` (`KDL_EXPORT_WORK` / `options.work`
+  override), never in the export folder; the only temp file there is the hidden `.<name>.partial.<ext>`, and a later
+  run of the same output clears what a killed run left.
+  The look may be a name, a file (a film look version from the look store, 17) or a dict; a white-balance track is
+  `{'nodes': [grade overrides, <= 8], 'times': [s], 'pos': [node position]}` or `{'nodes', 'weights': [per frame]}`:
+  the interface the steady white balance feature is expected to hand over (one LUT per node, mixed per frame).
+* Native tool (`agentic/autoedit/native/`: `gradeexport.swift`, `Kernels.metal`, `build.sh`): VideoToolbox decode into
+  Metal textures, the whole chain in Metal kernels, the encoder's own buffers written by the GPU, VideoToolbox HEVC
+  Main10; no CPU copies. `agentic/dev/build.sh bundle` builds it into `kdenlive.app/Contents/MacOS/` (2 s; without a
+  Swift compiler it says so and every export uses ffmpeg). `fastexport.native_tool()` finds it there (`KDL_GRADEEXPORT`
+  overrides; `KDL_BUILD`'s bundle; the bundle the autoedit folder sits in).
+* Progress and stop: `progress({stage, frames_done, frames_total, fps, seconds_left, engine})` about 4 times a second;
+  `cancel` (an Event or a callable) stops within a second, removes every partial file and raises `Cancelled`.
+* Speed knowledge (spec A12): `SpeedBook` keeps one sample per export (machine, engine, look kind plain / glow / grain /
+  glow+grain [+wb], source format, fast or best encode, quality, duration, wall time, bytes, load) in
+  `~/Library/Application Support/kdenlive/agentic/exportspeed.json` (`KDL_EXPORT_SPEED` overrides; last 200).
+  `estimate(duration, look, format, engine, fast_encode, quality)` -> seconds and bytes, each with low..high, and the
+  basis: `measured` (this kind on this Mac), `measured, other look / format` (scaled by pixel count), or `lab` (seeded
+  from the 2026-12-05 notebook, wider range; wider still on another machine). Every passed `run` adds its sample;
+  exports under 2 s of footage (`MIN_SAMPLE_S`: all start-up) are kept but not used for rates or bit rates; a
+  malformed book reads as empty. A batch is the sum of its clips.
+* Defaults the filmmaker chose: fast encoder mode on (compared side by side on a high-ISO clip, "very very similar";
+  `fast_encode=False` is "best"); camera sound stream-copied; whole clips keep the source's file date.
+
+Expected interface for the export feature (stream B): before starting, `plan_clip(...)` per clip and the sum of
+`plan.estimate` ("about 40 s, 0.9 to 1.2 GB" in the card); to run, `run(plan, out, progress, cancel)` per clip
+(SESSIONS lets two clips encode at once); the answers to "how long left?" come from the last progress report.
+
+Tests: `agentic/dev/tooltests/exportspeed.py --out DIR [--tool PATH]` (no app, no footage: synthetic 10-bit 4:2:2 HEVC
+and 8-bit 4:2:0 clips; build, the Metal picture before the encoder against the ffmpeg chain's uncompressed output, both
+engines' checks, split sessions frame-exact, pieces, fallbacks, progress, cancel, the estimate before and after a
+measurement, and the robustness cases: no sound, out = source, a failed check, a 1-frame sample, malformed books,
+leftovers of a killed run). Measurements and the glow trade-off: `agentic/autoedit/RENDER.md` "Fast export".
+
+## 20. "Grade it like my photos": the photo recipe look (recipe)
+
+The artist edits stills of the same shoots in their own raw editor (Kelvin). "Grade it like my photos" makes ONE look from
+those edits, kept with the film and offered in the look-compare card; nothing is applied. Code:
+`agentic/autoedit/recipe.py` (the look type), `photorecipe.py` (the reader), `lookvariant.py` (variants in words),
+`artistprefs.py` (preferences kept across films), `src/agent/tools_recipe.cpp` (the tools), the local-highlights stage
+in `shaders/lut3d.frag`. Check: `agentic/dev/tooltests/recipe.py --out DIR` and `agentic/dev/cardtests-fix/fix-recipe`.
+
+**Design.**
+- A look file with `"type": "recipe"` (LOOKS.md format, recipe.py's docstring has every key). It REPLACES the creative
+  layers C-E of the grade engine: it develops the technical base's scene light (decode, white balance, exposure) with a
+  port of Kelvin's per-pixel develop pass in its order and working space (profile HueSatMap, exposure, highlights /
+  shadows / whites / blacks as EV bands, the profile curve composed with Contrast with the RGBTone rule, highlight chroma
+  fade, Oklab HSL / colour grading / vibrance / saturation, soft gamut clip), plus two video terms: an exposure anchor
+  (`recipe.exposure`, default -0.5 EV) and a small black anchor. The camera profile is embedded in the look (resolved as
+  Kelvin does: the camera's own, else the maker's generic one), so the look file is self-contained.
+- Highlights is LOCAL (an edge-aware local mean of luminance, a guided filter): a spatial stage of the look,
+  `spatial.local_highlights`, applied BEFORE the grade LUT on the log picture, next to glow and grain (after it). The
+  export gets it from `looks.prefilter()` (render.picture_chain(pre=...), fastexport.py; the Metal exporter's guided
+  filter kernels run it), the compare view from `lut3d.frag` (mean and variance of 25 taps on the frame's mipmaps: the
+  same self-guided filter, softer at hard edges), the per-pixel engine and its LUTs leave it out (like glow and grain).
+- colorsci.grade_stages routes a grade whose look is a recipe (by reference or inline) to recipe.develop; its strength
+  mixes with the technical base's display code. service.bake_table takes the exact path for it.
+- The reader runs only when the artist asks, and only with the artist's own yes or while the preference `photo_edits`
+  is on (set only by the "Always for my films" answer). It reads a private copy of
+  the catalog (removed afterwards) through an SQLite authorizer that allows only photos.(path, capture_time,
+  camera_model, lens, iso, aperture, shutter, has_edits, develop_json): no faces, people, clusters, places. It matches
+  the shoot by capture time (trying whole-hour clock offsets) and folder, takes the controls that are identical on every
+  matched photo, leaves exposure and white balance out (per photo), takes the median of a control that varies, and
+  reports all of it in film words, plus what video cannot carry (noise reduction, sharpening, lens, grain).
+- Variants are new named looks in the film's look store (lookauthor.py's store, `variant_of` in the index); the base
+  stays as it is. Words: with <look>'s glow, without the glow, no grain, with grain, a little / much less / more
+  contrast, richer / quieter colour, brighter, darker; ordinary looks also take lookauthor's words.
+- No added grain: `looks.prefer no_added_grain=true` writes the preference (with the artist's words) to
+  `~/Library/Application Support/kdenlive/agentic/preferences.json`; looks.load_look and looks.filtergraph then leave
+  every look's grain out (offered, compared, rendered, exported) unless the artist asked for grain on that look
+  (`spatial.grain.asked`, set by "with grain"). Recipe looks never add grain. The film memory (another team) is expected
+  to take this file over: one entry per preference with the artist's words.
+
+**Tools** (chat agent, hands-on, offered not applied): `looks.from_photos {shoot|clips, words, allow?, name?}`,
+`looks.variant {look, words, glow_from?, name?, shoot?}`, `looks.prefer {no_added_grain | photo_edits=false, words}`. The yes before the photo edits are read is an explicit act of the artist, never the model's reading of their words:
+needs_yes posts a consent card (by code, not by the agent): one sentence (the edits of the photos from this shoot, read only,
+on this Mac, nothing about people) and "Yes, read my edits" / "Always for my films" / "Not now". A click on it runs
+`looks.photo_edits_answer {ask, answer}` (actor user only; hidden from and refused for agents). A typed message counts
+only when it is, as a whole, one of a short closed list in tools_recipe.cpp (yes, yes please, sure, go ahead, ok do it ...;
+case and punctuation ignored); a no-like message ("no", "not now", "don't read ...") declines; anything else ("hmm", "what
+would you read?", "later maybe") leaves the question open and reads nothing. Each yes issues one one-time grant kept in the
+application (never handed to an agent); an agent's `allow=true` is honoured only while it waits and uses it up. Actor user
+with `allow=true` counts directly. "Not now" and silence read nothing; "Always" sets `photo_edits` on; "stop reading my
+photo edits" (`looks.prefer photo_edits=false`) turns it off. Traced: `photo_edits.asked`, `photo_edits.permission
+{answer, how, remembered}`, `photo_edits.read_allowed {by}`, `photo_edits.read {photos, settings_taken, settings_varied,
+other_folders}` (counts only). Settings:
+`KDL_PHOTO_CATALOG` (default the editor's catalog), `KDL_KELVIN_PROFILES` (profile folders), `KDL_ARTIST_PREFS`.
+
+**Agreement (synthetic checks).** Port vs Kelvin's formulas per control: max 5e-15. Export (ffmpeg) vs the engine with a
+numpy guided filter: mean 0.7, p99 7.5 ten-bit codes (edges of a hard window); Metal vs ffmpeg before encoding: mean <
+0.02, p99.9 1. The view's local mean vs the export's: mean 1.0, p99 17 codes of offset at hard edges. A 65-point LUT of
+the recipe vs direct: mean 1.2, p99 10 codes (the recipe's own kinks: black anchor, hard display white, display gamma
+near black; the colourist's exports were made the same way).

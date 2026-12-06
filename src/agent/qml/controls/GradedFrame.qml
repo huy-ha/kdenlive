@@ -10,6 +10,8 @@
 //   overlay 0 none, 1 clipping, 2 false colour
 //   pixelAspect  display width / stored width of a pixel: 1.6 de-squeezes a 1.6x anamorphic frame (cached squeezed)
 //   fillMode     Image.PreserveAspectFit (default, letterboxed on `matte`), Image.PreserveAspectCrop or Image.Stretch
+//   highlights   [recipe] null, or the photo recipe's local Highlights before the LUT: {k, const, radius (part of the
+//                long edge), eps} (recipe.hl_params; LookPicture builds it from the look's spatial.local_highlights)
 // Cheap enough for 30 on screen: one texture per frame at display size, one shared LUT texture per grade.
 import QtQuick
 
@@ -47,6 +49,8 @@ Item {
         return [k * at(tr.r), k * at(tr.b)]
     }
     property bool decodeAtShownSize: true
+    property var highlights: null
+    readonly property bool hasHighlights: !!(highlights && highlights.k)
     // decode width: the shown width in pixels rounded up to a bucket and never shrinking, so that layout passes and
     // moving between displays do not trigger a stream of re-decodes
     property int decodeWidth: 0
@@ -66,6 +70,7 @@ Item {
         cache: true
         visible: false
         smooth: true
+        mipmap: root.hasHighlights
         onStatusChanged: if (status === Image.Ready) root.everReady = true
         sourceSize: root.decodeAtShownSize ? Qt.size(root.decodeWidth, 0) : undefined
     }
@@ -101,6 +106,14 @@ Item {
         property real lineWidth: 1.5 / Math.max(1, width)
         property real steadyR: root.steadyOffset[0]
         property real steadyB: root.steadyOffset[1]
+        // [recipe] local Highlights: the radius is a part of the picture's long edge, in texture coordinates per axis
+        readonly property real khLong: Math.max(img.implicitWidth * root.pixelAspect, img.implicitHeight, 1)
+        property real khK: root.hasHighlights ? root.highlights.k : 0
+        property real khConst: root.hasHighlights ? root.highlights["const"] : 0
+        property real khRadiusX: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, img.implicitWidth * root.pixelAspect) : 0
+        property real khRadiusY: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, img.implicitHeight) : 0
+        property real khEps: root.hasHighlights ? (root.highlights.eps || 0.003) : 0.003
+        property real khLod: root.hasHighlights ? Math.max(0, Math.log(Math.max(1, root.highlights.radius * Math.max(img.implicitWidth, img.implicitHeight) / 2)) / Math.LN2) : 0
         fragmentShader: "qrc:/agent/shaders/lut3d.frag.qsb"
     }
 

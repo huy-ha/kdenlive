@@ -254,6 +254,7 @@ CardFrame {
                     frame: card.lcFrame
                     option: card.lcOpts[card.lcBefore ? card.lcBaseIndex : card.lcShown] || ({})
                     lut: card.lcLut(card.lcBefore ? card.lcBaseIndex : card.lcShown, card.lcFrame.clip || "")
+                    exposure: card.lcGradeOf(option, card.lcFrame.clip || "").exposure || 0   // [recipe]
                     zoom: card.lcZoom
                     panX: card.lcPanX
                     panY: card.lcPanY
@@ -281,6 +282,7 @@ CardFrame {
                                 frame: card.lcFrame
                                 option: card.lcOpts[card.lcBefore ? card.lcBaseIndex : index] || ({})
                                 lut: card.lcLut(card.lcBefore ? card.lcBaseIndex : index, card.lcFrame.clip || "")
+                                exposure: card.lcGradeOf(option, card.lcFrame.clip || "").exposure || 0   // [recipe]
                                 zoom: card.lcZoom
                                 panX: card.lcPanX
                                 panY: card.lcPanY

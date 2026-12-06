@@ -34,4 +34,5 @@ set(kdenlive_SRCS
   agent/tools_lookframes.cpp
   agent/tools_lookwords.cpp
   agent/checks.cpp
+  agent/tools_recipe.cpp
   PARENT_SCOPE)

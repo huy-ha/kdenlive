@@ -179,6 +179,8 @@ def _to_code(lin):
 
 def look_checks(look):
     """Frame-independent limits: levels of a grey ramp and skin swatches."""
+    if look.get('type') == 'recipe':
+        return _recipe_checks(look)
     out = {}
     v = np.linspace(0, 1, 513)
     ramp = np.stack([v ** 2.4] * 3, 1)
@@ -194,6 +196,16 @@ def look_checks(look):
     out['skin_swatch_shift'] = round(float(np.median(d)), 2)
     out['skin_swatch_max'] = round(float(np.max(d)), 2)
     return out
+
+
+def _recipe_checks(look):
+    """[recipe] The artist's photo recipe develops scene light: its levels on a grey camera ramp (S-Log3 code through a
+    neutral technical base). The skin limit does not apply: the recipe is the artist's own grade of their photos."""
+    import colorsci as cs
+    v = np.linspace(0.05, 0.9, 400)
+    o = cs.grade_transform(np.stack([v] * 3, 1), {'version': 2, 'look': look})
+    y = o @ np.array([0.2126, 0.7152, 0.0722])
+    return {'black': round(float(o.min()), 4), 'white': round(float(o.max()), 4), 'monotone': bool(np.all(np.diff(y) > -1e-6))}
 
 
 def frame_checks(root, look_ref, frames):
@@ -288,7 +300,7 @@ def check(root, look, frames=None):
         if 'frames' not in c:
             # never keep a look whose checks on the footage did not run
             return look, c, ['the look could not be tried on the footage, so it was not kept']
-    c['lint'] = [str(w) for w in (lk.lint(look) or [])]
+    c['lint'] = [] if look.get('type') == 'recipe' else [str(w) for w in (lk.lint(look) or [])]
     return look, c, verdict(c)
 
 
@@ -428,6 +440,20 @@ def _entry_out(root, slug, e, v=None):
             'technical': ver.get('technical') or e.get('technical', ''), 'words': ver.get('words', ''), 'checks': ver.get('checks', {})}
 
 
+def _grain_by_preference(look, words):
+    """[integration] the artist's "no added grain" (artistprefs.py) governs new looks too: grain the artist's words ask for
+    is kept (and marked asked); otherwise, with the preference on, a new look is made and kept without added grain."""
+    sp = look.get('spatial') if isinstance(look, dict) else None
+    if not sp or 'grain' not in sp:
+        return look
+    look = copy.deepcopy(look)
+    w = str(words).lower()
+    if re.search(r'\bgrain\w*', w) and not re.search(r'\b(no|without|less|remove|not?)\b[\w\s]{0,20}\bgrain', w):
+        look['spatial']['grain']['asked'] = True
+        return look
+    return lk.honour_preferences(look)
+
+
 def author(root, req):
     looks_in = list(req.get('looks') or [])[:MAX_LOOKS]
     if not looks_in:
@@ -437,7 +463,7 @@ def author(root, req):
     group = 'g%d.%d' % (int(time.time() * 1000), os.getpid())
     for item in looks_in:
         name = (item.get('name') or (item.get('look') or {}).get('name') or 'look').strip()
-        clean, c, bad = check(root, item.get('look') or {}, frames)
+        clean, c, bad = check(root, _grain_by_preference(item.get('look') or {}, req.get('words') or ''), frames)
         if bad:
             rejected.append({'name': name, 'why': bad, 'checks': c})
             continue
@@ -537,6 +563,7 @@ def apply_words(look, words):
     if re.search(r'\b(more grain|grainier)\b', w):
         g = lo.setdefault('spatial', {}).setdefault('grain', {'amount': 0.0, 'size': 1.2})
         g['amount'] = round(float(np.clip(g.get('amount', 0) + 0.012 * k, 0, 0.2)), 3)
+        g['asked'] = True       # the artist asked for grain on this look: the "no added grain" preference leaves it
         said.append('more grain')
     if re.search(r'\b(less grain|no grain|cleaner)\b', w):
         g = (lo.get('spatial') or {}).get('grain')

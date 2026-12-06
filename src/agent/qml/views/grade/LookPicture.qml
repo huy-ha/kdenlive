@@ -19,6 +19,16 @@ Item {
     property real panX: 0.5
     property real panY: 0.5
     property bool active: true
+    // [recipe] the clip's exposure (its grade) for the photo recipe's local Highlights; NaN: from option.grades
+    property real exposure: NaN
+    readonly property var highlights: {
+        var lh = spatial.local_highlights
+        if (!lh || !lh.amount || lh.ev_offset === undefined) return null
+        var g = option && option.grades && frame && option.grades[frame.clip] ? option.grades[frame.clip] : null
+        var e = !isNaN(exposure) ? exposure : (g && g.exposure ? g.exposure : 0)
+        var s = option && option.look && option.look.strength !== undefined ? option.look.strength : 1
+        return { k: 2 * lh.amount * s * 0.0769493, "const": lh.ev_offset + e, radius: lh.radius || 0.0208333, eps: lh.eps || 0.003 }
+    }
     readonly property bool ready: small.ready && lut !== null && lut.size > 1
     readonly property bool fullReady: full.ready && lut !== null && lut.size > 1
     readonly property real pixelAspect: frame && frame.pixelAspect ? frame.pixelAspect : 1
@@ -49,6 +59,7 @@ Item {
             source: pic._url(pic.frame ? pic.frame.small : "")
             lut: pic.lut
             pixelAspect: pic.pixelAspect
+            highlights: pic.highlights
             fillMode: Image.Stretch
             visible: !full.ready
         }
@@ -59,6 +70,7 @@ Item {
             source: pic._url(pic.frame ? pic.frame.full : "")
             lut: pic.lut
             pixelAspect: pic.pixelAspect
+            highlights: pic.highlights
             fillMode: Image.Stretch
             // decoded (off the interface's thread) at the size shown, shared by every look through the image cache; at
             // 100 % the whole frame (the small one covers the moment until it is there)

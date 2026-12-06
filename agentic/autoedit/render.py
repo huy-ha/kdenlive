@@ -255,10 +255,12 @@ def crop_filter(w, h, sq, canvas_aspect):
     return ''
 
 
-def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, steady=''):
+def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, steady='', pre=''):
     """Everything from the decoded log picture to 10-bit BT.709 video-range Y'CbCr. `snippet` is looks.filtergraph()
     output ('' or ',...,'), spliced verbatim after lut3d where frames are gbrp16le display code values. `steady`: the
-    grade's steady white balance (wbsteady.py) as filters on the log code in front of lut3d ('' when none)."""
+    grade's steady white balance (wbsteady.py) as filters on the log code in front of lut3d ('' when none). `pre` is
+    looks.prefilter() output ('' or '...,'), spliced verbatim before lut3d on the gbrp16le log picture, after the
+    steady white balance ([recipe])."""
     parts = [p for p in (dn, crop) if p]
     parts.append('scale=%d:%d:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:in_range=pc:out_range=pc' % (cw, ch))
     parts.append('format=gbrp16le')
@@ -266,7 +268,7 @@ def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, stea
         parts.append(DEBAND)
     if steady:
         parts.append(steady)
-    chain_head = ','.join(parts) + ',lut3d=file=%s:interp=tetrahedral' % lut
+    chain_head = ','.join(parts) + ',' + (pre or '') + 'lut3d=file=%s:interp=tetrahedral' % lut
     tail = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p10le'
     if grain:
         tail += ',noise=c0s=%d:allf=t' % grain
@@ -377,10 +379,12 @@ def main():
         dur = float(nfr / FPS_F)
         gid, g, look = effective_grade(grades, s, a.look, a.look_strength, gamma)
         lut = lut_for(a.out, gid, g, look, a.lut_size, a.headroom == 'on', lut_cache)
-        snippet = ''
+        snippet = pre = ''
         if look is not None:
             look_mod = look_mod or cs.load_look_module()
             snippet = look_mod.filtergraph(look, cw, ch)      # integration point: looks.filtergraph(look, width, height)
+            if hasattr(look_mod, 'prefilter'):
+                pre = look_mod.prefilter(look, g, cw, ch)     # [recipe] the photo recipe's local Highlights (before the LUT)
         sq = float(squeeze.get(s['clip'], 1.0))
         iso = c['camera_settings_at_start'].get('iso')
         dn = denoise_filter(iso, a.denoise)
@@ -396,10 +400,10 @@ def main():
                 fh.write(wbsteady.sendcmd_script(track, s['in_s'], s['out_s'] + 0.25))
             steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, s['in_s']))
         chain = picture_chain(dn, crop_filter(*shown_size(c.get('source_path'), c['width'], c['height']), sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
-                              a.headroom == 'on', steady)
-        still_chain = (lambda t, dn=dn, sq=sq, c=c, lut=lut, snippet=snippet, deband=deband, track=track: picture_chain(
+                              a.headroom == 'on', steady, pre=pre)
+        still_chain = (lambda t, dn=dn, sq=sq, c=c, lut=lut, snippet=snippet, deband=deband, track=track, pre=pre: picture_chain(
             dn, crop_filter(*shown_size(c.get('source_path'), c['width'], c['height']), sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain, a.headroom == 'on',
-            wbsteady.levels_filter(track, t) if track else ''))
+            wbsteady.levels_filter(track, t) if track else '', pre=pre))
         gain = audio_gain(c, s.get('audio', 'keep'))
         gd = cs.validate_grade(g)[0]
         plan.append({'n': i + 1, 'clip': s['clip'], 'grade': gid, 'in_s': s['in_s'], 'out_s': s['out_s'], 'frames': nfr, 'start_frame': start_frame,

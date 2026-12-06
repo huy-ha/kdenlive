@@ -283,8 +283,16 @@ def sec_unseen(chat):
         chat.post_card('notice', {'title': 'U %d' % i, 'text': 'x\nx\nx\nx'})
     list_eval(chat, 'l.unseen = 400, l.stick = false, l.contentY = l.originY, true')
     time.sleep(0.6)
-    pill = chat.find(name='jumpToLatest')
-    txt = chat.texts(chat.walk(pill[0]['id'])) if pill else []
+    txt = []
+    for _ in range(20):   # the pill may be between frames (no id yet): wait for it, do not fail on a half-made item
+        pill = [p for p in chat.find(name='jumpToLatest') if p.get('id')]
+        if pill:
+            try:
+                txt = chat.texts(chat.walk(pill[0]['id']))
+                break
+            except (KeyError, Exception):  # noqa: BLE001
+                pass
+        time.sleep(0.15)
     n = [int(t.split()[0]) for t in txt if 'new message' in t]
     check('unseen (loader-9): the pill never counts more messages than the conversation has', not n or n[0] <= 5, txt)
     chat.clear()

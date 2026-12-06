@@ -18,6 +18,8 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("grade.compare"),
         // [lookwords] the film's own looks, to offer one by name on another shoot (README 17)
         QStringLiteral("looks.list"),
+        // [recipe] a look from the artist's own photo edits, named variants in words, the no-grain preference (README 20)
+        QStringLiteral("looks.from_photos"), QStringLiteral("looks.variant"), QStringLiteral("looks.prefer"),
         // trivial direct actions
         QStringLiteral("ui.select"), QStringLiteral("monitor.seek"), QStringLiteral("monitor.play_range"), QStringLiteral("monitor.pause"), QStringLiteral("project.undo_stack"),
         QStringLiteral("history.undo_task"), QStringLiteral("project.save"), QStringLiteral("audio.mute"),

@@ -253,6 +253,19 @@ def validate(look):
     """Raise LookError with a clear message if the look is malformed or would fold / break the picture."""
     if not isinstance(look, dict):
         raise LookError('a look must be a JSON object')
+    if look.get('type') == 'recipe':
+        # [recipe] the artist's photo recipe (recipe.py): its own controls, plus glow / grain / local highlights
+        import recipe as rc
+        try:
+            rc.validate(look)
+        except rc.RecipeError as e:
+            raise LookError(str(e))
+        sp = {k: v for k, v in (look.get('spatial') or {}).items() if k != 'local_highlights'}
+        if sp:
+            validate({'spatial': sp})
+        return look
+    if 'type' in look:
+        raise LookError('unknown look type %r (known: recipe)' % (look['type'],))
     for k in look:
         if k not in TOP_KEYS:
             raise LookError('unknown top-level key %r (known: %s)' % (k, ', '.join(sorted(TOP_KEYS))))
@@ -321,7 +334,7 @@ def validate(look):
             for i, c in enumerate(tint):
                 _num('spatial.glow.tint[%d]' % i, c, *SCHEMA['glow']['tint'])
         if 'grain' in sp:
-            _params('spatial.grain', sp['grain'], SCHEMA['grain'])
+            _params('spatial.grain', sp['grain'], SCHEMA['grain'], extra=('asked',))
     # hue maps must stay monotone (no folding of the hue circle)
     hues = np.arange(0.0, 360.0, 0.1)
     for name, f in (('hue_curves.hue_hue', _hue_hue_map(look, 1.0)), ('convergence', _convergence_map(look, 1.0))):
@@ -515,6 +528,8 @@ def apply_look(rgb, look, strength=None):
         _num('strength', strength, 0, 1.5)
         s = float(strength)
     rgb = np.asarray(rgb, dtype=np.float64)
+    if look.get('type') == 'recipe':
+        raise LookError('a recipe look develops scene light: use it as a grade\'s look (colorsci), not on display light')
     if s == 0.0 or not (set(look) & OP_KEYS):
         return rgb.copy()
     before = linear709_to_oklab(rgb)
@@ -565,12 +580,13 @@ def filtergraph(look, width, height, strength=None):
     grain size are given for a 1080-line picture and scale with `height`. Uses no labels outside its own (prefixed
     with a per-call unique tag), so several segments can each carry one."""
     look, s = resolve_look(look)
+    look = honour_preferences(look)
     if strength is not None:
         _num('strength', strength, 0, 1.5)
         s = float(strength)
     sp = look.get('spatial') or {}
     glow = dict(GLOW_DEFAULT, **sp.get('glow', {}))
-    grain = dict(GRAIN_DEFAULT, **sp.get('grain', {}))
+    grain = dict(GRAIN_DEFAULT, **{k: v for k, v in sp.get('grain', {}).items() if k != 'asked'})
     k = height / 1080.0
     global _TAG
     _TAG += 1
@@ -578,7 +594,10 @@ def filtergraph(look, width, height, strength=None):
     parts = []
     # where the look (colour part) puts display white, per channel, in 16-bit codes: the spatial steps never push a
     # pixel above it (a warm white ceiling keeps its colour; pixels the LUT already put higher are not raised further)
-    cm = np.clip(encode(apply_look(np.ones((1, 3)), look, s))[0], 0.0, 1.0) * 65535.0
+    if look.get('type') == 'recipe':
+        cm = np.full(3, 65535.0)      # [recipe] its white is the display's: the guard only keeps glow / grain legal
+    else:
+        cm = np.clip(encode(apply_look(np.ones((1, 3)), look, s))[0], 0.0, 1.0) * 65535.0
     if glow['amount'] * s > 0:
         thr = glow['threshold']
         tr, tg, tb = glow['tint']
@@ -654,7 +673,39 @@ def load_look(name_or_path):
             except json.JSONDecodeError as e:
                 raise LookError('%s: not valid JSON (%s)' % (p, e))
         _CACHE[key] = validate(look)
-    return copy.deepcopy(_CACHE[key])
+    return honour_preferences(copy.deepcopy(_CACHE[key]))
+
+
+def honour_preferences(look):
+    """[recipe] The artist's standing preferences (artistprefs.py) applied to a look as it is offered and rendered:
+    with "no added grain" on, a look's grain is left out unless the artist asked for grain on this look
+    (spatial.grain.asked). Returns the look (a copy when something was left out)."""
+    sp = (look or {}).get('spatial') if isinstance(look, dict) else None
+    if not sp or 'grain' not in sp or (sp.get('grain') or {}).get('asked'):
+        return look
+    try:
+        import artistprefs
+        if not artistprefs.is_on('no_added_grain'):
+            return look
+    except ImportError:
+        return look
+    out = copy.deepcopy(look)
+    out['spatial'].pop('grain', None)
+    if not out['spatial']:
+        out.pop('spatial')
+    return out
+
+
+def prefilter(look, grade, width, height):
+    """[recipe] ffmpeg graph piece for the look's spatial stage BEFORE the grade LUT (the photo recipe's local
+    Highlights, recipe.prefilter), or ''. Splice it in front of 'lut3d=file=' (render.picture_chain(pre=...))."""
+    if look is None:
+        return ''
+    full, s = resolve_look(look)
+    if full.get('type') != 'recipe':
+        return ''
+    import recipe as rc
+    return rc.prefilter(dict(full, strength=s), grade or {}, width, height)
 
 
 def bake_look_lut(look, size=33, strength=None):

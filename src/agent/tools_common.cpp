@@ -73,6 +73,7 @@ void registerAll()
     registerSetupTools();
     registerLookFrameTools();
     registerLookWordTools();
+    registerRecipeTools(); // [recipe] looks.from_photos / variant / prefer (tools_recipe.cpp)
     registerKeepAndGuardTools();
     registerCheckTools(); // [checks] README 18
     installDocumentSwitching();
