@@ -19,6 +19,35 @@ Item {
     property var context: []
     property string qmlBase: ""
     property bool agentConnected: true
+    // [duet] the look (dark default), the product's name and the task board (fixture.board: {tasks, films, counts, film, openId, threads})
+    property string appearance: "dark"
+    property string productName: "Dailies"
+    property bool keyboardFocus: false
+    property QtObject board: QtObject {
+        id: board
+        property var tasks: []
+        property var films: []
+        property var counts: ({})
+        property string film: ""
+        property string openFilm: ""
+        property string openId: ""
+        property var threads: ({})
+        signal changed()
+        function task(id) {
+            for (var i = 0; i < tasks.length; ++i) if (tasks[i].id === id) {
+                var t = Object.assign({}, tasks[i], threads[id] || {})
+                t.childTasks = tasks.filter(function (c) { return c.parent === id })
+                return t
+            }
+            return {}
+        }
+        function open(id) { openId = id || "" }
+        function close() { openId = "" }
+        function reply(id, text) { var th = threads[id] || { thread: [] }; th.thread = (th.thread || []).concat([{ kind: "user", text: text }]); threads[id] = th; changed(); return true }
+        function markDone(id) { tasks = tasks.map(function (t) { return t.id === id ? Object.assign({}, t, { status: "done" }) : t }); changed(); return true }
+        function selectFilm(f) { film = f }
+        function showCut() {}
+    }
     signal toolResult(string requestId, bool ok, var result, string error)
     signal messageSent(string id, string text, var attachments)
     signal filesDropped(var paths)
@@ -64,6 +93,12 @@ Item {
         if (f.library) library = f.library
         if (f.status) status = f.status
         if (f.context) context = f.context
+        if (f.board) {
+            var b = f.board
+            board.tasks = b.tasks || []; board.films = b.films || []; board.counts = b.counts || {}
+            board.threads = b.threads || {}; board.film = b.film || ""; board.openId = b.openId || ""
+        }
+        if (f.productName) productName = f.productName
         if (f.busy !== undefined) { busy = !!f.busy; busyText = f.busyText || "" }
         var list = f.messages || []
         for (var i = 0; i < list.length; ++i) messages.append(_row(list[i]))

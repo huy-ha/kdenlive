@@ -3,7 +3,7 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
-// [model] The artist chooses, in the chat, which model does which kind of work (README 9.10).
+// [model] The artist chooses, in the chat, which model does which kind of work (README 9.13).
 //   app.models {}                                 posts the "models" card: the choice per role, the models by plain name
 //   app.choose_model {role, model, words?}        stores a standing choice; the chat agent may call it only when the
 //                                                 artist's own message names that model (rule model-is-the-artists)

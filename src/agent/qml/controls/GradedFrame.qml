@@ -14,6 +14,7 @@
 //                long edge), eps} (recipe.hl_params; LookPicture builds it from the look's spatial.local_highlights)
 // Cheap enough for 30 on screen: one texture per frame at display size, one shared LUT texture per grade.
 import QtQuick
+import ".."
 
 Item {
     id: root
@@ -120,6 +121,6 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: !root.everReady
-        color: "#1c1c1e"
+        color: Theme.well
     }
 }

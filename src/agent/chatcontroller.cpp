@@ -47,6 +47,7 @@ QJsonObject agenticLibraryClips();
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include "taskboard.h"
 #include <QTabWidget>
 
 using TR = ToolRegistry;
@@ -315,6 +316,39 @@ bool ChatController::reduceMotion()
 #endif
     }();
     return value;
+}
+
+QString ChatController::productName()
+{
+    // KDL_PRODUCT_NAME overrides it for tests; otherwise the agentic setting, default "Dailies"
+    const QString env = qEnvironmentVariable("KDL_PRODUCT_NAME");
+    if (!env.isEmpty()) {
+        return env;
+    }
+    return QSettings().value(QStringLiteral("agentic/productName"), QStringLiteral("Dailies")).toString();
+}
+
+QObject *ChatController::boardObject()
+{
+    return TaskBoard::self();
+}
+
+QString ChatController::appearance() const
+{
+    const QString env = qEnvironmentVariable("KDL_APPEARANCE");
+    const QString v = !env.isEmpty() ? env : QSettings().value(QStringLiteral("agentic/appearance"), QStringLiteral("dark")).toString();
+    return v == QLatin1String("light") ? v : QStringLiteral("dark");
+}
+
+void ChatController::setAppearance(const QString &variant)
+{
+    const QString v = variant == QLatin1String("light") ? variant : QStringLiteral("dark");
+    if (v == appearance()) {
+        return;
+    }
+    QSettings().setValue(QStringLiteral("agentic/appearance"), v);
+    qunsetenv("KDL_APPEARANCE");
+    Q_EMIT appearanceChanged();
 }
 
 bool ChatController::busy() const
@@ -1327,6 +1361,21 @@ void ChatController::registerTools()
     card.run = [self](const QJsonObject &a, const ToolContext &ctx) -> QJsonObject {
         const QString op = a.value(QLatin1String("op")).toString();
         const QString id = a.value(QLatin1String("id")).toString();
+        // [integration] the card that asks to read the artist's photo edits is posted only by the code that asks
+        // (tools_recipe.cpp): no caller of this tool may post or change one, nor a look-alike of it, nor a card whose
+        // buttons answer it. Only the artist's click on the real card (or the closed list of typed yeses) is a yes.
+        {
+            const QJsonObject pl = a.value(QLatin1String("payload")).toObject();
+            const QString words = QString::fromUtf8(QJsonDocument(pl).toJson(QJsonDocument::Compact)).toLower();
+            static const QRegularExpression lookAlike(QStringLiteral("photo[ _-]?edits?|read my edits|edits you made to the photos|photos_answer|photo_edits"));
+            if (pl.contains(QLatin1String("consent")) || lookAlike.match(words).hasMatch()) {
+                return TR::error(QStringLiteral("only the editor itself asks to read the artist's photo edits"));
+            }
+            if (op != QLatin1String("post") && !id.isEmpty() && ctx.actor != QLatin1String("user")
+                && self->message(id).value(QLatin1String("payload")).toObject().contains(QLatin1String("consent"))) {
+                return TR::error(QStringLiteral("only the artist answers that card"));
+            }
+        }
         if (op == QLatin1String("post")) {
             if (a.value(QLatin1String("card")).toString().isEmpty()) {
                 return TR::error(QStringLiteral("post needs card"));

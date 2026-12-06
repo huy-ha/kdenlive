@@ -4,6 +4,8 @@
 */
 
 #include "agentruntime.h"
+#include "filmmemory.h"
+#include "taskboard.h"
 #include "tracerecorder.h"
 #include "agentprocess.h"
 #include "agentroles.h"
@@ -232,7 +234,7 @@ QString editorModel()
     return setting("editorModel", "KDL_EDITOR_MODEL", setting("model", "KDL_AGENT_MODEL", QStringLiteral("claude-opus-5-5")));
 }
 
-/** [model] colour work (looks, grade options, matching): its own choice, else the editing model (README 9.10) */
+/** [model] colour work (looks, grade options, matching): its own choice, else the editing model (README 9.13) */
 QString colourModel()
 {
     for (const char *k : {"colourModel", "editorModel"}) {
@@ -1153,6 +1155,16 @@ void AgentRuntime::sendToChat(Pending &p)
         m_recapNext = false;
         state = recap() + QLatin1Char('\n') + state;
     }
+    // [filmmemory] the film's memory and the artist's preferences: with the first message of every chat process and
+    // again whenever something new was remembered (README 21.4)
+    {
+        const QString film = FilmMemory::currentFilm();
+        const QString key = film + QLatin1Char('#') + QString::number(FilmMemory::revision());
+        if (m_chat->property("kdlMemorySent").toString() != key) {
+            m_chat->setProperty("kdlMemorySent", key);
+            state = FilmMemory::digest(1600) + QLatin1Char('\n') + state;
+        }
+    }
     metric(p.msgId, "state_chars", double(state.size()));
     metric(p.msgId, "state", state);
     const QString msgId = p.msgId;
@@ -1433,6 +1445,18 @@ void AgentRuntime::updateCard(const Task &t, const QVariantMap &patch, const QSt
     if (!t.cardId.isEmpty()) {
         ChatController::self()->updateCard(t.cardId, patch, state);
     }
+    syncBoard(t);
+}
+
+void AgentRuntime::syncBoard(const Task &t) const
+{
+    // [duet] every task of the editor is a task of the board, with its own thread (taskboard.h)
+    QJsonObject j = taskJson(t);
+    j.insert(QStringLiteral("cardId"), t.cardId);
+    if (!t.shown.isEmpty()) {
+        j.insert(QStringLiteral("title"), t.shown);
+    }
+    TaskBoard::self()->syncRuntime(j);
 }
 
 QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequence, const QString &modeIn, const QStringList &words, const QString &messageId,
@@ -1499,6 +1523,7 @@ QJsonObject AgentRuntime::startTask(const QString &brief, const QString &sequenc
     t.cardId = ChatController::self()->postCard(QStringLiteral("task"), payload,
                                                 {{QStringLiteral("state"), run ? QStringLiteral("pending") : QStringLiteral("running")}, {QStringLiteral("taskId"), t.id}});
     m_tasks.push_back(t);
+    syncBoard(t);
     while (m_tasks.size() > 60 && m_tasks.front().state != QLatin1String("running") && m_tasks.front().state != QLatin1String("queued")) {
         m_tasks.pop_front();
     }
@@ -1537,7 +1562,7 @@ AgentProcess *AgentRuntime::newEditorProcess(const QString &taskId)
     cfg.socketToken = AutomationServer::agentToken();
     cfg.taskId = taskId;
     const Task *forTask = task(taskId);
-    cfg.model = forTask && !forTask->model.isEmpty() ? forTask->model : editorModel(); // [model] the task's model (README 9.10)
+    cfg.model = forTask && !forTask->model.isEmpty() ? forTask->model : editorModel(); // [model] the task's model (README 9.13)
     cfg.fallbackModel = testOverrides().contains(QLatin1String("editorFallbackModel"))
         ? testOverrides().value(QLatin1String("editorFallbackModel")).toString()
         : setting("editorFallbackModel", "KDL_EDITOR_FALLBACK_MODEL", QStringLiteral("claude-sonnet-5-5"));
@@ -1664,6 +1689,7 @@ void AgentRuntime::sendTaskMessage(const QString &taskId)
                 }
                 text += QStringLiteral("\nThe artist's words: %1").arg(q.join(QStringLiteral(" then ")));
             }
+            text += QLatin1Char('\n') + FilmMemory::digest(1600); // [filmmemory] README 21.4
             if (t->revision) {
                 text += QStringLiteral("\n(This continues the version under review; your edits go into it. Do not merge it.)"); // words: for the model
             }
@@ -2098,7 +2124,12 @@ void AgentRuntime::registerTools()
             const QString id = args.value(QLatin1String("id")).toString();
             if (!id.isEmpty()) {
                 const Task *t = task(id);
-                return t ? taskJson(*t) : ToolRegistry::error(QStringLiteral("no task %1").arg(id));
+                if (!t) {
+                    return ToolRegistry::error(QStringLiteral("no task %1").arg(id));
+                }
+                QJsonObject o = taskJson(*t);
+                o.insert(QStringLiteral("board"), TaskBoard::self()->toJson(id, false)); // [duet] status, parent, children, unread
+                return o;
             }
             QJsonArray list;
             for (const Task &t : std::as_const(m_tasks)) {
@@ -2667,7 +2698,7 @@ void AgentRuntime::traceRouted(const QString &msgId)
 }
 
 // =====================================================================================================================
-// [model] the artist's choice of model per kind of work (README 9.10)
+// [model] the artist's choice of model per kind of work (README 9.13)
 // =====================================================================================================================
 
 QString AgentRuntime::modelFor(const QString &role) const

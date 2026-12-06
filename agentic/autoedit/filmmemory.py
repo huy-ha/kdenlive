@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 huy-ha
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+"""[filmmemory] The artist's preferences as the colour engine honours them (src/agent/README.md section 21).
+
+The editor keeps the artist's lasting preferences in one JSON file (schema "dailies.artist-memory", version 1) and
+publishes its place as KDL_ARTIST_MEMORY to every process it starts. Look authoring and exports read it here, so a
+preference is honoured by the tools, not only by the models:
+
+    import filmmemory
+    look, changed = filmmemory.honour_look(look)      # no added grain when the artist said so
+    defaults = filmmemory.export_defaults()           # {"encode": "fast", "export_scope": "whole", "sound": "untouched"}
+
+looks.filtergraph() calls honour_spatial() itself, so every render that uses a look honours "no grain".
+"""
+import json
+import os
+
+DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memory.json')
+
+
+def _path():
+    return os.environ.get('KDL_ARTIST_MEMORY') or DEFAULT
+
+
+def preferences(path=None):
+    """{key: value} of the preferences in force (the newest of each key)."""
+    try:
+        with open(path or _path()) as f:
+            store = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if store.get('schema') != 'dailies.artist-memory':
+        return {}
+    out = {}
+    for e in store.get('entries', []):
+        if e.get('kind') == 'preference' and 'replacedBy' not in e and e.get('key'):
+            out[e['key']] = e.get('value')
+    return out
+
+
+def no_grain(prefs=None):
+    v = (preferences() if prefs is None else prefs).get('grain', None)
+    if v is None:
+        return False
+    if isinstance(v, bool):
+        return not v
+    if isinstance(v, (int, float)):
+        return v == 0
+    return str(v).lower() in ('none', 'off', 'no', '0', 'false')
+
+
+def honour_spatial(spatial, prefs=None):
+    """the look's spatial part without grain when the artist said no grain"""
+    sp = dict(spatial or {})
+    if no_grain(prefs) and 'grain' in sp:
+        sp.pop('grain')
+    return sp
+
+
+def honour_look(look, prefs=None):
+    """(look, changed): a copy of the look dict as the preferences allow it"""
+    look = dict(look)
+    changed = []
+    if 'spatial' in look:
+        sp = honour_spatial(look['spatial'], prefs)
+        if sp != look['spatial']:
+            changed.append('grain')
+        if sp:
+            look['spatial'] = sp
+        else:
+            look.pop('spatial')
+    return look, changed
+
+
+def export_defaults(prefs=None):
+    p = preferences() if prefs is None else prefs
+    return {k: p[k] for k in ('encode', 'export_scope', 'sound') if k in p}

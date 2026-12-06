@@ -4,7 +4,7 @@
 */
 #pragma once
 
-// [model] Which model does which kind of work, chosen by the artist in the chat (README 9.10).
+// [model] Which model does which kind of work, chosen by the artist in the chat (README 9.13).
 // Roles: chat (the assistant that answers), editing (the editor agent's tasks), colour (looks, grade options, matching:
 // tasks the runtime classifies as colour work). The choice lives in the settings group "agentic" (chatModel,
 // editorModel, colourModel; an empty colourModel follows editing) and applies to the next process the runtime starts.

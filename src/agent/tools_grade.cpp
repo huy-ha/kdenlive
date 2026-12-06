@@ -20,6 +20,7 @@
 // bakeCube() runs one short Python process (colorsci.validate_grade + bake_lut + write_cube, about 0.3 s). Replace the
 // body of bakeCube() with GradeService::writeCube when the service is integrated; nothing else changes.
 
+#include "agent/filmmemory.h"
 #include "tools_common.h"
 
 #include "bin/projectclip.h"
@@ -987,6 +988,11 @@ void registerGradeTools()
                      }
                      if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
                          m->refreshMonitor(true);
+                     }
+                     if (reply.context().actor == QLatin1String("user")) {
+                         // [filmmemory] the artist chose a look: remembered as the look in use (README 21.3)
+                         const QJsonObject lk = jobs->first().grade.value(QLatin1String("look")).toObject();
+                         FilmMemory::lookUsed(lk.value(QLatin1String("name")).toString(lk.value(QLatin1String("file")).toString()), QString());
                      }
                      reply.ok(QJsonObject{{QStringLiteral("graded"), out}, {QStringLiteral("grade"), jobs->first().grade}});
                  };

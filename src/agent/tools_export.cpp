@@ -33,6 +33,9 @@
 
 #include "agent/agentruntime.h"
 #include "agent/chatcontroller.h"
+#include "agent/filmmemory.h"
+#include "agent/longtasks.h"
+#include "agent/taskboard.h"
 #include "agent/tracerecorder.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -53,6 +56,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
@@ -83,6 +87,7 @@ struct Job
     QPointer<QProcess> run;
     QString buffer;
     QString lastEngine; // [export] the picture engine last reported (traced when it changes)
+    QString ltId;       // [integration] the long task on the board that answers for this export
 };
 
 QHash<QString, Job> &jobs()
@@ -712,6 +717,146 @@ void startPlan(const QString &jobId)
     proc->start();
 }
 
+// ---- [integration] the export as a long task (README 9.10): the board task with a part per shot, its card in the thread;
+// "how long", "is it done", "where will it be", "stop" are answered from that task's state
+
+/** the export's items in order (job.json), to turn the long task's part names back into the shots export.py knows */
+QStringList itemClips(const Job &j)
+{
+    QStringList out;
+    for (const QJsonValue &v : readJson(j.dir + QStringLiteral("/job.json")).value(QLatin1String("items")).toArray()) {
+        out << v.toObject().value(QLatin1String("clip")).toString();
+    }
+    return out;
+}
+
+QString partName(const QString &key)
+{
+    return QFileInfo(key).completeBaseName();
+}
+
+void onLongControl(const QString &ltId, const QString &action, const QStringList &toMake);
+
+void mirrorLong(const QString &jobId)
+{
+    if (!jobs().contains(jobId)) {
+        return;
+    }
+    Job &j = jobs()[jobId];
+    const QJsonObject st = stateOf(jobId);
+    const QJsonArray parts = st.value(QLatin1String("parts")).toArray();
+    if (parts.isEmpty()) {
+        return;
+    }
+    LongTasks *lt = LongTasks::self();
+    static bool connected = false;
+    if (!connected) {
+        connected = true;
+        // the artist's words to the export's long task (pause, continue, only, first, stop...) reach export.py
+        QObject::connect(lt, &LongTasks::controlRequested, qApp, [](const QString &ltId, const QString &action, const QStringList &toMake) {
+            onLongControl(ltId, action, toMake);
+        });
+    }
+    if (j.ltId.isEmpty() || !lt->isOpen(j.ltId)) {
+        if (st.value(QLatin1String("state")).toString() != QLatin1String("running")) {
+            return;
+        }
+        const QJsonObject job = readJson(j.dir + QStringLiteral("/job.json"));
+        const QJsonObject card = ChatController::self() ? ChatController::self()->message(j.cardId).value(QLatin1String("payload")).toObject() : QJsonObject();
+        const QString title = job.value(QLatin1String("title")).toString();
+        const bool cut = job.value(QLatin1String("mode")).toString() == QLatin1String("cut");
+        QJsonArray ps;
+        for (const QJsonValue &v : parts) {
+            ps.append(QJsonObject{{QStringLiteral("name"), partName(v.toString())}, {QStringLiteral("units"), 1}});
+        }
+        QJsonObject spec{{QStringLiteral("kind"), QStringLiteral("exportshots")},
+                         {QStringLiteral("title"), cut ? QStringLiteral("Export of “%1”").arg(title) : QStringLiteral("Export of %1 shots of “%2”").arg(parts.size()).arg(title)},
+                         {QStringLiteral("what"), cut ? QStringLiteral("export “%1”").arg(title) : QStringLiteral("export %1 shots of “%2”").arg(parts.size()).arg(title)},
+                         {QStringLiteral("unit"), cut ? QStringLiteral("film") : QStringLiteral("shot")},
+                         {QStringLiteral("where"), whereWords(j.dest)},
+                         {QStringLiteral("review"), QStringLiteral("Ready to watch")},
+                         {QStringLiteral("sizeBytes"), card.value(QLatin1String("bytes")).toDouble()},
+                         {QStringLiteral("parts"), ps}};
+        if (card.value(QLatin1String("seconds")).toDouble() > 0) {
+            spec.insert(QStringLiteral("seconds"), card.value(QLatin1String("seconds")).toDouble());
+        }
+        const QJsonObject o = lt->startExternal(spec);
+        j.ltId = o.value(QLatin1String("id")).toString();
+        if (j.ltId.isEmpty()) {
+            return;
+        }
+        if (!j.cardId.isEmpty()) {
+            TaskBoard::self()->post(QJsonObject{{QStringLiteral("id"), j.ltId}, {QStringLiteral("cardId"), j.cardId}});
+            TaskBoard::self()->say(j.ltId, QStringLiteral("card"), QString(), j.cardId);
+        }
+        TraceRecorder::self()->record(QStringLiteral("export.longtask"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("task"), j.ltId}});
+    }
+    const QJsonObject done = st.value(QLatin1String("done")).toObject();
+    for (auto it = done.constBegin(); it != done.constEnd(); ++it) {
+        const QJsonObject d = it.value().toObject();
+        const QString check = d.value(QLatin1String("ok")).toBool() ? QStringLiteral("each file checked against its shot") : QString();
+        lt->report(j.ltId, partName(it.key()), 1, d.value(QLatin1String("ok")).toBool() ? QStringLiteral("done") : QStringLiteral("failed"), d.value(QLatin1String("path")).toString(), check);
+    }
+    for (const QJsonValue &v : st.value(QLatin1String("left_out")).toArray()) {
+        lt->report(j.ltId, partName(v.toString()), -1, QStringLiteral("cancelled"));
+    }
+    const QString cur = st.value(QLatin1String("current")).toString();
+    if (st.value(QLatin1String("state")).toString() == QLatin1String("running") && !cur.isEmpty() && !done.contains(cur)) {
+        lt->report(j.ltId, partName(cur), st.value(QLatin1String("fraction")).toDouble(0), QStringLiteral("running"));
+    }
+}
+
+/** the artist's words to the long task, carried out on export.py's control file */
+void onLongControl(const QString &ltId, const QString &action, const QStringList &toMake)
+{
+    QString jobId;
+    for (auto it = jobs().constBegin(); it != jobs().constEnd(); ++it) {
+        if (it.value().ltId == ltId) {
+            jobId = it.key();
+        }
+    }
+    if (jobId.isEmpty()) {
+        return;
+    }
+    Job &j = jobs()[jobId];
+    TraceRecorder::self()->record(QStringLiteral("export.longcontrol"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("action"), action}});
+    if (action == QLatin1String("stop") || action == QLatin1String("pause")) {
+        if (j.run && j.run->state() != QProcess::NotRunning) {
+            j.run->terminate(); // finished shots are kept; "continue" resumes from them
+        }
+        return;
+    }
+    if (action == QLatin1String("resume")) {
+        if (!isRunning(j)) {
+            ToolContext c;
+            c.actor = QStringLiteral("user"); // the artist's own "continue"
+            c.origin = QStringLiteral("longtask.control");
+            TR::self()->call(QStringLiteral("export.start"), QJsonObject{{QStringLiteral("jobId"), jobId}}, c, nullptr);
+        }
+        return;
+    }
+    // the shots still to make, by the export's own names (the parts are in the order of job.json's items)
+    const QJsonArray parts = stateOf(jobId).value(QLatin1String("parts")).toArray();
+    const QStringList clips = itemClips(j);
+    QStringList want;
+    for (const QString &name : toMake) {
+        for (int k = 0; k < parts.size() && k < clips.size(); ++k) {
+            if (partName(parts.at(k).toString()) == name && !want.contains(clips.at(k))) {
+                want << clips.at(k);
+            }
+        }
+    }
+    writeControl(j, [&](QJsonObject &c) {
+        if (action == QLatin1String("stopafter")) {
+            c.insert(QStringLiteral("stop_after"), true);
+        } else if (action == QLatin1String("first")) {
+            c.insert(QStringLiteral("first"), QJsonArray::fromStringList(want));
+        } else if (!want.isEmpty()) {
+            c.insert(QStringLiteral("only"), QJsonArray::fromStringList(want)); // only, cancel, put aside, restore: what is left to make
+        }
+    });
+}
+
 void onRunOutput(const QString &jobId)
 {
     Job &j = jobs()[jobId];
@@ -745,6 +890,53 @@ void onRunOutput(const QString &jobId)
                        {QStringLiteral("line"), words},
                        {QStringLiteral("made"), madeFiles(stateOf(jobId))}},
                QStringLiteral("running"));
+        mirrorLong(jobId);
+    }
+}
+
+/** [integration] each file made, the look it was made with, its settings and checks, and the speed measured: into the
+ *  film's memory (a newer export of the same shot supersedes the older one there) */
+void rememberMade(const QString &jobId, const QJsonObject &st)
+{
+    static QSet<QString> kept; // a finished export is seen again by refreshCard: each file is remembered once
+    const Job &j = jobs().value(jobId);
+    const QJsonObject job = readJson(j.dir + QStringLiteral("/job.json"));
+    const QJsonObject grades = readJson(j.dir + QStringLiteral("/grades.json")).value(QLatin1String("grades")).toObject();
+    const QJsonObject done = st.value(QLatin1String("done")).toObject();
+    for (auto it = done.constBegin(); it != done.constEnd(); ++it) {
+        const QJsonObject d = it.value().toObject();
+        const QString path = d.value(QLatin1String("path")).toString();
+        const QFileInfo fi(path);
+        const QString key = path + QLatin1Char('|') + QString::number(fi.lastModified().toSecsSinceEpoch());
+        if (path.isEmpty() || !fi.isFile() || kept.contains(key)) {
+            continue;
+        }
+        kept.insert(key);
+        QString look;
+        for (auto g = grades.constBegin(); g != grades.constEnd() && look.isEmpty(); ++g) {
+            const QJsonObject lk = g.value().toObject().value(QLatin1String("look")).toObject();
+            look = lk.value(QLatin1String("name")).toString(g.value().toObject().value(QLatin1String("look")).toString());
+        }
+        QJsonObject details{{QStringLiteral("subject"), partName(it.key())},
+                            {QStringLiteral("settings"), QJsonObject{{QStringLiteral("preset"), job.value(QLatin1String("preset"))},
+                                                                     {QStringLiteral("engine"), d.value(QLatin1String("engine"))}}},
+                            {QStringLiteral("checks"), QJsonArray{d.value(QLatin1String("check"))}},
+                            {QStringLiteral("text"), QStringLiteral("exported %1 (%2)").arg(partName(it.key()), whereWords(j.dest))}};
+        if (!look.isEmpty()) {
+            details.insert(QStringLiteral("look"), look);
+        }
+        FilmMemory::madeThing(QStringLiteral("export"), path, details);
+    }
+    const double workS = st.value(QLatin1String("work_s")).toDouble(), filmS = st.value(QLatin1String("film_s")).toDouble();
+    const QString speedKey = jobId + QStringLiteral("|speed|") + QString::number(filmS);
+    if (workS > 0.5 && filmS > 0 && !kept.contains(speedKey)) {
+        kept.insert(speedKey);
+        const double x = filmS / workS;
+        FilmMemory::note(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                     {QStringLiteral("topic"), QStringLiteral("speed")},
+                                     {QStringLiteral("value"), qRound(x * 100) / 100.0},
+                                     {QStringLiteral("unit"), QStringLiteral("seconds of footage per second")},
+                                     {QStringLiteral("text"), QStringLiteral("an export makes about %1 seconds of footage per second on this Mac").arg(qRound(x * 10) / 10.0)}});
     }
 }
 
@@ -779,6 +971,12 @@ void onRunFinished(const QString &jobId)
                                                                                   {QStringLiteral("reason"), st.value(QLatin1String("reason"))},
                                                                                   {QStringLiteral("details"), details}});
     }
+    // [integration] the long task ends with the export; the film memory keeps what was made, as it happens
+    mirrorLong(jobId);
+    if (jobs().contains(jobId) && !jobs().value(jobId).ltId.isEmpty()) {
+        LongTasks::self()->endExternal(jobs().value(jobId).ltId, phase == QLatin1String("failed"), whereWords(jobs().value(jobId).dest));
+    }
+    rememberMade(jobId, st);
     update(jobId, {{QStringLiteral("phase"), phase},
                    {QStringLiteral("line"), line},
                    {QStringLiteral("details"), phase == QLatin1String("failed") ? details : QString()},

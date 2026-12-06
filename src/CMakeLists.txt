@@ -123,8 +123,9 @@ if(APPLE)
     # CMake classifies .mm as CXX unless OBJCXX is enabled.
     set_source_files_properties(monitor/metalvideowidget.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     set_source_files_properties(utils/macintegration.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    # power-assertions (IOKit), macintegration.mm (AppKit)
-    target_link_libraries(kdenliveLib PRIVATE "-framework IOKit" "-framework AppKit" "-framework UniformTypeIdentifiers")
+    set_source_files_properties(agent/notifier_mac.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # power-assertions (IOKit), macintegration.mm (AppKit), notifier_mac.mm (UserNotifications)
+    target_link_libraries(kdenliveLib PRIVATE "-framework IOKit" "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")
 endif()
 
 kconfig_target_kcfg_file(kdenliveLib

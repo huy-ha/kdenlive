@@ -67,7 +67,7 @@ CardFrame {
             Layout.fillWidth: true
             implicitHeight: Theme.controlHeight
             radius: Theme.radiusSmall
-            color: card.editable ? Theme.well : "transparent"
+            color: card.editable ? Theme.field : "transparent"
             border.width: card.editable ? Theme.borderWidth : 0
             border.color: titleInput.activeFocus ? Theme.accent : Theme.hairline
             TextInput {
@@ -96,7 +96,7 @@ CardFrame {
             Layout.fillWidth: true
             implicitHeight: Math.max(Theme.controlHeight * 3, textInput.contentHeight + Theme.space3 * 2)
             radius: Theme.radiusSmall
-            color: card.editable ? Theme.well : "transparent"
+            color: card.editable ? Theme.field : "transparent"
             border.width: card.editable ? Theme.borderWidth : 0
             border.color: textInput.activeFocus ? Theme.accent : Theme.hairline
             TextEdit {

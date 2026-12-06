@@ -268,14 +268,14 @@ Rectangle {
     // Call a tool as the user, tagged with this card's task. Returns a promise.
     function call(tool, args) {
         _cfInFlight++
-        var p = Tools.call(chat, tool, args, { taskId: taskId, origin: "qml:" + kind })
+        var p = Tools.call(chat, tool, args, { taskId: taskId, origin: "qml:" + kind + " card:" + cardId })
         p.then(function () { frame._cfInFlight-- }, function () { frame._cfInFlight-- })
         return p
     }
     // The same, for a refinement the card does not wait for (an exact frame replacing a fast one already shown): it does
     // not count as pending, so the card reads as complete as soon as what it needs is on screen.
     function backgroundCall(tool, args) {
-        return Tools.call(chat, tool, args, { taskId: taskId, origin: "qml:" + kind })
+        return Tools.call(chat, tool, args, { taskId: taskId, origin: "qml:" + kind + " card:" + cardId })
     }
     // Persist UI state (shallow merge); it comes back as ui after a restart.
     function saveUi(patch) { if (typeof chat !== "undefined" && chat && cardId.length) chat.setCardUi(cardId, patch) }
@@ -307,10 +307,10 @@ Rectangle {
 
     implicitWidth: Theme.cardMaxWidth
     implicitHeight: (showHeader ? bar.height : 0) + clipper.height
-    radius: Theme.radius
-    color: Theme.panel
+    radius: Theme.radiusCard          // [duet] action card: large radius, hairline border
+    color: Theme.cardSurface
     border.width: Theme.borderWidth
-    border.color: Theme.hairline
+    border.color: Theme.cardBorder
     clip: true
     opacity: (cardState === "superseded" ? Theme.dimmedOpacity : 1) * appearOpacity
     property real appearOpacity: 1
@@ -365,9 +365,9 @@ Rectangle {
         Keys.onSpacePressed: frame.setExpanded(!frame.expanded)
         Keys.onRightPressed: if (!frame.expanded) frame.setExpanded(true)
         Keys.onLeftPressed: if (frame.expanded) frame.setExpanded(false)
-        Rectangle { anchors.fill: parent; color: barMouse.containsMouse && frame.collapsible ? Theme.controlHover : Theme.bar
+        Rectangle { anchors.fill: parent; color: barMouse.containsMouse && frame.collapsible ? Theme.controlHover : Theme.cardSurface
                     Behavior on color { ColorAnimation { duration: Theme.durationFast } } }
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.edge; visible: clipper.height > 0 }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Theme.borderWidth; color: Theme.hairline; visible: clipper.height > 0 }
         Rectangle {   // the state stripe
             width: Theme.stripeWidth; height: parent.height
             color: Theme.stateColor(frame.cardState)
@@ -385,8 +385,10 @@ Rectangle {
                 rotation: frame.expanded ? 90 : 0
                 Behavior on rotation { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
             }
-            Item {
-                Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize
+            Rectangle {   // [duet] the action card's icon on a small rounded square
+                Layout.preferredWidth: Theme.iconSizeLarge; Layout.preferredHeight: Theme.iconSizeLarge
+                radius: Theme.radiusLarge
+                color: Theme.rowSelected
                 Icon { anchors.centerIn: parent; name: frame.icon; visible: !kindSpinner.running
                        color: frame.cardState === "error" ? Theme.danger : Theme.text2 }
                 Spinner { id: kindSpinner; anchors.centerIn: parent; running: (frame.pending || frame.cardState === "running") && frame.inView; color: Theme.agentMark }
@@ -443,7 +445,7 @@ Rectangle {
         width: Math.min(frame.width - 2 * Theme.space3, errText.implicitWidth + 2 * Theme.space3)
         height: errText.implicitHeight + 2 * Theme.space3
         radius: Theme.radius
-        color: Theme.well
+        color: Theme.field
         border.width: Theme.borderWidth
         border.color: Theme.hairline
         TextEdit {

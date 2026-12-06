@@ -7,7 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 
-// models: which model does which kind of work (chatting, editing, colour), the artist's choice (README 9.10). Posted
+// models: which model does which kind of work (chatting, editing, colour), the artist's choice (README 9.13). Posted
 // by app.models or after app.choose_model; a click on a name stores the choice (app.choose_model as the artist) and the
 // next request uses it. Rows set for this session from outside cannot be changed here.
 // payload:

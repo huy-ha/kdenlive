@@ -386,6 +386,13 @@ void registerRecipeTools()
                 reply.fail(QStringLiteral("that question is no longer open"));
                 return;
             }
+            // [integration] the click must come from the real card (its frame tags its calls with its id): a look-alike
+            // card that copied the question's id is not the artist's yes
+            if (s_ask.cardId.isEmpty() || !ctx.origin.contains(QStringLiteral(" card:") + s_ask.cardId)) {
+                trace(QStringLiteral("photo_edits.refused"), QJsonObject{{QStringLiteral("origin"), ctx.origin}});
+                reply.fail(QStringLiteral("only a click on the card that asks counts as the artist's answer"));
+                return;
+            }
             const QString answer = str(args, "answer");
             if (answer != QLatin1String("yes") && answer != QLatin1String("always") && answer != QLatin1String("no")) {
                 reply.fail(QStringLiteral("answer is yes, always or no"));

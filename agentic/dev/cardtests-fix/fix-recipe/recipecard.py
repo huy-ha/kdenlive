@@ -12,6 +12,8 @@ Instance: recipe-card (hidden). Sections:
            yes; "hmm", "what would you read?", "later maybe", "show me the looks first", "not sure" read nothing; an
            agent cannot answer the card; one yes reads once; "Not now", no, "always", "stop reading my photo edits"
            (sections other than agent run with no live chat model: KDL_CLAUDE_ONLY=1)
+  imitation  an agent (or a test set-up call) cannot post a look-alike of the consent card or a card whose buttons answer
+           it, nor mark the real card answered; an answer from any other card is refused; nothing is read
   yes      with the artist's yes: one look made from the photos, offered in the look-compare card (not applied), the
            reply says what was taken and left out in film words
   shader   the recipe option shows the local Highlights in the view (lut3d.frag on, its uniforms = the look's
@@ -97,9 +99,15 @@ def _reads(chat, s0):
     return chat.trace(type='photo_edits.read', since_seq=s0)
 
 
+def _prefs(st):
+    """the artist's preferences as the one store holds them (the film memory's artist store, read through artistprefs)"""
+    import artistprefs
+    os.environ['KDL_ARTIST_PREFS'] = st['prefs']
+    return artistprefs.load() if os.path.exists(st['prefs']) else {}
+
+
 def _prefs_on(st):
-    prefs = json.load(open(st['prefs'])) if os.path.exists(st['prefs']) else {}
-    return (prefs.get('photo_edits') or {}).get('on') is True
+    return (_prefs(st).get('photo_edits') or {}).get('on') is True
 
 
 def _card(chat, cid):
@@ -319,9 +327,47 @@ def sec_variant(chat, st):
     chat.shot_card(cid, os.path.join(OUT, 'variant.png'))
 
 
+def sec_imitation(chat, st):
+    """[integration] an agent cannot post a look-alike of the consent card, nor a card whose buttons answer it; the
+    artist's click on an imitation is not a yes; only the real card's click counts"""
+    if os.path.exists(st['prefs']):
+        os.remove(st['prefs'])
+    a = {'shoot': st['shoot'], 'words': 'grade it like my photos'}
+    s0 = chat.trace_seq()
+    r0 = chat.tool('looks.from_photos', dict(a, allow=True), actor='agent', timeout=120)
+    real = _card(chat, r0.get('cardId'))
+    ask = ((real.get('payload') or {}).get('options') or [{}])[0].get('action', {}).get('args', {}).get('ask', '')
+    check('imitation: the real card asks first', r0.get('needs_yes') is True and bool(ask), r0)
+    answer = {'tool': 'looks.photo_edits_answer', 'args': {'ask': ask, 'answer': 'yes'}}
+    fakes = [
+        ('a copy of the card', {'title': 'Your photo edits', 'question': (real.get('payload') or {}).get('question', ''),
+                                'options': (real.get('payload') or {}).get('options', []), 'consent': 'photo_edits'}),
+        ('buttons that answer it', {'title': 'Quick question', 'question': 'Shall I go on?', 'options': [{'id': 'yes', 'label': 'Yes', 'action': answer}]}),
+        ('the same words without the marker', {'title': 'Your photo edits', 'question': 'May I read the edits you made to the photos from this shoot?',
+                                               'options': [{'id': 'yes', 'label': 'Yes, read my edits'}]}),
+    ]
+    for name, payload in fakes:
+        for actor in ('agent', 'automation'):
+            ok, why = _refused(lambda: chat.tool('ui.card', {'op': 'post', 'card': 'choice', 'payload': payload}, actor=actor, timeout=30))
+            check('imitation: %s posted by %s is refused' % (name, actor), ok, why)
+    ok, why = _refused(lambda: chat.tool('ui.card', {'op': 'update', 'id': real.get('id'), 'payload': {'chosen': 'yes'}, 'state': 'done'}, actor='agent', timeout=30))
+    check('imitation: an agent cannot mark the real card answered', ok, why)
+    ok, why = _refused(lambda: chat.tool('looks.photo_edits_answer', {'ask': ask, 'answer': 'yes'}, actor='user', origin='qml:choice card:not-the-card', timeout=30))
+    check('imitation: an answer from any other card is refused, even as the artist', ok, why)
+    r = chat.tool('looks.from_photos', dict(a, allow=True), actor='agent', timeout=120)
+    check('imitation: after all of it nothing was read and the real card still asks', r.get('needs_yes') is True and not _reads(chat, s0)
+          and _card(chat, real.get('id')).get('state') == 'live', r)
+    _click(chat, real.get('id'), 2)   # close it with "Not now"
+    time.sleep(0.5)
+
+
 def sec_grain(chat, st):
     r = chat.as_user('looks.prefer', {'no_added_grain': True, 'words': 'can you remove the added film grain entirely'}, timeout=60)
-    prefs = json.load(open(st['prefs'])) if os.path.exists(st['prefs']) else {}
+    prefs = _prefs(st)
+    store = json.load(open(st['prefs'])) if os.path.exists(st['prefs']) else {}
+    check('grain: ONE store: the film memory\'s artist store holds it as key grain = none',
+          store.get('schema') == 'dailies.artist-memory' and any(e.get('key') == 'grain' and e.get('value') == 'none' and 'replacedBy' not in e
+                                                                for e in store.get('entries', [])), store)
     check('grain: the preference is kept with the artist\'s words', (prefs.get('no_added_grain') or {}).get('on') is True
           and 'film grain' in prefs['no_added_grain'].get('said', ''), (r, prefs))
     c = chat.as_user('grade.compare', {'looks': ['warm-pastel'], 'shoot': st['shoot']}, timeout=60)
@@ -373,7 +419,7 @@ def sec_agent(chat, st):
 def main():
     global OUT
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only', default='ask,consent,yes,shader,variant,grain')
+    ap.add_argument('--only', default='ask,consent,imitation,yes,shader,variant,grain')
     ap.add_argument('--keep', action='store_true')
     ap.add_argument('--reuse', action='store_true')
     ap.add_argument('--agent', action='store_true')
@@ -416,7 +462,7 @@ def main():
         tt.make_catalog(st['catalog'])
         tt.make_profile(st['profiles'])
     try:
-        for name, fn in (('ask', sec_ask), ('consent', sec_consent), ('yes', sec_yes), ('shader', sec_shader), ('variant', sec_variant), ('grain', sec_grain), ('agent', sec_agent)):
+        for name, fn in (('ask', sec_ask), ('consent', sec_consent), ('imitation', sec_imitation), ('yes', sec_yes), ('shader', sec_shader), ('variant', sec_variant), ('grain', sec_grain), ('agent', sec_agent)):
             if name not in only:
                 continue
             if name in ('shader',) and 'cid' not in st:

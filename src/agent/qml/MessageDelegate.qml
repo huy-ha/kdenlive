@@ -45,12 +45,13 @@ Item {
     readonly property int topGap: kind === "user" ? Theme.turnGap : (kind === "card" ? Theme.space5 : Theme.space3)
     readonly property real innerWidth: width - 2 * Theme.margin
 
+    // [duet] the conversation is a centred reading column (Theme.readingColumn); cards of pictures keep the pane's width
+    readonly property real columnWidth: kind === "card" && Theme.pictureCards.indexOf(card) >= 0 ? innerWidth : Math.min(innerWidth, Theme.readingColumn)
     Loader {
         id: loader
-        x: Theme.margin
+        x: Theme.margin + (row.innerWidth - row.columnWidth) / 2
         y: row.topGap
-        // the artist's turn keeps the width of a card of words, not a full-width slab on a wide column (L10)
-        width: row.kind === "user" ? Math.min(row.innerWidth, Theme.cardMaxWidth) : row.innerWidth
+        width: row.columnWidth
         sourceComponent: row.kind === "user" ? userBlock
                        : row.kind === "card" ? (row.pinned ? pinnedLine : cardBlock)
                        : row.kind === "status" ? statusLine
@@ -82,18 +83,22 @@ Item {
     // ---------------------------------------------------------------- user
     Component {
         id: userBlock
-        Rectangle {
-            implicitHeight: ucol.implicitHeight + 2 * Theme.space4
-            color: Theme.panelAlt
-            radius: Theme.radiusSmall
-            Rectangle { width: Theme.stripeWidth; height: parent.height; color: Theme.userMark }
+        // [duet] the artist's words: a right-aligned bubble ("mine"), no name label, no timestamp in view
+        Item {
+            implicitHeight: bubble.height
+            Rectangle {
+                id: bubble
+                anchors.right: parent.right
+                width: Math.min(parent.width * 0.8, Math.max(ucol.implicitWidth, Theme.space8) + 2 * Theme.margin)
+                height: ucol.implicitHeight + 2 * Theme.space4
+                color: Theme.bubbleMine
+                radius: Theme.radiusBubble
             ColumnLayout {
                 id: ucol
-                x: Theme.stripeWidth + Theme.margin - Theme.space1
+                x: Theme.margin
                 y: Theme.space4
-                width: parent.width - x - Theme.margin
+                width: parent.width - 2 * Theme.margin
                 spacing: Theme.space2
-                UiText { role: "meta"; text: "You" + (row.timeText().length ? "  " + row.timeText() : "") }
                 TextEdit {
                     Layout.fillWidth: true
                     visible: row.text.length > 0
@@ -106,7 +111,7 @@ Item {
                     Accessible.role: Accessible.StaticText
                     Accessible.name: "You: " + row.text
                     Accessible.readOnly: true
-                    color: Theme.textPrimary
+                    color: Theme.bubbleMineText
                     selectionColor: Theme.accentSoft
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeBody
@@ -130,6 +135,7 @@ Item {
                     }
                 }
             }
+        }
         }
     }
 
@@ -182,11 +188,19 @@ Item {
                 flush(); closeList()
                 return out.join("")
             }
+            // [duet] the assistant's words: a left-aligned bubble in a warm grey
+            Rectangle {
+                id: agentBubble
+                visible: row.text.length > 0 || ab.streaming
+                Layout.preferredWidth: Math.min(ab.width, Theme.bubbleMaxWidth, Math.max(Theme.space8, prose.implicitWidth) + 2 * Theme.margin)
+                implicitHeight: prose.implicitHeight + 2 * Theme.space4
+                radius: Theme.radiusBubble
+                color: Theme.bubbleTheirs
             TextEdit {
                 id: prose
-                Layout.fillWidth: true
-                Layout.maximumWidth: Theme.bubbleMaxWidth
-                visible: row.text.length > 0 || ab.streaming
+                x: Theme.margin
+                y: Theme.space4
+                width: agentBubble.width - 2 * Theme.margin
                 // the agent writes a little Markdown; rendered here as rich text so paragraphs get real spacing and
                 // lists a proper indent (Qt's Markdown import sets neither)
                 text: ab.md2html(row.text)
@@ -224,6 +238,7 @@ Item {
                         NumberAnimation { to: 1; duration: Theme.durationPulse; easing.type: Theme.easingAmbient }
                     }
                 }
+            }
             }
             // the steps behind this reply (tools, timings) are technical: they live in its Details (DESIGN.md 14)
             Details {

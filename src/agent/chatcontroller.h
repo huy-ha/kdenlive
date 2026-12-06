@@ -98,6 +98,16 @@ public:
     // KDENLIVE_REDUCE_MOTION=1 / 0 overrides it (tests).
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
     static bool reduceMotion();
+    /** [duet] the product's working name: ONE setting (agentic/productName, default in chatcontroller.cpp); never hard-code it */
+    Q_PROPERTY(QString productName READ productName CONSTANT)
+    static QString productName();
+    /** [duet] the look of the chat: "dark" (default) or "light"; changed only by the artist (words or settings) */
+    Q_PROPERTY(QString appearance READ appearance WRITE setAppearance NOTIFY appearanceChanged)
+    QString appearance() const;
+    Q_INVOKABLE void setAppearance(const QString &variant);
+    /** [duet] the task board (taskboard.h): tasks with threads and children, films, counts */
+    Q_PROPERTY(QObject *board READ boardObject CONSTANT)
+    QObject *boardObject();
     bool eventFilter(QObject *watched, QEvent *event) override;
     static ChatController *self();
 
@@ -175,6 +185,7 @@ public:
 
 Q_SIGNALS:
     void keyboardFocusChanged();
+    void appearanceChanged();
     /** any pointer press in the application (the chat view holds its scroll position for a while after a click on it) */
     void pointerPressed();
     void toolResult(const QString &requestId, bool ok, const QVariant &result, const QString &error);

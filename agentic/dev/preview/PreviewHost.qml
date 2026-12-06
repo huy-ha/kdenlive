@@ -13,11 +13,11 @@ Window {
     width: opts.w
     height: opts.h
     visible: true
-    color: "#1c1c1e"
+    color: opts.appearance === "light" ? "#faf9f7" : "#1c1b1a"
     title: "chat preview"
 
     function parse(argv) {
-        var o = { target: "", fixture: "", w: 520, h: 900, out: "", delay: 700, scale: 2, live: false }
+        var o = { target: "", fixture: "", w: 520, h: 900, out: "", delay: 700, scale: 2, live: false, appearance: "" }
         var i = argv.indexOf("--")
         for (i = i + 1; i > 0 && i < argv.length; ++i) {
             var a = argv[i]
@@ -28,11 +28,12 @@ Window {
             else if (a === "--delay") o.delay = parseInt(argv[++i])
             else if (a === "--scale") o.scale = parseFloat(argv[++i])
             else if (a === "--live") o.live = true
+            else if (a === "--appearance") o.appearance = argv[++i]
         }
         return o
     }
 
-    MockChat { id: chat }   // the loaded file finds "chat" by name, as in the application
+    MockChat { id: chat; appearance: win.opts.appearance === "light" ? "light" : "dark" }   // the loaded file finds "chat" by name, as in the application
 
     Rectangle {
         id: stage

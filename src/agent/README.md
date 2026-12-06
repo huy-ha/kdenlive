@@ -1115,7 +1115,81 @@ passes (an editor crash fails it); no chat reply in cases or sessions over two s
 over the warm cases AND over all cases; with `--real-editor`, every sampled task finishes and an options task shows
 the options card or two or more versions.
 
-### 9.9 Feature requests from the chat
+### 9.9 [duet] The task board: tasks with threads and children (`taskboard.h`)
+
+Every task of the editor agent is mirrored on the board (`AgentRuntime::syncBoard`, at start and at each card update);
+pipelines post their own. A board task: `id, title, film, status (working | needs-you | ready | done), detail, parent,
+children, progress (0..1, -1 unknown), etaS (-1 unknown), cardId, unread, thread [{kind: user | agent | activity | card,
+text, at, cardId}]`. A parent's status rolls up from its children (needs-you > working > ready > done; its own word only
+when it needs the artist itself or is done); progress is the mean of its children, time left the longest. Kept per film
+at `<chat store>/<film>.tasks.json`; tasks of a film that is not open keep reporting; an agent task under way at quit
+comes back as "needs you". Tools: `task.board {film}` and `task.thread {id}` (chat agent), `task.post` (create / update:
+for export, looks, arrival, long tasks), `task.reply {id, text}` (steers a running agent task through `task.steer`),
+`task.done {id}`, `task.open {id}`, `films.list` (chat agent), `films.select {film}`, `films.open {film}` (the artist
+only), `ui.appearance {variant}` (chat agent, only when asked). `task.status {id}` carries `board`. QML: `chat.board`.
+Notification hook: `TaskBoard::attention(film, id, status, title)`.
+
+### 9.10 [longtasks] Long tasks that answer for themselves (`longtasks.h`)
+
+A long task (export, footage arrival, look authoring, a comparison) is a JOB of PARTS: the job is a board task, every
+part its child (9.9), so status, progress and time left roll up. Design:
+- Before it starts, one line (conversation and its thread): what, how many, how much footage, how big, how long, where
+  ("I'll export Kiro's clips: 6 clips, 20 seconds of footage, about 2.1 GB. It should take about 20 seconds; it will be
+  in Movies › Kiro exports."). How long comes from the speed knowledge: `<chat store>/speeds.json`, units per second
+  per kind, learnt from every finished part (measured defaults until then: export 0.5 s of footage per second, looks
+  0.25, arrival 3, compare 2). INTERFACE for the export work (tree twotier): `longtask.estimate {kind, units}` ->
+  `{seconds, source: measured | default}`; its exporter should start its parts through `longtask.start` (argv per
+  part) or drive them with `longtask.part`, and its own speed store can replace speeds.json behind the same call.
+- While it runs: the runner (one part at a time across all films, QProcess; the part prints `progress 0.42`,
+  `result <path>`, `check <words>`) ticks every second; time left = remaining units / speed, where speed blends this
+  job's measured speed with the stored one (the job's own measurement decides alone after 20 s of work), so the
+  estimate corrects itself. When the total is clearly over what was said (> said x 1.25 + 5 s) one plain line goes
+  into the thread with the reason (load average over 60 % of the cores: "the Mac is busy with other work").
+- Re-scoping keeps finished parts: pause / continue (SIGSTOP / SIGCONT of the part in work: nothing is lost), "X first"
+  (the named queued parts go next; the job goes before other jobs), "just the X ones", "skip X", "pause X" (put aside,
+  made again on continue), "stop after this one". Each says what it did. The thread's More menu has Pause, Continue and
+  Stop after this one.
+- At the end: one line with the result, where, the checks the parts reported, how long it took against what was said
+  and what was left out; the job is Done, Ready for review (spec `review`, e.g. looks to compare) or Needs you (a part
+  failed). Jobs are kept in `<chat store>/longtasks.json`: after a restart finished parts are kept, a part that was in
+  work is made again from its start, and the thread says so.
+- The instant layer (10) answers before any model, also in a new session: "how long will it take", "how's it going",
+  "how's the export coming along", "is it done", "is christina's done", "where will christina's export be", and acts on
+  "pause everything", "continue", "do the piano clips first", "just the piano clips", "skip christina 2", "stop after
+  this one", "undo" (just after a skip, within 10 minutes), "put kiro 3 back", "do take 2 after all" (a left-out or
+  set-aside part goes back in the queue; a task that ended because of the skip opens again, for 30 minutes). A word
+  that is also in the task's title but names only some parts names those ("is christina's done" in "Kiro and
+  Christina's clips" rolls up her clips); with several tasks under way and none named, the answer gives one line per
+  task. The question's own words ("take", "long", "done") never name a part. Each pattern matches the whole message,
+  and a re-scoping one only when every named word is found in a part under way; anything else goes to the chat agent,
+  which has `longtask.status` / `longtask.control`.
+Tools: `longtask.start` (pipelines), `longtask.plan`, `longtask.status`, `longtask.control {id?, action: pause | resume |
+first | only | cancel | putaside | stopafter | restore, match}`, `longtask.part`, `longtask.estimate` (agent: plan, status,
+control, estimate), `longtask.answer` (tests).
+
+### 9.11 [longtasks] Notifications across films (`notifier.h`)
+
+Events: a board task becoming Ready for review or Needs you (`TaskBoard::attention`), and a long task's end (done after
+a run of a minute or more, ready, failed). Never routine progress. One notice per event (same task and status within
+10 s is one), events landing within 1.5 s are grouped ("2 films have news"; "... And one more thing is waiting."); in a group a
+failure leads, then needs you, then ready, then done, and the click opens the one that leads. A long task that ends
+Done is news only after 60 s of work or more (ready and failed always are). Quiet while the artist types or drags in
+that same thread (that task's thread open, or the film's conversation when no thread is open; a key press or a drag
+in the last 4 s): the news waits until the hands stop (at most a minute) and then lands once.
+Channels: `inapp` when the app is in front on that film (the dot on the film and task, one line in Everything only);
+`native` otherwise (UNUserNotificationCenter: title the film, body one plain sentence, no paths; the Dock count is the
+number of native notices not yet seen; clicking brings the app forward, opens that film if needed (the artist's own
+act) and that task's thread); `held` when turned down. Settings in plain words through the instant layer: "only tell me
+when something needs me", "don't notify me tonight" (quiet until 8), "stop notifying me", "notify me again"; tool
+`notify.settings`. Kept in `<chat store>/notices.json`: "what did I miss" (instant) and `notify.list` read it in a new
+session. The click delegate is set when the app is about to finish launching (so a click that launched the app is caught and
+delivered once the app is ready); the permission question is asked at the first native notification only and that
+notification is posted from its answer; a test instance (KDL_INSTANCE set)
+never asks the notification centre unless KDL_NOTIFY_NATIVE=1. Test hooks: `KDL_NOTIFY_SINK=<file>` (each request as
+a JSON line), `notify.debug {front, busyS, longS}`, `notify.click {film, task}`, `KDL_NOTIFY_SHORT=1` (short runs count as long).
+Check: `agentic/dev/tooltests/longtasks.py` (fake exporter `fakework.py` with a known speed).
+
+### 9.12 Feature requests from the chat
 
 "We should support XYZ, can you file a feature request": the chat agent calls `app.request_feature {title, text}` (chat
 role; posts a `feature-request` card, `cards/FeatureRequestCard.qml`, and sends nothing). The artist edits the name and
@@ -1125,7 +1199,7 @@ default `<app data>/feature-requests` (QStandardPaths::AppDataLocation), where t
 reads them; nothing leaves the Mac. The card then folds to "Sent: <name>". Check:
 `agentic/dev/cardtests-fix/fix-request/request.py`.
 
-### 9.10 Which model does the work: the artist's choice from the chat (`agentmodels.*`)
+### 9.13 Which model does the work: the artist's choice from the chat (`agentmodels.*`)
 
 Three roles, each with its own model: **chat** (`chatModel`), **editing** (`editorModel`; the older key `model` still
 maps to it) and **colour** (`colourModel`: looks, grades, grade options, matching shots; empty = same as editing). The
@@ -1926,3 +2000,168 @@ numpy guided filter: mean 0.7, p99 7.5 ten-bit codes (edges of a hard window); M
 0.02, p99.9 1. The view's local mean vs the export's: mean 1.0, p99 17 codes of offset at hard edges. A 65-point LUT of
 the recipe vs direct: mean 1.2, p99 10 codes (the recipe's own kinks: black anchor, hard display white, display gamma
 near black; the colourist's exports were made the same way).
+
+## 21. The film memory: what a new chat must not forget (`filmmemory.*`, [filmmemory])
+
+A new session about the same film starts where the last one ended. Not a transcript: structured entries written by
+tools AS THINGS HAPPEN (never a model summarising at the end), read by both agents as a bounded digest, shown to the
+artist in film words and correctable by them. Private to this Mac; nothing from a real film goes into the repository.
+
+### 21.1 Two stores, plain JSON with a schema
+
+| store | where | schema |
+|---|---|---|
+| the film's memory | with the film: `<film folder>/film-memory.json` (a film without a folder yet: `<chat store>/memory/<film>.json`) | `{"schema": "dailies.film-memory", "version": 1, "film": {id, title}, "next": n, "updated", "entries": [...]}` |
+| the artist's preferences (every film) | `<chat store>/../artist-memory.json` for a named test instance, else `<app data>/artist-memory.json`; `KDL_ARTIST_MEMORY` overrides and is published to every child process | `{"schema": "dailies.artist-memory", "version": 1, "next": n, "entries": [...]}` |
+
+A newer version migrates in `loadStore`; a file with another schema is never overwritten by a guess (it starts empty).
+Each film keeps its own conversation (`<chat store>/<film>.json`), tasks (`<film>.tasks.json`, 9.9) and memory; the
+preferences are global; the index of films is `TaskBoard::films()` (the sidebar, "Everything") plus `memory.films`.
+
+### 21.2 Entries
+
+Every entry: `id` (`f<n>` film, `p<n>` preference), `kind`, `text` (one line in film words), `at` (ISO), `source`
+(`said` | `made` | `measured` | `used` | `noted` | `carried`), `words?` (the artist's exact words), `corrected?`.
+
+| kind | fields | replaced when |
+|---|---|---|
+| `preference` (artist store) | `key` (`grain`, `encode`, `export_scope`, `sound`, or a short word), `value` | a newer one with the same key (`replacedBy`) |
+| `shoot` | `shoot`, the artist's words in `text`, `cameras[]`, `formats[]` | - |
+| `base` | `shoot`, `text`, `why` (exposure anchors, white balance, in-take curves) | - |
+| `look` | `look`, `shoot`, `version`, `inUse`, `verdict` (their words) | the same look+shoot+version again (the newest verdict wins); a new `inUse` clears the old one's |
+| `made` | `what` (export \| sample \| comparison \| still), `path`, `look`, `settings{}`, `subject`, `checks[]`, `bytes`, `mtime` | a newer one of the same `what` and `subject` sets `supersededBy` |
+| `open` | `text`, `options[]` | forgotten when decided |
+| `fact` | `topic` (speed \| size \| camera), `text`, `value`, `unit`, `look` | - |
+| `decision` | `text`, `why` | - |
+
+Nothing personal is inferred: names only as the artist typed them, never anything about faces.
+
+### 21.3 Tools (`memory.*`) and the hooks of the other features
+
+| tool | who | what |
+|---|---|---|
+| `memory.note {kind, text, words, key, value, ...}` | both agents, cards, pipelines | add an entry; returns it and `line` ("Noted: ...") |
+| `memory.read {about?, film?}` | both | grouped entries with `line`, plus `exportDefaults` |
+| `memory.correct {id, text \| words \| value \| verdict \| inUse \| options \| why}` | both, the card's Change | |
+| `memory.forget {id}` | both, the card's Forget | a made thing's record only (its file stays) |
+| `memory.made {what?, superseded?}` | both | what was made, size now, totals, replaced bytes |
+| `memory.tidy {ids \| what, superseded?, dryRun?}` | chat agent only | moves made things to the Trash: only entries the editor recorded, only if the file is unchanged since (size and time) and is not footage, a project or the film's own records; says what it freed |
+| `memory.space {bytes}` | both | free space and ONE warning line when a task would not fit comfortably (with what tidying would free) |
+| `memory.films` | both | every film: state, news, one line of its memory |
+| `memory.carry {from, id}` | both | one look / decision / fact from another film, only when the artist asks |
+| `memory.honour {look}` | both, look authoring, exports | the look as the preferences allow it (no grain) and the export defaults |
+| `memory.show` | chat agent | posts the card (21.5) |
+| `memory.digest {film?, maxChars?}` | tests | the digest exactly as the agents get it |
+
+Hooks (C++): `FilmMemory::lookUsed(look, shoot, words)` (called by `grade.set` when the ARTIST sets a look),
+`FilmMemory::madeThing(what, path, details)` (exports, samples, comparisons: the export and compare features call it or
+`memory.note kind=made` when a file is finished), `FilmMemory::note(entry)`. The chat agent notes a stated preference
+itself, asks nothing and says it in one line (prompt). Python: `agentic/autoedit/filmmemory.py` (`preferences()`,
+`honour_look()`, `export_defaults()`).
+
+What counts as made (guard, `protectedReason` in filmmemory.cpp): `memory.note kind=made` from the tool (any actor)
+accepts only files inside `<film folder>/made/`; the app's own writers call `FilmMemory::madeThing` for files elsewhere
+(an export the artist placed). Both refuse, and `memory.tidy` re-checks before moving anything: project files
+(`*.kdenlive*`, `*.mlt`), `library.json`, `film-memory.json`, `artist-memory.json`, the chat store, the open document
+and footage. Sizes under 1 KB read "almost nothing"; a removed line reads "moved to the Trash".
+
+### 21.4 The digest
+
+`FilmMemory::digest(maxChars = 1600)`: `<film_memory film="...">` with, in this order of priority, preferences,
+shoots, looks with verdicts, open questions, decisions, technical base, made things (not replaced) and measured facts;
+newest first inside each part; filled round-robin (the first line of every part before the second of any) up to the
+bound, then "(N more: memory.read)". The chat agent gets it with the first message of every process and again when the
+memory's revision moved; every editor task gets it after its brief. Only the open film's memory; never another film's.
+The trace digest (`agentic/tracetools/summarize.py`) stays and complements it.
+
+### 21.5 Preferences honoured by the tools; the card
+
+`honourLook` / `filmmemory.honour_spatial` drop the look's grain when `grain` is false / 0 / "none";
+`looks.filtergraph()` calls it, so every render honours it. `exportDefaults()` = `{encode, export_scope, sound}`.
+Card `memory` (`MemoryCard.qml`, "What I remember about this film"): sections Your preferences, Shoots, Looks, Still
+open, Decided, What I made, Technical base, Measured; each line with Change (edited in place; Return keeps, Escape
+leaves) and Forget. The lines travel in the payload, the body has a fixed height and scrolls, a forgotten line stays
+faded: the card never changes height after it opened. A live card re-reads when the editor bumps `payload.rev`.
+
+### 21.6 Checks
+
+`agentic/dev/tooltests/filmmemory.py --socket S --out DIR [--restart-cmd ...]`: notes, honour, digest bound, made
+things and tidy on synthetic files, a restart and the questions in a new chat (see its docstring).
+
+## 22. Long work on the board, one store for preferences, the artist's word wins (integration)
+
+### 22.1 Long work becomes a long task (`LongTasks::startExternal / report / endExternal / watchSlow`)
+
+Work that a pipeline drives itself is a long task of section 9.10 whose parts the pipeline reports (`external`): the
+job says before it starts what it makes, how many, how big, how long and where; "how long", "is it done", "where will
+it be" are answered from its state by the instant layer; the artist's controls change the job's state here and reach
+the pipeline through `LongTasks::controlRequested(job, action, partsStillToMake)`.
+
+| work | how it becomes a task | parts | controls carried out |
+|---|---|---|---|
+| export from the chat (`tools_export.cpp`) | on the first progress line of `export.py run` (its state lists `parts`, the files in order, and `current`) | one per file; done with its check, left out, failed | stop / pause: SIGTERM (finished shots kept; continue = `export.start` as the artist); stopafter, first, only, cancel, putaside, restore: `export.py`'s control file |
+| looks from words, the study (`tools_lookwords.cpp`) | `watchSlow`: still running after 8 s | one ("the look", "the study") | stop: the process ends |
+| the compare view's frames (`tools_lookframes.cpp`) | `watchSlow`, 8 s | one ("the moments") | stop |
+| footage arrival and set-up (`ingestmanager.cpp`) | `watchSlow`, 15 s (exit codes 0 and 4 are a success) | one ("your footage") | stop |
+| the footage checks (`checks.cpp`) | each batch that is published | - | - |
+
+`KDL_LONGTASK_AFTER_MS` shortens the 8 / 15 s for tests. The export's task has its card in the task's thread (a `card`
+line) and `cardId`; the findings of a checks batch are a task `chk-<card>` under Ready for review with the checks card
+in its thread; an older batch's task goes to Done when a newer one replaces its card. The conversation keeps the one
+line the job says before it starts (and the cards it had before; see 22.5).
+
+### 22.2 Stop
+
+A plain "stop" ("stop", "stop it", "cancel that", "stop the export", "stop everything") typed in the conversation stops
+the long task it is about (the one last spoken about, else the newest open one; "everything" / "all" stops all), unless
+the viewer plays or the editor's own task runs (then it means those, as before). Typed in the thread of a long task
+(or of one of its parts) it stops that task. `LongTasks::stop` keeps every finished part, leaves the rest out, ends the
+job and says what was kept: "Stopped Export of 4 shots of “Picnic”. Kept the finished shots: A, B, in Movies › Picnic ›
+For keeping. 2 shots not made."
+
+### 22.3 The artist's word wins on the board
+
+`TaskBoard::markDone` (the thread's check mark, the row's Done, `task.done`) sets `artistDone`: the task stays done
+whatever the work or the agent posts afterwards (`tasks.post`, `syncRuntime`), also after a restart (kept in
+`<film>.tasks.json`). A long task marked done stops what is still to come (finished parts are kept) via
+`TaskBoard::doneByArtist`.
+
+### 22.4 One store for the artist's preferences; what the film memory keeps as it happens
+
+`artistprefs.py` is a view of the film memory's artist store (21.1): `no_added_grain` is the preference `grain` =
+`"none"` (off: `"added"`), `photo_edits` is `photo_edits` = true / false with its catalog. `looks.prefer`, the
+photo-edits "Always for my films" and `memory.note kind=preference` write the same file (`KDL_ARTIST_MEMORY`, else
+`KDL_ARTIST_PREFS`, else the default; the editor publishes `KDL_ARTIST_MEMORY` to every process); the older
+`preferences.json` is carried over once. `memory.note` normalises every preference about grain, whatever key or words
+the chat agent chose ("no film grain" under `other`, value "no film grain"), to `grain` = `none` / `added`, so the
+look loader (`looks.filtergraph` through `filmmemory.honour_spatial`, `looks.py` through `artistprefs`) and the
+export honour it; the chat prompt and the tool's description ask for the structured call.
+
+Written where things happen, never by a model summarising: every file an export made (`made`, what `export`, subject =
+the shot, look, settings {preset, engine}, checks; a newer export of the same shot supersedes the older), the measured
+export speed (`fact` topic `speed`, seconds of footage per second), each comparison (`fact` topic `comparison`) and the
+looks tried in it (`look`, source `made`; trying a look again keeps it in use), the look the artist chose
+(`lookUsed`, 21.3).
+
+### 22.5 The photo-edits question cannot be imitated
+
+Only `tools_recipe.cpp` posts the consent card. `ui.card` refuses, from every caller, a card that carries `consent`,
+names the photo edits or whose buttons call `looks.photo_edits_answer`, and refuses an agent's update of the real card.
+`looks.photo_edits_answer` counts only a click on the real card: `CardFrame.call` tags each call with ` card:<id>` and
+the answer must carry the open question's card id. The closed list of typed yeses is unchanged.
+
+### 22.6 The default window
+
+`data/layouts/chat.json` gives the chat 65 % of the window, so on a 1512 x 982 display the chat shows the films
+sidebar and the conversation side by side; when a thread opens, the sidebar and the thread give way towards their
+minimum widths before the thread goes over the conversation. The artist's sizes are remembered (`chatLayout`) and come
+back when there is room; the dividers drag.
+
+### 22.7 Checks
+
+`agentic/dev/tooltests/integration.py --socket S --out DIR` (a fresh instance, synthetic media and fake work only):
+the artist's done wins over later posts; "stop" typed in a thread and in the conversation stops a long task and says
+what was kept; an external job answers "how long" / "is it done" / "where"; `watchSlow` makes slow work a task;
+a grain preference noted as free text is stored as `grain` = `none` and the look loader leaves the grain out;
+`artistprefs` reads the same store; the export, compare and checks hooks write the film memory. The consent card's
+imitations: `cardtests-fix/fix-recipe/recipecard.py` section `imitation`.

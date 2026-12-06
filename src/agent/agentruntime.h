@@ -63,7 +63,7 @@ public:
      *  while one does, the version cannot be merged or discarded (G6-01) */
     static QString proposalHolder(const QString &proposalId);
 
-    // ---- [model] the artist's choice of model per kind of work (agentmodels.*, README 9.10) ---------------------------
+    // ---- [model] the artist's choice of model per kind of work (agentmodels.*, README 9.13) ---------------------------
     /** the model a role (chat | editing | colour) uses for its next process */
     QString modelFor(const QString &role) const;
     /** the per-task spending limit of an editor task (dollars) */
@@ -200,6 +200,7 @@ private:
     void finishTask(const QString &taskId, bool ok, const QString &error);
     void postProposal(const Task &t);
     void updateCard(const Task &t, const QVariantMap &patch, const QString &state = QString());
+    void syncBoard(const Task &t) const; // [duet] taskboard.h
     QJsonObject taskJson(const Task &t) const;
     Task *task(const QString &id);
     Task *running();

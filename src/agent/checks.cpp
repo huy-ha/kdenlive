@@ -13,6 +13,7 @@
 // and taken away again).
 
 #include "checks.h"
+#include "taskboard.h"
 
 #include "agent/agentruntime.h"
 #include "agent/chatcontroller.h"
@@ -79,6 +80,14 @@ QString kindNoun(const QString &kind)
                                            {QStringLiteral("focus"), QStringLiteral("soft focus")},
                                            {QStringLiteral("clipping"), QStringLiteral("blown highlights and crushed shadows")}};
     return n.value(kind, kind);
+}
+
+QString capFirst(QString w)
+{
+    if (!w.isEmpty()) {
+        w[0] = w.at(0).toUpper();
+    }
+    return w;
 }
 
 QString countWord(int n)
@@ -687,6 +696,22 @@ void FootageChecks::publish(const QStringList &newIds)
     }
     const QString id = chat->postCard(QStringLiteral("checks"), payload.toVariantMap(), QVariantMap());
     m_state.insert(QStringLiteral("cardId"), id);
+    // [integration] the batch is a task under "Ready for review" on the board, its card in the task's thread
+    if (TaskBoard *b = TaskBoard::self()) {
+        const QString tid = QStringLiteral("chk-") + id;
+        b->post(QJsonObject{{QStringLiteral("id"), tid},
+                            {QStringLiteral("title"), offered + handled == 1 ? QStringLiteral("One thing noticed %1").arg(place)
+                                                                              : QStringLiteral("%1 things noticed %2").arg(capFirst(countWord(offered + handled)), place)},
+                            {QStringLiteral("status"), QStringLiteral("ready")},
+                            {QStringLiteral("detail"), line},
+                            {QStringLiteral("cardId"), id}});
+        b->say(tid, QStringLiteral("card"), QString(), id);
+        if (!oldCard.isEmpty()) {
+            b->post(QJsonObject{{QStringLiteral("id"), QStringLiteral("chk-") + oldCard}, {QStringLiteral("status"), QStringLiteral("done")},
+                                {QStringLiteral("detail"), QStringLiteral("In the newer list")}}); // the older batch is folded into this one
+        }
+        m_state.insert(QStringLiteral("taskId"), tid);
+    }
     QJsonArray lines = m_state.value(QLatin1String("lines")).toArray();
     lines.append(line);
     while (lines.size() > 20) {

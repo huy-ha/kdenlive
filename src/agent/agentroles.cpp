@@ -25,7 +25,7 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("history.undo_task"), QStringLiteral("project.save"), QStringLiteral("audio.mute"),
         // [feature-request] a draft card the artist sends or not
         QStringLiteral("app.request_feature"),
-        // [model] the artist's choice of model per kind of work (README 9.10)
+        // [model] the artist's choice of model per kind of work (README 9.13)
         QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
         // [export] the export card (the artist presses Export on it) and the exports' state
         QStringLiteral("export.plan"), QStringLiteral("export.status"), QStringLiteral("export.stop"),
@@ -37,7 +37,16 @@ const QStringList &AgentRoles::chatTools()
         // the runtime's task table
         QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status"),
         // [checks] what the assistant noticed in the footage (README 18)
-        QStringLiteral("checks.list"), QStringLiteral("checks.run"), QStringLiteral("checks.set")};
+        QStringLiteral("checks.list"), QStringLiteral("checks.run"), QStringLiteral("checks.set"),
+        // [duet] the task board and the look of the chat
+        QStringLiteral("task.board"), QStringLiteral("task.thread"), QStringLiteral("films.list"), QStringLiteral("ui.appearance"),
+        // [filmmemory] what is remembered about the film and the artist
+        QStringLiteral("memory.note"), QStringLiteral("memory.read"), QStringLiteral("memory.correct"), QStringLiteral("memory.forget"),
+        QStringLiteral("memory.made"), QStringLiteral("memory.tidy"), QStringLiteral("memory.space"), QStringLiteral("memory.films"),
+        QStringLiteral("memory.carry"), QStringLiteral("memory.show"),
+        // [longtasks] long tasks that answer for themselves, notifications
+        QStringLiteral("longtask.status"), QStringLiteral("longtask.control"), QStringLiteral("longtask.estimate"), QStringLiteral("longtask.plan"),
+        QStringLiteral("notify.list"), QStringLiteral("notify.settings")};
     return t;
 }
 

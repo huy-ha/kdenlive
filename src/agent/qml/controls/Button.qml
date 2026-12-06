@@ -51,8 +51,10 @@ FocusScope {
     Rectangle {
         id: bg
         anchors.fill: parent
-        radius: Theme.radiusSmall
-        color: b.accentFill ? (b.pressed ? Theme.accentPressed : b.hovered ? Theme.accentHover : Theme.accent)
+        radius: height / 2          // [duet] pills; the ONE primary is the inverse pill (primaryFill)
+        border.width: b.kind === "default" && !b.accentFill ? Theme.borderWidth : 0
+        border.color: Theme.secondaryBorder
+        color: b.accentFill ? (b.pressed ? Theme.controlPressed : b.hovered ? Theme.primaryHover : Theme.primaryFill)
              : b.pressed ? Theme.controlPressed
              : b.checked ? Theme.controlSelected
              : b.hovered ? Theme.controlHover
@@ -77,7 +79,7 @@ FocusScope {
             role: "label"
             enabled: true
             font.weight: b.kind === "primary" ? Theme.fontWeightBold : Theme.fontWeightMedium
-            color: b.accentFill ? Theme.textOnAccent : b.kind === "destructive" ? Theme.danger : Theme.textPrimary
+            color: b.accentFill ? (b.pressed ? Theme.textPrimary : Theme.primaryText) : b.kind === "destructive" ? Theme.danger : Theme.textPrimary
             anchors.verticalCenter: parent.verticalCenter
         }
     }

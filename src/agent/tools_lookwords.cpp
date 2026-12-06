@@ -11,6 +11,7 @@
 
 #include "chatcontroller.h"
 #include "tools_common.h"
+#include "agent/longtasks.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -19,6 +20,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QProcess>
 #include <QTimer>
 
@@ -72,6 +74,18 @@ void runAuthor(const QString &cmd, const QString &root, const QJsonObject &req, 
             }
         }
     });
+    // [integration] slow work becomes a long task on the board: it says what and how long, answers "how long" / "is it
+    // done" from its state, and a plain "stop" stops it
+    {
+        const bool study = cmd == QLatin1String("study");
+        LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("looks")},
+                                               {QStringLiteral("title"), study ? QStringLiteral("Studying the footage for looks") : QStringLiteral("A look from your words")},
+                                               {QStringLiteral("what"), study ? QStringLiteral("study the footage for looks") : QStringLiteral("make the look you described")},
+                                               {QStringLiteral("unit"), QStringLiteral("look")},
+                                               {QStringLiteral("review"), study ? QString() : QStringLiteral("Ready to compare")},
+                                               {QStringLiteral("seconds"), 40},
+                                               {QStringLiteral("part"), study ? QStringLiteral("the study") : QStringLiteral("the look")}});
+    }
     QObject::connect(proc, &QProcess::finished, qApp, [proc, done, errBuf, waitLine](int code, QProcess::ExitStatus status) {
         const QByteArray out = proc->readAllStandardOutput();
         errBuf->append(proc->readAllStandardError());

@@ -588,8 +588,8 @@
                         ],
                         "geometry": {
                             "height": 457,
-                            "width": 868,
-                            "x": 580,
+                            "width": 507,
+                            "x": 941,
                             "y": 0
                         },
                         "id": "8542",
@@ -605,8 +605,8 @@
                         ],
                         "geometry": {
                             "height": 331,
-                            "width": 868,
-                            "x": 580,
+                            "width": 507,
+                            "x": 941,
                             "y": 457
                         },
                         "id": "8664",
@@ -622,7 +622,7 @@
                         ],
                         "geometry": {
                             "height": 788,
-                            "width": 580,
+                            "width": 941,
                             "x": 0,
                             "y": 0
                         },
@@ -642,7 +642,7 @@
                             "sizingInfo": {
                                 "geometry": {
                                     "height": 788,
-                                    "width": 580,
+                                    "width": 941,
                                     "x": 0,
                                     "y": 0
                                 },
@@ -654,7 +654,7 @@
                                     "height": 90,
                                     "width": 286
                                 },
-                                "percentageWithinParent": 0.4005524861878453
+                                "percentageWithinParent": 0.6498618784530387
                             }
                         },
                         {
@@ -666,7 +666,7 @@
                                     "sizingInfo": {
                                         "geometry": {
                                             "height": 457,
-                                            "width": 868,
+                                            "width": 507,
                                             "x": 0,
                                             "y": 0
                                         },
@@ -688,7 +688,7 @@
                                     "sizingInfo": {
                                         "geometry": {
                                             "height": 331,
-                                            "width": 868,
+                                            "width": 507,
                                             "x": 0,
                                             "y": 457
                                         },
@@ -1031,8 +1031,8 @@
                             "sizingInfo": {
                                 "geometry": {
                                     "height": 788,
-                                    "width": 868,
-                                    "x": 580,
+                                    "width": 507,
+                                    "x": 941,
                                     "y": 0
                                 },
                                 "maxSizeHint": {
@@ -1043,7 +1043,7 @@
                                     "height": 353,
                                     "width": 326
                                 },
-                                "percentageWithinParent": 0.5994475138121547
+                                "percentageWithinParent": 0.35013812154696133
                             }
                         }
                     ],

@@ -302,3 +302,92 @@ The artist edits a film; the assistant takes care of the computer. These nine ru
   where it is; footage on a removable card is copied to the film's own place and checked before the card is called
   safe; high-frame-rate shots are offered as slow motion, not applied; widescreen-lens and regular footage stay
   separate scenes, each in its own shape; nothing runs overnight or in the cloud on its own.
+
+## D1. Duet: the calm look (2026-12-06, first stage)
+
+The chat takes the structure and manners of a calm, mobile-first assistant, translated to a Mac desktop window and kept in
+film words. Built in this stage (tokens in `qml/Theme.qml`, section "variant"):
+
+- **Two variants of one design.** `dark` is the default; `light` only when the artist chooses it (setting
+  `agentic/appearance`, `chat.setAppearance("light")`; `KDL_APPEARANCE` for tests). The app never switches by itself.
+  The picture's surround (`well`, `pictureEdge`) stays neutral grey in both; the warm greys are only on the page and the
+  cards, and saturated accents (the terracotta `presence`) are kept small and away from the viewer.
+- **Surfaces.** Dark: page #1C1B1A, cards #242322 with a hairline #403E3B, assistant bubble #2F2E2C, the artist's bubble
+  #5A2E1F (muted terracotta-brown, reads as "mine"). Light: page #FAF9F7, white cards, bubble #EEECE8 / #F9CDB9.
+- **Conversation.** A centred reading column (`Theme.readingColumn`, 720; picture cards keep the pane's width). The
+  artist's words are a right-aligned bubble (radius 18), the assistant's a left-aligned warm-grey bubble; no name label,
+  no time in view (VoiceOver still reads "You: ..." / "Assistant: ..."); text stays selectable.
+- **Fields** have their own token `field` (white in light, near-black in dark) and tracks `track`; `well` is ONLY the
+  picture's surround. The composer is a rounded field on the page with the quiet line "<name> is AI and can make
+  mistakes." under it (the typing hint takes its place while typing, same height).
+- **Card headers**: the card's icon on a small rounded square, the bold title, quiet icon actions at the right.
+- **Action cards** (CardFrame): radius 16 (the phone's 24 is too round at desktop scale), card-coloured header with a
+  hairline under it; heights are unchanged, so every stable-height rule holds.
+- **Buttons are pills.** The ONE primary of a card is the inverse pill (light pill with dark text in dark, black pill in
+  light); secondary buttons are outlined pills; quiet buttons have no fill.
+- **Status colours** for task states: Ready for review (green), Needs you (amber), Working (blue), Done (grey);
+  `Theme.statusColor(state)`, and `Theme.newDot` for "something new here".
+- **The name.** One setting `agentic/productName` (default in `ChatController::productName()` only), shown in the window
+  title ("<film> — <name>") and the composer ("Message <name>"). Never hard-code it elsewhere.
+
+Measured (agentic/dev/tooltests/duettheme.py, WCAG relative luminance): every text token on every surface it is drawn on
+is at least 4.5:1 in both variants (lowest: text3 on the assistant bubble, 4.56 dark / 4.55 light; body text 10 to 16:1);
+page luminance next to the viewer: 0.011 dark, 0.948 light (the viewer's surround is 0.006 in both).
+
+The look can be changed in words ("use the light look": `ui.appearance`, offered to the chat agent) and by the setting;
+a settings page entry is not built yet.
+
+## D2. The presence mark
+
+Our own mark (`controls/PresenceMark.qml`): a round dark disc holding a small terracotta slate (a rounded square) with
+one dark line across it: still (resting), a gentle wave (thinking: a reply is coming), a playhead sweeping (working: a
+task is under way). It sits at the left of the header beside the film's name; Reduce Motion stops it.
+
+## D3. The window: panes, fold, films
+
+The chat is the left dock of the editor; the viewer and the cut are the docks to its right and stay in view whatever the
+chat shows (the picture never leaves while a look or a trim is discussed in a thread). Inside the chat:
+
+- **Wide (chat pane >= `Theme.foldWidth` 760, sidebar not hidden):** sidebar (default 240, min 200) | conversation or
+  Tasks (min 460) | task thread (default 340, min 300) when one is open and fits. Every boundary is a divider the artist
+  drags (hover and pressed states, a resize cursor); a double-click folds the pane before it. The boundary between the
+  chat and the viewer is the editor's own dock separator.
+- **Folded (narrower, or sidebar hidden):** one column with the pill tab bar at the bottom (Chat, Tasks, Cut); a film icon
+  at its left brings the sidebar back (wide) or opens it as a drawer over the column (narrow). A thread opens over the
+  conversation with a back chevron. At the editor's default layout (1512 x 982) the chat dock is folded; widen it to get
+  the sidebar.
+- **Remembered** per film (and per window: the app has one): agentic setting `chatLayout` = JSON {film: {sidebarW,
+  threadW, sidebarHidden}}; a film without its own sizes takes the last ones.
+- **Keys** (Chat menu, reassignable): Cmd+Option+1 / 2 / 3 Chat / Tasks / Cut, Cmd+Option+B the films; Return sends in
+  the composer and in a thread's reply; Esc in a reply closes the thread. Rows, tabs and dividers have hover, pressed and
+  keyboard-focus states and VoiceOver names; right-click on a task row: "Open its conversation", "Mark done".
+- **Cut** (the hands-on room) brings the viewer and the cut to the front (`board.showCut()`).
+- **Sidebar:** the name in a serif display face, the rooms (Tasks with the count of what waits and a dot), **Everything**
+  (every film: what waits anywhere) and the artist's films with a one-line state ("1 under way", "14 shots"), a blue dot
+  when something new happened there, their shoots indented under a thin elbow line, and "+ New film".
+- **Choosing another film** shows its tasks and OFFERS to open it in the cut room, in an action card: "Open <film> in the
+  cut room?" / "Your film stays as it is, kept. Undo starts fresh in the other one. Its tasks keep running either way."
+  [Not now] [Open it]. Only that button (actor user) switches (`films.open`); an assistant never does.
+
+## D4. Tasks
+
+`views/TasksView.qml`: groups with counts: Needs you, Ready for review, Working, Done (folded). A row (`views/TaskRow.qml`):
+a round-cornered check (marks it done), the title, one line: status word in its colour · detail · time left when known; a
+thin progress line while working; a dot when new; its children indented with their own status and progress.
+
+## D5. Task threads and subtasks
+
+`views/TaskThread.qml`: header (back chevron when folded, title, status in colour, grouped pill "..." + check, close x);
+the parts ("Parts · 1 of 2 done"); its own conversation (artist right, assistant left, quiet activity rows, the task's
+hands-on card itself); "Add a reply", which steers this task only. Model: `TaskBoard` (README 9.9). The main conversation
+still shows the task's card as before (folding it to a one-line link is the next step).
+
+## D6. Notifications in the interface
+
+Dots on a film row, Everything, the Tasks room / tab and task rows while something there became ready or needs the
+artist and was not opened; opening the thread clears it. `TaskBoard::attention(film, id, status, title)` is the hook for
+native notifications and the Dock count (the long-task work).
+
+Fixtures (both looks: `agentic/dev/qml-preview.sh src/agent/qml/ChatView.qml --fixture
+src/agent/qml/dev/fixtures/duet-thread.json --size 1100x900 --appearance light`): duet-board (folded, 420 px),
+duet-tasks (Tasks), duet-thread (a thread with parts).

@@ -20,6 +20,9 @@
 #include <QJsonDocument>
 #include <QElapsedTimer>
 #include <QProcess>
+
+#include "agent/filmmemory.h"
+#include "agent/longtasks.h"
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QCoreApplication>
@@ -75,6 +78,14 @@ void runLookframes(const QStringList &argv, const QByteArray &stdinJson, const s
             done({}, QStringLiteral("could not start the colour engine (KDL_GRADE_PYTHON)"));
         }
     });
+    // [integration] a comparison that takes long becomes a long task on the board (what, how long; "stop" stops it)
+    LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("compare")},
+                                           {QStringLiteral("title"), QStringLiteral("Looks side by side")},
+                                           {QStringLiteral("what"), QStringLiteral("show the looks at the same moments")},
+                                           {QStringLiteral("unit"), QStringLiteral("comparison")},
+                                           {QStringLiteral("review"), QStringLiteral("Ready to compare")},
+                                           {QStringLiteral("seconds"), 20},
+                                           {QStringLiteral("part"), QStringLiteral("the moments")}});
     proc->start(py(), QStringList{QStringLiteral("-I"), dir + QStringLiteral("/lookframes.py")} + argv);
     if (!stdinJson.isEmpty()) {
         proc->write(stdinJson);
@@ -381,6 +392,29 @@ void registerLookFrameTools()
                         const QString cardId = r.value(QLatin1String("cardId")).toString();
                         full->cardId = cardId;
                         pushFull();
+                        // [integration] the film memory keeps the comparison and the looks tried in it, as it happens
+                        {
+                            const QJsonObject pm = ChatController::self()->message(cardId).value(QLatin1String("payload")).toObject();
+                            QStringList names;
+                            for (const QJsonValue &v : pm.value(QLatin1String("options")).toArray()) {
+                                const QJsonObject o = v.toObject();
+                                const QString look = o.value(QLatin1String("look")).toObject().value(QLatin1String("name")).toString(o.value(QLatin1String("name")).toString());
+                                if (look.isEmpty() || o.value(QLatin1String("kind")).toString() == QLatin1String("base")) {
+                                    continue;
+                                }
+                                names << look;
+                                FilmMemory::note(QJsonObject{{QStringLiteral("kind"), QStringLiteral("look")},
+                                                             {QStringLiteral("look"), look},
+                                                             {QStringLiteral("source"), QStringLiteral("made")},
+                                                             {QStringLiteral("text"), QStringLiteral("%1 tried side by side").arg(look)}});
+                            }
+                            if (!names.isEmpty()) {
+                                FilmMemory::note(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                                             {QStringLiteral("topic"), QStringLiteral("comparison")},
+                                                             {QStringLiteral("value"), names.size()},
+                                                             {QStringLiteral("text"), QStringLiteral("compared %1 at the same moments").arg(names.join(QStringLiteral(", ")))}});
+                            }
+                        }
                         // the two lines per option (how it feels, what is technically different) and the recommendation,
                         // measured on the same frames with the same grades the card shows; stored with the options
                         const QJsonObject p = ChatController::self()->message(cardId).value(QLatin1String("payload")).toObject();

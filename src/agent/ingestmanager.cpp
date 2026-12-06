@@ -4,6 +4,7 @@
 */
 
 #include "ingestmanager.h"
+#include "agent/longtasks.h"
 #include "tools_common.h"
 #include "agentruntime.h"
 #include "automationserver.h"
@@ -582,6 +583,15 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
     p->setProgram(AgenticPaths::python());
     p->setArguments(args);
     p->setProcessChannelMode(QProcess::SeparateChannels);
+    // [integration] arrival and set-up that take a while become a long task on the board (how long, is it done, stop)
+    LongTasks::watchSlow(p, QJsonObject{{QStringLiteral("kind"), QStringLiteral("arrival")},
+                                        {QStringLiteral("title"), setupOnly ? QStringLiteral("Setting up your footage") : QStringLiteral("Your footage arriving")},
+                                        {QStringLiteral("what"), setupOnly ? QStringLiteral("set up %1").arg(libName) : QStringLiteral("get to know %1").arg(libName)},
+                                        {QStringLiteral("unit"), QStringLiteral("library")},
+                                        {QStringLiteral("seconds"), 120},
+                                        {QStringLiteral("okCodes"), QJsonArray{4}},
+                                        {QStringLiteral("part"), QStringLiteral("your footage")}},
+                         15000);
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p]() {
         m_buffer += p->readAllStandardOutput();
         int nl;

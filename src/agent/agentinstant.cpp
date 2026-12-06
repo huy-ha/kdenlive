@@ -4,6 +4,8 @@
 */
 
 #include "agentinstant.h"
+#include "longtasks.h"
+#include "notifier.h"
 #include "agentruntime.h"
 #include "agentroles.h"
 #include "agenttargets.h"
@@ -1447,6 +1449,45 @@ bool Layer::handleTyped(const QString &messageId, const QString &text, const QVa
                 *deferReason = QStringLiteral("attachments");
             }
             return false; // files go to the chat agent with the message
+        }
+    }
+    {
+        // [longtasks] questions about long tasks and notifications are answered from their state, without a model (README 9.10)
+        QString intent;
+        {
+            // [integration] a plain "stop" is about playback while the viewer plays and about the editor's task while it runs
+            const View sv = View::fromEditor();
+            LongTasks::self()->setStopAllowed(!sv.playing && !sv.busy());
+        }
+        QString reply = LongTasks::self()->answer(text, &intent);
+        LongTasks::self()->setStopAllowed(true);
+        if (reply.isEmpty()) {
+            reply = Notifier::self()->answer(text, &intent);
+        }
+        if (!reply.isEmpty()) {
+            const qint64 lus = timer.nsecsElapsed() / 1000;
+            if (elapsedUs) {
+                *elapsedUs = lus;
+            }
+            AgentRuntime *rt = AgentRuntime::self();
+            if (rt) {
+                rt->instantBegin(messageId, text, intent, double(lus) / 1000.);
+            }
+            if (ChatController *chat = ChatController::self()) {
+                chat->postMessage(QStringLiteral("agent"), reply);
+            }
+            if (rt) {
+                rt->instantMetric(messageId, QStringLiteral("first_text"));
+                rt->instantMetric(messageId, QStringLiteral("landed"));
+                rt->instantMetric(messageId, QStringLiteral("reply_text"), reply);
+                rt->instantMetric(messageId, QStringLiteral("reply_complete"));
+            }
+            TraceRecorder::self()->record(QStringLiteral("instant.action"),
+                                          QJsonObject{{QStringLiteral("origin"), QStringLiteral("typed")}, {QStringLiteral("typed"), text},
+                                                      {QStringLiteral("intent"), intent}, {QStringLiteral("ok"), true},
+                                                      {QStringLiteral("recognise_us"), double(lus)}, {QStringLiteral("message"), messageId}},
+                                          QStringLiteral("user"));
+            return true;
         }
     }
     const View view = View::fromEditor();
