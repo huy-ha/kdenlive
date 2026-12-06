@@ -82,6 +82,7 @@ struct Job
     QPointer<QProcess> plan;
     QPointer<QProcess> run;
     QString buffer;
+    QString lastEngine; // [export] the picture engine last reported (traced when it changes)
 };
 
 QHash<QString, Job> &jobs()
@@ -512,6 +513,18 @@ QJsonObject stateOf(const QString &jobId)
     return readJson(j.dest + QStringLiteral("/.export/state.json"));
 }
 
+/** [export] the export's environment: the app's own, plus where the native exporter of this bundle is (fastexport.py
+ *  finds it by KDL_GRADEEXPORT; agentic/dev/build.sh bundle puts gradeexport next to the executable) */
+QProcessEnvironment exportEnvironment()
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString tool = QCoreApplication::applicationDirPath() + QStringLiteral("/gradeexport");
+    if (!env.contains(QStringLiteral("KDL_GRADEEXPORT")) && QFileInfo(tool).isExecutable()) {
+        env.insert(QStringLiteral("KDL_GRADEEXPORT"), tool);
+    }
+    return env;
+}
+
 bool isRunning(const Job &j)
 {
     return j.run && j.run->state() != QProcess::NotRunning;
@@ -667,6 +680,7 @@ void startPlan(const QString &jobId)
     auto *proc = new QProcess(qApp);
     j.plan = proc;
     proc->setProgram(AgenticPaths::python());
+    proc->setProcessEnvironment(exportEnvironment());
     proc->setArguments({QStringLiteral("-u"), exportScript(), QStringLiteral("plan"), j.dir + QStringLiteral("/job.json")});
     QObject::connect(proc, &QProcess::finished, qApp, [proc, jobId](int code, QProcess::ExitStatus status) {
         proc->deleteLater();
@@ -716,10 +730,18 @@ void onRunOutput(const QString &jobId)
         const QJsonValue left = o.value(QLatin1String("seconds_left"));
         QString words = total > 1 ? QStringLiteral("Shot %1 of %2").arg(n).arg(total) : QStringLiteral("Making it");
         words += left.isDouble() ? QStringLiteral(" · %1 left").arg(timeWords(left.toDouble())) : QStringLiteral(" · measuring the speed");
+        // [export] within a shot: the picture step's own fraction (fastexport reports it a few times a second)
+        const double within = qBound(0.0, o.value(QLatin1String("fraction")).toDouble(0.0), 1.0);
+        const QString engine = o.value(QLatin1String("engine_now")).toString();
+        if (!engine.isEmpty() && engine != j.lastEngine) {
+            j.lastEngine = engine;
+            TraceRecorder::self()->record(QStringLiteral("export.engine"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("shot"), n},
+                                                                                      {QStringLiteral("engine"), engine}});
+        }
         update(jobId, {{QStringLiteral("phase"), QStringLiteral("running")},
                        {QStringLiteral("n"), n},
                        {QStringLiteral("total"), total},
-                       {QStringLiteral("progress"), total > 0 ? double(n - 1) / total : 0.0},
+                       {QStringLiteral("progress"), total > 0 ? (double(n - 1) + within) / total : 0.0},
                        {QStringLiteral("line"), words},
                        {QStringLiteral("made"), madeFiles(stateOf(jobId))}},
                QStringLiteral("running"));
@@ -747,6 +769,10 @@ void onRunFinished(const QString &jobId)
         check = made.isEmpty() ? QString() : made.first().toMap().value(QStringLiteral("check")).toString();
     }
     const QString details = st.value(QLatin1String("details")).toString();
+    // [export] which engines made the files (fastexport's 'metal' / 'ffmpeg', render.py's 'render'): for the record
+    TraceRecorder::self()->record(QStringLiteral("export.finished"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("state"), state},
+                                                                                {QStringLiteral("engine"), st.value(QLatin1String("engine"))},
+                                                                                {QStringLiteral("engines"), st.value(QLatin1String("engines"))}});
     if (phase == QLatin1String("failed")) {
         // the raw cause: the trace and the card's Details only, never the line the artist and the chat agent read
         TraceRecorder::self()->record(QStringLiteral("export.failed"), QJsonObject{{QStringLiteral("job"), jobId},
@@ -1077,6 +1103,7 @@ void registerExportTools()
         j.run = proc;
         j.buffer.clear();
         proc->setProgram(AgenticPaths::python());
+        proc->setProcessEnvironment(exportEnvironment());
         proc->setArguments({QStringLiteral("-u"), exportScript(), QStringLiteral("run"), j.dir + QStringLiteral("/job.json")});
         QObject::connect(proc, &QProcess::readyReadStandardOutput, qApp, [id]() { onRunOutput(id); });
         QObject::connect(proc, &QProcess::finished, qApp, [proc, id](int, QProcess::ExitStatus) {

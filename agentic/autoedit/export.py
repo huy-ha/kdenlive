@@ -3,14 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 """Export from the chat: whole graded shots (or a cut) from the camera originals, in the background, resumable.
 
-  export.py plan JOB.json        -> JSON on stdout: what will be made, how big, how long (from two measured samples per ISO class),
-                                    whether the disk can hold it
+  export.py plan JOB.json        -> JSON on stdout: what will be made, how big, how long (from fastexport's speed book when it
+                                    has measured that engine, look kind and format on this Mac, else from two measured samples
+                                    per ISO class), whether the disk can hold it
   export.py run JOB.json         -> makes it; progress in <dest>/.export/state.json (shot n of m, seconds left);
                                     SIGTERM stops cleanly (finished shots are kept); run again to resume
   export.py verify OUT SRC IN_S OUT_S [--untouched]   -> one-line check of one written shot (JSON)
 
-The picture goes through render.py (the grade's LUT, the look's glow and grain, anamorphic de-squeeze, denoise by ISO,
-the steady white balance) one shot at a time. The sound is NOT render.py's (gain, fades, limiter, loudness): for
+The picture of a shot goes through fastexport.py (make_picture): the GPU path (Metal) when the source and the look allow
+it, else the same chain as render.py (the grade's LUT, the look's glow and grain, the recipe's local Highlights,
+anamorphic de-squeeze, denoise by ISO, the steady white balance); ProRes masters, a turned phone frame and a cut go
+through render.py. Each shot's engine is kept in the state (done[name].engine, engines). The sound is NOT render.py's (gain, fades, limiter, loudness): for
 "keeping" and "master" the camera's PCM is re-wrapped sample-exact (same bits, checked by comparing decoded PCM);
 for "sending" it is encoded to AAC without any gain. A cut ("mode": "cut") is render.py's programme, sound mixed.
 
@@ -58,7 +61,10 @@ PRESETS = {
     'sending': {'words': 'for sending', 'codec': 'hevc', 'quality': 60, 'fast': True, 'half': True, 'ext': '.mp4', 'audio': 'aac'},
     'master': {'words': 'master', 'codec': 'prores', 'quality': None, 'fast': False, 'half': False, 'ext': '.mov', 'audio': 'pcm'},
 }
-ENGINE = os.environ.get('KDL_EXPORT_ENGINE', 'ffmpeg')     # the picture engine (see make_picture)
+# the picture engine (see make_picture): 'fast' = fastexport.py (it chooses Metal when the source and the look allow
+# it, else its ffmpeg chain); 'ffmpeg' = render.py's chain for every shot (the engine before fastexport)
+ENGINE = os.environ.get('KDL_EXPORT_ENGINE', 'fast')
+LAST = {}    # the picture step's report on the shot just made: engine, and fastexport's plan and result
 FOLDER = {'keeping': 'For keeping', 'sending': 'For sending', 'master': 'Master'}
 
 
@@ -242,17 +248,86 @@ def _kind_of(err, fallback):
 
 
 def make_picture(source, grade, out, options, progress=None, cancel=None):
-    """THE picture step, the one place an engine is chosen. Stable signature (the native exporter plugs in here):
-      source   {'clip', 'path', 'in_s', 'out_s', 'fps' (Fraction), 'width', 'height', 'squeeze', 'iso'}
+    """THE picture step, the one place an engine is chosen. Stable signature:
+      source   {'clip', 'path', 'in_s', 'out_s', 'fps' (Fraction), 'width', 'height', 'squeeze', 'iso', 'whole'}
       grade    {'id': the grade's key in the grades file, 'look': name|None, 'look_strength': s|None}
                (the grade dict, its look and its steady white-balance track 'wb_track' are in options['grades'])
-      out      the picture file to write (video only; the sound is joined by the caller)
-      options  {'codec', 'quality', 'fast', 'canvas': (w, h), 'cache', 'grades', 'squeeze_file', 'work'}
-      progress progress(fraction 0..1) or None;  cancel  cancel() -> True to stop now (raise ExportError('cancelled'))
-    Returns the seconds it took. Engines: 'ffmpeg' (render.py's chain); after the merge 'native' is one line here."""
-    if ENGINE != 'ffmpeg':
+      out      the picture file to write (its sound, if any, is not used: the caller joins the camera's own)
+      options  {'codec', 'quality', 'fast', 'canvas': (w, h), 'cache', 'grades', 'squeeze_file', 'work', 'speed_book'}
+      progress progress(fraction 0..1, seconds_left or None, engine) or None;  cancel  cancel() -> True to stop now
+               (raise ExportError('cancelled'))
+    Returns the seconds it took; LAST['engine'] says which engine made it. Engines: fastexport ('metal' or its 'ffmpeg'
+    chain, chosen per clip by fastexport.plan_clip) for HEVC whole shots and pieces; render.py's chain ('render') for
+    ProRes masters, a cut's sample without a canvas, a phone's turned frame, or with KDL_EXPORT_ENGINE=ffmpeg."""
+    LAST.clear()
+    if ENGINE not in ('fast', 'ffmpeg'):
         raise ExportError('picture', 'unknown export engine %r' % ENGINE)
-    return _picture_ffmpeg(source, grade, out, options, progress, cancel)
+    if _fast_ok(source, options):
+        return _picture_fast(source, grade, out, options, progress, cancel)
+    LAST['engine'] = 'render'
+    return _picture_ffmpeg(source, grade, out, options, (lambda f: progress(f, None, 'render')) if progress else None, cancel)
+
+
+def _fast_ok(source, options):
+    """fastexport makes HEVC only, at a given canvas, from a frame that is not turned by a tag."""
+    return ENGINE == 'fast' and options.get('codec') == 'hevc' and options.get('canvas') and rotation(source['path']) not in (90, 270)
+
+
+def _fx():
+    sys.path.insert(0, HERE)
+    import fastexport
+    return fastexport
+
+
+def fast_plan(source, grade, options):
+    """fastexport's plan for one shot (engine, frames, the estimate from its speed book), from the export's own inputs."""
+    fx = _fx()
+    import colorsci as cs
+    grades = cs.load_grades(options['grades'])
+    gid = grade.get('id') or source['clip']
+    if gid not in grades:
+        raise ExportError('picture', 'no grade %r for %s' % (gid, source['clip']))
+    o = {'canvas': tuple(options['canvas']), 'squeeze': float(source.get('squeeze') or 1.0), 'quality': options.get('quality') or fx.DEFAULT_QUALITY,
+         'fast_encode': bool(options.get('fast', True)), 'iso': source.get('iso'), 'denoise': 'auto', 'record': False, 'verify': False,
+         'work': options.get('fast_work') or None, 'speed_book': options.get('speed_book')}
+    if not source.get('whole'):
+        o.update(ss=float(source['in_s']), t=float(source['out_s']) - float(source['in_s']))
+    return fx.plan_clip(source['path'], grades[gid], look=grade.get('look'), look_strength=grade.get('look_strength'), options=o)
+
+
+def _picture_fast(source, grade, out, options, progress, cancel):
+    fx = _fx()
+    t0 = time.time()
+    try:
+        p = fast_plan(source, grade, options)
+    except fx.ExportError as e:
+        raise ExportError(_kind_of(str(e), 'picture'), str(e))
+    LAST.update(engine=p.engine, plan=p, reasons=p.reasons)
+
+    def prog(d):
+        if progress and d.get('frames_total'):
+            progress(min(1.0, d.get('frames_done', 0) / float(d['frames_total'])), d.get('seconds_left'), p.engine)
+    try:
+        res = fx.run(p, out, prog if progress else None, cancel)
+    except fx.Cancelled:
+        raise ExportError('cancelled', 'stopped')
+    except fx.ExportError as e:
+        if cancel and cancel():
+            raise ExportError('cancelled', 'stopped')
+        raise ExportError(_kind_of(str(e), 'picture'), str(e))
+    except OSError as e:
+        raise ExportError('disk' if 'No space' in str(e) else 'picture', str(e))
+    LAST['result'] = res
+    return time.time() - t0
+
+
+def fast_learn(options):
+    """The finished shot passed export.py's checks: fastexport's speed book learns from it (only from checked files)."""
+    if LAST.get('result') and LAST.get('plan') is not None:
+        try:
+            _fx().SpeedBook(options.get('speed_book')).add(LAST['result'], LAST['plan'])
+        except Exception as e:  # noqa: BLE001  (the book is a help for estimates, never a reason to fail an export)
+            print('export: speed book not updated: %r' % e, file=sys.stderr)
 
 
 def _picture_ffmpeg(source, grade, out, options, progress, cancel):
@@ -295,7 +370,7 @@ def _picture_ffmpeg(source, grade, out, options, progress, cancel):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def render_shot(job, item, out_path, preset, cancel=None):
+def render_shot(job, item, out_path, preset, cancel=None, progress=None):
     """One whole graded shot: the picture (make_picture), the original sound re-wrapped (or AAC without gain). Returns seconds."""
     t0 = time.time()
     work = tempfile.mkdtemp(prefix='shot_', dir=job['_work'])
@@ -319,10 +394,11 @@ def render_shot(job, item, out_path, preset, cancel=None):
         pic0 = os.path.join(work, 'picture' + ext)
         make_picture({'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'fps': source_fps(src),
                       'width': c.get('width'), 'height': c.get('height'), 'squeeze': sq,
-                      'iso': (c.get('camera_settings_at_start') or {}).get('iso')},
+                      'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)},
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
-                      'grades': job['grades'], 'squeeze_file': sqf, 'work': work}, None, cancel)
+                      'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
+                      'fast_work': os.path.join(job['_work'], 'fast')}, progress, cancel)
         pic = [pic0]
         fps = source_fps(src)
         nfr = _frames(item['in_s'], item['out_s'], fps)
@@ -352,6 +428,11 @@ def render_shot(job, item, out_path, preset, cancel=None):
         for f in (out_path + '.partial' + PRESETS[preset]['ext'],):
             if os.path.exists(f):
                 os.remove(f)
+
+
+def speed_book(job):
+    """fastexport's speed book: KDL_EXPORT_SPEED, else the job's own (tests), else fastexport's place on this Mac."""
+    return os.environ.get('KDL_EXPORT_SPEED') or job.get('speed_book') or None
 
 
 def _pcm_md5(path, start, dur, codec):
@@ -548,6 +629,37 @@ def record_speed(job, key, per_s=None, start_s=None, bytes_per_s=None):
         pass
 
 
+JOIN_S = 0.5     # joining the camera's sound to a picture and checking the file, per shot (measured: 0.2 to 0.6 s at 4K)
+
+
+def _book_estimate(job, item, c):
+    """fastexport's estimate for one shot when its speed book has measured that engine, look kind and format on this
+    Mac (basis 'measured...'), else None (the shot is then sampled the old way)."""
+    if ENGINE != 'fast' or not c:
+        return None
+    pr = PRESETS[job['preset']]
+    src = c.get('source_path')
+    if pr['codec'] != 'hevc' or not src or not os.path.exists(src):
+        return None
+    sq = float((job.get('squeeze') or {}).get(item['clip'], 1.0))
+    canvas = clip_canvas(*shown_size(src, c.get('width') or 3840, c.get('height') or 2160), sq, widen=not pr['half'])
+    if pr['half']:
+        canvas = (canvas[0] // 4 * 2, canvas[1] // 4 * 2)
+    source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
+              'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)}
+    options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
+               'speed_book': speed_book(job), 'fast_work': os.path.join(job['_work'], 'fast')}
+    if not _fast_ok(source, options):
+        return None
+    try:
+        e = fast_plan(source, {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, options).estimate
+    except Exception:  # noqa: BLE001  (no estimate from the book: the shot is sampled)
+        return None
+    # only a measurement of the same engine, look kind (denoise and steady included) and source format: anything less
+    # is not better than sampling the shot itself
+    return e if e.get('basis') == 'measured' and e.get('seconds') is not None and e.get('bytes') else None
+
+
 def plan(job_path, sample=True):
     job = _prepare(job_path)
     outs = _outputs(job)
@@ -557,6 +669,18 @@ def plan(job_path, sample=True):
         shots = [dict(it) for it in job['items']]
     else:
         shots = [dict(s) for s in json.load(open(job['edl']))['segments']]
+    # [export] fastexport's speed book first: what this Mac measured for that engine, look kind and source format; the
+    # two-sample measurement below stays the fallback for shots the book knows nothing about (and for render.py's chain)
+    book_secs = book_bytes = 0.0
+    from_book = []
+    if sample and job['mode'] == 'clips':
+        for sh in shots:
+            e = _book_estimate(job, sh, clips.get(sh['clip']))
+            if e is not None:
+                book_secs += e['seconds'] + JOIN_S
+                book_bytes += e['bytes']
+                from_book.append(sh)
+    shots = [sh for sh in shots if sh not in from_book]
     classes = {}
     for sh in shots:
         classes.setdefault(_speed_key(job, clips.get(sh['clip']), job['preset']), []).append(sh)
@@ -594,14 +718,17 @@ def plan(job_path, sample=True):
         finally:
             if os.path.exists(o):
                 os.remove(o)
-        est_bytes = int(est_bytes)
+        est_secs += book_secs
+        est_bytes = int(est_bytes + book_bytes)
         measured = 'sampled' if sampled else 'remembered'
+        if from_book:
+            measured = 'speed book' if not classes else measured + ' + speed book'
     free = shutil.disk_usage(job['dest']).free
     fits = est_bytes is None or est_bytes * 1.1 < free
     res = {'preset': job['preset'], 'words': PRESETS[job['preset']]['words'], 'count': len(outs), 'seconds_of_film': round(total, 2),
            'bytes': est_bytes, 'seconds': None if est_secs is None else round(est_secs, 1), 'free_bytes': free, 'fits': fits,
            'dest': job['dest'], 'where': job.get('where') or _where(job['dest']), 'files': [os.path.basename(o) for _, o in outs],
-           'classes': len(classes), 'engine': ENGINE, 'measured': measured,
+           'classes': len(classes), 'engine': ENGINE, 'measured': measured, 'from_book': len(from_book),
            'mbps': None if not est_bytes or not total else round(est_bytes * 8 / total / 1e6, 1)}
     what = ('%d %s' % (len(outs), 'shot' if len(outs) == 1 else 'shots')) if job['mode'] == 'clips' else 'the cut'
     res['line'] = 'Will make %s, about %s, in about %s, into %s.' % (what, _size(est_bytes), _dur(est_secs), job.get('where') or _where(job['dest']))
@@ -689,7 +816,7 @@ def run(job_path):
     st['job'] = job.get('id')
     st['dest'] = job['dest']
     st['pid'] = os.getpid()
-    st['engine'] = ENGINE
+    st['engine'] = ENGINE                         # 'fast' or 'ffmpeg'; per shot, done[name]['engine'] says which made it
     st.pop('details', None)
     done = st.get('done', {})
     outs = _outputs(job)
@@ -710,7 +837,10 @@ def run(job_path):
         tmp = sp + '.tmp'
         json.dump(st, open(tmp, 'w'), indent=1)
         os.replace(tmp, sp)
-        print(json.dumps({k: st.get(k) for k in ('state', 'n', 'total', 'seconds_left', 'line')}), flush=True)
+        try:   # the app reads these lines; when it has gone (quit, killed) the state file is what counts, never a failure
+            print(json.dumps({k: st.get(k) for k in ('state', 'n', 'total', 'seconds_left', 'line', 'fraction', 'engine_now')}), flush=True)
+        except (BrokenPipeError, OSError):
+            pass
 
     work_s = st.get('work_s', 0.0)
     film_s = st.get('film_s', 0.0)
@@ -738,19 +868,33 @@ def run(job_path):
             r = speeds.get(_speed_key(job, clips.get(it['clip']) if it else None, job['preset'])) or {}
             left = left_film * r['per_s'] + (r.get('start_s') or 0) * len(pending) if r.get('per_s') else None
         save('running', n=n, total=total, current=key, work_s=work_s, film_s=film_s,
-             seconds_left=None if left is None else round(left, 1),
+             seconds_left=None if left is None else round(left, 1), fraction=0.0,
              left_out=[os.path.basename(p[2]) for p in left_out],
              line='Shot %d of %d' % (n, total))
         cancel = (lambda: stop['now'])
+        # the picture step's progress, a few times a second, into the state file and the app's card: this shot's own
+        # seconds left (fastexport measures them as it goes) plus the shots after it at the speed known so far
+        after = left - (seg_len(it) * (left / left_film if left_film else 0)) if left is not None else None
+        last_save = [0.0]
+
+        def on_progress(f, secs_left, engine, n=n, total=total, key=key, after=after):
+            now = time.time()
+            if now - last_save[0] < 0.4 and f < 1.0:
+                return
+            last_save[0] = now
+            sl = None if secs_left is None or after is None else round(max(secs_left, 0) + max(after, 0), 1)
+            save('running', n=n, total=total, current=key, fraction=round(f, 3), engine_now=engine,
+                 seconds_left=sl if sl is not None else st.get('seconds_left'), line='Shot %d of %d' % (n, total))
         try:
             if job['mode'] == 'cut':
+                LAST.clear()
                 secs = _render_cut(job, out, cancel)
                 fps = _cut_fps(job)
                 frames = sum(_frames(s['in_s'], s['out_s'], fps) for s in json.load(open(job['edl']))['segments'])
                 v = verify_cut(out, frames, fps)
                 seg = _seconds(job)
             else:
-                secs = render_shot(job, it, out, job['preset'], cancel)
+                secs = render_shot(job, it, out, job['preset'], cancel, on_progress)
                 sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
                 v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm',
                            squeeze=sq, half=PRESETS[job['preset']]['half'])
@@ -766,7 +910,11 @@ def run(job_path):
         if stop['now']:
             break
         work_s, film_s = work_s + secs, film_s + seg
-        done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out}
+        made_by = LAST.get('engine') or ('render' if job['mode'] == 'cut' else ENGINE)
+        done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out, 'engine': made_by}
+        st['engines'] = sorted(set(st.get('engines') or []) | {made_by})
+        if v['ok']:
+            fast_learn({'speed_book': speed_book(job)})   # fastexport's book learns only from a checked file
         st.update(work_s=work_s, film_s=film_s, made_this_run=True)
         if job['mode'] == 'clips' and seg >= 1.0:
             kk = _speed_key(job, clips.get(it['clip']), job['preset'])

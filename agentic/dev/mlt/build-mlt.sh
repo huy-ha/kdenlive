@@ -77,9 +77,13 @@ for exe in "$@"; do
   rel="@executable_path/$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(os.path.realpath(sys.argv[2]))))' "$APP/Frameworks" "$exe")"
   rps=$(otool -l "$exe" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}')
   [ "$(echo "$rps" | head -1)" = "$rel" ] && continue
-  for r in $rps; do install_name_tool -delete_rpath "$r" "$exe" 2>/dev/null; done
-  install_name_tool -add_rpath "$rel" "$exe" 2>/dev/null
-  for r in $rps; do [ "$r" = "$rel" ] || install_name_tool -add_rpath "$r" "$exe" 2>/dev/null; done
+  # (|| true: under set -e a path listed twice, or one the linker already dropped, must not stop the bundle silently;
+  # the result is checked below)
+  for r in $rps; do install_name_tool -delete_rpath "$r" "$exe" 2>/dev/null || true; done
+  install_name_tool -add_rpath "$rel" "$exe" 2>/dev/null || true
+  for r in $rps; do [ "$r" = "$rel" ] || install_name_tool -add_rpath "$r" "$exe" 2>/dev/null || true; done
+  [ "$(otool -l "$exe" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}' | head -1)" = "$rel" ] \
+    || { echo "MLT BUNDLE: the run path of $exe does not start with $rel"; exit 1; }
   codesign -f -s - "$exe" 2>/dev/null
 done
 echo "private MLT (${COMMIT:0:8} + $(ls "$HERE"/*.patch | wc -l | tr -d ' ') patches): libmlt in $APP/Frameworks, $OURS in $APP/PlugIns/mlt"

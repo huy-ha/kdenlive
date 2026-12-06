@@ -1558,12 +1558,23 @@ picture is made by one function whose signature does not depend on the engine.
   sending: quality 60, half size, fast. Master: ProRes 422 HQ. The expected size is the measured one (sample or a
   remembered speed of the same engine, preset, ISO class and frame size); the plan returns `mbps` as well.
 - **The engine (15.5.3).** `export.make_picture(source, grade, out, options, progress, cancel)` is the only place the
-  picture is made (`ENGINE` = `KDL_EXPORT_ENGINE`, default `ffmpeg` = render.py's chain). The native exporter of the
-  other team plugs in there (one branch: `if ENGINE == 'native': return native.export_clip(...)`), with its progress
-  callback and cancel. Measured speed is kept per engine in `speeds.json` (the app: `<jobs>/speeds.json`; key
-  `engine|preset|iso class|megapixels`, the newest measurement weighs half); `plan` reads it ("remembered", no sample,
-  under a second) and samples only classes never measured; `run` updates it after every shot and uses it for the time
-  left before its own first shot is done.
+  picture is made (`ENGINE` = `KDL_EXPORT_ENGINE`, default `fast`). `fast`: fastexport.py (section 19) plans each HEVC
+  shot (`fastexport.plan_clip`: Metal when the source is 10-bit 4:2:2 at canvas size and the chain has only the grade
+  LUT, glow, grain, the recipe's local Highlights and the knee; else its ffmpeg chain, the same as render.py's, with
+  denoise, de-squeeze and the steady white balance) and runs it with progress and cancel; its own checks are off
+  (`verify: false`) because export.py's `verify` on the finished file is the one set of checks, and its speed book
+  learns only from a shot that passed them. ProRes masters, a phone's turned frame and a cut use render.py's chain
+  (`render`); `KDL_EXPORT_ENGINE=ffmpeg` uses it for everything. The state keeps each shot's engine
+  (`done[name].engine`, `engines`), the progress lines carry the shot's `fraction` and `engine_now`, and the app traces
+  `export.engine` and `export.finished`. The estimate before the export comes from fastexport's speed book when it has
+  measured the same engine, look kind (denoise and steady included) and source format on this Mac (`measured`:
+  `speed book`); otherwise the two-sample measurement below. Measured speed is also kept per engine in `speeds.json`
+  (the app: `<jobs>/speeds.json`; key `engine|preset|iso class|megapixels`, the newest measurement weighs half); `plan`
+  reads it ("remembered", no sample, under a second) and samples only classes never measured; `run` updates it after
+  every shot and uses it for the time left before its own first shot is done. The app passes `KDL_GRADEEXPORT` (the
+  bundle's `gradeexport`) to the export so the GPU path is found. Measured (2026-12-06, M3 Max, load 4 to 8, 10 s
+  synthetic 4K clips, keeping): FX3-like 10-bit 4:2:2 HEVC 7.6 s -> 2.8 s with no look and 39.0 s -> 3.7 s with
+  warm-pastel (glow); 10-bit 4:2:0 HEVC (synth4k, AAC sound) 8.6 s -> 6.2 s and 37.3 s -> 23.3 s (its ffmpeg chain).
 - **An export belongs to the app (15.5.4).** At quit (`aboutToQuit`) a running export is stopped cleanly (finished shots
   kept; `control.json` notes "closing" so the line says "Stopped when the app closed after 2 of 4. The finished ones
   are kept; Resume goes on."). export.py watches its parent: when the app is gone (a crash, a forced kill) it stops by

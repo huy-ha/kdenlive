@@ -90,6 +90,8 @@ def main():
     a = ap.parse_args()
     d = os.path.abspath(a.out)
     os.makedirs(d, exist_ok=True)
+    os.environ['KDL_EXPORT_SPEED'] = os.path.join(d, 'exportspeed.json')     # fastexport's speed book: this check's own
+    os.environ['KDL_EXPORT_WORK'] = os.path.join(d, 'fastwork')
     clips = make_media(d)
     src = {c['clip']: c['source_path'] for c in clips}
 
@@ -257,7 +259,7 @@ def main():
     t0 = time.time()
     subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', hj], capture_output=True, text=True)
     took = time.time() - t0
-    check(ph['classes'] == 2 and abs(ph['seconds'] - took) / took < 0.5,
+    check((ph['classes'] == 2 or (ph['classes'] >= 1 and 'speed book' in ph['measured'])) and abs(ph['seconds'] - took) / took < 0.5,
           'the estimate measures each ISO class (estimated %.1f s, took %.1f s)' % (ph['seconds'], took), json.dumps(ph))
 
     # 9. a new export into a place that holds another export's state starts afresh
@@ -459,14 +461,138 @@ def main():
           'the picture step is one function: make_picture(source, grade, out, options, progress, cancel)')
     sp_path = ex._speeds_path(json.load(open(hj)) | {'dest': os.path.join(hd, 'out')})
     speeds = json.load(open(sp_path)) if os.path.exists(sp_path) else {}
-    check(any(k.startswith('ffmpeg|keeping|') for k in speeds), 'the measured speed is remembered per engine', json.dumps(speeds)[:300])
+    book = json.load(open(os.environ['KDL_EXPORT_SPEED'])) if os.path.exists(os.environ['KDL_EXPORT_SPEED']) else {}
+    check(any(k.startswith(ex.ENGINE + '|keeping|') for k in speeds) and len(book.get('samples', [])) > 0,
+          'the measured speed is remembered per engine (and in fastexport\'s speed book)', json.dumps(speeds)[:300])
     t0 = time.time()
     ph2 = ex.plan(hj)
-    check(ph2['measured'] == 'remembered' and ph2['seconds'] and time.time() - t0 < 2.0,
+    check(ph2['measured'] in ('remembered', 'speed book', 'remembered + speed book') and ph2['seconds'] and time.time() - t0 < 2.0,
           'the next plan reads the remembered speed (no sample, %.1f s)' % (time.time() - t0), json.dumps(ph2)[:300])
+
+    fast_path(d)
 
     print('\n%d passed, %d failed' % (PASSES, len(FAILS)))
     sys.exit(1 if FAILS else 0)
+
+
+def _frame_rgb(path, t, w=64, h=36):
+    """One frame of a file at time t, small, as floats 0..1 (H, W, 3)."""
+    import numpy as np
+    r = subprocess.run([ex.FFMPEG, '-v', 'error', '-ss', '%.3f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=%d:%d' % (w, h),
+                        '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'], capture_output=True)
+    return np.frombuffer(r.stdout, dtype='<u2').reshape(h, w, 3).astype(float) / 65535.0
+
+
+def fast_path(d):
+    """16. the fast exporter really makes the shots (the engine is in the state, per shot) and, through it: a look with
+    the photo recipe's local Highlights, a clip without sound, a drifting white balance kept steady, an anamorphic clip."""
+    import shutil
+    import numpy as np
+    sys.path.insert(0, AUTOEDIT)
+    import fastexport as fx
+    fd = os.path.join(d, 'fast')
+    os.makedirs(os.path.join(fd, 'cache'), exist_ok=True)
+
+    def make(name, w, h, dur, sound=True, extra=''):
+        p = os.path.join(fd, name)
+        cmd = [fx.FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+               'testsrc2=s=%dx%d:r=24000/1001:d=%.3f,format=yuv422p10le,gblur=sigma=1.2%s' % (w, h, dur, extra)]
+        if sound:
+            cmd += ['-f', 'lavfi', '-i', 'sine=f=440:r=48000:d=%.3f' % dur]
+        cmd += ['-c:v', 'hevc_videotoolbox', '-profile:v', 'main42210', '-pix_fmt', 'p210le', '-q:v', '60', '-g', '24', '-color_range', 'pc',
+                '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-tag:v', 'hvc1']
+        cmd += (['-c:a', 'pcm_s16le', '-shortest'] if sound else []) + [p]
+        subprocess.run(cmd, check=True)
+        return p
+    # FX3-like sources (10-bit 4:2:2 HEVC, full range): what the Metal path is exact for
+    srcs = {'F1': make('F1.mov', 1920, 1080, 2.0), 'F2': make('F2.mov', 1920, 1080, 2.0, sound=False),
+            'F3': make('F3.mov', 1920, 1080, 2.0, extra=',drawbox=x=600:y=300:w=700:h=500:color=white:t=fill'),
+            'F4': make('F4.mov', 1440, 1080, 2.0)}
+    clips = [{'clip': k, 'duration_s': 2.0, 'width': 1440 if k == 'F4' else 1920, 'height': 1080, 'camera_settings_at_start': {'iso': 800},
+              'source_path': v} for k, v in srcs.items()]
+    json.dump(clips, open(os.path.join(fd, 'cache', 'clips.json'), 'w'))
+    track = {'on': True, 't': [0.0, 2.0], 'r': [0.0, 0.6], 'b': [0.0, -0.6]}          # the white balance drifts over the shot
+    grades = {'F1': {'exposure': 0.2}, 'F2': {'exposure': 0.2}, 'F3': {}, 'F4': {'exposure': 0.2},
+              'F1steady': {'exposure': 0.2, 'wb_track': track}}
+    json.dump({'version': 2, 'grades': grades}, open(os.path.join(fd, 'grades.json'), 'w'))
+    look = os.path.join(fd, 'photo-recipe.json')
+    json.dump({'name': 'photo', 'type': 'recipe', 'version': 1, 'description': 'synthetic photo recipe',
+               'recipe': {'highlights': -100.0, 'shadows': 16.0, 'blacks': -13.0, 'saturation': -10.0},
+               'spatial': {'local_highlights': {'amount': -1.0, 'radius': 0.0208, 'eps': 0.003}}}, open(look, 'w'))
+
+    def run_job(name, items, look_file=None, squeeze=None):
+        dest = os.path.join(fd, name)
+        j = {'title': name, 'dest': dest, 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(fd, 'cache'),
+             'grades': os.path.join(fd, 'grades.json'), 'items': items, 'squeeze': squeeze or {}}
+        if look_file:
+            j['look'] = look_file
+        jp = os.path.join(fd, 'job_%s.json' % name)
+        json.dump(j, open(jp, 'w'))
+        r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', jp], capture_output=True, text=True)
+        st = json.load(open(os.path.join(dest, '.export', 'state.json'))) if os.path.exists(os.path.join(dest, '.export', 'state.json')) else {}
+        return r, st, dest
+
+    have_metal = fx.native_tool() is not None
+    r, st, dest = run_job('plain', [{'clip': 'F1', 'name': 'F1', 'in_s': 0.0, 'out_s': 2.0}, {'clip': 'F2', 'name': 'F2', 'in_s': 0.0, 'out_s': 2.0},
+                                    {'clip': 'F4', 'name': 'F4 wide', 'in_s': 0.0, 'out_s': 2.0}], squeeze={'F4': 1.33})
+    eng = {k: v.get('engine') for k, v in st.get('done', {}).items()}
+    check(r.returncode == 0 and st.get('state') == 'done' and st.get('engine') == 'fast' and set(eng.values()) <= {'metal', 'ffmpeg'} and len(eng) == 3,
+          'fast path: every shot made by fastexport, its engine in the state (%s)' % eng, r.stderr[-400:] + json.dumps(st)[:400])
+    check(not have_metal or eng.get('F1.mov') == 'metal', 'fast path: an FX3-like shot with a plain grade runs on the GPU (metal)', eng)
+    v = ex.verify(os.path.join(dest, 'F2.mov'), srcs['F2'], 0.0, 2.0)
+    pr = ex._probe(os.path.join(dest, 'F2.mov'))
+    check(v['ok'] and not [x for x in pr.get('streams', []) if x['codec_type'] == 'audio'], 'fast path: a clip without sound is made and checked, still without sound', v['line'])
+    vw = ex.verify(os.path.join(dest, 'F4 wide.mov'), srcs['F4'], 0.0, 2.0, squeeze=1.33)
+    check(vw['ok'] and eng.get('F4 wide.mov') in ('metal', 'ffmpeg'), 'fast path: an anamorphic clip is de-squeezed whole and checked (%s)' % eng.get('F4 wide.mov'), vw['line'])
+    v1 = ex.verify(os.path.join(dest, 'F1.mov'), srcs['F1'], 0.0, 2.0)
+    check(v1['ok'] and v1['sound_identical'], 'fast path: the camera sound is kept bit for bit', v1['line'])
+    plain1 = os.path.join(dest, 'F1.mov')
+
+    # the steady white balance through the fast path: the drift is taken out at the end of the shot, not at its start
+    r, st2, dest2 = run_job('steady', [{'clip': 'F1', 'grade': 'F1steady', 'name': 'F1', 'in_s': 0.0, 'out_s': 2.0}])
+    e2 = (st2.get('done') or {}).get('F1.mov', {}).get('engine')
+    sfile = os.path.join(dest2, 'F1.mov')
+    ok = r.returncode == 0 and os.path.exists(sfile)
+    if ok:
+        a0, b0 = _frame_rgb(plain1, 0.05), _frame_rgb(sfile, 0.05)
+        a1, b1 = _frame_rgb(plain1, 1.9), _frame_rgb(sfile, 1.9)
+        start = float(np.abs(a0 - b0).mean())
+        rb_end = float(((b1[..., 0] - b1[..., 2]) - (a1[..., 0] - a1[..., 2])).mean())
+    os.environ['KDL_EXPORT_ENGINE'] = 'ffmpeg'
+    r_old, st_old, dest_old = run_job('steady-old', [{'clip': 'F1', 'grade': 'F1steady', 'name': 'F1', 'in_s': 0.0, 'out_s': 2.0}])
+    os.environ.pop('KDL_EXPORT_ENGINE')
+    same = float(np.abs(_frame_rgb(sfile, 1.9, 192, 108) - _frame_rgb(os.path.join(dest_old, 'F1.mov'), 1.9, 192, 108)).mean()) * 1023 \
+        if ok and r_old.returncode == 0 else 99.0
+    check(ok and e2 in ('metal', 'ffmpeg') and start < 0.002 and rb_end > 0.005 and same < 2.0,
+          'fast path: a drifting white balance is held steady (%s; start diff %.4f, end red-blue shift %.3f, vs render.py %.2f codes)'
+          % (e2, start if ok else -1, rb_end if ok else -1, same), r.stderr[-400:] + json.dumps(st2)[:300])
+
+    # a photo-recipe look with its local Highlights: made through the fast path, the bright box brought down
+    r, st3, dest3 = run_job('recipe', [{'clip': 'F3', 'name': 'F3', 'in_s': 0.0, 'out_s': 2.0}], look_file=look)
+    e3 = (st3.get('done') or {}).get('F3.mov', {}).get('engine')
+    v3 = ex.verify(os.path.join(dest3, 'F3.mov'), srcs['F3'], 0.0, 2.0) if r.returncode == 0 else {'ok': False, 'line': r.stderr[-300:]}
+    p_hl = fx.plan_clip(srcs['F3'], grades['F3'], look=look, options={'record': False})
+    check(v3['ok'] and e3 in ('metal', 'ffmpeg') and 'guided=' in p_hl.chain,
+          'fast path: a look with the recipe\'s local Highlights is made through it (%s), its pre-LUT stage in the chain' % e3, v3['line'])
+    check(not have_metal or e3 == 'metal', 'fast path: the local Highlights run on the GPU for an FX3-like clip', e3)
+    os.environ['KDL_EXPORT_ENGINE'] = 'ffmpeg'
+    r, st4, dest4 = run_job('recipe-old', [{'clip': 'F3', 'name': 'F3', 'in_s': 0.0, 'out_s': 2.0}], look_file=look)
+    os.environ.pop('KDL_EXPORT_ENGINE')
+    if r.returncode == 0:
+        f_new, f_old = _frame_rgb(os.path.join(dest3, 'F3.mov'), 1.0, 192, 108), _frame_rgb(os.path.join(dest4, 'F3.mov'), 1.0, 192, 108)
+        diff = float(np.abs(f_new - f_old).mean()) * 1023
+    check(r.returncode == 0 and (st4.get('done') or {}).get('F3.mov', {}).get('engine') == 'render' and diff < 4.0,
+          'fast path: the recipe look matches render.py\'s chain (mean %.2f ten-bit codes)' % (diff if r.returncode == 0 else -1), r.stderr[-300:])
+
+    # progress: the state file reported a fraction within the shot and the engine while it ran (checked on the trace of
+    # the run's stdout lines)
+    jp = os.path.join(fd, 'job_plain.json')
+    shutil.rmtree(os.path.join(fd, 'plain'), ignore_errors=True)
+    out = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', jp], capture_output=True, text=True).stdout
+    lines = [json.loads(x) for x in out.splitlines() if x.startswith('{')]
+    fr = [x for x in lines if x.get('state') == 'running' and x.get('fraction') and 0 < x['fraction'] <= 1 and x.get('engine_now') in ('metal', 'ffmpeg')]
+    check(len(fr) >= 1, 'fast path: progress within a shot and its engine reach the app (%d lines)' % len(fr), out[-400:])
+    shutil.rmtree(fd, ignore_errors=True)
 
 
 if __name__ == '__main__':

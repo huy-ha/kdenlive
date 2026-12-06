@@ -28,6 +28,9 @@ API (all paths absolute; nothing is written outside `out`'s folder and `options[
               headroom (True); denoise 'auto' | 'off' (default 'off'; 'auto' needs iso and forces ffmpeg);
               iso; work (scratch folder, default KDL_EXPORT_WORK or ~/Library/Caches/kdenlive/agentic/fastexport); record (True: add to the speed book);
               speed_book (path, default KDL_EXPORT_SPEED or ~/Library/Application Support/kdenlive/agentic/exportspeed.json)
+              steady (a wbsteady track; default the grade's own wb_track): the steady white balance in front of the
+              LUT, as render.py does (ffmpeg chain: the kernels have no such stage yet); verify (True: run() checks the
+              file itself; export.py passes False and checks the finished file with its own one set of checks)
       -> Plan: .engine, .reasons (why not metal), .frames, .duration_s, .estimate (estimate(), see below), .graph
   result = run(plan, out, progress=None, cancel=None)
       progress(dict) is called about 4 times a second: stage ('picture' | 'finishing' | 'checking'), frames_done,
@@ -198,7 +201,7 @@ def parse_graph(graph):
     return cfg
 
 
-KIND_WORDS = {'plain', 'glow', 'glow(full)', 'grain', 'wb'}
+KIND_WORDS = {'plain', 'glow', 'glow(full)', 'grain', 'wb', 'denoise', 'steady'}
 
 
 def _is_kind(s):
@@ -318,10 +321,31 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.snippet = look_mod.filtergraph(lk, cw, ch) if lk is not None else ''
     dn = R.denoise_filter(o.get('iso'), o.get('denoise', 'off'))
     pre = look_mod.prefilter(lk, g, cw, ch) if lk is not None and hasattr(look_mod, 'prefilter') else ''   # [recipe]
+    # [export] the steady white balance (wbsteady.py, the grade's wb_track) exactly as render.py applies it: colorlevels
+    # on the log code in front of the LUT, driven by sendcmd from the piece's start (the Metal kernels do not have this
+    # stage yet: such a clip runs the ffmpeg chain, chosen below like every other reason)
+    steady = ''
+    track = o.get('steady') or (grade.get('wb_track') if isinstance(grade, dict) else None)
+    import wbsteady
+    if track and wbsteady.is_active(track):
+        cmdd = os.path.join(os.path.abspath(o['work']) if o.get('work') else default_work(), 'steady')
+        os.makedirs(cmdd, exist_ok=True)
+        script = wbsteady.sendcmd_script(track, ss, end + 0.25)
+        cmd = os.path.join(cmdd, 'steady_%s.cmd' % hashlib.sha1(script.encode()).hexdigest()[:12])
+        with open(cmd, 'w') as f:
+            f.write(script)
+        steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, ss))
+    p.steady = bool(steady)
     p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, bool(dn),
-                              'LUTPLACEHOLDER', p.snippet, 0, head, pre=pre)
+                              'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
     p.canvas = (cw, ch)
     p.kind = look_kind(lk, p.wb_nodes)
+    # [export] what else costs time per frame on the ffmpeg chain: denoise (high ISO) and the steady white balance; the
+    # speed book keeps them apart so an estimate for a denoised shot is not taken from clean ones
+    if dn:
+        p.kind += '+denoise'
+    if steady:
+        p.kind += '+steady'
     # which engine: metal only where it is exact (notebook E2, E10); the reasons are kept for the record
     reasons = []
     tool = native_tool()
@@ -509,7 +533,8 @@ def run(p, out, progress=None, cancel=None):
             _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel)
         if progress:
             progress({'stage': 'checking', 'frames_done': p.frames, 'frames_total': p.frames, 'fps': 0.0, 'seconds_left': 0.5, 'engine': p.engine})
-        checks = verify(part, p)
+        # one set of checks: a caller that checks the finished file itself (export.py's verify) turns these off
+        checks = verify(part, p) if p.options.get('verify', True) else {'pass': True, 'fail': [], 'skipped': True}
         if _is_cancelled(cancel):
             raise Cancelled()
         if not checks['pass']:
