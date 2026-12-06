@@ -31,6 +31,21 @@ Item {
     property color matte: "black"
     // display aspect of the picture (after de-squeeze); 0 until the frame is decoded
     readonly property real frameAspect: img.implicitHeight > 0 ? img.implicitWidth * pixelAspect / img.implicitHeight : 0
+    // the steady white balance of the grade (its wb_track, wbsteady.py) at this frame's source time (s); -1: none
+    property var steadyTrack: null
+    property real steadyTime: -1
+    readonly property var steadyOffset: {
+        var tr = steadyTrack, t = steadyTime
+        if (!tr || tr.on === false || t < 0 || !tr.t || !tr.t.length) return [0, 0]
+        function at(v) {
+            if (t <= tr.t[0]) return v[0]
+            for (var i = 1; i < tr.t.length; ++i)
+                if (t <= tr.t[i]) { var f = (t - tr.t[i - 1]) / Math.max(1e-9, tr.t[i] - tr.t[i - 1]); return v[i - 1] + f * (v[i] - v[i - 1]) }
+            return v[v.length - 1]
+        }
+        var k = 261.5 / 1023 * 0.30102999566398120   // S-Log3 code per stop
+        return [k * at(tr.r), k * at(tr.b)]
+    }
     property bool decodeAtShownSize: true
     // decode width: the shown width in pixels rounded up to a bucket and never shrinking, so that layout passes and
     // moving between displays do not trigger a stream of re-decodes
@@ -84,6 +99,8 @@ Item {
         property real readout: root.readout
         property real tetra: root.tetrahedral ? 1 : 0
         property real lineWidth: 1.5 / Math.max(1, width)
+        property real steadyR: root.steadyOffset[0]
+        property real steadyB: root.steadyOffset[1]
         fragmentShader: "qrc:/agent/shaders/lut3d.frag.qsb"
     }
 

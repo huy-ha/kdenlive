@@ -235,7 +235,57 @@ struct FastCell
     QString lut;   // the clip's baked grade (empty: shown as recorded)
     double squeeze{1.0};
     bool fill{true}; // the sequence crops the clip to the frame (its transform.fill); false: fitted inside with black bars
+    double steadyR{0.}; // the grade's steady white balance at this frame: code offsets on log R and B before the LUT
+    double steadyB{0.};
 };
+
+/** @brief The steady white balance (the grade's wb_track, applied by the "steady" colorlevels effect) of a clip at
+ *  source second @p sec, as S-Log3 code offsets; 0 when the clip has none or it is switched off. */
+void steadyAt(const std::shared_ptr<EffectStackModel> &stack, double sec, double *r, double *b)
+{
+    *r = *b = 0.;
+    auto st = stack ? findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady")) : nullptr;
+    auto lut = stack ? findEffect(stack, QStringLiteral("avfilter.lut3d"), QStringLiteral("grade")) : nullptr;
+    if (!st || !st->isAssetEnabled() || !lut || !lut->isAssetEnabled()) {
+        return;
+    }
+    const QJsonObject tr = QJsonDocument::fromJson(filterProperty(lut, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object().value(QLatin1String("wb_track")).toObject();
+    const QJsonArray t = tr.value(QLatin1String("t")).toArray(), rr = tr.value(QLatin1String("r")).toArray(), bb = tr.value(QLatin1String("b")).toArray();
+    if (t.isEmpty() || rr.size() != t.size() || bb.size() != t.size() || !tr.value(QLatin1String("on")).toBool(true)) {
+        return;
+    }
+    auto at = [&](const QJsonArray &v) {
+        if (sec <= t.first().toDouble()) {
+            return v.first().toDouble();
+        }
+        for (int i = 1; i < t.size(); ++i) {
+            if (sec <= t.at(i).toDouble()) {
+                const double t0 = t.at(i - 1).toDouble(), t1 = t.at(i).toDouble();
+                const double f = t1 > t0 ? (sec - t0) / (t1 - t0) : 1.;
+                return v.at(i - 1).toDouble() + f * (v.at(i).toDouble() - v.at(i - 1).toDouble());
+            }
+        }
+        return v.last().toDouble();
+    };
+    const double k = 261.5 / 1023.0 * 0.30102999566398120;
+    *r = k * at(rr);
+    *b = k * at(bb);
+}
+
+void applySteadyToImage(QImage &img, double r, double b)
+{
+    if (qAbs(r) < 1e-6 && qAbs(b) < 1e-6) {
+        return;
+    }
+    const double dr = r * 255.0, db = b * 255.0;
+    for (int y = 0; y < img.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const QRgb p = line[x];
+            line[x] = qRgb(qBound(0, qRound(qRed(p) + dr), 255), qGreen(p), qBound(0, qRound(qBlue(p) + db), 255));
+        }
+    }
+}
 
 /** @brief A cached frame of the ingest, cropped to fill the cell (after de-squeeze) and graded with the clip's LUT. */
 QImage fastImage(const FastCell &c, int w, int h)
@@ -256,6 +306,7 @@ QImage fastImage(const FastCell &c, int w, int h)
             return {};
         }
         if (!c.lut.isEmpty()) {
+            applySteadyToImage(pic, c.steadyR, c.steadyB);
             if (auto lut = loadLut(c.lut)) {
                 applyLut(pic, *lut);
             }
@@ -282,6 +333,7 @@ QImage fastImage(const FastCell &c, int w, int h)
         return {};
     }
     if (!c.lut.isEmpty()) {
+        applySteadyToImage(img, c.steadyR, c.steadyB);
         if (auto lut = loadLut(c.lut)) {
             applyLut(img, *lut);
         }
@@ -348,9 +400,12 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
     cell.frame = agenticLogFrame(fileOf(bestClip), src / qMax(1.0, fps()), &cell.squeeze);
     cell.fill = findEffect(t->getClipEffectStackModel(best), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
     cell.lut = gradeLut(t->getClipEffectStackModel(best));
+    // the cached frame's own time (frames are one per step, the time it starts): the steady white balance there
+    steadyAt(t->getClipEffectStackModel(best), src / qMax(1.0, fps()), &cell.steadyR, &cell.steadyB);
     if (cell.lut.isEmpty()) {
         if (auto bc = binClip(t->getClipBinId(best))) {
             cell.lut = gradeLut(bc->getEffectStack());
+            steadyAt(bc->getEffectStack(), src / qMax(1.0, fps()), &cell.steadyR, &cell.steadyB);
         }
     }
     return cell;

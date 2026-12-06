@@ -566,6 +566,8 @@ CardFrame {
             readonly property var oa: card.opts[card.compareRow] || ({})
             readonly property var ob: card.opts[card.curRow] || ({})
             source: card.url(clip.frame)
+            steadyTrack: clip.steady || null
+            steadyTime: clip.steadyTime === undefined ? -1 : clip.steadyTime
             pixelAspect: clip.pixelAspect || 1
             lutA: card.comparing ? card.lutOf(card.compareRow, card.curCol) : null
             lutB: card.comparing ? card.lutOf(card.curRow, card.curCol) : null
@@ -676,6 +678,8 @@ CardFrame {
                             width: card.cellW
                             height: card.cellH
                             source: card.url(col.clip.frame)
+                            steadyTrack: col.clip.steady || null
+                            steadyTime: col.clip.steadyTime === undefined ? -1 : col.clip.steadyTime
                             pixelAspect: col.clip.pixelAspect || 1
                             fillMode: card.fillOf(col.clip)
                             note: opt.state === "pending" ? "" : card.noteOf(opt.id + "|" + col.clip.id)
@@ -845,6 +849,8 @@ CardFrame {
                         GradeCell {
                             width: Math.round(largeList.fh * card.frameAspect); height: largeList.fh
                             source: card.url(parent.clip.frame); pixelAspect: parent.clip.pixelAspect || 1
+                            steadyTrack: parent.clip.steady || null
+                            steadyTime: parent.clip.steadyTime === undefined ? -1 : parent.clip.steadyTime
                             fillMode: card.fillOf(parent.clip)
                             note: card.noteOf(largeView.opt.id + "|" + parent.clip.id)
                             lut: card.lutOf(card.largeRow, index)
@@ -881,6 +887,8 @@ CardFrame {
                 GradeCell {
                     width: parent.width; height: Math.round(parent.width / card.frameAspect)
                     source: card.url(loupe.clip.frame)
+                    steadyTrack: loupe.clip.steady || null
+                    steadyTime: loupe.clip.steadyTime === undefined ? -1 : loupe.clip.steadyTime
                     pixelAspect: loupe.clip.pixelAspect || 1
                     fillMode: card.fillOf(loupe.clip)
                     lut: card.lutOf(card.hoverRow, card.hoverCol)

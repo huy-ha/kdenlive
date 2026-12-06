@@ -70,7 +70,8 @@ var _required = {
     "proposal": { "proposalId": "string" },
     "choice": { "options": "array" },
     "feature-request": { "request": "string" },
-    "models": { "roles": "array" }
+    "models": { "roles": "array" },
+    "export": { "jobId": "string" }
 }
 function requiredFields(kind) { return _required[kind] || ({}) }
 function _typeOk(v, t) {
@@ -82,7 +83,7 @@ function _typeOk(v, t) {
 }
 var _kindWords = { "trim": "trim", "color": "colour", "audio": "audio levels", "grade-options": "grade options",
                    "ingest": "ingest", "proposal": "proposal", "choice": "choice",
-                   "feature-request": "feature request", "models": "models" }
+                   "feature-request": "feature request", "models": "models", "export": "export" }
 function payloadProblem(kind, payload, fields) {
     if (!fields) return ""
     var p = payload || {}

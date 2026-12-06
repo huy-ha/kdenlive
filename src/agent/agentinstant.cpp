@@ -894,6 +894,18 @@ Action command(const QString &nameIn, const QString &argIn, const View &v)
     if (name == QLatin1String("footage") || name == QLatin1String("library")) { // "library": a silent old spelling
         return libraryDefault(v);
     }
+    if (name == QLatin1String("share") || name == QLatin1String("export")) { // [export] the same card as the toolbar's Share
+        if (!v.hasSequence || v.n() == 0) {
+            return defer(QStringLiteral("There's no cut to share yet."));
+        }
+        Action a;
+        a.local = true;
+        a.intent = QStringLiteral("card.share");
+        a.tool = QStringLiteral("export.share");
+        a.target = QStringLiteral("sequence");
+        a.what = v.sequence.isEmpty() ? QStringLiteral("the cut") : QStringLiteral("\"%1\"").arg(AgentTools::cutLabel(v.sequence));
+        return a;
+    }
     // [review r1] /undo and /redo share the document's undo stack with a running task and with requests still being answered
     if ((name == QLatin1String("undo") || name == QLatin1String("redo")) && v.busy()) {
         return defer(QStringLiteral("I'm still working on your request; undo that from its line, or stop it first."));
@@ -956,6 +968,7 @@ QJsonArray commands(const View &v)
         {"redo", "Redo", "/redo", "Redo", false, "⇧⌘Z"},
         {"play", "Play", "/play [start|n]", "Play from the playhead, from the start, or shot n", false, ""},
         {"stop", "Stop", "/stop", "Stop the work in progress", false, "⌘."},
+        {"share", "Share", "/share", "Share the cut: for keeping, for sending or a master", false, ""},
     };
     QJsonArray out;
     for (const C &c : list) {
@@ -1564,6 +1577,8 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                     reply = QStringLiteral("Here are the %1; you choose.").arg(run.action.what);
                 } else if (in == QLatin1String("card.library")) {
                     reply = QStringLiteral("Here's your footage.");
+                } else if (in == QLatin1String("card.share")) {
+                    reply = QStringLiteral("Here's how %1 will be shared; press Export when it suits you.").arg(run.action.what);
                 } else if (in == QLatin1String("direct.undo")) {
                     reply = QStringLiteral("Undone.");
                 } else if (in == QLatin1String("direct.redo")) {

@@ -19,6 +19,8 @@ Item {
     Accessible.selected: cell.selected   // KA-11: VoiceOver says which option is the chosen one
     property url source
     property Item lut: null
+    property var steadyTrack: null       // the shot's steady white balance and the frame's source time (GradedFrame)
+    property real steadyTime: -1
     property real pixelAspect: 1.0
     property bool selected: false
     property bool cursor: false          // keyboard cursor (drawn as the focus ring)
@@ -46,6 +48,8 @@ Item {
         visible: !cell.failed && String(cell.source).length > 0
         source: cell.source
         lut: cell.lutReady ? cell.lut : null
+        steadyTrack: cell.steadyTrack
+        steadyTime: cell.steadyTime
         pixelAspect: cell.pixelAspect
         fillMode: cell.fillMode
         matte: Theme.well

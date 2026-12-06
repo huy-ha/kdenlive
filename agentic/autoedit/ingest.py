@@ -569,6 +569,16 @@ class Ingest:
                               'params': p}
                 self.emit('grade', clip=c['id'], lut=c['grade']['lut'], exposure=p.get('exposure'), neutral=p.get('neutral'),
                           notes=p.get('notes', []))
+        # the steady white balance (wbsteady.py): inside the same technical base, after its solve
+        if grades:
+            t = time.monotonic()
+            tracks, wrep = colour.steady(self.lib, self.root)
+            for c in self.lib['clips']:
+                if c['id'] in tracks and c.get('grade'):
+                    c['grade']['params']['wb_track'] = tracks[c['id']]
+                    self.emit('steady', clip=c['id'], keyframes=len(tracks[c['id']]['t']), match=tracks[c['id']]['match'])
+            report = list(report) + ['steady white balance:'] + ['  ' + x for x in wrep]
+            self.account('grade', time.monotonic() - t)
         self.lib['grade_report'] = report
         self.lib['grade_key'] = key if grades else None
 

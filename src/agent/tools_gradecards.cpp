@@ -15,6 +15,7 @@
 #include "tools_common.h"
 #include "tracerecorder.h"
 #include "bin/projectclip.h"
+#include "effects/effectstack/model/effectitemmodel.hpp"
 #include "doc/kdenlivedoc.h"
 #include "project/projectmanager.h"
 #include "timeline2/model/timelineitemmodel.hpp"
@@ -93,6 +94,14 @@ QString logFrame(const QString &clip, double seconds)
     const double step = c.value(QLatin1String("frames")).toObject().value(QLatin1String("step_s")).toDouble(1.0);
     const int i = qBound(0, int(seconds / qMax(0.1, step)), int(files.size()) - 1);
     return d.absoluteFilePath(files.at(i));
+}
+
+/** The source time (s) of the cached log frame logFrame() picks for @p seconds. */
+double logFrameTime(const QString &clip, double seconds)
+{
+    const QJsonObject c = libraryClips().value(clip).toObject();
+    const double step = qMax(0.1, c.value(QLatin1String("frames")).toObject().value(QLatin1String("step_s")).toDouble(1.0));
+    return double(qMax(0, int(seconds / step))) * step;
 }
 
 /** The pixel aspect of the clip's cached log frames: the picture's display aspect over the stored frames' aspect. A file
@@ -311,7 +320,8 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
         if (!dup) {
             out.append(QJsonObject{{QStringLiteral("src"), QUrl::fromLocalFile(f).toString()}, {QStringLiteral("clipId"), clipId},
                                    {QStringLiteral("label"), label.isEmpty() ? binName : label}, {QStringLiteral("where"), where[k]}, {QStringLiteral("pixelAspect"), squeezeOf(clip)},
-                                   {QStringLiteral("anamorphic"), squeezeOf(clip) > 1.01}});
+                                   {QStringLiteral("anamorphic"), squeezeOf(clip) > 1.01},
+                                   {QStringLiteral("time"), logFrameTime(clip, t)}}); // the cached frame's source time (steady white balance)
         }
     }
     return out;
@@ -382,6 +392,7 @@ QJsonObject agenticLibraryClips()
 namespace AgentTools {
 void registerTrimCardTools();
 void registerFeedbackTools();
+void registerExportTools();
 void registerGradeCardTools()
 {
     TR *r = TR::self();
@@ -503,8 +514,15 @@ void registerGradeCardTools()
                     // GO-4 / GO-9: framed as the sequence shows the shot: a de-squeezed anamorphic shot that fills the
                     // frame (its transform.fill) is cropped to the frame, as in the viewer, never letterboxed
                     bool fill = false;
+                    // the shot's steady white balance (README section 14), as the viewer shows it: only while its effect is on
+                    QJsonObject steady;
                     if (tl && tl->isClip(idsOf.value(id).value(0))) {
-                        fill = findEffect(tl->getClipEffectStackModel(idsOf.value(id).value(0)), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
+                        auto stack = tl->getClipEffectStackModel(idsOf.value(id).value(0));
+                        fill = findEffect(stack, QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
+                        auto st = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady"));
+                        if (st && st->isAssetEnabled()) {
+                            steady = g.value(QLatin1String("wb_track")).toObject();
+                        }
                     }
                     clips.append(QJsonObject{{QStringLiteral("id"), id},
                                              // the shot as the artist sees it (its caption), never a camera file name (rule 7)
@@ -516,6 +534,8 @@ void registerGradeCardTools()
                                              {QStringLiteral("tc"), QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))},
                                              {QStringLiteral("time"), qRound(mid * 100) / 100.0},
                                              {QStringLiteral("fill"), fill},
+                                             {QStringLiteral("steady"), steady},
+                                             {QStringLiteral("steadyTime"), logFrameTime(id, mid)},
                                              {QStringLiteral("clipIds"), ids}});
                 }
                 QStringList wanted;
@@ -862,6 +882,7 @@ void registerGradeCardTools()
     r->add(scopes);
     registerTrimCardTools();
     registerFeedbackTools();
+    registerExportTools(); // [export] tools_export.cpp
     ChatController::self()->notifyToolsChanged();
 }
 

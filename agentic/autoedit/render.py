@@ -8,6 +8,7 @@ measurements behind the defaults).
             [--look NAME|FILE] [--look-strength S] [--variant master|apple] [--display-gamma G]
             [--half] [--stills] [--only 2,5,7-9] [--codec hevc|prores] [--quality 70]
             [--denoise auto|off] [--deband auto|on|off] [--grain N] [--headroom on|off] [--loudness -16|off] [--no-qc]
+            [--fps 24000/1001]
 
 Per segment (one chain each, then concat):
   [denoise: 16-bit, ISO dependent] -> crop / anamorphic de-squeeze -> scale to the canvas, full-range 8-bit log ->
@@ -38,6 +39,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorsci as cs  # noqa: E402
+import wbsteady  # noqa: E402
 
 FFMPEG = '/opt/homebrew/bin/ffmpeg'
 FPS = '24000/1001'
@@ -52,6 +54,14 @@ HEADROOM_MAX = 0.985           # ... towards this ceiling (Y' <= 927 instead of 
 # --- noise / banding: see RENDER.md "Noise" and "Banding"
 STILL_WARMUP_S = 1.0           # stills of denoised segments: decode this much before the frame (hqdn3d temporal state)
 DEBAND = 'deband=1thr=0.006:2thr=0.006:3thr=0.006:range=12:blur=1'
+
+
+def has_audio(path):
+    """True when the camera file has a sound stream."""
+    probe = os.path.join(os.path.dirname(FFMPEG), 'ffprobe')
+    r = subprocess.run([probe if os.path.exists(probe) else 'ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index',
+                        '-of', 'csv=p=0', path], capture_output=True, text=True)
+    return bool(r.stdout.strip())
 
 
 def denoise_filter(iso, mode='auto'):
@@ -216,14 +226,17 @@ def crop_filter(w, h, sq, canvas_aspect):
     return ''
 
 
-def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True):
+def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, steady=''):
     """Everything from the decoded log picture to 10-bit BT.709 video-range Y'CbCr. `snippet` is looks.filtergraph()
-    output ('' or ',...,'), spliced verbatim after lut3d where frames are gbrp16le display code values."""
+    output ('' or ',...,'), spliced verbatim after lut3d where frames are gbrp16le display code values. `steady`: the
+    grade's steady white balance (wbsteady.py) as filters on the log code in front of lut3d ('' when none)."""
     parts = [p for p in (dn, crop) if p]
     parts.append('scale=%d:%d:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:in_range=pc:out_range=pc' % (cw, ch))
     parts.append('format=gbrp16le')
     if deband:
         parts.append(DEBAND)
+    if steady:
+        parts.append(steady)
     chain_head = ','.join(parts) + ',lut3d=file=%s:interp=tetrahedral' % lut
     tail = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p10le'
     if grain:
@@ -294,7 +307,13 @@ def main():
                     help='programme loudness target in LUFS, a plain number (write negative values as --loudness=-16), or "off" '
                          '(one master gain, at most +%.0f dB, limiter at -2 dBFS)' % PROGRAM_GAIN_MAX)
     ap.add_argument('--no-qc', action='store_true')
+    ap.add_argument('--fps', default=None, help='frame rate of the output as a fraction (e.g. 25, 30000/1001, 120000/1001); '
+                    'default 24000/1001. Export keeps a clip\'s own rate (export.py)')
     a = ap.parse_args()
+    global FPS, FPS_F
+    if a.fps:
+        FPS_F = Fraction(a.fps)
+        FPS = '%d/%d' % (FPS_F.numerator, FPS_F.denominator)
 
     edl = json.load(open(a.edl))
     clips = {r['clip']: r for r in json.load(open(os.path.join(a.cache, 'clips.json')))}
@@ -332,22 +351,38 @@ def main():
         iso = c['camera_settings_at_start'].get('iso')
         dn = denoise_filter(iso, a.denoise)
         deband = a.deband == 'on' or (a.deband == 'auto' and bool(dn))
+        # the steady white balance (wbsteady.py, the grade's wb_track): colorlevels on the log code in front of the LUT,
+        # driven per quarter second by sendcmd (segment time 0 = in_s); stills get the static value at their time
+        track = g.get('wb_track') if wbsteady.is_active(g.get('wb_track')) else None
+        steady = ''
+        if track:
+            cmd = os.path.join(a.out, 'luts', 'steady_%02d_%s.cmd' % (i + 1, re.sub(r'[^A-Za-z0-9_-]', '_', s['clip'])))
+            os.makedirs(os.path.dirname(cmd), exist_ok=True)
+            with open(cmd, 'w') as fh:
+                fh.write(wbsteady.sendcmd_script(track, s['in_s'], s['out_s'] + 0.25))
+            steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, s['in_s']))
         chain = picture_chain(dn, crop_filter(c['width'], c['height'], sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
-                              a.headroom == 'on')
+                              a.headroom == 'on', steady)
+        still_chain = (lambda t, dn=dn, sq=sq, c=c, lut=lut, snippet=snippet, deband=deband, track=track: picture_chain(
+            dn, crop_filter(c['width'], c['height'], sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain, a.headroom == 'on',
+            wbsteady.levels_filter(track, t) if track else ''))
         gain = audio_gain(c, s.get('audio', 'keep'))
         gd = cs.validate_grade(g)[0]
         plan.append({'n': i + 1, 'clip': s['clip'], 'grade': gid, 'in_s': s['in_s'], 'out_s': s['out_s'], 'frames': nfr, 'start_frame': start_frame,
                      'start_s': round(float(start_frame / FPS_F), 4), 'duration_s': round(dur, 4), 'squeeze': sq, 'iso': iso,
                      'denoise': dn, 'deband': deband, 'look': None if look is None else {'name': look.get('name'), 'strength': look.get('strength', 1.0)},
                      'look_spatial': bool(snippet), 'lut': os.path.basename(lut), 'exposure_stops': gd.get('exposure'), 'audio_gain_db': gain,
-                     'note': s.get('note', ''), 'role': s.get('role', ''), '_chain': chain, '_src': c['source_path']})
+                     'note': s.get('note', ''), 'role': s.get('role', ''), '_chain': chain, '_still': still_chain, '_src': c['source_path'],
+                     'steady': bool(track)})
         start_frame += nfr
         if not a.stills:
             inputs += ['-ss', '%.3f' % s['in_s'], '-t', '%.3f' % (dur + 0.25), '-i', c['source_path']]
             chains.append('[%d:v]%s,setsar=1,fps=%s,trim=end_frame=%d,setpts=PTS-STARTPTS[v%d]' % (k, chain, FPS, nfr, k))
             vol = 'volume=0' if gain is None else 'volume=%.2fdB' % gain
-            chains.append('[%d:a]aresample=48000,%s,apad=whole_dur=%.6f,atrim=end=%.6f,afade=t=in:st=0:d=0.03,afade=t=out:st=%.6f:d=0.03,'
-                          'asetpts=PTS-STARTPTS[a%d]' % (k, vol, dur, dur, max(dur - 0.03, 0), k))
+            # a camera file without sound (a silent take): silence of the segment's length in its place
+            src_a = '[%d:a]' % k if has_audio(c['source_path']) else 'anullsrc=r=48000:cl=stereo,'
+            chains.append(src_a + 'aresample=48000,%s,apad=whole_dur=%.6f,atrim=end=%.6f,afade=t=in:st=0:d=0.03,afade=t=out:st=%.6f:d=0.03,'
+                          'asetpts=PTS-STARTPTS[a%d]' % (vol, dur, dur, max(dur - 0.03, 0), k))
             labels += '[v%d][a%d]' % (k, k)
 
     settings = {'variant': a.variant if a.display_gamma is None else 'gamma %.3f' % gamma, 'display_gamma': gamma, 'canvas': [cw, ch],
@@ -367,7 +402,7 @@ def main():
                 # carries the same settled denoise state as the video (a cold one-frame decode is noisier)
                 pre = min(t - p['in_s'], STILL_WARMUP_S) if (p['denoise'] and which == 'out') else 0.0
                 skip = int(round(pre * float(FPS_F)))
-                vf = p['_chain'] + (",select='gte(n\\,%d)'" % skip if skip else '') + \
+                vf = p['_still'](t) + (",select='gte(n\\,%d)'" % skip if skip else '') + \
                     ',scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb48be'
                 r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-ss', '%.4f' % (t - pre), '-i', p['_src'], '-frames:v', '1',
                                     '-vf', vf, o], capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -375,7 +410,7 @@ def main():
                     sys.exit('ffmpeg failed on %s:\n%s' % (o, r.stderr[-2000:]))
                 p.setdefault('stills', []).append(o)
         for p in plan:
-            p.pop('_chain'), p.pop('_src')
+            p.pop('_chain'), p.pop('_src'), p.pop('_still')
         json.dump({'title': edl.get('title'), 'settings': settings, 'segments': plan, 'seconds': round(time.time() - t0, 1)},
                   open(os.path.join(sd, 'stills.json'), 'w'), indent=1)
         print('%d stills in %s (%.0f s)' % (2 * len(plan), sd, time.time() - t0))
@@ -427,7 +462,7 @@ def main():
             sys.exit(str(e))
         raise
     for p in plan:
-        p.pop('_chain'), p.pop('_src')
+        p.pop('_chain'), p.pop('_src'), p.pop('_still')
     total_frames = start_frame
     total = float(total_frames / FPS_F)
 

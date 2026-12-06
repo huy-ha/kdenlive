@@ -140,8 +140,17 @@ QByteArray bakeStamp(const QJsonObject &grade)
 }
 
 /** @brief The file name of the baked table of a grade (see the note at the top of this file). */
-QString cubeName(const QJsonObject &grade, int size)
+/** @brief The part of a grade dict the LUT depends on: without the steady white balance (wb_track), which is applied
+ *  in front of the LUT by its own effect (see applySteady) and must not make a new table per clip. */
+QJsonObject lutPart(QJsonObject grade)
 {
+    grade.remove(QStringLiteral("wb_track"));
+    return grade;
+}
+
+QString cubeName(const QJsonObject &gradeIn, int size)
+{
+    const QJsonObject grade = lutPart(gradeIn);
     QCryptographicHash h(QCryptographicHash::Sha1);
     h.addData(canonical(grade).toUtf8());
     h.addData(QByteArray::number(size));
@@ -299,6 +308,170 @@ bool targets(const QJsonObject &args, const ToolContext &ctx, bool audio, QList<
     return true;
 }
 
+/** @brief The cuts a film-wide switch (grade.apply_base / remove_base / steady) acts on: every sequence of the open
+ *  document for the artist; for an agent, only the version (proposal) it works in, or the sequence it names inside it.
+ *  An agent outside a version gets none (the registry refuses it first; this is the second wall). */
+QList<std::shared_ptr<TimelineItemModel>> filmWideScope(const QJsonObject &args, const ToolContext &ctx, QString *error)
+{
+    QList<std::shared_ptr<TimelineItemModel>> out;
+    const bool agent = ctx.actor == QLatin1String("agent");
+    if (agent || !ctx.proposalId.isEmpty() || args.contains(QLatin1String("sequence"))) {
+        if (agent && ctx.proposalId.isEmpty()) {
+            *error = QStringLiteral("the assistant changes the colour only inside a version");
+            return out;
+        }
+        if (auto t = resolveTimeline(args, ctx, error)) {
+            out << t;
+        }
+        return out;
+    }
+    const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        QString e;
+        if (auto t = loadTimeline(it.key(), &e)) {
+            out << t;
+        }
+    }
+    return out;
+}
+
+// ---- the steady white balance (agentic/autoedit/wbsteady.py, README section 14) ------------------------------------------
+// A per-clip track of two gains (log2, on the camera's R and B) in the grade dict as wb_track {t, r, b, on}. In S-Log3 a
+// gain is an offset of the code value (STOP_CODE per stop), applied in front of the LUT by avfilter.colorlevels with one
+// keyframe per track point: out = in + d with imin = max(0,-d), imax = 1 - max(0,d), omin = max(0,d), omax = 1 - max(0,-d).
+// Keyframe positions are frames from the clip's in point (the filter's own time). The effect is tagged "steady".
+const QString s_levels = QStringLiteral("avfilter.colorlevels");
+const QString s_steadyTag = QStringLiteral("steady");
+constexpr double s_stopCode = 261.5 / 1023.0 * 0.30102999566398120; // log10(2)
+
+bool steadyActive(const QJsonObject &track)
+{
+    if (track.isEmpty() || !track.value(QLatin1String("on")).toBool(true)) {
+        return false;
+    }
+    const QJsonArray r = track.value(QLatin1String("r")).toArray();
+    const QJsonArray b = track.value(QLatin1String("b")).toArray();
+    const QJsonArray t = track.value(QLatin1String("t")).toArray();
+    if (t.isEmpty() || r.size() != t.size() || b.size() != t.size()) {
+        return false;
+    }
+    for (int i = 0; i < t.size(); ++i) {
+        if (qAbs(r.at(i).toDouble()) > 1e-4 || qAbs(b.at(i).toDouble()) > 1e-4) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief colorlevels parameters (av.rimin ... av.bomax) carrying the track as keyframes for a clip whose in point is
+ *  @p inFrame and whose length is @p length frames. */
+QMap<QString, QString> steadyParams(const QJsonObject &track, int inFrame, int length, double fps)
+{
+    const QJsonArray t = track.value(QLatin1String("t")).toArray();
+    const QJsonArray r = track.value(QLatin1String("r")).toArray();
+    const QJsonArray b = track.value(QLatin1String("b")).toArray();
+    auto at = [&](const QJsonArray &v, double sec) {
+        if (sec <= t.first().toDouble()) {
+            return v.first().toDouble();
+        }
+        for (int i = 1; i < t.size(); ++i) {
+            const double t1 = t.at(i).toDouble();
+            if (sec <= t1) {
+                const double t0 = t.at(i - 1).toDouble();
+                const double f = t1 > t0 ? (sec - t0) / (t1 - t0) : 1.0;
+                return v.at(i - 1).toDouble() + f * (v.at(i).toDouble() - v.at(i - 1).toDouble());
+            }
+        }
+        return v.last().toDouble();
+    };
+    // positions: 0, every track point inside the clip, the last frame; a sign change gets its own point (the four
+    // parameters are piecewise linear in d only on one side of 0)
+    QList<int> pos{0};
+    for (int i = 0; i < t.size(); ++i) {
+        const int p = qRound(t.at(i).toDouble() * fps) - inFrame;
+        if (p > 0 && p < length - 1) {
+            pos << p;
+        }
+    }
+    if (length > 1) {
+        pos << length - 1;
+    }
+    std::sort(pos.begin(), pos.end());
+    pos.erase(std::unique(pos.begin(), pos.end()), pos.end());
+    QMap<QString, QStringList> kf;
+    for (int p : std::as_const(pos)) {
+        const double sec = (inFrame + p) / fps;
+        for (const auto &ch : {std::make_pair(QStringLiteral("r"), at(r, sec)), std::make_pair(QStringLiteral("b"), at(b, sec))}) {
+            const double d = s_stopCode * ch.second;
+            const double vals[4] = {qMax(0.0, -d), 1.0 - qMax(0.0, d), qMax(0.0, d), 1.0 - qMax(0.0, -d)};
+            const char *names[4] = {"imin", "imax", "omin", "omax"};
+            for (int k = 0; k < 4; ++k) {
+                kf[QStringLiteral("av.%1%2").arg(ch.first, QLatin1String(names[k]))] << QStringLiteral("%1=%2").arg(p).arg(vals[k], 0, 'f', 6);
+            }
+        }
+    }
+    QMap<QString, QString> out;
+    for (auto it = kf.constBegin(); it != kf.constEnd(); ++it) {
+        out.insert(it.key(), it.value().join(QLatin1Char(';')));
+    }
+    return out;
+}
+
+int effectRow(const std::shared_ptr<EffectStackModel> &stack, const std::shared_ptr<EffectItemModel> &e)
+{
+    for (int i = 0; i < stack->rowCount(); ++i) {
+        if (std::static_pointer_cast<EffectItemModel>(stack->getEffectStackRow(i)) == e) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/** @brief Put the steady white balance of @p grade on a target (in front of its LUT effect), or take it away when the
+ *  grade has none. An effect the artist switched off stays off (its values follow the grade). */
+bool applySteady(const std::shared_ptr<EffectStackModel> &stack, const QJsonObject &grade, int inFrame, int length, Fun &undo, Fun &redo, QString *error)
+{
+    const QJsonObject track = grade.value(QLatin1String("wb_track")).toObject();
+    auto existing = findEffect(stack, s_levels, s_steadyTag);
+    if (!steadyActive(track)) {
+        if (existing) {
+            removeManagedEffect(stack, s_levels, s_steadyTag, undo, redo);
+        }
+        return true;
+    }
+    const bool wasOff = existing && !existing->isAssetEnabled();
+    if (!upsertEffect(stack, s_levels, s_steadyTag, steadyParams(track, inFrame, qMax(1, length), fps()), undo, redo, error)) {
+        return false;
+    }
+    auto e = findEffect(stack, s_levels, s_steadyTag);
+    if (!e) {
+        *error = QStringLiteral("the steady white balance could not be added");
+        return false;
+    }
+    // the animation's time is the filter's own: frames from its "in" (measured: a clip effect's filter keeps in = 0, so
+    // the positions are source frames); recomputed when that differs from what was assumed
+    const int filterIn = e->filter().get_int("in");
+    if (filterIn != inFrame) {
+        // the whole source's track (a later trim or extension of the clip stays right)
+        const QJsonArray tt = track.value(QLatin1String("t")).toArray();
+        const int span = qMax(inFrame - filterIn + length, qRound(tt.last().toDouble() * fps()) - filterIn + 2);
+        if (!upsertEffect(stack, s_levels, s_steadyTag, steadyParams(track, filterIn, qMax(1, span), fps()), undo, redo, error)) {
+            return false;
+        }
+    }
+    if (wasOff && e->isAssetEnabled()) {
+        e->markEnabled(false, undo, redo);
+    }
+    // in front of the grade's LUT: the correction is on the camera's log values
+    auto lut = findEffect(stack, s_lut, QStringLiteral("grade"));
+    const int lr = lut ? effectRow(stack, lut) : -1;
+    const int sr = effectRow(stack, e);
+    if (lr > -1 && sr > lr) {
+        stack->moveEffectWithUndo(lr, e, undo, redo);
+    }
+    return true;
+}
+
 QJsonObject gradeState(const Target &t)
 {
     QJsonObject o{{QStringLiteral("target"), t.label}};
@@ -315,6 +488,11 @@ QJsonObject gradeState(const Target &t)
     }
     const QString json = filterProperty(e, s_gradeKey);
     const QString file = filterProperty(e, QStringLiteral("av.file"));
+    if (auto st = findEffect(t.stack, s_levels, s_steadyTag)) {
+        o.insert(QStringLiteral("steady"), QJsonObject{{QStringLiteral("on"), st->isAssetEnabled()},
+                                                       {QStringLiteral("before_lut"), effectRow(t.stack, st) < effectRow(t.stack, e)},
+                                                       {QStringLiteral("red"), filterProperty(st, QStringLiteral("av.romin"))}});
+    }
     o.insert(QStringLiteral("graded"), true);
     o.insert(QStringLiteral("enabled"), e->isAssetEnabled());
     if (!json.isEmpty()) {
@@ -644,7 +822,8 @@ void registerGradeTools()
     addAsync(QStringLiteral("grade.set"), ToolSpec::Edit,
              QStringLiteral("Set the grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId). grade is a colorsci grade dict for S-Log3 "
                             "footage ({\"exposure\": -0.7, \"temp\": 8, \"tint\": -2, \"contrast\": 1.1, \"saturation\": 1.05, ...}; omitted keys take "
-                            "the technical defaults); merge:true patches the clip's current grade instead of replacing it. The dict is validated, "
+                            "the technical defaults); merge:true patches the clip's current grade instead of replacing it. The clip's steady white balance "
+                            "(wb_track, measured on arrival) is kept unless the grade names wb_track ({} removes it). The dict is validated, "
                             "baked to a 33-point 3D LUT and attached as the clip's LUT effect (tetrahedral); the viewer updates. Clips that share a "
                             "grade share the LUT file. One undo step for all targets. Returns per target the LUT path and the stored grade."),
              TR::obj([&]() {
@@ -729,6 +908,17 @@ void registerGradeTools()
                          }
                          g = current;
                      }
+                     // the steady white balance is technical (the arrival measured it): a new grade keeps the clip's
+                     // track unless it names wb_track itself ({} or null takes it away)
+                     if (!g.contains(QLatin1String("wb_track"))) {
+                         auto e = findEffect(list.at(i).stack, s_lut, QStringLiteral("grade"));
+                         const QJsonObject cur = e ? QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object() : QJsonObject();
+                         if (cur.value(QLatin1String("wb_track")).isObject()) {
+                             g.insert(QStringLiteral("wb_track"), cur.value(QLatin1String("wb_track")));
+                         }
+                     } else if (!g.value(QLatin1String("wb_track")).isObject() || g.value(QLatin1String("wb_track")).toObject().isEmpty()) {
+                         g.remove(QStringLiteral("wb_track"));
+                     }
                      const QString c = canonical(g);
                      bool found = false;
                      for (Job &j : *jobs) {
@@ -744,7 +934,7 @@ void registerGradeTools()
                  auto remaining = std::make_shared<int>(jobs->size());
                  auto failed = std::make_shared<QString>();
                  const QString shownSeq = timeline ? timeline->uuid().toString() : QString();
-                 auto apply = [reply, jobs, list, failed, label, shownSeq]() {
+                 auto apply = [reply, jobs, list, failed, label, shownSeq, timeline]() {
                      const ToolRegistry::ScopedContext scope(reply.context(), QStringLiteral("grade.set"));
                      if (!failed->isEmpty()) {
                          reply.fail(*failed);
@@ -767,6 +957,22 @@ void registerGradeTools()
                                  return;
                              }
                              setFilterProperty(findEffect(x.stack, s_lut, QStringLiteral("grade")), s_gradeKey, canonical(j.grade), undo, redo);
+                             // the steady white balance (wb_track) in front of the LUT, timed from the clip's in point
+                             int inFrame = 0;
+                             int length = 1;
+                             if (x.clipId > -1 && timeline && timeline->isClip(x.clipId)) {
+                                 inFrame = timeline->getClipIn(x.clipId);
+                                 length = timeline->getClipPlaytime(x.clipId);
+                             } else if (!x.binId.isEmpty()) {
+                                 if (auto c = binClip(x.binId)) {
+                                     length = c->frameDuration();
+                                 }
+                             }
+                             if (!applySteady(x.stack, j.grade, inFrame, length, undo, redo, &error)) {
+                                 undo();
+                                 reply.fail(QStringLiteral("%1: %2").arg(x.label, error));
+                                 return;
+                             }
                              QJsonObject r{{QStringLiteral("target"), x.label}, {QStringLiteral("lut"), j.path}, {QStringLiteral("created"), created}};
                              if (x.clipId > -1) {
                                  r.insert(QStringLiteral("clipId"), x.clipId);
@@ -784,8 +990,19 @@ void registerGradeTools()
                      }
                      reply.ok(QJsonObject{{QStringLiteral("graded"), out}, {QStringLiteral("grade"), jobs->first().grade}});
                  };
+                 // grades that differ only in their steady white balance share one table: bake each file once
+                 QStringList paths;
                  for (const Job &j : std::as_const(*jobs)) {
-                     bakeCube(j.grade, j.path, size, [remaining, failed, apply](const QString &err) {
+                     if (!paths.contains(j.path)) {
+                         paths << j.path;
+                     }
+                 }
+                 *remaining = paths.size();
+                 for (const Job &j : std::as_const(*jobs)) {
+                     if (!paths.removeOne(j.path)) {
+                         continue;
+                     }
+                     bakeCube(lutPart(j.grade), j.path, size, [remaining, failed, apply](const QString &err) {
                          if (!err.isEmpty() && failed->isEmpty()) {
                              *failed = err;
                          }
@@ -826,6 +1043,8 @@ void registerGradeTools()
                         ++n;
                     }
                 } else if (removeManagedEffect(x.stack, s_lut, QStringLiteral("grade"), undo, redo)) {
+                    // the steady white balance belongs to the grade
+                    removeManagedEffect(x.stack, s_levels, s_steadyTag, undo, redo);
                     ++n;
                 }
             }
@@ -844,7 +1063,7 @@ void registerGradeTools()
                : QStringLiteral("Bypass the technical base grade of every clip of every sequence of the open document (the grade is kept and can be "
                                 "switched back on with grade.apply_base). One undo step."),
             TR::obj({{QStringLiteral("document"), TR::str(QStringLiteral("ignored: always the open document"))}}),
-            [on](const QJsonObject &, const ToolContext &) -> QJsonObject {
+            [on](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
                 const QString gate = editGate();
                 if (!gate.isEmpty()) {
                     return fail(gate);
@@ -853,13 +1072,13 @@ void registerGradeTools()
                 Fun redo = []() { return true; };
                 int n = 0;
                 int sequences = 0;
-                const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
-                for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
-                    QString error;
-                    auto t = loadTimeline(it.key(), &error);
-                    if (!t) {
-                        continue;
-                    }
+                QString scopeError;
+                const auto scope = filmWideScope(QJsonObject(), ctx, &scopeError);
+                if (scope.isEmpty() && !scopeError.isEmpty()) {
+                    return fail(scopeError);
+                }
+                Q_UNUSED(args)
+                for (const auto &t : scope) {
                     ++sequences;
                     for (const QJsonValue &v : listClips(t, false)) {
                         const int id = v.toObject().value(QLatin1String("id")).toInt();
@@ -872,6 +1091,16 @@ void registerGradeTools()
                             e->markEnabled(on, undo, redo);
                             ++n;
                         }
+                        // the steady white balance is part of the technical base: switched off with it; switched back on
+                        // with it only where the artist had not switched it off on its own (grade.steady)
+                        auto st = stack ? findEffect(stack, s_levels, s_steadyTag) : nullptr;
+                        if (st && !on && st->isAssetEnabled()) {
+                            setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QStringLiteral("1"), undo, redo);
+                            st->markEnabled(false, undo, redo);
+                        } else if (st && on && !st->isAssetEnabled() && filterProperty(st, QStringLiteral("kdenlive:agentic.withbase")) == QLatin1String("1")) {
+                            setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QString(), undo, redo);
+                            st->markEnabled(true, undo, redo);
+                        }
                     }
                 }
                 if (n > 0) {
@@ -883,6 +1112,71 @@ void registerGradeTools()
                 return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("sequences"), sequences}, {QStringLiteral("baseGrade"), on}};
             });
     }
+
+    // the steady white balance of the technical base (wbsteady.py): on or off in every cut of the open film, one undo
+    // step; the set-up line "Kept the colour steady across the shots" undoes and redoes with it
+    add(QStringLiteral("grade.steady"), ToolSpec::Edit,
+        QStringLiteral("Switch the steady white balance (part of the technical base grade: holds one white balance through shots whose camera "
+                       "auto white balance drifted, and matches the shots of one light) on or off for every shot of every sequence of the open "
+                       "document, or for clipId / clipIds of a sequence. The values stay in the grade (wb_track) and can be switched back on. One undo step."),
+        TR::obj({{QStringLiteral("on"), TR::boolean(QStringLiteral("true: on, false: off"))},
+                 {QStringLiteral("sequence"), TR::str()},
+                 {QStringLiteral("clipIds"), TR::array(TR::integer())}},
+                {QStringLiteral("on")}),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            const QString gate = editGate();
+            if (!gate.isEmpty()) {
+                return fail(gate);
+            }
+            const bool on = args.value(QLatin1String("on")).toBool();
+            Fun undo = []() { return true; };
+            Fun redo = []() { return true; };
+            int n = 0, shots = 0;
+            QList<std::shared_ptr<EffectStackModel>> stacks;
+            if (args.contains(QLatin1String("clipIds"))) {
+                QList<Target> list;
+                std::shared_ptr<TimelineItemModel> t;
+                QString error;
+                if (!targets(args, ctx, false, &list, &t, &error)) {
+                    return fail(error);
+                }
+                for (const Target &x : std::as_const(list)) {
+                    stacks << x.stack;
+                }
+            } else {
+                QString scopeError;
+                const auto scope = filmWideScope(args, ctx, &scopeError);
+                if (scope.isEmpty() && !scopeError.isEmpty()) {
+                    return fail(scopeError);
+                }
+                for (const auto &t : scope) {
+                    for (const QJsonValue &v : listClips(t, false)) {
+                        const int id = v.toObject().value(QLatin1String("id")).toInt();
+                        if (!t->isAudioTrack(t->getClipTrackId(id))) {
+                            stacks << t->getClipEffectStackModel(id);
+                        }
+                    }
+                }
+            }
+            for (const auto &stack : std::as_const(stacks)) {
+                auto st = stack ? findEffect(stack, s_levels, s_steadyTag) : nullptr;
+                if (!st) {
+                    continue;
+                }
+                ++shots;
+                if (st->isAssetEnabled() != on) {
+                    st->markEnabled(on, undo, redo);
+                    ++n;
+                }
+            }
+            if (n > 0) {
+                push(undo, redo, on ? QStringLiteral("Colour kept steady (%1 shots)").arg(n) : QStringLiteral("Colour left as shot (%1 shots)").arg(n));
+                if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
+                    m->refreshMonitor(true);
+                }
+            }
+            return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("shots"), shots}, {QStringLiteral("steady"), on}};
+        });
 
     // ---- audio --------------------------------------------------------------------------------------------------------
 

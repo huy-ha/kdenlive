@@ -21,6 +21,8 @@ layout(std140, binding = 0) uniform buf {
     float readout;   // test only: 0 normal; 1, 2, 3 = output channel R, G or B as 16-bit (hi byte in R, lo byte in G)
     float tetra;     // 1 = tetrahedral interpolation, 0 = trilinear
     float lineWidth; // wipe line width in texture coordinates
+    float steadyR;   // the steady white balance (wbsteady.py) at this frame's time: code offsets on the log R and B
+    float steadyB;   // channels in front of the LUT, as the application's colorlevels effect does (0 = none)
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -96,7 +98,7 @@ void main()
     vec2 uv = qt_TexCoord0;
     vec3 src = texture(source, uv).rgb;
     bool graded = lutSize > 1.5 && uv.x <= wipe;
-    vec3 col = graded ? applyLut(src) : src;
+    vec3 col = graded ? applyLut(clamp(src + vec3(steadyR, 0.0, steadyB), 0.0, 1.0)) : src;
 
     if (readout > 0.5) {
         float v = readout < 1.5 ? col.r : (readout < 2.5 ? col.g : col.b);

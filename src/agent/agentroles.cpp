@@ -21,6 +21,8 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("app.request_feature"),
         // [model] the artist's choice of model per kind of work (README 9.10)
         QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
+        // [export] the export card (the artist presses Export on it) and the exports' state
+        QStringLiteral("export.plan"), QStringLiteral("export.status"), QStringLiteral("export.stop"),
         // reads
         QStringLiteral("project.info"), QStringLiteral("sequence.list"), QStringLiteral("sequence.get"), QStringLiteral("library.get"),
         QStringLiteral("library.list"), QStringLiteral("proposal.list"),

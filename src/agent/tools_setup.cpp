@@ -206,7 +206,7 @@ void registerSetupTools()
     add(QStringLiteral("setup.state"), ToolSpec::Read,
         QStringLiteral("What is set up in the open film right now: frame (width, height, rate), shots set up for the widescreen lens "
                        "(bin ids and squeeze), how many shots carry the natural base look and whether it is on, how many shots have "
-                       "their level evened (gain not 0)."),
+                       "their level evened (gain not 0), how many shots have their colour kept steady (steady: on / off)."),
         TR::obj({}),
         [](const QJsonObject &, const ToolContext &) -> QJsonObject {
             QJsonObject out;
@@ -231,7 +231,7 @@ void registerSetupTools()
                 }
             }
             out.insert(QStringLiteral("lens"), lens);
-            int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0;
+            int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0, steadyOn = 0, steadyOff = 0;
             const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
             for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
                 QString error;
@@ -258,11 +258,16 @@ void registerSetupTools()
                         if (e) {
                             (e->isAssetEnabled() ? lookOn : lookOff)++;
                         }
+                        // the steady white balance (grade.steady): counted on only while the base it belongs to is on
+                        if (auto st = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady"))) {
+                            (st->isAssetEnabled() && e && e->isAssetEnabled() ? steadyOn : steadyOff)++;
+                        }
                     }
                 }
             }
             out.insert(QStringLiteral("look"), QJsonObject{{QStringLiteral("on"), lookOn}, {QStringLiteral("off"), lookOff}, {QStringLiteral("shots"), video}});
             out.insert(QStringLiteral("levels"), QJsonObject{{QStringLiteral("evened"), gained}, {QStringLiteral("shots"), audio}});
+            out.insert(QStringLiteral("steady"), QJsonObject{{QStringLiteral("on"), steadyOn}, {QStringLiteral("off"), steadyOff}});
             return out;
         });
 

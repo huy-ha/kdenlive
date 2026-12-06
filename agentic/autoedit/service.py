@@ -258,6 +258,21 @@ def _load_code(path):
         return np.asarray(im.convert('RGB'), dtype=np.float32) / 255.0
 
 
+def _steady(code, grade, path, time_s=None):
+    """The grade's steady white balance (wbsteady.py: a per-clip track of two gains, applied to the log code before
+    the grade, exactly as the application's colorlevels effect and render.py do) at the frame's source time."""
+    tr = (grade or {}).get('wb_track')
+    if not tr:
+        return code
+    import wbsteady
+    if time_s is None:
+        try:
+            time_s = float(int(os.path.splitext(os.path.basename(path))[0]) - 1)     # frames_log/%05d.jpg: one per second
+        except ValueError:
+            time_s = 0.0
+    return wbsteady.apply_code(code, tr, float(time_s))
+
+
 def _patch(code, rect):
     h, w = code.shape[:2]
     x, y, rw, rh = (rect or [0.0, 0.0, 1.0, 1.0])
@@ -369,11 +384,11 @@ def _neutral_through_lut(patch, grade, n0, iters=3):
     return [float(best[0][0]), float(best[0][1])], best[1]
 
 
-def measure(path, rect=None, grade=None, skin_hue=None):
+def measure(path, rect=None, grade=None, skin_hue=None, time_s=None):
     """White-balance pick and readouts for a rectangle of a log frame.
     neutral: the grade's 'neutral' that makes this patch render neutral (the technical white balance; the creative
     trims 'temp' / 'tint' still apply on top, so set them to 0 for a strictly neutral patch)."""
-    code = _load_code(path).astype(np.float64)
+    code = _steady(_load_code(path).astype(np.float64), grade, path, time_s)
     patch = _patch(code, rect)
     med = np.median(patch, 0)
     g = cs.prepare_grade(dict(grade or {})) if hasattr(cs, 'prepare_grade') else dict(cs.DEFAULT_GRADE, **(grade or {}))
@@ -560,11 +575,11 @@ def trace_vectorscope(disp, size, zoom=2.0):
     return _density_rgba(hist)
 
 
-def scopes(path, grade, width=256, out_dir=None):
+def scopes(path, grade, width=256, out_dir=None, time_s=None):
     """Waveform and vectorscope of a log frame under a grade (scopes.py instruments), written as small PNGs, plus a skin
     readout of the warm, moderately saturated pixels (hue on the vectorscope, level, swatch)."""
     from PIL import Image
-    code = _load_code(path).astype(np.float64)[::2, ::2]   # 480 x 270: a dense trace at 256 px
+    code = _steady(_load_code(path).astype(np.float64), grade, path, time_s)[::2, ::2]   # 480 x 270: a dense trace at 256 px
     h, w = code.shape[:2]
     disp = np.clip(cs.grade_transform(code.reshape(-1, 3), grade).reshape(h, w, 3), 0.0, 1.0)
     out_dir = out_dir or os.path.join(CACHE_DIR or '/tmp', 'scopes')
@@ -731,9 +746,9 @@ def handle(method, p):
     if method == 'frame':
         return {'path': frame_path(p['clip'], p.get('index'), p.get('time'), p.get('cache'))}, b''
     if method == 'measure':
-        return measure(_check_path(p['path'], False), p.get('rect'), p.get('grade'), p.get('skin_hue')), b''
+        return measure(_check_path(p['path'], False), p.get('rect'), p.get('grade'), p.get('skin_hue'), p.get('time')), b''
     if method == 'scopes':
-        return scopes(_check_path(p['frame'], False), p.get('grade') or {}, int(p.get('width', 256)), p.get('out')), b''
+        return scopes(_check_path(p['frame'], False), p.get('grade') or {}, int(p.get('width', 256)), p.get('out'), p.get('time')), b''
     if method == 'options':
         return options(p.get('base'), p.get('clips'), p.get('parametric', True)), b''
     if method == 'write_cube':

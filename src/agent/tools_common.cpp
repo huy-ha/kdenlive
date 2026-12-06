@@ -1051,6 +1051,7 @@ QStringList pictureEffects(const std::shared_ptr<EffectStackModel> &stack)
         const QString id = e->getAssetId();
         const QString tag = filterProperty(e, QStringLiteral("kdenlive:agentic"));
         if ((id == QLatin1String("avfilter.lut3d") && tag == QLatin1String("grade")) || (id == QLatin1String("qtblend") && tag == QLatin1String("fill")) ||
+            (id == QLatin1String("avfilter.colorlevels") && tag == QLatin1String("steady")) || // part of the grade (wb_track)
             id == QLatin1String("volume") || id.startsWith(QLatin1String("audio")) || id == QLatin1String("panner")) {
             continue;
         }

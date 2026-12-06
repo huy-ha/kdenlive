@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 huy-ha
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+"""Export from the chat: whole graded shots (or a cut) from the camera originals, in the background, resumable.
+
+  export.py plan JOB.json        -> JSON on stdout: what will be made, how big, how long (from two measured samples per ISO class),
+                                    whether the disk can hold it
+  export.py run JOB.json         -> makes it; progress in <dest>/.export/state.json (shot n of m, seconds left);
+                                    SIGTERM stops cleanly (finished shots are kept); run again to resume
+  export.py verify OUT SRC IN_S OUT_S [--untouched]   -> one-line check of one written shot (JSON)
+
+The picture goes through render.py (the grade's LUT, the look's glow and grain, anamorphic de-squeeze, denoise by ISO,
+the steady white balance) one shot at a time. The sound is NOT render.py's (gain, fades, limiter, loudness): for
+"keeping" and "master" the camera's PCM is re-wrapped sample-exact (same bits, checked by comparing decoded PCM);
+for "sending" it is encoded to AAC without any gain. A cut ("mode": "cut") is render.py's programme, sound mixed.
+
+JOB.json: {"title": film name, "dest": folder, "preset": "keeping" | "sending" | "master", "mode": "clips" | "cut",
+           "cache": analysis cache (clips.json), "grades": grades file, "squeeze": {clip: factor}, "look": name|null,
+           "look_strength": s|null,
+           "items": [{"clip": id, "name": shown name, "in_s": s, "out_s": s}]   (clips; out_s missing = the whole clip)
+           "edl": EDL file, "fps": the film's rate ("24000/1001")                (cut)
+           "id": the job's id (a state of another job in the same place is not resumed)}
+
+Frame rate: a clip keeps its own rate (read from the camera file: 23.976, 25, 29.97, 50, 59.94, 119.88 ...); a cut is
+made at the film's rate (job "fps", default 24000/1001).
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from fractions import Fraction
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PY = sys.executable
+FPS_F = Fraction(24000, 1001)
+
+
+def _bin(name):
+    for p in (os.environ.get(name.upper()), '/opt/homebrew/bin/' + name, os.path.expanduser('~/CraftRoot/bin/' + name)):
+        if p and os.access(p, os.X_OK):
+            return p
+    return name
+
+
+FFMPEG, FFPROBE = _bin('ffmpeg'), _bin('ffprobe')
+
+PRESETS = {
+    # words the artist reads -> render.py settings; ext; audio handling
+    'keeping': {'words': 'for keeping', 'args': ['--codec', 'hevc', '--quality', '70'], 'ext': '.mov', 'audio': 'pcm'},
+    'sending': {'words': 'for sending', 'args': ['--codec', 'hevc', '--quality', '55', '--half'], 'ext': '.mp4', 'audio': 'aac'},
+    'master': {'words': 'master', 'args': ['--codec', 'prores'], 'ext': '.mov', 'audio': 'pcm'},
+}
+FOLDER = {'keeping': 'For keeping', 'sending': 'For sending', 'master': 'Master'}
+
+
+def default_dest(title, preset):
+    return os.path.join(os.path.expanduser('~/Movies'), re.sub(r'[/:]', '-', title or 'Film'), FOLDER[preset])
+
+
+def _safe(name):
+    return re.sub(r'[/:\\]', '-', name).strip() or 'shot'
+
+
+def _clips(job):
+    return {r['clip']: r for r in json.load(open(os.path.join(job['cache'], 'clips.json')))}
+
+
+def _probe(path, entries='stream=codec_type,codec_name,codec_tag_string,sample_fmt,bits_per_raw_sample,sample_rate,channels,nb_frames,'
+                        'width,height,r_frame_rate,avg_frame_rate,color_primaries,color_transfer,color_space:format=duration'):
+    r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries', entries, '-of', 'json', path], capture_output=True, text=True)
+    return json.loads(r.stdout or '{}')
+
+
+def _audio_codec(src):
+    a = [s for s in _probe(src).get('streams', []) if s.get('codec_type') == 'audio']
+    return a[0].get('codec_name') if a else None
+
+
+def _whole(item, src):
+    """True when the item is the whole camera file (its sound can then be the camera's own stream, copied)."""
+    return item['in_s'] <= 1e-6 and item['out_s'] >= float(_probe(src).get('format', {}).get('duration') or 0) - 0.05
+
+
+def _pcm_codec(src):
+    a = [s for s in _probe(src).get('streams', []) if s.get('codec_type') == 'audio']
+    if not a:
+        return None
+    fmt = a[0].get('sample_fmt', '')
+    return 'pcm_s24le' if fmt.startswith('s32') or (a[0].get('bits_per_raw_sample') or '') == '24' else 'pcm_s16le'
+
+
+def _frames(in_s, out_s, fps=FPS_F):
+    return int(round((out_s - in_s) * fps))
+
+
+_rates = {}
+
+
+def source_fps(src):
+    """The camera file's own frame rate as a Fraction (r_frame_rate), 24000/1001 when it cannot be read."""
+    if src not in _rates:
+        r = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate', '-of', 'csv=p=0', src],
+                           capture_output=True, text=True)
+        try:
+            f = Fraction(r.stdout.strip().split('\n')[0])
+            _rates[src] = f if 1 <= f <= 1000 else FPS_F
+        except (ValueError, ZeroDivisionError):
+            _rates[src] = FPS_F
+    return _rates[src]
+
+
+def _fps_arg(f):
+    return '%d/%d' % (f.numerator, f.denominator)
+
+
+def _iso_class(clip):
+    """Shots that cost the same per second: the denoise strength render.py picks by ISO (render.denoise_filter)."""
+    iso = (clip or {}).get('camera_settings_at_start', {}).get('iso')
+    if not iso or iso < 3200:
+        return 0
+    return 1 if iso < 6400 else 2 if iso < 12800 else 3
+
+
+def _render_args(job, preset):
+    args = ['--cache', job['cache'], '--grades', job['grades'], '--no-qc', '--loudness', 'off'] + PRESETS[preset]['args']
+    if job.get('squeeze'):
+        sq = os.path.join(job['_work'], 'squeeze.json')
+        json.dump(job['squeeze'], open(sq, 'w'))
+        args += ['--squeeze', sq]
+    if job.get('look'):
+        args += ['--look', job['look']]
+        if job.get('look_strength') is not None:
+            args += ['--look-strength', str(job['look_strength'])]
+    return args
+
+
+_child = None
+
+
+def _run(cmd):
+    global _child
+    _child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+    out, err = _child.communicate()
+    rc, _child = _child.returncode, None
+    return rc, out, err
+
+
+def render_shot(job, item, out_path, preset):
+    """One whole graded shot: render.py's picture, the original sound re-wrapped (or AAC without gain). Returns seconds."""
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix='shot_', dir=job['_work'])
+    try:
+        edl = os.path.join(work, 'edl.json')
+        seg = {'clip': item['clip'], 'in_s': item['in_s'], 'out_s': item['out_s']}
+        if item.get('grade'):
+            seg['grade'] = item['grade']          # a cut's segment carries the grade of its use in the cut
+        json.dump({'title': item.get('name', item['clip']), 'segments': [seg]}, open(edl, 'w'))
+        src0 = _clips(job)[item['clip']]['source_path']
+        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), edl, '--out', work, '--fps', _fps_arg(source_fps(src0))] + _render_args(job, preset))
+        pic = [os.path.join(work, f) for f in os.listdir(work) if f.startswith('cut') and f.endswith(('.mp4', '.mov')) and '.partial' not in f]
+        if rc != 0 or not pic:
+            raise RuntimeError('the picture could not be made: ' + (err or '').strip()[-400:])
+        src = _clips(job)[item['clip']]['source_path']
+        fps = source_fps(src)
+        nfr = _frames(item['in_s'], item['out_s'], fps)
+        dur = float(nfr / fps)
+        part = out_path + '.partial' + PRESETS[preset]['ext']
+        cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', pic[0], '-i', src, '-map', '0:v:0']
+        pcm = _pcm_codec(src)
+        acodec = _audio_codec(src)
+        if acodec and not acodec.startswith('pcm') and PRESETS[preset]['audio'] == 'pcm' and _whole(item, src):
+            # a camera that records compressed sound (a phone's AAC): its own stream, copied untouched
+            cmd += ['-map', '1:a:0', '-c:a', 'copy']
+        elif pcm:
+            # sample exact: decode, cut at sample positions, write the same samples (no gain, no resample)
+            cmd += ['-map', '1:a:0', '-af', 'atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS' % (item['in_s'], item['in_s'] + dur)]
+            cmd += ['-c:a', pcm] if PRESETS[preset]['audio'] == 'pcm' else ['-c:a', 'aac', '-b:a', '192k']
+        cmd += ['-c:v', 'copy'] + (['-tag:v', 'hvc1'] if preset != 'master' else []) + ['-movflags', '+faststart', '-f',
+                                                                                         'mov' if out_path.endswith('.mov') else 'mp4', part]
+        rc, _, err = _run(cmd)
+        if rc != 0:
+            raise RuntimeError('the sound could not be joined: ' + err.strip()[-400:])
+        os.replace(part, out_path)
+        return time.time() - t0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        for f in (out_path + '.partial' + PRESETS[preset]['ext'],):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+def _pcm_md5(path, start, dur, codec):
+    r = subprocess.run([FFMPEG, '-v', 'error', '-i', path, '-map', '0:a:0', '-af',
+                        'atrim=start=%.6f:end=%.6f' % (start, start + dur), '-c:a', codec, '-f', 'md5', '-'], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def verify(out, src, in_s, out_s, untouched=True):
+    """Duration, frame count, Rec.709 tags, hvc1 (plays in QuickTime), the sound identical to the source. One line."""
+    p = _probe(out)
+    st = p.get('streams', [])
+    v = next((s for s in st if s.get('codec_type') == 'video'), {})
+    a = next((s for s in st if s.get('codec_type') == 'audio'), None)
+    fps = source_fps(src)
+    want = _frames(in_s, out_s, fps)
+    sv = next((s for s in _probe(src).get('streams', []) if s.get('codec_type') == 'video'), {})
+    if sv.get('nb_frames'):                  # a whole clip has the frames the camera wrote, not its rounded length
+        want = min(want, int(sv['nb_frames']) - int(round(in_s * fps)))
+    problems = []
+    got = int(v.get('nb_frames') or 0)
+    if got != want:
+        problems.append('%d frames instead of %d' % (got, want))
+    if any(v.get(k) != 'bt709' for k in ('color_primaries', 'color_transfer', 'color_space')):
+        problems.append('the colour is not marked for ordinary screens')
+    if v.get('codec_name') == 'hevc' and v.get('codec_tag_string') != 'hvc1':
+        problems.append('QuickTime will not play it (not tagged hvc1)')
+    dur = float(p.get('format', {}).get('duration') or 0)
+    rate = _rate_of(v)
+    if rate and abs(rate - float(fps)) / float(fps) > 0.002:
+        problems.append('%s frames a second instead of the camera\'s %s' % (_rate_words(rate), _rate_words(fps)))
+    if abs(dur - want / float(fps)) > 0.05:
+        problems.append('it lasts %.2f s instead of %.2f s' % (dur, want / float(fps)))
+    sound = None
+    pcm = _pcm_codec(src)
+    if pcm and a is None:
+        problems.append('the sound is missing')
+    elif pcm and untouched:
+        d = want / float(fps)
+        sc = _audio_codec(src)
+        if sc and not sc.startswith('pcm') and a.get('codec_name') == sc:
+            # the camera's compressed stream copied: the same decoded sound from start to end
+            d = float(_probe(src).get('format', {}).get('duration') or d)
+            sound = _pcm_md5(out, 0, d, 'pcm_f32le') == _pcm_md5(src, 0, d, 'pcm_f32le')
+        else:
+            sound = _pcm_md5(out, 0, d, pcm) == _pcm_md5(src, in_s, d, pcm)
+        if not sound:
+            problems.append('the sound is not identical to the camera\'s')
+    line = ('Checked: all %d frames, %.1f s, colour right for screens%s%s.' % (
+        got, dur, ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '',
+        ', the camera\'s sound exactly as recorded' if sound else '')
+            if not problems else 'Something is wrong: ' + '; '.join(problems) + '.')
+    return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'sound_identical': sound, 'problems': problems,
+            'fps': _fps_arg(fps)}
+
+
+def _rate_of(v):
+    """The written rate: the average (frames / time); a container's r_frame_rate can read 120 for 119.88."""
+    for k in ('avg_frame_rate', 'r_frame_rate'):
+        try:
+            f = Fraction(v.get(k) or '0/0')
+            if f > 0:
+                return float(f)
+        except (ValueError, ZeroDivisionError):
+            pass
+    return None
+
+
+def _rate_words(f):
+    x = float(f)
+    return ('%d' % round(x)) if abs(x - round(x)) < 1e-6 else ('%.3f' % x).rstrip('0')
+
+
+def verify_cut(out, frames, fps):
+    """A made cut: frame count of its programme, length, Rec.709, hvc1 (its sound is the cut's mix, not compared)."""
+    p = _probe(out)
+    st = p.get('streams', [])
+    v = next((s for s in st if s.get('codec_type') == 'video'), {})
+    problems = []
+    got = int(v.get('nb_frames') or 0)
+    if got != frames:
+        problems.append('%d frames instead of %d' % (got, frames))
+    if any(v.get(k) != 'bt709' for k in ('color_primaries', 'color_transfer', 'color_space')):
+        problems.append('the colour is not marked for ordinary screens')
+    if v.get('codec_name') == 'hevc' and v.get('codec_tag_string') != 'hvc1':
+        problems.append('QuickTime will not play it (not tagged hvc1)')
+    rate = _rate_of(v)
+    if rate and abs(rate - float(fps)) / float(fps) > 0.002:
+        problems.append('%s frames a second instead of %s' % (_rate_words(rate), _rate_words(fps)))
+    dur = float(p.get('format', {}).get('duration') or 0)
+    if abs(dur - frames / float(fps)) > 0.05:
+        problems.append('it lasts %.2f s instead of %.2f s' % (dur, frames / float(fps)))
+    if not any(s.get('codec_type') == 'audio' for s in st):
+        problems.append('the sound is missing')
+    line = ('Checked: all %d frames, %.1f s, colour right for screens%s.' % (got, dur, ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '')
+            if not problems else 'Something is wrong: ' + '; '.join(problems) + '.')
+    return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'problems': problems}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def _prepare(job_path):
+    job = json.load(open(job_path))
+    job.setdefault('preset', 'keeping')
+    job.setdefault('mode', 'clips')
+    job['dest'] = os.path.expanduser(job.get('dest') or default_dest(job.get('title'), job['preset']))
+    job['_work'] = os.path.join(job['dest'], '.export')
+    os.makedirs(job['_work'], exist_ok=True)
+    if job['mode'] == 'clips':
+        clips = _clips(job)
+        for it in job['items']:
+            it.setdefault('in_s', 0.0)
+            if it.get('out_s') is None:          # the whole clip: as long as the camera file
+                it['out_s'] = float(clips[it['clip']]['duration_s'])
+    return job
+
+
+def _cut_fps(job):
+    return Fraction(str(job.get('fps') or '24000/1001'))
+
+
+def _outputs(job):
+    ext = PRESETS[job['preset']]['ext']
+    if job['mode'] == 'cut':
+        return [(None, os.path.join(job['dest'], _safe(job.get('title') or 'Cut') + ext))]
+    seen, out = {}, []
+    for it in job['items']:
+        n = _safe(it.get('name') or it['clip'])
+        n = os.path.splitext(n)[0]
+        seen[n] = seen.get(n, 0) + 1
+        out.append((it, os.path.join(job['dest'], n + ('' if seen[n] == 1 else ' %d' % seen[n]) + ext)))
+    return out
+
+
+def _seconds(job):
+    if job['mode'] == 'cut':
+        e = json.load(open(job['edl']))
+        return sum(s['out_s'] - s['in_s'] for s in e['segments'])
+    return sum(it['out_s'] - it['in_s'] for it in job['items'])
+
+
+def plan(job_path, sample=True):
+    job = _prepare(job_path)
+    outs = _outputs(job)
+    total = _seconds(job)
+    clips = _clips(job)
+    if job['mode'] == 'clips':
+        shots = [dict(it) for it in job['items']]
+    else:
+        shots = [dict(s) for s in json.load(open(job['edl']))['segments']]
+    # shots cost the same per second within an ISO class (render.py denoises by ISO): one pair of samples per class
+    classes = {}
+    for sh in shots:
+        classes.setdefault(_iso_class(clips.get(sh['clip'])), []).append(sh)
+    est_secs = est_bytes = None
+    if sample:
+        # two measured samples (0.5 s and 1.5 s of the class's first shot, through the same chain) separate the start-up
+        # of a shot from the work per second of film
+        o = os.path.join(job['_work'], 'sample' + PRESETS[job['preset']]['ext'])
+        est_secs = est_bytes = 0.0
+        try:
+            for cls, members in classes.items():
+                first = members[0]
+                took = []
+                for length in (0.5, 1.5):
+                    it = dict(first, out_s=min(first['out_s'], first['in_s'] + length))
+                    took.append((it['out_s'] - it['in_s'], render_shot(job, it, o, job['preset'])))
+                (l1, t1), (l2, t2) = took
+                per = max((t2 - t1) / (l2 - l1), 0.05) if l2 > l1 else t2 / l2
+                start = max(t1 - l1 * per, 0.0)
+                rate = os.path.getsize(o) / l2
+                secs = sum(m['out_s'] - m['in_s'] for m in members)
+                est_secs += per * secs + (start * len(members) if job['mode'] == 'clips' else 0.0)
+                est_bytes += rate * secs
+            if job['mode'] == 'cut':
+                est_secs += start
+        finally:
+            if os.path.exists(o):
+                os.remove(o)
+        est_bytes = int(est_bytes)
+    free = shutil.disk_usage(job['dest']).free
+    fits = est_bytes is None or est_bytes * 1.1 < free
+    res = {'preset': job['preset'], 'words': PRESETS[job['preset']]['words'], 'count': len(outs), 'seconds_of_film': round(total, 2),
+           'bytes': est_bytes, 'seconds': None if est_secs is None else round(est_secs, 1), 'free_bytes': free, 'fits': fits,
+           'dest': job['dest'], 'where': job.get('where') or _where(job['dest']), 'files': [os.path.basename(o) for _, o in outs],
+           'classes': len(classes)}
+    what = ('%d %s' % (len(outs), 'shot' if len(outs) == 1 else 'shots')) if job['mode'] == 'clips' else 'the cut'
+    res['line'] = 'Will make %s, about %s, in about %s, into %s.' % (what, _size(est_bytes), _dur(est_secs), job.get('where') or _where(job['dest']))
+    if not fits:
+        res['warning'] = 'Not enough room on the disk: it needs about %s and %s is free.' % (_size(est_bytes), _size(free))
+    return res
+
+
+def _size(b):
+    if b is None:
+        return 'an unknown size'
+    return '%.1f GB' % (b / 1e9) if b >= 1e9 else '%d MB' % max(1, round(b / 1e6))
+
+
+def _dur(s):
+    if s is None:
+        return 'an unknown time'
+    return '%d min' % round(s / 60) if s >= 90 else '%d s' % max(1, round(s))
+
+
+def _where(d):
+    m = os.path.expanduser('~/Movies')
+    parts = ['Movies'] + os.path.relpath(d, m).split(os.sep) if d.startswith(m + os.sep) else d.rstrip(os.sep).split(os.sep)[-2:]
+    return ' > '.join(parts)
+
+
+def run(job_path):
+    job = _prepare(job_path)
+    sp = os.path.join(job['_work'], 'state.json')
+    st = json.load(open(sp)) if os.path.exists(sp) else {}
+    if st and st.get('job') != job.get('id'):
+        st = {}                                   # another export's state in this place: start afresh
+    st['job'] = job.get('id')
+    st['dest'] = job['dest']
+    done = st.get('done', {})
+    outs = _outputs(job)
+    stop = {'now': False}
+
+    def on_term(*_):
+        stop['now'] = True
+        if _child is not None:
+            try:
+                _child.terminate()
+            except Exception:
+                pass
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+
+    def save(state, **kw):
+        st.update(kw, state=state, done=done, total=len(outs), updated=time.time())
+        tmp = sp + '.tmp'
+        json.dump(st, open(tmp, 'w'), indent=1)
+        os.replace(tmp, sp)
+        print(json.dumps({k: st.get(k) for k in ('state', 'n', 'total', 'seconds_left', 'line')}), flush=True)
+
+    work_s = st.get('work_s', 0.0)
+    film_s = st.get('film_s', 0.0)
+    clips = _clips(job) if job['mode'] == 'clips' else {}
+    for n, (it, out) in enumerate(outs, 1):
+        key = os.path.basename(out)
+        if key in done and os.path.exists(out):
+            continue
+        left_film = sum((i['out_s'] - i['in_s']) if i else _seconds(job) for i, o in outs if os.path.basename(o) not in done)
+        save('running', n=n, current=key, work_s=work_s, film_s=film_s,
+             seconds_left=round(left_film * work_s / film_s, 1) if film_s else None,
+             line='Shot %d of %d' % (n, len(outs)))
+        try:
+            if job['mode'] == 'cut':
+                secs = _render_cut(job, out)
+                fps = _cut_fps(job)
+                frames = sum(_frames(s['in_s'], s['out_s'], fps) for s in json.load(open(job['edl']))['segments'])
+                v = verify_cut(out, frames, fps)
+                seg = _seconds(job)
+            else:
+                secs = render_shot(job, it, out, job['preset'])
+                v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm')
+                seg = it['out_s'] - it['in_s']
+        except RuntimeError as e:
+            if stop['now']:
+                break
+            save('failed', line='Shot %d could not be made: %s' % (n, e))
+            return 1
+        if stop['now']:
+            break
+        work_s, film_s = work_s + secs, film_s + seg
+        done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out}
+        st.update(work_s=work_s, film_s=film_s)
+    if stop['now']:
+        save('stopped', line='Stopped after %d of %d. The finished ones are kept.' % (len(done), len(outs)))
+        return 0
+    bad = [k for k, d in done.items() if not d['ok']]
+    first_ok = next((d['check'] for d in done.values() if d['ok']), '')
+    if job['mode'] == 'cut':
+        line = ('Made and checked: ' + first_ok.replace('Checked: ', '')) if not bad else done[bad[0]]['check']
+    else:
+        line = ('All %d made and checked.' % len(outs)) if not bad else '%d of %d have a problem: %s' % (len(bad), len(outs), done[bad[0]]['check'])
+    save('done', n=len(outs), seconds_left=0, line=line)
+    return 0 if not bad else 3
+
+
+def _render_cut(job, out):
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix='cut_', dir=job['_work'])
+    try:
+        args = [a for a in _render_args(job, job['preset']) if a not in ('--no-qc',)]
+        i = args.index('--loudness')
+        del args[i:i + 2]                       # the cut keeps render.py's programme loudness
+        rc, _, err = _run([PY, os.path.join(HERE, 'render.py'), job['edl'], '--out', work, '--no-qc', '--fps', _fps_arg(_cut_fps(job))] + args)
+        pic = [f for f in os.listdir(work) if f.startswith('cut') and f.endswith(('.mp4', '.mov')) and '.partial' not in f]
+        if rc != 0 or not pic:
+            raise RuntimeError((err or '').strip()[-400:])
+        shutil.move(os.path.join(work, pic[0]), out)
+        return time.time() - t0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    cmd = sys.argv[1]
+    if cmd == 'plan':
+        print(json.dumps(plan(sys.argv[2], sample='--no-sample' not in sys.argv)))
+    elif cmd == 'run':
+        sys.exit(run(sys.argv[2]))
+    elif cmd == 'verify':
+        print(json.dumps(verify(sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), '--untouched' in sys.argv)))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main()

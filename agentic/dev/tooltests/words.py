@@ -69,6 +69,7 @@ ALLOW = {
     ("LoudnessRuler.qml", "LUFS"): "the audio card's ruler: a number with its unit (VOCABULARY.md section 2.3)",
     ("LibraryBrowser.qml", "Finder"): "file management in the footage browser: removed by the later group (surface.md); listed here so it stays visible",
     ("LibraryData.js", "Finder"): "same as LibraryBrowser.qml: the later group removes the Finder actions",
+    ("ExportCard.qml", "Finder"): "export from the chat: the filmmaker asked for one button that shows the finished film in the Finder (the hand-over out of the app); no other file management",
     ("SetupCard.qml", "LUFS"): "the unit of the set-up's level target slider (a number); the set-up rows move into Details with the later group",
 }
 

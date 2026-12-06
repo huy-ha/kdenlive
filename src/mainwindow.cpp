@@ -1341,6 +1341,14 @@ void MainWindow::updateProjectPath(const QString &path)
 
 void MainWindow::slotRenderProject()
 {
+    // agentic fork [export]: in the Chat workspace the toolbar's Share opens the chat's export card, not the render window
+    if (qobject_cast<QAction *>(sender()) && qApp->property("kdenliveChatWorkspace").toBool() && ToolRegistry::self()->find(QStringLiteral("export.share"))) {
+        ToolContext ctx;
+        ctx.actor = QStringLiteral("user");
+        ctx.origin = QStringLiteral("toolbar:share");
+        ToolRegistry::self()->call(QStringLiteral("export.share"), QJsonObject(), ctx, [](bool, const QJsonObject &, const QString &) {});
+        return;
+    }
     KdenliveDoc *project = pCore->currentDoc();
 
     if (!m_renderWidget && project) {

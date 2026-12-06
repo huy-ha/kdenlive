@@ -652,6 +652,7 @@ CardFrame {
                     Layout.preferredWidth: card.tight ? Math.min(mainGrid.width, Math.round(card.tightPictureHeight * Math.max(16 / 9, Math.min(frameAspect, 2.4)))) : -1
                     Layout.preferredHeight: implicitHeight
                     source: card.frame ? card.resolve(card.frame.src) : ""
+                    time: card.frame && card.frame.time !== undefined ? card.frame.time : -1
                     grade: card.perClip ? card.frameGrade(card.frame) : card.grade
                     beforeGrade: card.beforeOf(card.frame)
                     boxAspect: card.payload.frameAspect || 0

@@ -128,3 +128,20 @@ def solve_and_bake(stats, sessions, out_dir, size=33):
             os.replace(lut + '.part', lut)
         out[cid] = {'params': gr, 'lut': lut}
     return out, report
+
+
+def steady(lib, root):
+    """Stage h, after the solve: the steady white balance per clip (wbsteady.py), grouped like the solver's lighting
+    groups. Returns ({clip: wb_track}, report lines); never raises into the pipeline."""
+    g = _import('grade')
+    ws = _import('wbsteady')
+    if isinstance(ws, Exception):
+        return {}, ['steady white balance unavailable: %s' % ws]
+    if isinstance(g, Exception):
+        return {}, ['steady white balance: no solver']
+    try:
+        ids = [c['id'] for c in lib.get('clips', []) if c.get('grade')]
+        groups = ws.groups_from_solver(g, ids)
+        return ws.solve_library(lib, root, groups)
+    except Exception as e:  # noqa: BLE001
+        return {}, ['steady white balance failed: %s' % str(e)[:300]]

@@ -1193,7 +1193,7 @@ reason in a status line when it cannot act. Stabilise has a reserved row in `com
 ### 10.2 Slash commands
 
 "/" at the start of the composer opens `qml/views/SlashMenu.qml` above the field: trim, colour, levels, looks, footage,
-undo, redo, play, stop (the running work); /library and /save stay understood but are not offered (/save still saves and
+undo, redo, play, stop (the running work), share (the export card for the open cut, section 15; also /export); /library and /save stay understood but are not offered (/save still saves and
 answers "Kept.": work is kept by itself), filtered as the artist types (aliases: color, wb, grade, audio,
 options, cancel). Up / Down move, Return runs the highlighted one here, Right at the end of the text completes it (Tab
 moves the focus in a QQuickWidget before the field sees it), Escape closes the menu and keeps the text. Arguments:
@@ -1368,7 +1368,7 @@ a pause (`_notes/flow/design-zero.md`; the policy per dialog comes from `_notes/
   redo, compare?, listen?}`; its state comes from the film (`setup.state`: frame, lens bins, natural look on/off,
   shots with an evened level), re-read after every change, so lines follow undo and redo. Undo is a compensating
   operation run as the artist's action: `setup.steps {label, steps}` (several calls, one undo step),
-  `grade.remove_base` / `grade.apply_base`, `audio.set_gain_by_shot {gains, expect}` (by bin id, so it survives a
+  `grade.remove_base` / `grade.apply_base`, `grade.steady {on}` (section 14), `audio.set_gain_by_shot {gains, expect}` (by bin id, so it survives a
   reopen; uses whose gain the artist changed are left alone).
 - **Gone from the chat**: the frame-shape switcher and document nodes of the footage tree, Reveal in Finder (the tool
   `library.reveal` is removed), the tag editor (`library.tag_clips` stays for the assistant), People / face
@@ -1397,3 +1397,143 @@ a pause (`_notes/flow/design-zero.md`; the policy per dialog comes from `_notes/
   (`qApp` property `kdenliveChatWorkspace`, read by bin.cpp), the fork's own undo texts are "Bring in N shots" and
   "Add N shots to the cut". A task whose reply is posted as prose folds to "Done" instead of repeating the reply.
 - Test: `agentic/dev/tooltests/footagearrival.py --socket S --out DIR` (synthetic media).
+
+## 14. Steady white balance for auto-white-balance footage (`agentic/autoedit/wbsteady.py`)
+
+The artist's words: "i was shooting both clips in AWB. can you help make sure the look of the video regarding WB feels
+consistent across clips?". Technical correctness: it happens by itself when footage arrives; the artist can switch it
+off and on, and the colour card's white balance works on top of it.
+
+**Model.** A camera's white-balance change is one gain per channel: in scene-linear camera RGB it translates every
+pixel's log-chroma (x = log2 R/G, y = log2 B/G) by the same (dx, dy); a real change of light moves only what it reaches.
+In S-Log3 a gain is an offset of the code value (`STOP_CODE` = 0.07695 per stop, exact above code 0.167), so the
+correction is two code offsets on R and B in front of the grade's LUT (G unchanged).
+
+**Measurement** (per cached frame, one per second; `measure_track`):
+- step between two frames: the robust offset over the pixels that show the same surface (brightness unchanged: the
+  static part when the camera is locked off); when less than 15 % of the frame is the same (the camera moves), the
+  alignment of the two frames' log-chroma histograms (FFT correlation, sub-bin peak, whole distribution).
+- auto white balance moves along the colour-temperature axis (S-Gamut3.Cine: (1, -1.64), the colourist's finding):
+  steps are projected on it; what is across it is light or content.
+- where the camera may move: Sony files carry the white balance per frame (rtmd: mode 0x810d, Kelvin 0x810e, 1000 K
+  steps; `ingest/probe.py rtmd_series`, about 29 packets per video frame, so times are packets / (packets / duration)).
+  Measured on the piano takes, the tag flips up to 100 s away from where the picture moved, so it says THAT, not
+  WHERE: a take whose Kelvin never changes holds (a change of light in it stays, e.g. a sunset); in a take whose Kelvin
+  changes every step counts; without metadata only steps above 0.006 per second; a fixed white balance never.
+- curve: least squares over 1-second steps and 4-second steps (the latter only on the same surfaces: a slow drift is
+  below one 8-bit level per second), lightly smoothed (sigma 1 frame).
+- hold: the take's reference moment is, inside a lighting group, the state of ITS OWN camera that agrees best with the
+  group's white (`group_reference`: the median of the bright near-neutral surfaces of every shot's moment; most shots
+  of one light never moved, so they carry the consensus; without neutrals, the histogram alignment to the hero). Each
+  sampled frame votes k_i + p_i (its offset to the group along the temperature axis plus its own curve); the weighted
+  median, clamped to the states the take really had, picks the moment, so nothing is invented and a take that never
+  moved keeps its moment. Outside a group: the state it holds longest (median). Correction = reference - curve.
+- across the shots of one lighting group (`grade.solve`'s grouping, hero = the longest shot): only when the camera's
+  Kelvin at the two reference moments differs, the histogram alignment of the reference frames projected on the
+  temperature axis, clamped to 0.35 stop, confidence >= 0.35; the bright near-neutral surfaces are a CHECK (a match
+  that moves them further apart is refused). The skin instrument is not used.
+- only S-Log3 shots are steadied; others (S-Log2, HLG, Rec.709) are left as shot and the report says so.
+
+**Data.** The grade dict carries `wb_track` {v, on, t[s], r[stops], b[stops], match[r, b], ref_s, group} (group: the moment or the match was chosen with the other shots; colorsci ignores it:
+`META_KEYS`; the LUT file name hashes the grade without it, so clips share tables). Ingest stage h computes it after the
+solve (`ingest/colour.py: steady`, `ingest.py run_grade`, event `steady`, report lines "steady white balance:").
+
+**Applied the same everywhere**:
+- application: `grade.set` puts an `avfilter.colorlevels` effect tagged `steady` IN FRONT of the LUT effect with one
+  keyframe per track point (out = in + d: imin = max(0,-d), imax = 1-max(0,d), omin = max(0,d), omax = 1-max(0,-d));
+  positions are frames of the filter's own time (its `in`, 0 for a clip effect: source frames, so trims stay right).
+  `grade.set` keeps the clip's track unless the grade names `wb_track` ({} removes it); merge keeps it; `grade.remove`
+  removes it; `grade.remove_base` / `apply_base` take it with the base (a steady the artist switched off stays off);
+  `pictureEffects` does not count it (it is part of the grade).
+- the fast frames (`monitor.frame` fast path, the trim strip): `steadyAt` + `applySteadyToImage` before the LUT.
+- the colour card's GPU frames: `shaders/lut3d.frag` uniforms `steadyR`, `steadyB` (GradedFrame `steadyTrack`,
+  `steadyTime`; colour frames carry `time`).
+- service.py `measure` / `scopes`: `_steady` (time from the frame name or `time`).
+- the grade options card (cells, large view, loupe, wipe compare): the shot's track and the cached frame's time
+  (`steady`, `steadyTime` per clip, only while its steady effect is on) through GradedFrame.
+- export: `render.py` puts `sendcmd` + `colorlevels@wbsteady` in front of `lut3d` (a quarter-second script; stills get
+  the static value at their time).
+
+**The artist.** The set-up card says "Kept the colour steady across the shots" (or "... within each shot" when no
+shot was brought to its group) with Undo / Redo = `grade.steady {on}`
+(every shot of the open film, or `clipIds` of a sequence; one undo step "Colour kept steady (N shots)" / "Colour left as
+shot (N shots)"); `setup.state.steady {on, off}` drives the line's state. An editor agent asked to "keep the colour steady" / "leave the colour as shot" uses
+`grade.steady {on, clipIds?}` inside its version (editor prompt, one line). `grade.steady`, `grade.apply_base` and
+`grade.remove_base` are sequence edits for the registry (`editsSequence`): an agent outside a version is refused, and
+inside one they act on the version's cut only (`filmWideScope`), never on the artist's. Traced like every tool call.
+
+**Measured on the filmmaker's footage** (read only, from the colourist's ingest cache; nothing derived leaves the Mac):
+in-take curves agree with the colourist's independent prototype (wbmatch.py anchors) at correlation 0.92 (C0021,
+range 0.30 vs 0.33 log2) and 0.91 (C0022). Graded through the technical base (CIELAB a*b*): the piano wall within a
+take 3.44 -> 3.18 mean distance, all frames 3.64 -> 3.49; the baby group's bright neutrals were already within ~1
+(0.94 across shots). With the group-agreeing reference moment: baby group across shots 0.94 -> 0.81, all frames
+1.13 -> 0.91, within a take 0.85 -> 0.83; piano wall across the two takes 1.75 -> 1.35 (b* range 3.39 -> 0.48, but
+a* range 0.86 -> 2.66), all frames 3.64 -> 3.26, within a take 3.44 -> 3.07. The baby metric uses the same kind of
+surface as the driver (bright neutrals); the piano metric (a lamp-lit wall) is independent of it.
+
+Test: `agentic/dev/tooltests/steadycolour.py --socket S --out DIR` (or `--offline`), `wbsteady.py selftest`.
+
+## 15. Export from the chat (`agentic/autoedit/export.py`, `tools_export.cpp`, `cards/ExportCard.qml`)
+
+The artist's words: "i just want the clips colorgraded then exported"; the chat must reach what the classic Share
+button reaches, without a file dialog. Design (from the share-by-destination plan, its core only):
+
+- What: (a) the open cut, (b) a version (a cut named with `sequence`), (c) every shot of a shoot, chosen shots or every
+  shot of the film as separate whole graded clips.
+- How it is made: the picture through `render.py` one shot at a time (the grade's LUT, look glow / grain, anamorphic
+  de-squeeze, denoise by ISO, the steady white balance). The sound of a clip is NOT render.py's (no gain, fades,
+  limiter or loudness): "for keeping" and "master" re-wrap the camera's PCM sample-exact (same bits), or copy a
+  camera's compressed sound stream (a phone's AAC) when the whole clip is made; "for sending" encodes AAC without gain.
+  A take without sound stays silent. A cut keeps render.py's programme sound.
+- Frame rate: a clip keeps the camera file's own rate (the FX3's 25, 29.97, 50, 59.94, 119.88 ...: `render.py --fps`,
+  checked against the camera's frame count); a cut is made at the film's rate (the document's profile).
+- Choices in film words: for keeping (4K HEVC 10-bit hvc1 .mov, quality 70, camera sound), for sending (half size
+  HEVC .mp4, AAC), master (ProRes 422 HQ .mov, camera sound).
+- Where: `~/Movies/<film>/For keeping` (For sending, Master; `KDL_EXPORT_ROOT` replaces ~/Movies for tests), named
+  after the shots (their captions) or the cut; a place that already holds another export gets " 2", " 3". Told as
+  "Movies > film > For keeping".
+- Before: `export.py plan JOB` measures two short samples (0.5 s and 1.5 s) of the first shot of each ISO class (the
+  denoise strength render.py picks), separating start-up from work per second; it gives count, size, time, free disk
+  and one plain warning line if it does not fit.
+- During: `export.py run JOB` writes `<dest>/.export/state.json` (job id, state, shot n of m, seconds left from the
+  measured speed, the line to show). SIGTERM stops cleanly: the shot in progress is removed, finished shots are kept;
+  running again resumes; a state of another job in the same place is not resumed.
+- After: every shot is checked (`verify`, `verify_cut` for a cut): frame count (the camera's own for whole clips; the
+  cut's segments for a cut), rate, length, Rec.709 tags, hvc1, and for clips the sound compared to the camera's as
+  decoded PCM; one line ("Checked: all 144 frames, 6.0 s, colour right for screens, plays in QuickTime, the camera's
+  sound exactly as recorded."), or "Something is wrong: ..." plainly.
+
+**In the app** (`tools_export.cpp`):
+
+| tool | who | what |
+|---|---|---|
+| `export.plan {what: cut\|clips, sequence?, shoot?, clipIds?, all?, preset?, cardId?}` | chat agent, editor agents, the card | snapshots the request into a job (`KDL_EXPORT_JOBS`, else `<app data>/exports/<id>/`: job.json, grades.json, edl.json, meta.json), posts the `export` card (or re-plans the card named by `cardId`) and measures in the background. Never starts. |
+| `export.start {jobId}` | the artist's click only | snapshots the film again (the state when Export is pressed; a resume keeps the first snapshot) and runs `export.py run`; progress lines update the card |
+| `export.stop {jobId}` | anyone | SIGTERM; finished shots stay |
+| `export.status {jobId?}` | anyone | state, n, total, seconds left, the line, the files made |
+| `export.show {jobId, play?, file?}` | the artist's click only | `open -R` (Finder) or `open` (plays); `KDL_EXPORT_NO_OPEN=<file>` records instead (tests) |
+| `export.share {}` | the toolbar's Share in the Chat workspace (`MainWindow::slotRenderProject`), `/share` | `export.plan` for the open cut, for keeping |
+
+Snapshot: grades are read from the LUT effect of each use (`kdenlive:agentic.grade`; the steady white balance off
+when its effect is off), for whole clips from their use in the named cut, else the open cut, the footage in order, the
+other cuts, the shot itself; de-squeeze from the shot's pixel aspect; source, length and ISO from the library's
+`clips.json`. A cut's picture is its video track with the most shots, in order (gaps close up; clips with speed changes
+and titles are not exported yet). The cut's frame count is checked against its segments.
+
+The card (`ExportCard.qml`): What (The cut / Its shots, when no shoot or shots were named), How (For keeping / For
+sending / Master: a click re-plans in the same card), the line (plan, then "Shot 2 of 4 · about 20 s left", then the
+outcome), a progress bar, one reserved line (the disk warning, where it goes, or the check), the snapshot sentence, and
+one button row (Export / Stop / Resume, Show in Finder, Play). Every row has a fixed height in every phase. A card
+restored after a restart whose export was running says it stopped (Resume goes on).
+
+The chat agent (`prompts/chat_system.md` rule 9): "export Kiro's clips" -> `export_plan what=clips shoot=Kiro`;
+"export this cut for sending" -> `what=cut preset=sending`; it never says it was exported.
+
+Measured (one 4K 10-bit S-Log3 clip, 6 s, M3 Max, read only, output deleted): for keeping 7.1 s with the check
+(estimate 7.2 s, 11 MB); earlier: master 7.8 s (estimate 8.5 s, 445 MB), for sending 4.3 s (2 MB); plan with samples
+about 5 s.
+
+Tests: `agentic/dev/tooltests/exportclips.py --out DIR` (offline, synthetic media: 38 checks: stop / resume, the sound
+comparison, five frame rates, a cut, ISO classes, a phone's sound, a silent take); `agentic/dev/cardtests-fix/fix-export/
+export.py` (in the app, real clicks: plan, guard, Export / Stop / Resume with an edit meanwhile, the result checked
+independently, Show in Finder / Play, /share with Master / For sending clicks and a cut, the toolbar Share, heights).

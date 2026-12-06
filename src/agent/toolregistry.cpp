@@ -259,6 +259,8 @@ bool editsSequence(const ToolSpec &spec)
         return false;
     }
     static const QStringList exact{QStringLiteral("grade.set"), QStringLiteral("grade.remove"), QStringLiteral("grade.apply_option"),
+                                   // [wb] film-wide colour switches: an agent's only inside its version
+                                   QStringLiteral("grade.steady"), QStringLiteral("grade.apply_base"), QStringLiteral("grade.remove_base"),
                                    QStringLiteral("audio.set_gain"), QStringLiteral("audio.mute"),
                                    // [two-tier] review: normalize changed the original when it was a task's first edit
                                    QStringLiteral("audio.normalize"), QStringLiteral("audio.normalize_document")};
@@ -788,7 +790,9 @@ bool independentTool(const QString &name)
                                      // [feature-request] a card and a note on disk: never touch the film
                                      QStringLiteral("app.request_feature"), QStringLiteral("app.send_feature_request"),
                                      // [model] a setting and a card: never touch the film
-                                     QStringLiteral("app.models"), QStringLiteral("app.choose_model")};
+                                     QStringLiteral("app.models"), QStringLiteral("app.choose_model"),
+                                     // [export] a background process and its card: never touch the film
+                                     QStringLiteral("export.stop"), QStringLiteral("export.status"), QStringLiteral("export.show")};
     return names.contains(name);
 }
 

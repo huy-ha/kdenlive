@@ -168,7 +168,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
     clips = {c['id']: c for c in library.get('clips', [])}
     prev_docs = _previous_documents(lib_dir)
     docs_out, notes = [], []
-    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': []}
+    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': [], 'steady': []}
     for di, d in enumerate(setup['documents']):
         _check_stop()
         pr = dict(d['profile'])
@@ -317,9 +317,15 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                 if not g:
                     continue
                 grade = {k: g[k] for k in ('exposure', 'neutral', 'black', 'contrast', 'saturation', 'shadows') if k in g}
+                # the steady white balance (wbsteady.py): applied in front of the base's table, timed in the shot
+                if g.get('wb_track'):
+                    grade['wb_track'] = g['wb_track']
                 try:
                     ed.call('grade.set', sequence=seq, clipIds=tl, grade=grade)
                     applied['look'].append({'document': d['id'], 'clip': cid, 'n': len(tl)})
+                    if g.get('wb_track'):
+                        applied['steady'].append({'document': d['id'], 'clip': cid, 'n': len(tl),
+                                                  'across': bool(g['wb_track'].get('group'))})
                 except Exception as e:  # noqa: BLE001
                     notes.append('base grade on %s: %s' % (cid, e))
             # levels from the measured loudness

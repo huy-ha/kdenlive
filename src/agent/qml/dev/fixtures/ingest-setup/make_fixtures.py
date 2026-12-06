@@ -317,6 +317,16 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
                       "text": "Evened the levels of %d shot%s%s" % (len(gains), "" if len(gains) == 1 else "s", where(did)),
                       "undo": {"tool": "audio.set_gain_by_shot", "args": {"label": "Levels undone", "gains": {b: 0 for b in gains}, "expect": gains}},
                       "redo": {"tool": "audio.set_gain_by_shot", "args": {"label": "Levels evened", "gains": gains, "expect": {b: 0 for b in gains}}}})
+    # the steady white balance (wbsteady.py): shots whose camera white balance drifted hold one, the shots of one light match
+    steady_docs, steady_across = {}, {}
+    for x in applied.get("steady", []):
+        steady_docs[x["document"]] = steady_docs.get(x["document"], 0) + 1
+        # "across" only when shots were brought together; holding each shot's own colour is "within each shot"
+        steady_across[x["document"]] = steady_across.get(x["document"], False) or bool(x.get("across", True))
+    for did, n in steady_docs.items():
+        items.append({"id": "steady:" + did, "kind": "steady", "document": did,
+                      "text": ("Kept the colour steady across the shots" if steady_across[did] else "Kept the colour steady within each shot") + where(did),
+                      "undo": {"tool": "grade.steady", "args": {"on": False}}, "redo": {"tool": "grade.steady", "args": {"on": True}}})
     # the cuts in order (nothing is deleted to tidy up: no undo here, rule 5)
     made = [c for c in applied.get("cuts", []) if c.get("made")]
     grown = [c for c in applied.get("cuts", []) if not c.get("made") and c.get("added")]

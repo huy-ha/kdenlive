@@ -21,6 +21,7 @@ FocusScope {
     property var beforeGrade: ({})
     property string gradeId: "color"
     property real pixelAspect: 1.0
+    property real time: -1                  // the frame's source time (s), for the grade's steady white balance
     property real boxAspect: 0
     property bool fill: true
     property string compare: "graded"
@@ -82,6 +83,7 @@ FocusScope {
                 gradeId: v.gradeId + ":before"
                 pixelAspect: v.pixelAspect
                 fillMode: v.fillMode
+                time: v.time
             }
         }
         Item {   // the graded picture, cut at the wipe line
@@ -98,6 +100,7 @@ FocusScope {
                 gradeId: v.gradeId
                 pixelAspect: v.pixelAspect
                 fillMode: v.fillMode
+                time: v.time
                 wipe: v.compare === "log" ? 0 : 1
             }
         }

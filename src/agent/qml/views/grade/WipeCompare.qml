@@ -14,6 +14,8 @@ Item {
     id: wc
     property url source
     property real pixelAspect: 1.0
+    property var steadyTrack: null       // the shot's steady white balance and the frame's source time (GradedFrame)
+    property real steadyTime: -1
     property Item lutA: null
     property Item lutB: null
     property string letterA: ""
@@ -56,6 +58,7 @@ Item {
             anchors.fill: parent
             source: wc.source; lut: wc.lutB && wc.lutB.size > 1 ? wc.lutB : null
             pixelAspect: wc.pixelAspect; matte: Theme.well
+            steadyTrack: wc.steadyTrack; steadyTime: wc.steadyTime
         }
         Item {          // A, clipped to the left of the line
             width: Math.round(parent.width * wc.wipe)
@@ -65,6 +68,7 @@ Item {
                 width: pic.width; height: pic.height
                 source: wc.source; lut: wc.lutA && wc.lutA.size > 1 ? wc.lutA : null
                 pixelAspect: wc.pixelAspect; matte: Theme.well
+                steadyTrack: wc.steadyTrack; steadyTime: wc.steadyTime
             }
         }
         Rectangle {     // the line and its grip

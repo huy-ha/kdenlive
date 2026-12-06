@@ -25,6 +25,7 @@ Item {
     property real wipe: 1.0                  // 0..1: graded left of the line, original right; 1 = all graded
     property real pixelAspect: 1.0
     property int fillMode: Image.PreserveAspectFit
+    property real time: -1                   // the frame's source time (s): the grade's steady white balance there
     readonly property bool live: _lut !== null      // the real LUT preview is running
     readonly property bool ready: live ? frameLoader.item && frameLoader.item.ready : approxImg.status === Image.Ready
     readonly property real frameAspect: live ? (frameLoader.item ? frameLoader.item.frameAspect : 0)
@@ -64,6 +65,8 @@ Item {
             pixelAspect: gp.pixelAspect
             fillMode: gp.fillMode
             matte: Theme.well
+            steadyTrack: gp.grade ? gp.grade.wb_track || null : null
+            steadyTime: gp.time
         }
     }
 

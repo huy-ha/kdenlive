@@ -90,7 +90,7 @@ struct Action
 
 /** The typed-message recogniser (pure). A text starting with "/" is a slash command. */
 Action recognise(const QString &text, const View &v);
-/** A launcher or slash command (pure): name in trim | colour | levels | looks | library | undo | redo | play | save | stop. */
+/** A launcher or slash command (pure): name in trim | colour | levels | looks | library | undo | redo | play | save | stop | share. */
 Action command(const QString &name, const QString &arg, const View &v);
 /** The commands with their state for the composer's launcher row and slash menu. */
 QJsonArray commands(const View &v);

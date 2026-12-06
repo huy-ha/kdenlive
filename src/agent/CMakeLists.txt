@@ -27,6 +27,7 @@ set(kdenlive_SRCS
   agent/tools_gradecards.cpp
   agent/tools_setup.cpp
   agent/tools_feedback.cpp
+  agent/tools_export.cpp
   agent/agentmodels.cpp
   agent/dialogguard.cpp
   agent/keepsafe.cpp

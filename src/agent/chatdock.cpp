@@ -320,7 +320,7 @@ void AgentFrontend::init()
                     a->setVisible(!chat);
                 }
             }
-            // one "Share" remains (it opens the existing export window for now; a later stage replaces it)
+            // one "Share" remains: in the Chat workspace it opens the chat's export card (MainWindow::slotRenderProject, export.share)
             static QString renderText;
             for (const char *name : {"project_render", "project_render_button"}) {
                 if (QAction *a = pCore->window()->actionCollection()->action(QString::fromLatin1(name))) {
