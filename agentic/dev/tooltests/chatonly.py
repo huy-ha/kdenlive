@@ -108,6 +108,7 @@ def main():
 
     print("3. two panes, a divider, sizes kept")
     ed.ok("task.open", {"id": "co-b"})
+    q(ed, "(this.paneShare = {}, 0)")   # pane sizes are kept between runs: start from even panes so the drag has room
     time.sleep(0.8)
     pa, pb = item(ed, "pane_co-a"), item(ed, "pane_co-b")
     r = qj(ed, "({n: this.nPanes, stacked: this.panesStacked})")

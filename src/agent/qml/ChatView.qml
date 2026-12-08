@@ -298,6 +298,8 @@ Rectangle {
         var a = paneIds[i], b = paneIds[i + 1], sum = shareSum()
         var pa = shareOf(a) / sum * total + d, pb = shareOf(b) / sum * total - d
         var minPx = Theme.threadMin * 0.6
+        if (pa < minPx) { pb -= minPx - pa; pa = minPx }   // a drag past the limit stops at it instead of not moving
+        if (pb < minPx) { pa -= minPx - pb; pb = minPx }
         if (pa < minPx || pb < minPx) return
         var m = Object.assign({}, paneShare)
         m[a] = pa / total * sum; m[b] = pb / total * sum
