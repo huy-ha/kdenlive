@@ -392,6 +392,11 @@ def _clip_frames(root, c):
         return [], []
     names = sorted(n for n in os.listdir(d) if n.endswith('.jpg'))
     step = float(fr.get('step_s') or 1.0)
+    # the moment each cached frame shows (ingest/media.py log_frame_times); a library made before those times were
+    # exact keeps the old reading (i x step, one step early), as its frames' measurements were made with it
+    times = fr.get('times') if fr.get('times_basis') == 'frame' else None
+    if times and len(times) >= len(names):
+        return [os.path.join(d, n) for n in names], [float(t) for t in times[:len(names)]]
     return [os.path.join(d, n) for n in names], [i * step for i in range(len(names))]
 
 

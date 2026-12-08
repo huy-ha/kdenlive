@@ -97,16 +97,20 @@ QString logFrame(const QString &clip, double seconds)
     return d.absoluteFilePath(files.at(i));
 }
 
-/** The source time (s) of the cached log frame logFrame() picks for @p seconds: the moment that picture really shows.
-    Ingest writes file N (from 1) with ffmpeg's fps=1/step:round=down, which keeps the LAST frame before N x step (measured
-    on synthetic takes: file 3 of a 23.976 fps take is frame 71, 2.961 s), not the frame at (N - 1) x step that the
-    library's "times" say. The colour card's scrub picture and the steady white balance use this time: with
-    (N - 1) x step the scrub engine showed a moment one step earlier than the still and the monitor. */
+/** The source time (s) of the cached log frame logFrame() picks for @p seconds: the moment that picture really shows, as
+    the library's "times" say (ingest/media.py log_frame_times: file N is the last frame before N x step). The colour
+    card's scrub picture and the steady white balance use this time. A library made before the times were exact
+    ("times_basis" missing: its times are one step early) gets the same rule here, once, for that old data only. */
 double logFrameTime(const QString &clip, double seconds)
 {
     const QJsonObject c = libraryClips().value(clip).toObject();
-    const double step = qMax(0.1, c.value(QLatin1String("frames")).toObject().value(QLatin1String("step_s")).toDouble(1.0));
+    const QJsonObject fo = c.value(QLatin1String("frames")).toObject();
+    const double step = qMax(0.1, fo.value(QLatin1String("step_s")).toDouble(1.0));
     const int i = qMax(0, int(seconds / step));
+    const QJsonArray times = fo.value(QLatin1String("times")).toArray();
+    if (fo.value(QLatin1String("times_basis")).toString() == QLatin1String("frame") && !times.isEmpty()) {
+        return times.at(qMin(i, int(times.size()) - 1)).toDouble();
+    }
     const QJsonObject v = c.value(QLatin1String("facts")).toObject().value(QLatin1String("video")).toObject();
     double fps = v.value(QLatin1String("fps")).toDouble(0);
     const QStringList fr = v.value(QLatin1String("fps_rational")).toString().split(QLatin1Char('/'));
@@ -116,8 +120,7 @@ double logFrameTime(const QString &clip, double seconds)
     if (fps <= 0) {
         return double(i) * step;
     }
-    const int frame = qMax(0, int(std::ceil((i + 1) * step * fps - 1e-6)) - 1);
-    return frame / fps;
+    return qMax(0, int(std::ceil((i + 1) * step * fps - 1e-6)) - 1) / fps;
 }
 
 /** The pixel aspect of the clip's cached log frames: the picture's display aspect over the stored frames' aspect. A file

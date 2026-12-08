@@ -93,6 +93,45 @@ def keyframe_interval(ffprobe_bin, src):
     return round(max(b - a for a, b in zip(ks, ks[1:])), 4)
 
 
+def log_frame_times(ffprobe_bin, src, step, n, keyframes=False):
+    """The source time (s) of each cached log frame, the moment its picture really shows. The frames are written by
+    fps=1/step:round=down, which keeps for file i (from 0) the LAST frame before (i + 1) x step: frame
+    ceil((i + 1) x step x fps) - 1 (measured on synthetic takes: file 3 of a 23.976 fps take is frame 71, 2.961 s), or,
+    when only keyframes were decoded, the last keyframe before that time. Not i x step (one step early)."""
+    fps = None
+    rc, out, _ = proc.run([ffprobe_bin, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate',
+                           '-of', 'csv=p=0', src], timeout=30, text=True)
+    try:
+        a, b = out.strip().split('\n')[0].split(',')[0].split('/')
+        fps = float(a) / float(b) if float(b) else None
+    except (ValueError, ZeroDivisionError):
+        fps = None
+    keys = []
+    if keyframes:
+        rc, out, _ = proc.run([ffprobe_bin, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,flags',
+                               '-of', 'csv=p=0', src], timeout=120, text=True)
+        for line in (out or '').splitlines():
+            q = line.split(',')
+            if len(q) >= 2 and 'K' in q[1]:
+                try:
+                    keys.append(float(q[0]))
+                except ValueError:
+                    pass
+        keys.sort()
+    times = []
+    for i in range(n):
+        end = (i + 1) * step
+        if keys:
+            before = [k for k in keys if k < end - 1e-6]
+            t = before[-1] if before else keys[0]
+        elif fps:
+            t = max(0, math.ceil(end * fps - 1e-6) - 1) / fps
+        else:
+            t = i * step
+        times.append(round(t, 4))
+    return times
+
+
 def decode_pass(ffmpeg_bin, ffprobe_bin, src, duration_s, root, frames_rel, strip_rel, src_w, src_h, disp_w, disp_h, lut=None, hw=True):
     """Returns (log_frames, strip, motion, motion_fps); motion is a uint8 memory map (n, h, w), deleted with its file."""
     step = log_step(duration_s)
@@ -152,7 +191,8 @@ def decode_pass(ffmpeg_bin, ffprobe_bin, src, duration_s, root, frames_rel, stri
         motion.update(_ends(ffmpeg_bin, src, mo_h, hw))
     names = sorted(os.listdir(frames_dir))
     log_frames = {'dir': frames_rel, 'count': len(names), 'step_s': step, 'w': LOG_W, 'h': log_h,
-                  'times': [round(i * step, 3) for i in range(len(names))], 'look': 'camera (as recorded)'}
+                  'times': log_frame_times(ffprobe_bin, src, step, len(names), used.endswith('keyframes')),
+                  'times_basis': 'frame', 'look': 'camera (as recorded)'}
     strip = compose_strip(strip_tmp, os.path.join(root, strip_rel), disp_w, disp_h, duration_s)
     shutil.rmtree(strip_tmp, ignore_errors=True)
     strip['decoder'] = used
