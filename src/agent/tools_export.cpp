@@ -449,6 +449,7 @@ Snapshot snapshot(const QJsonObject &args, const ToolContext &ctx, const QString
             }
             const int in = t->getClipIn(id), len = t->getClipPlaytime(id);
             QJsonObject seg{{QStringLiteral("clip"), stem},
+                            {QStringLiteral("name"), shotLabel(clip)}, // [polish] the shot in film words on every card line
                             {QStringLiteral("in_s"), in / rate},
                             {QStringLiteral("out_s"), (in + len) / rate},
                             {QStringLiteral("grade"), gid}};

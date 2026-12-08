@@ -143,6 +143,10 @@ def main():
         check('size card: filled with measured rows, then ready', p.get('phase') == 'ready' and len(p.get('rows') or []) >= 4, json.dumps(p)[:300])
         check('size card: the reply names rows in words for the chat', len(r.get('rows') or []) >= 4 and 'high' in r['rows'][0]['row'], r)
         check('size card: both shots measured, and said', 'all 2 shots' in (r.get('measuredOn') or '') and 'all 2 shots' in (p.get('line') or ''), r.get('measuredOn'))
+        seen = ' '.join([p.get('line') or '', p.get('subtitle') or '', p.get('measuredOn') or '', json.dumps(p.get('rows') or [])]
+                        + chat.texts(chat.card_items(cid)))
+        check('size card: the shots in film words, never their files', not any(x in seen.lower() for x in (stem.lower(), stem2.lower(), '.mov', '.mp4')),
+              seen[:400])
         rows = wait_for(lambda: [x for x in chat.controls(cid) if str(x.get('name', '')).startswith('sizeRow')], timeout=10)
         check('size card: drawn by SizeCard', bool(rows) and len(rows) == len(p.get('rows') or []), rows)
         h0 = chat.card_eval(cid, 'card.height')

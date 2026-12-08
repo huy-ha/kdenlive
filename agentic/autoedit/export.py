@@ -97,6 +97,23 @@ def _safe(name):
     return re.sub(r'[/:\\]', '-', name).strip() or 'shot'
 
 
+
+_FILE_EXT = re.compile(r'\.(mp4|mov|mts|m4v|mxf|avi|mkv)$', re.I)
+
+
+def shot_words(it, c=None):
+    """[polish] the shot as the artist reads it: the name the app gave it, unless that is still the camera file (a
+    library without shot names), then the library's caption, then its number; never a file name or stem."""
+    c = c or {}
+    stem = it.get('clip') or c.get('clip') or ''
+    src = os.path.basename(c.get('source_path') or '')
+    for n in (it.get('name'), c.get('name'), c.get('caption')):
+        if n and n not in (stem, src, os.path.splitext(src)[0]) and not _FILE_EXT.search(n):
+            return n
+    num = c.get('shot')
+    return 'shot %d' % num if isinstance(num, int) and num > 0 else 'this shot'
+
+
 def _clips(job):
     return {r['clip']: r for r in json.load(open(os.path.join(job['cache'], 'clips.json')))}
 
@@ -311,7 +328,7 @@ def fast_plan(source, grade, options):
     grades = cs.load_grades(options['grades'])
     gid = grade.get('id') or source['clip']
     if gid not in grades:
-        raise ExportError('picture', 'no grade %r for %s' % (gid, source['clip']))
+        raise ExportError('picture', 'the look of one shot could not be found')
     o = {'canvas': tuple(options['canvas']), 'squeeze': float(source.get('squeeze') or 1.0), 'quality': options.get('quality') or fx.DEFAULT_QUALITY,
          'fast_encode': bool(options.get('fast', True)), 'iso': source.get('iso'), 'denoise': 'auto', 'record': False, 'verify': False,
          'work': options.get('fast_work') or None, 'speed_book': options.get('speed_book')}
@@ -769,7 +786,7 @@ def cut_shots(job):
             snd = soundtake.chosen(job['cache'], s['clip']).get('file')
         except Exception:  # noqa: BLE001  (a broken sound state: the camera's sound)
             snd = None
-        out.append({'clip': s['clip'], 'name': c.get('name') or s['clip'], 'source': c['source_path'], 'grade': grades[gid],
+        out.append({'clip': s['clip'], 'name': shot_words(s, c), 'source': c['source_path'], 'grade': grades[gid],
                     'look': job.get('look'), 'look_strength': job.get('look_strength'), 'stab': (st or {}).get('track'),
                     'crop': (st or {}).get('cropUsed'), 'zoom': (st or {}).get('zoom'), 'sound': snd,
                     'in_s': float(s['in_s']), 'out_s': float(s['out_s']), 'speed': float(s.get('speed', 1.0) or 1.0), 'mix': bool(s.get('mix'))})
@@ -1062,19 +1079,19 @@ def steadied_shots(job):
     clips = _clips(job)
     out = []
     its = job.get('items') or [] if job.get('mode') == 'clips' else [
-        dict(s, name=(clips.get(s['clip']) or {}).get('name') or s['clip']) for s in json.load(open(job['edl']))['segments']]
+        dict(s, name=shot_words(s, clips.get(s['clip']))) for s in json.load(open(job['edl']))['segments']]
     for it in its:
         c = clips.get(it['clip']) or {}
         st = steady_track(job, c['source_path']) if c.get('source_path') else None
         if st:
-            out.append({'name': it.get('name') or it['clip'], 'crop': st.get('cropUsed'), 'zoom': st.get('zoom')})
+            out.append({'name': shot_words(it, c), 'crop': st.get('cropUsed'), 'zoom': st.get('zoom')})
     return out
 
 
 def steadied_words(st):
     if len(st) == 1:
         s = st[0]
-        return '%s is steadied (%s crop%s).' % (s['name'], ('%.1f %%' % s['crop']) if s.get('crop') is not None else 'its',
+        return '%s is steadied (%s crop%s).' % (s['name'][:1].upper() + s['name'][1:], ('%.1f %%' % s['crop']) if s.get('crop') is not None else 'its',
                                                ', easing out where it is calm' if s.get('zoom') == 'eased' else '')
     return '%d shots are steadied with the crops you chose.' % len(st)
 

@@ -289,7 +289,7 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
         sample = shots
     sample_s = sum(float(it['out_s'] - it['in_s']) for it, _ in sample)
     scale = total / max(sample_s, 1e-6)
-    names = [it.get('name') or it['clip'] for it, _ in sample]
+    names = [EX.shot_words(it, c) for it, c in sample]
     which = ('this shot' if len(shots) == 1 else 'all %d shots' % len(shots) if sample is shots
              else '%d of the %d shots (%s), scaled by length' % (len(sample), len(shots), ', '.join(names)))
     it0, c0 = max(sample, key=lambda x: x[0]['out_s'] - x[0]['in_s'])
@@ -367,10 +367,10 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
             step += 1
     took = round(time.time() - t0, 2)
     lad = {'rows': rows, 'sound': {'words': snd['words'], 'rates': rates}, 'condition': cond, 'book': 'warm' if all_warm else 'cold',
-           'took_s': took, 'seconds_of_film': round(total, 2), 'shot': it0.get('name') or it0['clip'], 'clip': it0['clip'],
+           'took_s': took, 'seconds_of_film': round(total, 2), 'shot': EX.shot_words(it0, c0), 'clip': it0['clip'],
            'shots': len(shots), 'measured': names, 'measured_on': which,
            'line': ladder_line(rows, cond, all_warm, which)}
-    st = [x for x in EX.steadied_shots(job) if x['name'] in {it.get('name') or it['clip'] for it, _ in shots}]
+    st = [x for x in EX.steadied_shots(job) if x['name'] in {EX.shot_words(it, c) for it, c in shots}]
     if st:                                     # [steadyrender] the times above are of the steadied render
         lad['steadied'] = st
         lad['line'] += ' ' + EX.steadied_words(st) + ' The times include the steadying.'

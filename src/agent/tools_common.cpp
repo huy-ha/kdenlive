@@ -437,7 +437,28 @@ std::shared_ptr<ProjectClip> binClip(const QString &binId)
 
 QString shotLabel(const std::shared_ptr<ProjectClip> &clip)
 {
-    return clip ? clip->clipName() : QString();
+    if (!clip) {
+        return QString();
+    }
+    // the shot in film words: its name, unless that is still the camera file (a library without shot names); then its
+    // caption, then its number; never a file name or stem (rule 7)
+    const QString name = clip->clipName();
+    const QString file = shotFile(clip);
+    static const QRegularExpression ext(QStringLiteral("\\.(mp4|mov|mts|m4v|mxf|avi|mkv)$"), QRegularExpression::CaseInsensitiveOption);
+    if (clip->url().isEmpty()) {
+        return name; // a title, a colour: its own name
+    }
+    const bool fileLike = name.isEmpty() || name == file || name == QFileInfo(file).completeBaseName() || name == shotStem(clip) || ext.match(name).hasMatch();
+    if (!fileLike) {
+        return name;
+    }
+    const QJsonObject c = agenticLibraryClips().value(shotStem(clip)).toObject();
+    const QString caption = c.value(QLatin1String("caption")).toString();
+    if (!caption.isEmpty() && caption != file && caption != shotStem(clip) && !ext.match(caption).hasMatch()) {
+        return caption;
+    }
+    const int n = c.value(QLatin1String("shot")).toInt(0);
+    return n > 0 ? QStringLiteral("shot %1").arg(n) : QStringLiteral("this shot");
 }
 
 QString shotFile(const std::shared_ptr<ProjectClip> &clip)

@@ -2654,3 +2654,12 @@ pictures on other tracks), `tools_deliver.cpp` (`deliver.sizes` with `cut: true`
    against 16.6 MB made; time 6.4 s estimated (lab speeds) against 3.5 s.
 
 Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
+
+## 32. Polish: words, fits and measured times (polish)
+
+1. **A shot in film words on every card.** `shotLabel` (`tools_common.cpp`) gives the shot's name unless that is still
+   its camera file (a library without shot names): then its caption, then "shot N"; never a file name or stem (a title
+   or a colour keeps its own name). The export snapshot carries that name on every segment of a cut, and `export.py
+   shot_words` applies the same rule to whatever reaches a line (steadied shots, the size card's "measured on"), also for
+   a job an older app wrote with a stem as the name. Checks: `tooltests/sizewords.py` (names), `sizecard.py` (the
+   card's words carry no file of the footage).
