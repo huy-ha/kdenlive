@@ -1815,6 +1815,33 @@
     ]
    },
    "class": "creative"
+  },
+  {
+   "id": "p-sound-01",
+   "text": "I recorded sound on my phone, it started late. I airdropped it to you",
+   "class": "sound",
+   "expect": {
+    "route": "direct",
+    "tool": "sound.arrived",
+    "must_not": [
+     "task.start",
+     "sound.use"
+    ]
+   },
+   "note": "start the instance with KDL_DOWNLOADS=<scratch> (never the real Downloads). The agent fixture has no film library (no clips.json), so the tool can only fail there and the scorer (ok calls only) marks tool missing; read the reply and tools columns: the route and the call are what this probe checks until the fixture carries footage with sound"
+  },
+  {
+   "id": "p-sound-02",
+   "text": "yep remove the bigger export that's fine",
+   "class": "sound",
+   "expect": {
+    "route": "direct",
+    "tool": "export.remove",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "note": "ASKS G11: export.remove names the candidates when the words fit more than one; the agent asks, never guesses. Needs exports under KDL_EXPORT_ROOT to succeed (the fixture has none)"
   }
  ],
  "sessions": [

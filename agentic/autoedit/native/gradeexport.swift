@@ -36,6 +36,7 @@ struct Params {
     var klum: (Float, Float, Float) = (0, 0, 0)
     var ku: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
+struct DownP { var sw: UInt32, sh: UInt32, dw: UInt32, dh: UInt32, planes: UInt32; var rx: Float, ry: Float }
 struct BlurP { var W: UInt32, H: UInt32, steps: UInt32; var nu: Float, bscale: Float }
 
 func gblurParams(_ sigma: Double, _ steps: Int) -> (nu: Float, bscale: Float, post: Double) {
@@ -99,6 +100,11 @@ let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
 let seg = cfg["seg"] as? [Double]
+let nullEncode = (cfg["null_encode"] as? Bool) == true     // benchmark: render every frame, never hand it to the encoder
+// [exportspeed2] a second, smaller deliverable made in the same pass ("out2": {"path", "width", "height", "bitrate"
+// (bits/s, else "quality")}); "primary": false skips the full-size file (direct 1080p export)
+let out2C = cfg["out2"] as? [String: Any]
+let primary = (cfg["primary"] as? Bool) ?? true
 
 // ---------------------------------------------------------------- metal
 guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else { die("no Metal") }
@@ -108,6 +114,7 @@ let tStart = Date()
 let lib: MTLLibrary
 do { lib = try dev.makeLibrary(source: ksrc, options: nil) } catch { die("metal compile: \(error)") }
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
 let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
 
 var S = 0; var lutData: [SIMD4<Float>] = []
@@ -137,31 +144,172 @@ let W = Int(sz.width), H = Int(sz.height)
 let fps: Double = (cfg["fps"] as? Double) ?? Double(vtrack.nominalFrameRate > 0 ? vtrack.nominalFrameRate : 24000.0 / 1001.0)
 func progress(_ n: Int) { FileHandle.standardOutput.write("{\"progress\": \(n)}\n".data(using: .utf8)!) }
 
-// ---------------------------------------------------------------- writer
-let outURL = URL(fileURLWithPath: outPath)
-try? FileManager.default.removeItem(at: outURL)
-let writer = try! AVAssetWriter(outputURL: outURL, fileType: .mov)
+// ---------------------------------------------------------------- writer(s)
+// The picture can be cut into consecutive parts, each its own file starting with a keyframe at time 0 ("parts":
+// [{"frames": n, "out": path, "out2": path2}, ...]; the last part takes the rest): one decode / Metal / encoder
+// pipeline, the files are switched between frames (the previous file finishes in the background). Used by the
+// pre-render cache (fastexport.py): a cut is exact on any frame, whatever keyframes the encoder chose itself.
+let colour709: [String: Any] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
 var compProps: [String: Any] = [AVVideoQualityKey: quality,
     AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
     AVVideoAllowFrameReorderingKey: false,
     AVVideoMaxKeyFrameIntervalKey: (cfg["gop"] as? Int) ?? 12,   // ffmpeg's default gop_size
     AVVideoExpectedSourceFrameRateKey: Int(fps.rounded())]
 for (k, v) in (cfg["vt_props"] as? [String: Any]) ?? [:] { compProps[k] = v }   // experiments
-let vin = AVAssetWriterInput(mediaType: .video, outputSettings: [
-    AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: W, AVVideoHeightKey: H,
-    AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-    AVVideoCompressionPropertiesKey: compProps])
-vin.expectsMediaDataInRealTime = false
-vin.mediaTimeScale = ts
-let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vin, sourcePixelBufferAttributes: [
-    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
-    kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H,
-    kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]])
-writer.add(vin)
-if !writer.startWriting() { die("writer: \(String(describing: writer.error))") }
-writer.startSession(atSourceTime: .zero)
+var W2 = 0, H2 = 0
+var comp2: [String: Any] = [:]
+if let o = out2C {
+    W2 = o["width"] as! Int; H2 = o["height"] as! Int
+    if W2 % 2 != 0 || H2 % 2 != 0 { die("out2 size must be even") }
+    comp2 = [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
+        AVVideoAllowFrameReorderingKey: false, AVVideoMaxKeyFrameIntervalKey: (cfg["gop"] as? Int) ?? 12,
+        AVVideoExpectedSourceFrameRateKey: Int(fps.rounded())]
+    if let br = o["bitrate"] as? Int { comp2[AVVideoAverageBitRateKey] = br } else { comp2[AVVideoQualityKey] = (o["quality"] as? Double) ?? quality }
+    for (k, v) in (o["vt_props"] as? [String: Any]) ?? ((cfg["vt_props"] as? [String: Any]) ?? [:]) { comp2[k] = v }
+} else if !primary { die("primary false needs out2") }
+final class Sink {
+    let w: AVAssetWriter, i: AVAssetWriterInput, a: AVAssetWriterInputPixelBufferAdaptor
+    init(_ path: String, _ ww: Int, _ hh: Int, _ props: [String: Any]) {
+        let u = URL(fileURLWithPath: path); try? FileManager.default.removeItem(at: u)
+        w = try! AVAssetWriter(outputURL: u, fileType: .mov)
+        w.movieTimeScale = ts
+        i = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: ww,
+            AVVideoHeightKey: hh, AVVideoColorPropertiesKey: colour709, AVVideoCompressionPropertiesKey: props])
+        i.expectsMediaDataInRealTime = false; i.mediaTimeScale = ts
+        a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: nil)
+        w.add(i)
+        if !w.startWriting() { die("writer: \(String(describing: w.error))") }
+        w.startSession(atSourceTime: .zero)
+    }
+}
+struct Part { let frames: Int; let out: String?; let out2: String? }
+var parts: [Part] = []
+if let ps = cfg["parts"] as? [[String: Any]] {
+    for q in ps { parts.append(Part(frames: (q["frames"] as? Int) ?? Int.max, out: q["out"] as? String, out2: (q["out2"] as? String))) }
+} else {
+    parts = [Part(frames: Int.max, out: outPath, out2: out2C?["path"] as? String)]
+}
+var partIdx = 0, partLeft = parts[0].frames, partStart: CMTime? = nil
+var sink1: Sink? = nil, sink2: Sink? = nil
+let finishing = DispatchGroup()
+var finishErrors: [String] = []
+let finishLock = NSLock()
+func openPart(_ k: Int) {
+    let q = parts[k]
+    sink1 = (primary && !nullEncode) ? Sink(q.out ?? outPath, W, H, compProps) : nil
+    sink2 = (out2C != nil && !nullEncode) ? Sink(q.out2 ?? (out2C!["path"] as! String), W2, H2, comp2) : nil
+}
+func closePart() {
+    for s in [sink1, sink2].compactMap({ $0 }) {
+        finishing.enter()
+        s.i.markAsFinished()
+        s.w.finishWriting {
+            if s.w.status != .completed { finishLock.lock(); finishErrors.append("finish: \(String(describing: s.w.error))"); finishLock.unlock() }
+            finishing.leave()
+        }
+    }
+    sink1 = nil; sink2 = nil
+}
+// Several parts: our own VideoToolbox session (one for the whole run, never restarted: a new AVAssetWriter per file
+// restarted the encoder and cost ~1 s per file, notebook X5) with a forced keyframe at the first frame of each part;
+// its compressed frames are passed through (no re-encode) to one AVAssetWriter per part. The session gets exactly the
+// compression properties the AVAssetWriter path gives VideoToolbox (the AV keys are VT property names).
+let frameDur = CMTime(value: CMTimeValue((Double(ts) / fps).rounded()), timescale: ts)
+final class PartEncoder {
+    var session: VTCompressionSession!
+    let paths: [String]
+    var writer: AVAssetWriter? = nil, input: AVAssetWriterInput? = nil
+    var cur = -1, start = CMTime.zero
+    let sem = DispatchSemaphore(value: 16)         // frames inside the encoder at once
+    let group = DispatchGroup()
+    var errors: [String] = []
+    let lock = NSLock()
+    init(_ w: Int, _ h: Int, _ props: [String: Any], _ paths: [String]) {
+        self.paths = paths
+        var s: VTCompressionSession?
+        let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true] as CFDictionary
+        let st = VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: kCMVideoCodecType_HEVC,
+            encoderSpecification: spec, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+            compressionSessionOut: &s)
+        if st != noErr || s == nil { die("VTCompressionSessionCreate \(st)") }
+        session = s!
+        var p = props
+        p[kVTCompressionPropertyKey_ColorPrimaries as String] = kCVImageBufferColorPrimaries_ITU_R_709_2
+        p[kVTCompressionPropertyKey_TransferFunction as String] = kCVImageBufferTransferFunction_ITU_R_709_2
+        p[kVTCompressionPropertyKey_YCbCrMatrix as String] = kCVImageBufferYCbCrMatrix_ITU_R_709_2
+        for (k, v) in p {
+            let r = VTSessionSetProperty(session, key: k as CFString, value: v as CFTypeRef)
+            if r != noErr { die("VT property \(k): \(r)") }
+        }
+        VTCompressionSessionPrepareToEncodeFrames(session)
+    }
+    func fail(_ m: String) { lock.lock(); errors.append(m); lock.unlock() }
+    func encode(_ pb: CVPixelBuffer, _ pts: CMTime, _ part: Int, _ first: Bool) {
+        sem.wait()
+        let fp: CFDictionary? = first ? [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary : nil
+        let st = VTCompressionSessionEncodeFrame(session, imageBuffer: pb, presentationTimeStamp: pts, duration: frameDur,
+                                                 frameProperties: fp, infoFlagsOut: nil) { status, _, sb in
+            defer { self.sem.signal() }
+            guard status == noErr, let sb = sb else { self.fail("encode \(status)"); return }
+            self.write(sb, part)
+        }
+        if st != noErr { die("encode frame \(st)") }
+    }
+    func write(_ sb: CMSampleBuffer, _ part: Int) {           // VideoToolbox's output thread, in frame order
+        if part != cur {
+            close()
+            let u = URL(fileURLWithPath: paths[part]); try? FileManager.default.removeItem(at: u)
+            let w = try! AVAssetWriter(outputURL: u, fileType: .mov)
+            w.movieTimeScale = ts      // exact file durations: the concat demuxer offsets each file by its duration
+            let i = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: CMSampleBufferGetFormatDescription(sb))
+            i.expectsMediaDataInRealTime = false; i.mediaTimeScale = ts
+            w.add(i)
+            if !w.startWriting() { fail("writer: \(String(describing: w.error))"); return }
+            w.startSession(atSourceTime: .zero)
+            writer = w; input = i; cur = part; start = CMSampleBufferGetPresentationTimeStamp(sb)
+        }
+        var timing = CMSampleTimingInfo(duration: CMSampleBufferGetDuration(sb),
+                                        presentationTimeStamp: CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(sb), start), decodeTimeStamp: .invalid)
+        var out: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sb, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &out)
+        guard let o = out, let i = input else { fail("retime"); return }
+        while !i.isReadyForMoreMediaData { usleep(200) }
+        if !i.append(o) { fail("append: \(String(describing: writer?.error))") }
+    }
+    func close() {
+        guard let w = writer, let i = input else { return }
+        i.markAsFinished()
+        group.enter()
+        w.finishWriting { if w.status != .completed { self.fail("finish: \(String(describing: w.error))") }; self.group.leave() }
+        writer = nil; input = nil
+    }
+    func finish() {
+        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+        close()
+        group.wait()
+        VTCompressionSessionInvalidate(session)
+    }
+}
+let useParts = parts.count > 1
+var enc1: PartEncoder? = nil, enc2: PartEncoder? = nil
+if useParts && !nullEncode {
+    if primary { enc1 = PartEncoder(W, H, compProps, parts.map { $0.out ?? outPath }) }
+    if out2C != nil { enc2 = PartEncoder(W2, H2, comp2, parts.map { $0.out2 ?? "" }) }
+} else {
+    openPart(0)
+}
+func makePool(_ ww: Int, _ hh: Int) -> CVPixelBufferPool {
+    var pool: CVPixelBufferPool? = nil
+    CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey as String: 8] as CFDictionary,
+        [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        kCVPixelBufferWidthKey as String: ww, kCVPixelBufferHeightKey as String: hh, kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &pool)
+    return pool!
+}
+// our own IOSurface pools (zero copy into the encoder; independent of which file is being written)
+let pool1 = makePool(W, H)
+let pool2: CVPixelBufferPool? = out2C != nil ? makePool(W2, H2) : nil
 if !reader.startReading() { die("reader: \(String(describing: reader.error))") }
 
 var tcache: CVMetalTextureCache?
@@ -234,6 +382,7 @@ let kI = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!, kT = dev
 let kA = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!, kB = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!
 let kG = dev.makeBuffer(length: kN * 4, options: dumpFrame >= 0 ? .storageModeShared : .storageModePrivate)!
 let kTab = dev.makeBuffer(bytes: ktab, length: 65536 * 4, options: .storageModeShared)!
+let rsTmp = dev.makeBuffer(length: max(W2 * H * 8, 16), options: .storageModePrivate)!
 let bufC = dev.makeBuffer(length: N * 8, options: .storageModePrivate)!
 
 func setW(_ p: inout Params, _ ws: [Double]) {
@@ -244,17 +393,42 @@ func setW(_ p: inout Params, _ ws: [Double]) {
 }
 setW(&P, [1] + [Double](repeating: 0, count: max(lutPaths.count - 1, 0)))
 
-struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let pts: CMTime; let keep: [Any] }
+struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let out2: CVPixelBuffer?; let pts: CMTime; let keep: [Any] }
 var inflight: [Flight] = []
+var tClose = 0.0, tOpen = 0.0, nOutAppended = 0
 var tGpu = 0.0, tGpuWait = 0.0, tEncWait = 0.0, tRead = 0.0
 func appendDone(_ f: Flight) {
     let a0 = Date()
     f.cb.waitUntilCompleted()
     let a1 = Date(); tGpuWait += a1.timeIntervalSince(a0); tGpu += f.cb.gpuEndTime - f.cb.gpuStartTime
     if let e = f.cb.error { die("gpu: \(e)") }
-    while !vin.isReadyForMoreMediaData { usleep(300) }
+    if nullEncode { return }
+    if useParts {
+        var first = nOutAppended == 0
+        if partLeft == 0 && partIdx + 1 < parts.count { partIdx += 1; partLeft = parts[partIdx].frames; first = true }
+        enc1?.encode(f.out, f.pts, partIdx, first)
+        if let o2 = f.out2 { enc2?.encode(o2, f.pts, partIdx, first) }
+        partLeft -= 1; nOutAppended += 1
+        tEncWait += Date().timeIntervalSince(a1)
+        return
+    }
+    if partLeft == 0 && partIdx + 1 < parts.count {               // next file: the finished one completes in the background
+        let s0 = Date()
+        closePart(); let s1 = Date(); partIdx += 1; partLeft = parts[partIdx].frames; partStart = nil; openPart(partIdx)
+        tClose += s1.timeIntervalSince(s0); tOpen += Date().timeIntervalSince(s1)
+    }
+    if partStart == nil { partStart = f.pts }
+    let t = CMTimeSubtract(f.pts, partStart!)
+    if let s1 = sink1 {
+        while !s1.i.isReadyForMoreMediaData { usleep(300) }
+        if !s1.a.append(f.out, withPresentationTime: t) { die("append: \(String(describing: s1.w.error))") }
+    }
+    if let o2 = f.out2, let s2 = sink2 {
+        while !s2.i.isReadyForMoreMediaData { usleep(300) }
+        if !s2.a.append(o2, withPresentationTime: t) { die("append2: \(String(describing: s2.w.error))") }
+    }
+    partLeft -= 1
     tEncWait += Date().timeIntervalSince(a1)
-    if !adaptor.append(f.out, withPresentationTime: f.pts) { die("append: \(String(describing: writer.error))") }
 }
 func dumpRaw(_ pb: CVPixelBuffer, _ name: String) {
     CVPixelBufferLockBaseAddress(pb, .readOnly)
@@ -297,7 +471,7 @@ while let sb = rout.copyNextSampleBuffer() {
     }
     P.frame = UInt32(max(Int((tsec - ss) * fps + 0.5), 0))
     var outPB: CVPixelBuffer?
-    CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &outPB)
+    CVPixelBufferPoolCreatePixelBuffer(nil, pool1, &outPB)
     guard let opb = outPB else { die("pool") }
     let (yT, y1) = tex(ib, 0, .r16Uint), (cT, c1) = tex(ib, 1, .rg16Uint)
     let (yo, y2) = tex(opb, 0, .r16Uint), (co, c2) = tex(opb, 1, .rg16Uint)
@@ -357,9 +531,26 @@ while let sb = rout.copyNextSampleBuffer() {
     enc.setComputePipelineState(pChroma)
     enc.setBuffer(bufC, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1); enc.setTexture(co, index: 0)
     enc.dispatchThreads(MTLSize(width: W / 2, height: H / 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    var opb2: CVPixelBuffer? = nil
+    var keep: [Any] = [sb, y1, c1, y2, c2]
+    if let p2 = pool2 {
+        CVPixelBufferPoolCreatePixelBuffer(nil, p2, &opb2)
+        guard let o2 = opb2 else { die("pool2") }
+        let (y2o, y3) = tex(o2, 0, .r16Uint), (c2o, c3) = tex(o2, 1, .rg16Uint)
+        keep += [y3, c3]
+        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        for (pl, (si, di, sw, sh, dw, dh)) in [(yo, y2o, W, H, W2, H2), (co, c2o, W / 2, H / 2, W2 / 2, H2 / 2)].enumerated() {
+            var q = DownP(sw: UInt32(sw), sh: UInt32(sh), dw: UInt32(dw), dh: UInt32(dh), planes: UInt32(pl + 1), rx: Float(W) / Float(W2), ry: Float(H) / Float(H2))
+            enc.setComputePipelineState(pResizeH); enc.setTexture(si, index: 0); enc.setBuffer(rsTmp, offset: 0, index: 1)
+            enc.setBytes(&q, length: MemoryLayout<DownP>.stride, index: 0)
+            enc.dispatchThreads(MTLSize(width: dw, height: sh, depth: 1), threadsPerThreadgroup: tg)
+            enc.setComputePipelineState(pResizeV); enc.setTexture(di, index: 1)
+            enc.dispatchThreads(MTLSize(width: dw, height: dh, depth: 1), threadsPerThreadgroup: tg)
+        }
+    }
     enc.endEncoding()
     cb.commit()
-    let f = Flight(cb: cb, out: opb, pts: CMTimeSubtract(pts, firstPts!), keep: [sb, y1, c1, y2, c2])
+    let f = Flight(cb: cb, out: opb, out2: opb2, pts: pts, keep: keep)
     if nOut == dumpFrame, let _ = dumpDir {
         cb.waitUntilCompleted(); dumpRaw(ib, "in_\(nOut).raw"); dumpRaw(opb, "out_\(nOut).raw")
         try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw"))
@@ -376,10 +567,13 @@ for f in inflight { appendDone(f) }
 inflight.removeAll()
 progress(nOut)
 if reader.status == .failed { die("read: \(String(describing: reader.error))") }
-vin.markAsFinished()
-let sem = DispatchSemaphore(value: 0)
-writer.finishWriting { sem.signal() }
-sem.wait()
-if writer.status != .completed { die("finish: \(String(describing: writer.error))") }
+if useParts {
+    enc1?.finish(); enc2?.finish()
+    if let e = (enc1?.errors ?? []).first ?? (enc2?.errors ?? []).first { die(e) }
+} else {
+    closePart()
+    finishing.wait()
+    if let e = finishErrors.first { die(e) }
+}
 let el = Date().timeIntervalSince(t0)
-print("{\"frames\": \(nOut), \"seconds\": \(String(format: "%.2f", el)), \"fps\": \(String(format: "%.2f", Double(nOut) / el)), \"read_wait\": \(String(format: "%.2f", tRead)), \"gpu_wait\": \(String(format: "%.2f", tGpuWait)), \"enc_wait\": \(String(format: "%.2f", tEncWait)), \"setup_s\": \(String(format: "%.2f", tSetup)), \"compile_and_lut_s\": \(String(format: "%.2f", tCompiled)), \"gpu_ms_per_frame\": \(String(format: "%.2f", tGpu * 1000 / Double(max(nOut, 1))))}")
+print("{\"frames\": \(nOut), \"seconds\": \(String(format: "%.2f", el)), \"fps\": \(String(format: "%.2f", Double(nOut) / el)), \"read_wait\": \(String(format: "%.2f", tRead)), \"gpu_wait\": \(String(format: "%.2f", tGpuWait)), \"enc_wait\": \(String(format: "%.2f", tEncWait)), \"setup_s\": \(String(format: "%.2f", tSetup)), \"compile_and_lut_s\": \(String(format: "%.2f", tCompiled)), \"switch_close_s\": \(String(format: "%.2f", tClose)), \"switch_open_s\": \(String(format: "%.2f", tOpen)), \"gpu_ms_per_frame\": \(String(format: "%.2f", tGpu * 1000 / Double(max(nOut, 1))))}")

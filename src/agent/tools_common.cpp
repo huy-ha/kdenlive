@@ -76,6 +76,7 @@ void registerAll()
     registerRecipeTools(); // [recipe] looks.from_photos / variant / prefer (tools_recipe.cpp)
     registerKeepAndGuardTools();
     registerCheckTools(); // [checks] README 18
+    registerSoundTools(); // [sound] tools_sound.cpp
     installDocumentSwitching();
 }
 

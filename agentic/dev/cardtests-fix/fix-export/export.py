@@ -127,7 +127,7 @@ def main():
 
     # ---- wiring (static)
     prompt = open(os.path.join(TREE, 'src', 'agent', 'prompts', 'chat_system.md')).read()
-    check('wiring: the chat prompt routes an export to export_plan', 'export_plan' in prompt and "Kiro's clips" in prompt)
+    check('wiring: the chat prompt routes an export to export_plan', 'export_plan' in prompt and 'the picnic clips' in prompt)
     roles = open(os.path.join(TREE, 'src', 'agent', 'agentroles.cpp')).read()
     check('wiring: the chat role offers export.plan', '"export.plan"' in roles.split('chatTools()')[1].split('return t;')[0])
     check('wiring: the card exists', os.path.exists(os.path.join(TREE, 'src', 'agent', 'qml', 'cards', 'ExportCard.qml')))

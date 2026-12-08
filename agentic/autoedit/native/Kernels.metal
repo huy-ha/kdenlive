@@ -309,3 +309,43 @@ kernel void k_chroma(device const float2 *cbcr [[buffer(0)]], constant Params &p
 }
 
 
+// [exportspeed2] direct smaller deliverable in the same pass: the finished 10-bit picture (Y and CbCr planes of the
+// 4:2:0 output, values << 6) resampled to another size with a lanczos3 filter widened by the ratio (antialiased,
+// as swscale's lanczos when downscaling). Both planes keep centre siting. One thread per output sample.
+struct DownP { uint sw, sh, dw, dh, planes; float rx, ry; };
+static inline float lz3(float x) {
+    x = fabs(x);
+    if (x < 1e-5f) return 1.0f;
+    if (x >= 3.0f) return 0.0f;
+    float px = M_PI_F * x;
+    return 3.0f * sin(px) * sin(px / 3.0f) / (px * px);
+}
+// separable: horizontal into a float buffer (dw x sh), then vertical into the output plane (a 2-D loop over all
+// taps cost 5 ms per 4K->1080p frame and made the GPU the limit; this form ~1.4 ms).
+kernel void k_resizeH(texture2d<ushort, access::read> src [[texture(0)]], device float2 *tmp [[buffer(1)]],
+                      constant DownP &q [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= q.dw || gid.y >= q.sh) return;
+    float cx = (gid.x + 0.5f) * q.rx - 0.5f, sx = max(q.rx, 1.0f);
+    int x0 = int(ceil(cx - 3.0f * sx)), x1 = int(floor(cx + 3.0f * sx));
+    float2 acc = 0; float ws = 0;
+    for (int x = x0; x <= x1; x++) {
+        float w = lz3((x - cx) / sx);
+        ushort4 v = src.read(uint2(clamp(x, 0, int(q.sw) - 1), gid.y));
+        acc += w * float2(v.x >> 6, v.y >> 6); ws += w;
+    }
+    tmp[gid.y * q.dw + gid.x] = acc / ws;
+}
+kernel void k_resizeV(device const float2 *tmp [[buffer(1)]], texture2d<ushort, access::write> dst [[texture(1)]],
+                      constant DownP &q [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= q.dw || gid.y >= q.dh) return;
+    float cy = (gid.y + 0.5f) * q.ry - 0.5f, sy = max(q.ry, 1.0f);
+    int y0 = int(ceil(cy - 3.0f * sy)), y1 = int(floor(cy + 3.0f * sy));
+    float2 acc = 0; float ws = 0;
+    for (int y = y0; y <= y1; y++) {
+        float w = lz3((y - cy) / sy);
+        acc += w * tmp[clamp(y, 0, int(q.sh) - 1) * q.dw + gid.x]; ws += w;
+    }
+    float2 o = clamp(rint(acc / ws), 0.0f, 1023.0f);
+    if (q.planes == 1) dst.write(ushort4(ushort(o.x) << 6, 0, 0, 0), gid);
+    else dst.write(ushort4(ushort(o.x) << 6, ushort(o.y) << 6, 0, 0), gid);
+}

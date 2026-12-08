@@ -46,7 +46,11 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("memory.carry"), QStringLiteral("memory.show"),
         // [longtasks] long tasks that answer for themselves, notifications
         QStringLiteral("longtask.status"), QStringLiteral("longtask.control"), QStringLiteral("longtask.estimate"), QStringLiteral("longtask.plan"),
-        QStringLiteral("notify.list"), QStringLiteral("notify.settings")};
+        QStringLiteral("notify.list"), QStringLiteral("notify.settings"),
+        // [sound] a better recording for a take: arrival, alignment, cleaning, the handover, the mix, the card to listen
+        // (the choice itself, sound.use, is the artist's click); removing an export names the candidates first
+        QStringLiteral("sound.arrived"), QStringLiteral("sound.align"), QStringLiteral("sound.clean_voice"), QStringLiteral("sound.handover"),
+        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove")};
     return t;
 }
 

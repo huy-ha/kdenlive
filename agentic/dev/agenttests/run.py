@@ -38,7 +38,8 @@ from editor import Editor  # noqa: E402
 import fixture  # noqa: E402
 
 HANDS_ON = {"trim", "color", "audio", "library", "proposal", "stabilize"}
-DIRECT_TOOLS = {"project.undo_stack", "history.undo_task", "project.save", "audio.mute", "ui.select", "monitor.seek", "monitor.play_range"}
+DIRECT_TOOLS = {"project.undo_stack", "history.undo_task", "project.save", "audio.mute", "ui.select", "monitor.seek", "monitor.play_range",
+                "sound.arrived", "sound.state", "export.remove"}
 CHANGE_TOOLS = {"sequence.trim", "sequence.remove", "sequence.move", "sequence.append", "sequence.create", "grade.set", "grade.apply_option",
                 "audio.set_gain", "audio.normalize", "stabilize.apply"}
 READS = {"project.info", "sequence.list", "sequence.get", "library.get", "library.list", "proposal.list", "task.status"}

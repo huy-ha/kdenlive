@@ -370,6 +370,19 @@ def _picture_ffmpeg(source, grade, out, options, progress, cancel):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def chosen_sound(job, item):
+    """[sound] The sound the artist chose for this take (soundtake.py: the mix or the fully cleaned voice), when it is
+    not the camera's: {use, file, words, aac_kbps}. A cut keeps its programme sound; an unknown library: the camera's."""
+    if job.get('mode') != 'clips' or not job.get('cache'):
+        return None
+    try:
+        import soundtake
+        c = soundtake.chosen(job['cache'], item['clip'])
+    except Exception:          # a broken sound state never stops an export: the camera's sound is used
+        return None
+    return c if c.get('file') else None
+
+
 def render_shot(job, item, out_path, preset, cancel=None, progress=None):
     """One whole graded shot: the picture (make_picture), the original sound re-wrapped (or AAC without gain). Returns seconds."""
     t0 = time.time()
@@ -407,7 +420,15 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', pic[0], '-i', src, '-map', '0:v:0']
         pcm = _pcm_codec(src)
         acodec = _audio_codec(src)
-        if acodec and not acodec.startswith('pcm') and PRESETS[preset]['audio'] == 'pcm' and _whole(item, src):
+        snd = chosen_sound(job, item)
+        if snd:
+            # the artist's chosen sound (already on the camera's timeline, its exact length): untouched for keeping and
+            # master (24-bit PCM, the same samples), AAC at the chosen level for sending
+            cmd[cmd.index(src)] = snd['file']
+            cmd += ['-map', '1:a:0', '-af', 'atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS' % (item['in_s'], item['in_s'] + dur)]
+            cmd += (['-c:a', 'pcm_s24le'] if PRESETS[preset]['audio'] == 'pcm'
+                    else ['-c:a', 'aac', '-b:a', '%dk' % int(snd.get('aac_kbps') or 192)])
+        elif acodec and not acodec.startswith('pcm') and PRESETS[preset]['audio'] == 'pcm' and _whole(item, src):
             # a camera that records compressed sound (a phone's AAC): its own stream, copied untouched
             cmd += ['-map', '1:a:0', '-c:a', 'copy']
         elif pcm:
@@ -435,13 +456,17 @@ def speed_book(job):
     return os.environ.get('KDL_EXPORT_SPEED') or job.get('speed_book') or None
 
 
+def sound_file_ok(sound):
+    return isinstance(sound, dict) and bool(sound.get('file')) and os.path.exists(sound['file'])
+
+
 def _pcm_md5(path, start, dur, codec):
     r = subprocess.run([FFMPEG, '-v', 'error', '-i', path, '-map', '0:a:0', '-af',
                         'atrim=start=%.6f:end=%.6f' % (start, start + dur), '-c:a', codec, '-f', 'md5', '-'], capture_output=True, text=True)
     return r.stdout.strip()
 
 
-def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False):
+def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound=None):
     """Duration, frame count, the frame's shape and size (the source's, de-squeezed), Rec.709 tags, hvc1 (plays in
     QuickTime), the sound identical to the source. One line."""
     p = _probe(out)
@@ -482,8 +507,26 @@ def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False):
         problems.append('%s frames a second instead of the camera\'s %s' % (_rate_words(rate), _rate_words(fps)))
     if abs(dur - want / float(fps)) > 0.05:
         problems.append('it lasts %.2f s instead of %.2f s' % (dur, want / float(fps)))
-    sound = None
+    chosen, sound = sound, None
     pcm = _pcm_codec(src)
+    chosen_line = ''
+    if sound_file_ok(chosen):
+        d = want / float(fps)
+        if a is None:
+            problems.append('the sound is missing')
+        elif untouched:
+            if _pcm_md5(out, 0, d, 'pcm_s24le') != _pcm_md5(chosen['file'], in_s, d, 'pcm_s24le'):
+                problems.append('the sound is not the one you chose, exactly')
+            else:
+                chosen_line = ', %s exactly as made' % chosen['words']
+        else:
+            import audiosync
+            m = audiosync.measure(chosen['file'], out) if in_s == 0 else {'ok': True, 'offset_s': 0.0}
+            if not m['ok'] or abs(m['offset_s']) > 0.002:
+                problems.append('the sound you chose is not in sync in the finished file')
+            else:
+                chosen_line = ', %s in sync (checked)' % chosen['words']
+        pcm = None                         # the camera's sound is not expected
     if pcm and a is None:
         problems.append('the sound is missing')
     elif pcm and untouched:
@@ -499,9 +542,10 @@ def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False):
             problems.append('the sound is not identical to the camera\'s')
     line = ('Checked: all %d frames, %.1f s, its own frame%s, colour right for screens%s%s.' % (
         got, dur, (' (%s)' % shape) if shape else '', ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '',
-        ', the camera\'s sound exactly as recorded' if sound else '')
+        ', the camera\'s sound exactly as recorded' if sound is True else chosen_line)
             if not problems else 'Something is wrong: ' + '; '.join(problems) + '.')
-    return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'sound_identical': sound, 'problems': problems,
+    return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'sound_identical': sound is True, 'problems': problems,
+            'sound': chosen['words'] if sound_file_ok(chosen) else None,
             'fps': _fps_arg(fps), 'frame': shape}
 
 
@@ -899,7 +943,7 @@ def run(job_path):
                 secs = render_shot(job, it, out, job['preset'], cancel, on_progress)
                 sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
                 v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm',
-                           squeeze=sq, half=PRESETS[job['preset']]['half'])
+                           squeeze=sq, half=PRESETS[job['preset']]['half'], sound=chosen_sound(job, it))
                 seg = it['out_s'] - it['in_s']
         except (RuntimeError, OSError) as e:
             if stop['now']:
@@ -913,7 +957,8 @@ def run(job_path):
             break
         work_s, film_s = work_s + secs, film_s + seg
         made_by = LAST.get('engine') or ('render' if job['mode'] == 'cut' else ENGINE)
-        done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out, 'engine': made_by}
+        done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out, 'engine': made_by,
+                     'sound': v.get('sound') or ('the camera\'s sound' if job['mode'] == 'clips' else 'the cut\'s sound')}
         st['engines'] = sorted(set(st.get('engines') or []) | {made_by})
         if v['ok']:
             fast_learn({'speed_book': speed_book(job)})   # fastexport's book learns only from a checked file

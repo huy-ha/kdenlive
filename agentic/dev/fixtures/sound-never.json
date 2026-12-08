@@ -1,0 +1,79 @@
+{
+ "messages": [
+  {
+   "kind": "agent",
+   "text": "Here it is: the same passage in each version."
+  },
+  {
+   "kind": "card",
+   "card": "sound",
+   "state": "live",
+   "payload": {
+    "take": "C0024",
+    "title": "Sound",
+    "subtitle": "C0024 \u00b7 Phone recording.m4a",
+    "versions": [
+     {
+      "key": "camera",
+      "words": "The camera",
+      "file": "/tmp/sound-fixture/1 camera.wav",
+      "seconds": 10.0
+     },
+     {
+      "key": "recording",
+      "words": "The recording, aligned",
+      "file": "/tmp/sound-fixture/2 recording.wav",
+      "seconds": 10.0
+     },
+     {
+      "key": "clean",
+      "words": "The voice cleaned",
+      "file": "/tmp/sound-fixture/3 clean.wav",
+      "seconds": 10.0
+     },
+     {
+      "key": "room",
+      "words": "Cleaned + the room",
+      "file": "/tmp/sound-fixture/4 room.wav",
+      "seconds": 10.0
+     }
+    ],
+    "passage": 61.0,
+    "handoverAt": null,
+    "handoverBack": null,
+    "handoverLine": "The recording never sits still long enough to take over; the camera keeps the sound.",
+    "room": 30,
+    "numbers": {
+     "offset": "starts 43 s after the camera",
+     "drift": "clocks drift 18 ms over the take",
+     "sure": "sure",
+     "background": "background lowered by 38 dB",
+     "loudness": "both sides of the handover within 0.2 dB"
+    },
+    "choice": "",
+    "line": ""
+   },
+   "ui": {}
+  }
+ ],
+ "toolResponses": {
+  "sound.listen": {
+   "ok": true,
+   "result": {
+    "playing": true
+   }
+  },
+  "sound.use": {
+   "ok": true,
+   "result": {}
+  },
+  "sound.handover": {
+   "ok": true,
+   "result": {}
+  },
+  "sound.mix": {
+   "ok": true,
+   "result": {}
+  }
+ }
+}
