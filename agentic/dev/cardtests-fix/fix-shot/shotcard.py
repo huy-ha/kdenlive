@@ -161,6 +161,22 @@ def run(chat, shots):
               ok, (root and root['h'], foot - vp['y'], strip and (strip[0]['y'], strip[0]['h']), vp))
         NUM['card_h_%dx%d' % (w, h)] = root and root['h']
         NUM['room_h_%dx%d' % (w, h)] = foot - vp['y']
+    # ---------------------------------------------------------------- the band: the control row never under "Latest"
+    # messages after the card, then the card shown again as the app reveals one (a tool line / link): the list is held
+    # off its end, the "Latest" band shows; the card's control row ("As shot", "Play", the hint) must stand above it
+    for k in range(8):
+        chat.post_card('notice', {'title': 'A note after the shot', 'text': 'line %d' % k})
+    for (w, h) in ((1512, 945), (1000, 620)):
+        size_window(chat.inst, w, h)
+        chat.qml('(function(v){v.revealCard("%s"); return true})(this)' % cid)
+        time.sleep(1.0)
+        bands = [x for x in chat.find(name='jumpBand') if x.get('visible', True)]
+        row = items(chat, cid, 'shotControls')
+        play = items(chat, cid, 'shotPlay')
+        foot = bands[0]['y'] if bands else None
+        ok = bool(bands and row and play) and row[0]['y'] + row[0]['h'] <= foot and play[0]['y'] + play[0]['h'] <= foot
+        check('band: at %d x %d with "Latest" showing, the shot card\'s control row stands above the band' % (w, h), ok,
+              ('band', foot, 'row', row and (row[0]['y'], row[0]['h']), 'play', play and (play[0]['y'], play[0]['h'])))
     size_window(chat.inst, 1512, 945)
 
     # ---------------------------------------------------------------- look

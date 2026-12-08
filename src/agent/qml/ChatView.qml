@@ -89,7 +89,19 @@ Rectangle {
         if (m.kind === "card" && Tools.obj(m.ui).expanded === false) chat.setCardUi(id, { expanded: true })
         list.stick = false
         list.positionViewAtIndex(i, ListView.Contain)
+        clearOfBand(i)
         flash(id)
+    }
+    // positionViewAtIndex(Contain) knows nothing of the "Latest" band over the list's foot, and un-sticking the list
+    // shows that band: the card's foot (its control row) would sit under it. Scroll on by what the band hides, so the
+    // whole card stands in the clear part (a card taller than that keeps its top in view).
+    function clearOfBand(i) {
+        var it = list.itemAtIndex(i)
+        if (!it) return
+        var clear = list.height - jumpBand.height
+        var foot = it.y - list.contentY + it.height
+        if (foot > clear && it.height <= clear)
+            list.contentY = Math.min(list.contentY + foot - clear, list.endY)
     }
     // VoiceOver hears what arrives (KA-8): a proposal ready to review, a question for the artist, a hands-on panel
     function announceCard(m) {

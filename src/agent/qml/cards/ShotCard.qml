@@ -38,7 +38,7 @@ CardFrame {
             readonly property real picW: Math.min(width, 640 * 16 / 9)
             readonly property real room: card.viewHeight > 0
                 ? card.viewHeight - card.frameChrome - shCtl.implicitHeight - parent.spacing
-                  - (Theme.controlHeight + 2 * Theme.space2) - Theme.space4 - stripHeight - 6
+                  - Theme.space4 - stripHeight - 6
                 : 1e6
             readonly property real picH: Math.max(Theme.controlHeight * 2, Math.min(Math.round(picW * 9 / 16), Math.floor(room)))
             Layout.preferredHeight: picH + stripHeight + 6
@@ -53,6 +53,7 @@ CardFrame {
 
         RowLayout {
             id: shCtl
+            objectName: "shotControls"
             Layout.fillWidth: true
             spacing: Theme.space3
             UiText {
@@ -76,6 +77,7 @@ CardFrame {
                 onClicked: { card.shSteadied = !card.shSteadied; card.saveUi({ steadied: card.shSteadied }); player.forceActiveFocus() }
             }
             Button {
+                objectName: "shotPlay"
                 small: true
                 text: player.playing ? "Pause" : "Play"
                 onClicked: { player.forceActiveFocus(); player.engine.playing = !player.engine.playing }

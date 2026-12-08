@@ -321,7 +321,9 @@ Rectangle {
     property Item _cfView: null
     // the conversation's visible height and what the card's frame takes around its body: a card whose body must be seen
     // whole (a picture with its controls) sizes itself from these (0 = not in a conversation)
-    readonly property real viewHeight: _cfView ? _cfView.height : 0
+    // (the part clear of the "Latest" band: the list's bottomMargin is that band's height, kept whether it shows or not,
+    // so a card never changes size when the band comes and goes)
+    readonly property real viewHeight: _cfView ? _cfView.height - _cfView.bottomMargin : 0
     readonly property real frameChrome: (showHeader ? bar.height : 0) + 2 * bodyPadding
     readonly property bool inView: {
         if (!visible) return false

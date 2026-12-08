@@ -2671,3 +2671,9 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    above 30 % (shots sized from the speed book: the slower way's 1.6x squeezed take measured 189 % and 237 %) is a plain
    range ("5.2–36 MB") and the line says the sizes are rough; the export card says "roughly" instead of a percentage.
    Check: `tooltests/sizewords.py` (slower and clips: every row timed, no percentage above 30, ranges).
+3. **No control under the "Latest" band.** A card shown by `revealCard` (a tool line, a link) was placed with
+   `positionViewAtIndex(Contain)`, which knows nothing of the band that un-sticking the list then shows: the shot card's
+   control row sat exactly under it. `ChatView.clearOfBand` scrolls on by what the band hides; `CardFrame.viewHeight` is
+   the list's clear height (its height less `bottomMargin`, the band's height whether it shows or not, so cards never
+   resize as the band comes and goes) and the shot card fits from it. Check: `shotcard.py` "band" at 1512x945 and
+   1000x620 (before the fix: the row's top at the band's top, 811 / 486; after: 26 px above it).
