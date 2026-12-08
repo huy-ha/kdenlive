@@ -29,10 +29,16 @@ OUT/bin with native/build.sh (the same command agentic/dev/build.sh bundle runs)
   cancel     both engines stop within 1.5 s of a cancel, raise Cancelled and leave no file behind
   estimate   with no measurement the lab numbers are used; after one export the same kind is estimated from it
              ('measured') and the next export's wall time lies inside the stated range (size too)
+  prerender  (segment cache, segment_frames=48) prerender fills the cache / has nothing to do the second time; an
+             export from it passes the checks with the same frames as an uncached export; joins: one pts step, a
+             keyframe at every join, a clean full decode; a white-balance change re-renders only the segments it
+             touches; a 960x540 + AAC deliverable straight from the camera file; the quick size estimate (within 30 %,
+             instant the second time, exact after an export); eviction
 Writes OUT/exportspeed.json (every number). Exit code 0 when every check passed.
 """
 import argparse
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -254,6 +260,73 @@ def robustness(fx, out, s422, grade, look, base, book):
     shutil.rmtree(rdir, ignore_errors=True)
 
 
+def prerender_checks(fx, out, s422, grade, look, wb, base):
+    """[exportspeed2] the segment cache (pre-render) and the direct smaller deliverable"""
+    cdir = os.path.join(out, 'prerender')
+    shutil.rmtree(cdir, ignore_errors=True)
+    opts = dict(base, cache=True, cache_dir=cdir, segment_frames=48, record=False)
+    p = fx.plan_clip(s422, grade, look, None, wb, opts)
+    nseg = len(fx.segments(p))
+    pr = fx.prerender(p)
+    check('prerender fills the cache', pr['complete'] and pr['rendered'] == nseg == 3 and pr['reused'] == 0, json.dumps(pr))
+    pr2 = fx.prerender(fx.plan_clip(s422, grade, look, None, wb, opts))
+    check('prerender again: nothing to do', pr2['rendered'] == 0 and pr2['reused'] == nseg, json.dumps(pr2))
+    r1 = fx.run(fx.plan_clip(s422, grade, look, None, wb, opts), os.path.join(out, 'pre_warm.mov'))
+    ru = fx.run(fx.plan_clip(s422, grade, look, None, wb, dict(base, record=False)), os.path.join(out, 'pre_ref.mov'))
+    fw, fr = frames_y(fx, r1['out']), frames_y(fx, ru['out'])
+    per = [float(np.abs(x - y).mean()) for x, y in zip(fw, fr)]
+    check('export from the cache', r1['checks']['pass'] and r1['checks']['audio_identical'] is True and r1['segments_reused'] == nseg
+          and len(fw) == len(fr) == p.frames and max(per) < 1.5,
+          'reused %d, %d / %d frames, worst frame mean difference %.2f codes (codec noise)' % (r1['segments_reused'], len(fw), len(fr), max(per)))
+    # joins: timestamps continuous, a keyframe at every join, the whole file decodes
+    r = subprocess.run([fx.FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts,flags', '-of', 'json', r1['out']],
+                       capture_output=True, text=True)
+    pk = json.loads(r.stdout)['packets']
+    pts = sorted(int(x['pts']) for x in pk)
+    steps = set(b - a for a, b in zip(pts, pts[1:]))
+    keys = {i for i, x in enumerate(pk) if 'K' in x['flags']}
+    dec = subprocess.run([fx.FFMPEG, '-v', 'error', '-xerror', '-i', r1['out'], '-f', 'null', '-'], capture_output=True, text=True)
+    check('cache joins', len(steps) == 1 and {48, 96} <= keys and dec.returncode == 0 and not dec.stderr.strip(),
+          'pts steps %s, keyframes at joins %s' % (sorted(steps), {48, 96} <= keys))
+    # a white-balance change after 3 s re-renders only the segments it touches
+    wb2 = json.loads(json.dumps(wb))
+    wb2['times'], wb2['pos'] = [0.0, 2.0, 4.2, 5.0], [0.0, 1.3, 1.9, 2.0]
+    p2 = fx.plan_clip(s422, grade, look, None, wb2, opts)
+    w0, w1 = fx._weights(wb, 3, 0.0, p.fps, p.frames), fx._weights(wb2, 3, 0.0, p.fps, p.frames)
+    first = next(i for i, (x, y) in enumerate(zip(w0, w1)) if x != y)
+    r2 = fx.run(p2, os.path.join(out, 'pre_tweak.mov'))
+    check('small change re-renders only its segments', r2['checks']['pass'] and r2['segments_reused'] == first // 48 >= 1,
+          'first changed frame %d, reused %d of %d' % (first, r2['segments_reused'], nseg))
+    # a smaller deliverable straight from the camera file, AAC sound
+    ph = fx.plan_clip(s422, grade, look, None, wb, dict(opts, size=(960, 540), bitrate=1500000, audio='aac', audio_bitrate=96000))
+    rh = fx.run(ph, os.path.join(out, 'pre_small.mov'))
+    ok = rh['checks']['pass'] and rh['checks']['tags']['width'] == 960 and rh['checks']['tags']['height'] == 540
+    # its picture against the full-size export scaled down by ffmpeg (lanczos): only codec noise apart
+    ps = subprocess.run([fx.FFMPEG, '-hide_banner', '-i', rh['out'], '-i', r1['out'], '-filter_complex',
+                         '[1:v]scale=960:540:flags=lanczos,format=yuv420p10le[r];[0:v]format=yuv420p10le[a];[a][r]psnr', '-f', 'null', '-'],
+                        capture_output=True, text=True).stderr
+    m = re.search(r'PSNR y:([0-9.]+)', ps)
+    check('small deliverable', ok and m and float(m.group(1)) > 38, '%s, PSNR Y vs scaled full size %s dB' % (rh['checks']['fail'], m.group(1) if m else '?'))
+    # quick size estimate: pieces of the clip at the asked setting, within its stated spread of a real export (6 s
+    # synthetic clip: 4 pieces of 24 frames); asked again: instant from the size book; after an export: its real size
+    pe = fx.plan_clip(s422, grade, look, None, None, dict(opts, size_book=True))
+    e1 = fx.estimate_size(pe, pieces=4, piece_frames=24)
+    e2 = fx.estimate_size(fx.plan_clip(s422, grade, look, None, None, opts), pieces=4, piece_frames=24)
+    re_ = fx.run(fx.plan_clip(s422, grade, look, None, None, opts), os.path.join(out, 'pre_size.mov'))
+    e3 = fx.estimate_size(fx.plan_clip(s422, grade, look, None, None, opts))
+    err = e1['bytes'] / re_['bytes'] - 1
+    check('size estimate', abs(err) < 0.3 and e1['audio_bytes'] > 0 and e2['basis'] == 'size book' and e2['seconds'] < 0.5
+          and e3['basis'] == 'measured export' and abs(e3['bytes'] / re_['bytes'] - 1) < 0.02,
+          'estimate %.2f MB (%.2f..%.2f) in %.1f s, real %.2f MB (%+.1f %%); again: %s in %.2f s; after the export: %s' % (
+              e1['bytes'] / 1e6, e1['bytes_low'] / 1e6, e1['bytes_high'] / 1e6, e1['seconds'], re_['bytes'] / 1e6, 100 * err,
+              e2['basis'], e2['seconds'], e3['basis']))
+    # eviction: a budget of 0 GB empties the cache
+    fx._evict(cdir, 0.0)
+    left = sum(len(f) for _, _, f in os.walk(cdir))
+    check('cache eviction', left == 0, '%d files left' % left)
+    shutil.rmtree(cdir, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
@@ -285,7 +358,8 @@ def main():
     honey = json.loads(json.dumps(look_nograin))
     honey['spatial']['glow'].update(threshold=0.55, radius=28, amount=0.28)  # the honey look's glow (a wide one)
     work = os.path.join(out, 'work')
-    base = {'speed_book': book, 'work': work}
+    # the checks above the pre-render ones measure rendering: no segment cache (it is checked on its own below)
+    base = {'speed_book': book, 'work': work, 'cache': False}
     wb = {'nodes': [{'neutral': [-0.02, 0.01]}, {'neutral': [0.0, 0.0]}, {'neutral': [0.03, -0.015]}],
           'times': [0.0, 2.0, 5.0], 'pos': [0.0, 1.3, 2.0]}
 
@@ -403,6 +477,7 @@ def main():
     check('speed book updated', n_book >= 4, '%d samples in %s' % (n_book, book))
 
     robustness(fx, out, s422, grade, look, base, book)
+    prerender_checks(fx, out, s422, grade, look_nograin, wb, base)
 
     for f in os.listdir(out):
         if f.endswith('.mov') and f not in ('syn422.mov',):

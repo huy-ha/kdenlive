@@ -48,10 +48,21 @@ API (all paths absolute; nothing is written outside `out`'s folder and `options[
       (scaled by pixel count when only another format was measured), else the lab numbers of 2026-12-05 (seeds).
   probe(source) -> {'width', 'height', 'codec', 'pix_fmt', 'color_range', 'fps', 'frames', 'duration_s', 'audio', ...}
   native_tool() -> path of gradeexport or None.
+  prerender(plan, progress=None, cancel=None, workers=2, pause=None) -> {'segments', 'rendered', 'reused', 'complete', ...}
+      fill the pre-render cache (whole clips, metal engine) at background priority; stops on battery, on cancel or
+      when pause() returns True; run() of the same plan then renders only the missing segments and joins (seconds).
+      options: cache (True), cache_dir (KDL_PRERENDER or ~/Library/Caches/kdenlive/agentic/prerender), cache_gb (20,
+      least recently used segments evicted; never leaves less than 20 GB free), segment_frames (240)
+  estimate_size(plan) -> {'bytes', 'bytes_low', 'bytes_high', 'video_bytes', 'audio_bytes', 'basis', 'seconds'}
+      the file size in seconds: short pieces encoded at the asked setting, scaled by the camera file's own bits;
+      remembered per film (size book), corrected by the film's real exports
+  options size (w, h): a smaller deliverable straight from the camera file (GPU lanczos3, same pass); bitrate (bits/s
+      instead of quality); audio 'copy' (default) | 'aac' with audio_bitrate (96000)
 
 Command line (for people and checks):
   fastexport.py export SRC OUT --grade G.json [--look L] [--strength S] [--wb WB.json] [--engine E] [--ss T --t D]
                 [--quality Q] [--best-encode] [--work DIR] [--speed-book P] [--no-record]
+                [--size WxH] [--bitrate BPS] [--aac BPS] [--no-cache] [--cache-dir D] [--prerender] [--size-only]
   fastexport.py estimate --duration S [--src SRC | --format "3840x2160 hevc yuv422p10le"] [--look L] [--engine E]
 """
 import copy
@@ -339,6 +350,13 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, bool(dn),
                               'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
     p.canvas = (cw, ch)
+    # [exportspeed2] a smaller deliverable made directly from the camera file in the same GPU pass (no second pass):
+    # size (w, h) scaled on the GPU (lanczos3), bitrate (bits/s; None = the quality setting), audio 'copy' | 'aac'
+    sz = o.get('size')
+    p.out_size = tuple(int(v) for v in sz) if sz else (cw, ch)
+    p.bitrate = int(o['bitrate']) if o.get('bitrate') else None
+    p.audio_mode = o.get('audio', 'copy')
+    p.audio_bitrate = int(o.get('audio_bitrate') or 96000)
     p.kind = look_kind(lk, p.wb_nodes)
     # [export] what else costs time per frame on the ffmpeg chain: denoise (high ISO) and the steady white balance; the
     # speed book keeps them apart so an estimate for a denoised shot is not taken from clean ones
@@ -360,6 +378,8 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         reasons.append('the source is video range')
     if (cw, ch) != (info['width'], info['height']) or cw % 8 or ch % 8:
         reasons.append('the canvas differs from the source size')
+    if p.out_size != (cw, ch) and (want == 'ffmpeg' or tool is None):
+        reasons.append('a smaller deliverable needs the native exporter')
     cfg = parse_graph(p.chain.replace('LUTPLACEHOLDER', '/x.cube'))
     if cfg is None:
         reasons.append('the chain uses a step the native path does not have')
@@ -431,6 +451,20 @@ def metal_config(p, luts):
                 'glow_scale': glow_scale(p, cfg)})
     if p.fast_encode:
         cfg['vt_props'] = {'PrioritizeEncodingSpeedOverQuality': True}
+    if p.out_size != p.canvas:
+        cfg['primary'] = False
+        cfg['out2'] = dict({'width': p.out_size[0], 'height': p.out_size[1]},
+                           **({'bitrate': p.bitrate} if p.bitrate else {'quality': p.quality / 100.0}))
+    elif p.bitrate:
+        cfg['vt_props'] = dict(cfg.get('vt_props') or {}, AverageBitRate=p.bitrate)
+    return cfg
+
+
+def _set_out(cfg, path):
+    """gradeexport writes the full-size picture to 'out', a smaller deliverable to out2.path"""
+    cfg = dict(cfg, out=path)
+    if cfg.get('out2'):
+        cfg['out2'] = dict(cfg['out2'], path=path)
     return cfg
 
 
@@ -553,7 +587,11 @@ def run(p, out, progress=None, cancel=None):
     res = {'out': out, 'engine': p.engine, 'frames': p.frames, 'duration_s': round(p.duration_s, 3), 'seconds': round(el, 2),
            'realtime': round(p.duration_s / el, 3), 'bytes': size, 'mbps': round(size * 8 / max(p.duration_s, 1e-3) / 1e6, 1),
            'checks': checks, 'estimate': p.estimate, 'reasons': p.reasons, 'kind': p.kind, 'quality': p.quality, 'fast_encode': p.fast_encode}
-    if p.options.get('record', True):
+    res['segments_reused'] = getattr(p, 'reused_segments', 0)
+    if p.engine == 'metal' and p.options.get('size_book', True):
+        record_size(p, out)
+    # an export made (partly) of pre-rendered segments says nothing about the speed of rendering
+    if p.options.get('record', True) and not res['segments_reused']:
         SpeedBook(p.options.get('speed_book')).add(res, p)
     return res
 
@@ -601,6 +639,13 @@ def _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel):
 
 def _run_metal(p, luts, work, name, part, temps, counter, t0, progress, cancel):
     base = metal_config(p, luts)
+    if _cache_ok(p):
+        vids = _render_segments(p, base, cache_dir(p), counter, t0, progress, cancel, workers=int(p.options.get('parallel', 2)))
+        if progress:
+            progress({'stage': 'finishing', 'frames_done': p.frames, 'frames_total': p.frames, 'fps': 0.0, 'seconds_left': 2.0, 'engine': p.engine})
+        _join(p, vids, work, name, part, temps, cancel)
+        _evict(os.path.dirname(cache_dir(p)), float(p.options.get('cache_gb', CACHE_GB)))
+        return
     nseg = max(1, int(p.options.get('parallel', 2))) if p.duration_s >= float(p.options.get('split_min', 20.0)) else 1
     nfr = p.frames
     f0 = math.ceil(p.ss * p.fps - 1e-6)
@@ -612,7 +657,7 @@ def _run_metal(p, luts, work, name, part, temps, counter, t0, progress, cancel):
     vids, procs = [], []
     counter[:] = [0] * nseg
     for k in range(nseg):
-        cfg = dict(base, out=os.path.join(work, '%s.v%d.mov' % (name, k)))
+        cfg = _set_out(base, os.path.join(work, '%s.v%d.mov' % (name, k)))
         if nseg > 1:
             cfg['seg'] = [borders[k], borders[k + 1]]
         cfgp = os.path.join(work, '%s.%d.json' % (name, k))
@@ -641,10 +686,16 @@ def _run_metal(p, luts, work, name, part, temps, counter, t0, progress, cancel):
         raise ExportError('the native exporter failed:\n' + _err_text(bad))
     if progress:
         progress({'stage': 'finishing', 'frames_done': nfr, 'frames_total': nfr, 'fps': 0.0, 'seconds_left': 1.0, 'engine': p.engine})
-    if nseg > 1:
+    _join(p, vids, work, name, part, temps, cancel)
+
+
+def _join(p, vids, work, name, part, temps, cancel):
+    """picture file(s) (stream copy, concat demuxer: every piece starts on a keyframe) + the camera sound + metadata"""
+    nfr = p.frames
+    if len(vids) > 1:
         lst = os.path.join(work, '%s.concat.txt' % name)
         with open(lst, 'w') as f:
-            f.write(''.join("file '%s'\n" % v for v in vids))
+            f.write(''.join("file '%s'\n" % v.replace("'", "'\\''") for v in vids))
         temps.append(lst)
         vin = ['-f', 'concat', '-safe', '0', '-i', lst]
     else:
@@ -652,18 +703,445 @@ def _run_metal(p, luts, work, name, part, temps, counter, t0, progress, cancel):
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y'] + vin
     if p.partial:
         cmd += ['-ss', '%.4f' % p.ss, '-t', '%.4f' % p.t]
-    cmd += ['-i', p.source, '-map', '0:v', '-map', '1:a:0?', '-c', 'copy', '-tag:v', 'hvc1',
+    acodec = ['-c:a', 'aac', '-b:a', str(p.audio_bitrate)] if p.audio_mode == 'aac' else []
+    asrc = p.source
+    if acodec and _cache_ok(p) and p.info['audio']:
+        asrc, acodec = _aac_conform(p), []          # the clip's AAC sound, made once (pre-render) and stream-copied
+    # faststart only for small deliverables: for a multi-GB master it rewrites the whole file a second time
+    fast = '+faststart' if p.options.get('faststart', p.out_size != p.canvas) else ''
+    cmd += ['-i', asrc] if asrc != p.source else []
+    cmd += ['-i', p.source, '-map', '0:v', '-map', '1:a:0?', '-c', 'copy'] + acodec + ['-tag:v', 'hvc1',
             '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
-            '-map_metadata', '1', '-map_metadata:s:v', '1:s:v:0'] + \
-        (['-map_metadata:s:a', '1:s:a:0'] if p.info['audio'] else []) + [
-            '-movflags', '+faststart+write_colr', part]
+            '-map_metadata', str(len(cmd_inputs(cmd))), '-map_metadata:s:v', '%d:s:v:0' % (len(cmd_inputs(cmd)))] + \
+        (['-map_metadata:s:a', '%d:s:a:0' % (len(cmd_inputs(cmd)))] if p.info['audio'] else []) + [
+            '-movflags', fast + '+write_colr', part]
     pr = _popen(cmd, [0], 0, '')
-    bad = _watch([pr], [nfr], nfr, t0, p, None, cancel)
+    bad = _watch([pr], [nfr], nfr, time.time(), p, None, cancel)
     for f in temps[1:]:
         if os.path.exists(f):
             os.remove(f)
     if bad is not None:
         raise ExportError('joining the sound failed:\n' + _err_text(bad))
+
+
+def cmd_inputs(cmd):
+    return [x for i, x in enumerate(cmd) if i and cmd[i - 1] == '-i']
+
+
+def _aac_conform(p):
+    """the whole clip's sound as AAC at p.audio_bitrate, made once per clip and kept with its pre-render segments"""
+    cdir = cache_dir(p)
+    os.makedirs(cdir, exist_ok=True)
+    path = os.path.join(cdir, 'sound-aac-%d.m4a' % p.audio_bitrate)
+    if not os.path.exists(path):
+        tmp = path + '.tmp.m4a'
+        r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', p.source, '-map', '0:a:0', '-c:a', 'aac',
+                            '-b:a', str(p.audio_bitrate), tmp], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise ExportError('making the AAC sound failed: ' + r.stderr[-500:])
+        os.replace(tmp, path)
+    os.utime(path)
+    return path
+
+
+# ------------------------------------------------------------------------------------ pre-render (segment cache)
+# [exportspeed2] The picture of a whole-clip export is made of independent segments of SEG_FRAMES frames on a fixed
+# grid of the camera file (a multiple of the camera's 24-frame keyframe interval and of the 12-frame GOP: every segment
+# starts on a keyframe, so joined segments are the same frames as one long encode). Each segment file is keyed by a
+# hash of everything that changes its picture or its bits: the tool and kernel files, the camera file (path, size,
+# mtime), the LUT files' contents, the look / encoder parameters, the white-balance weights of that segment's frames,
+# the output size and bit rate. prerender() fills the cache in the background; an export then renders only the
+# missing segments and joins (stream copy). A change of a white-balance / exposure node re-renders only the segments
+# whose weights changed; a look change (new LUT) re-renders all.
+SEG_FRAMES = 240
+RUN_SEGMENTS = 12          # segments rendered by one encoder session in one go (~2 min of film at 4K)
+CACHE_GB = 20.0
+
+
+def default_cache():
+    return os.environ.get('KDL_PRERENDER') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/prerender')
+
+
+def _cache_ok(p):
+    return p.engine == 'metal' and not p.partial and p.options.get('cache', True) is not False
+
+
+def cache_dir(p):
+    st = os.stat(p.source)
+    clip = hashlib.sha1(('%s|%d|%d' % (os.path.realpath(p.source), st.st_size, int(st.st_mtime))).encode()).hexdigest()[:12]
+    return os.path.join(os.path.abspath(p.options.get('cache_dir') or default_cache()), '%s-%s' % (
+        re.sub(r'[^A-Za-z0-9_-]', '_', os.path.splitext(os.path.basename(p.source))[0]), clip))
+
+
+_FILE_SHA = {}
+
+
+def _file_sha(path):
+    st = os.stat(path)
+    k = (path, st.st_size, st.st_mtime)
+    if k not in _FILE_SHA:
+        h = hashlib.sha1()
+        with open(path, 'rb') as f:
+            for b in iter(lambda: f.read(1 << 20), b''):
+                h.update(b)
+        _FILE_SHA[k] = h.hexdigest()
+    return _FILE_SHA[k]
+
+
+def segments(p):
+    """[(first frame, end frame)] of the whole clip on the fixed grid"""
+    n, k = p.frames, int(p.options.get('segment_frames') or SEG_FRAMES)
+    if k % 24:
+        raise ExportError('segment_frames must be a multiple of 24 (the keyframe / GOP grid)')
+    return [(a, min(a + k, n)) for a in range(0, n, k)]
+
+
+def _seg_key(p, base, a, b):
+    tool_dir = os.path.dirname(p.tool)
+    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't')}
+    rec = {'tool': _file_sha(p.tool), 'kernels': _file_sha(os.path.join(tool_dir, 'Kernels.metal')),
+           'luts': [_file_sha(x) for x in base['luts']], 'cfg': fixed, 'range': [a, b],
+           'weights': base['weights'][a:b] if base.get('weights') else None, 'v': 1}
+    return hashlib.sha1(json.dumps(rec, sort_keys=True, default=str).encode()).hexdigest()[:20]
+
+
+def _on_battery():
+    try:
+        return 'Battery Power' in subprocess.run(['/usr/bin/pmset', '-g', 'batt'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _render_segments(p, base, cdir, counter, t0, progress, cancel, workers=2, background=False, pause=None):
+    """Render the missing segments (several encoder sessions pull from one queue); returns all segment paths in order.
+    background: low priority (taskpolicy -b: background QoS, the GPU / media engines yield to the app), stops between
+    segments on battery or when pause() says the artist is working."""
+    os.makedirs(cdir, exist_ok=True)
+    fps = float(p.fps)
+    segs = segments(p)
+    paths, todo = [], []
+    for i, (a, b) in enumerate(segs):
+        path = os.path.join(cdir, '%06d-%06d-%s.mov' % (a, b, _seg_key(p, base, a, b)))
+        paths.append(path)
+        if os.path.exists(path):
+            os.utime(path)                      # recently used (eviction is least recently used first)
+        else:
+            todo.append((i, a, b, path))
+    done_frames = sum(b - a for a, b in segs) - sum(b - a for _, a, b, _ in todo)
+    p.reused_segments, p.rendered_segments = len(segs) - len(todo), len(todo)
+    # contiguous runs of missing segments, at most RUN_SEGMENTS each: one gradeexport process renders a run, writing
+    # one file per segment (no per-segment process start-up: notebook X5)
+    # foreground: as few runs as there are workers (an export with nothing cached = the uncached export's two halves);
+    # background: short runs, so that a stop loses little
+    per = RUN_SEGMENTS if background else max(1, math.ceil(len(todo) / max(1, workers)))
+    runs = []
+    for item in todo:
+        if runs and runs[-1][-1][0] == item[0] - 1 and len(runs[-1]) < per:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    counter[:] = [done_frames] + [0] * len(runs)
+    q = list(runs)
+    lock = threading.Lock()
+    errors, procs = [], []
+
+    def worker():
+        while True:
+            with lock:
+                if not q or errors or _is_cancelled(cancel):
+                    return
+                if background and (_on_battery() or (pause and pause())):
+                    return
+                run_ = q.pop(0)
+            a, b = run_[0][1], run_[-1][2]
+            tmps = [x[3] + '.%d.tmp.mov' % os.getpid() for x in run_]
+            cfg = _set_out(base, tmps[0])
+            key = 'out2' if cfg.get('out2') else 'out'
+            # one encoder pipeline for the run, one file per segment (switched between frames, gradeexport "parts")
+            cfg['parts'] = [{'frames': x[2] - x[1], key: t} for x, t in zip(run_, tmps)]
+            cfg['seg'] = [max((a - 0.5) / fps, 0.0), (b - 0.5) / fps if b < p.frames else (b + 0.5) / fps]
+            cfgp = tmps[0] + '.json'
+            with open(cfgp, 'w') as f:
+                json.dump(cfg, f)
+            cmd = ([] if not background else ['/usr/sbin/taskpolicy', '-b']) + [p.tool, cfgp]
+            k = 1 + runs.index(run_)
+            pr = _popen(cmd, counter, k, 'metal')
+            with lock:
+                procs.append(pr)
+            pr.wait()
+            time.sleep(0.05)
+            os.remove(cfgp)
+            summ = next((json.loads(x) for x in reversed(pr._lines) if x.startswith('{"frames"')), {})
+            ok = pr.returncode == 0 and summ.get('frames') == b - a and all(os.path.exists(t) for t in tmps)
+            # every segment file must hold exactly its frames (cheap: packet count from the index)
+            ok = ok and all(_frames_of(t) == x[2] - x[1] for x, t in zip(run_, tmps))
+            if ok:
+                for x, t in zip(run_, tmps):
+                    os.replace(t, x[3])
+            for t in tmps:
+                if os.path.exists(t):
+                    os.remove(t)
+            if ok:
+                counter[k] = b - a
+            else:
+                if not _is_cancelled(cancel):
+                    with lock:
+                        errors.append(_err_text(pr) or 'segments %d..%d: wrong frame count' % (a, b))
+                return
+
+    ths = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, min(workers, len(runs))))]
+    for t in ths:
+        t.start()
+    last = 0.0
+    while any(t.is_alive() for t in ths):
+        if _is_cancelled(cancel):
+            for pr in list(procs):
+                if pr.poll() is None:
+                    pr.terminate()
+        now = time.time()
+        if progress and now - last >= 0.25:
+            done = min(sum(counter), p.frames)
+            el = max(now - t0, 1e-3)
+            rate = (done - done_frames) / el
+            left = (p.frames - done) / rate + 1.0 if rate > 0 else p.estimate['seconds']
+            progress({'stage': 'picture', 'frames_done': done, 'frames_total': p.frames, 'fps': round(rate, 1),
+                      'seconds_left': round(max(left, 0.0), 1), 'engine': p.engine, 'segments_reused': len(segs) - len(todo)})
+            last = now
+        time.sleep(0.05)
+    if _is_cancelled(cancel):
+        raise Cancelled()
+    if errors:
+        raise ExportError('the native exporter failed:\n' + errors[0])
+    if not all(os.path.exists(x) for x in paths):
+        raise Cancelled()                       # background run stopped (battery / artist working)
+    return paths
+
+
+def _frames_of(path):
+    r = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=nb_frames',   # from the index
+                        '-of', 'csv=p=0', path], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip())
+    except ValueError:
+        return -1
+
+
+def _evict(root, budget_gb):
+    """Least recently used segment files go first until the cache is under budget_gb; also never let it eat the
+    last 20 GB of the disk."""
+    if not os.path.isdir(root):
+        return
+    files = []
+    for d, _, ns in os.walk(root):
+        for n in ns:
+            f = os.path.join(d, n)
+            if n.endswith('.tmp.mov'):
+                continue
+            st = os.stat(f)
+            files.append((st.st_mtime, st.st_size, f))
+    total = sum(x[1] for x in files)
+    free = shutil.disk_usage(root).free
+    limit = min(budget_gb * 1e9, total + max(free - 20e9, 0))
+    for mt, size, f in sorted(files):
+        if total <= limit:
+            break
+        os.remove(f)
+        total -= size
+
+
+def prerender(p, progress=None, cancel=None, workers=2, pause=None):
+    """Fill the segment cache for plan p (whole clip, metal engine) at low priority. Returns
+    {'segments', 'rendered', 'reused', 'seconds', 'complete'}. Safe to stop at any time (cancel / battery / pause):
+    finished segments stay, a half-made one is removed."""
+    if not _cache_ok(p):
+        raise ExportError('only whole-clip exports on the native exporter can be pre-rendered')
+    work = p.work or default_work()
+    os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
+    luts = _bake(p, work, {})
+    base = metal_config(p, luts)
+    cdir = cache_dir(p)
+    t0 = time.time()
+    before = [s for s in segments(p)]
+    have0 = sum(1 for a, b in before if os.path.exists(os.path.join(cdir, '%06d-%06d-%s.mov' % (a, b, _seg_key(p, base, a, b)))))
+    complete = True
+    try:
+        if p.audio_mode == 'aac' and p.info['audio']:
+            _aac_conform(p)
+        _render_segments(p, base, cdir, [0], t0, progress, cancel, workers=workers, background=True, pause=pause)
+    except Cancelled:
+        complete = False
+    _evict(os.path.dirname(cdir), float(p.options.get('cache_gb', CACHE_GB)))
+    have1 = sum(1 for a, b in before if os.path.exists(os.path.join(cdir, '%06d-%06d-%s.mov' % (a, b, _seg_key(p, base, a, b)))))
+    return {'segments': len(before), 'reused': have0, 'rendered': have1 - have0, 'seconds': round(time.time() - t0, 2),
+            'complete': complete and have1 == len(before), 'cache': cdir}
+
+
+# ------------------------------------------------------------------------------------------ quick size estimate
+# [exportspeed2] "how big will it be" in seconds, per film, look, size, quality / bit rate and sound choice:
+# encode PIECES short pieces spread over the clip with the real exporter at the asked setting, and scale each to the
+# slice of the clip it stands for by the CAMERA file's own bits in that slice (the source bit rate is a free, exact
+# complexity scan: read from the MP4 sample-size table, no decoding). Results go to a per-film size book next to the
+# pre-render cache: the same question again is instant, and real exports record their actual size against the
+# estimate so later estimates of that film are corrected.
+SIZE_PIECES, SIZE_PIECE_FRAMES = 8, 72
+
+
+def _size_key(p, base):
+    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't')}
+    st = os.stat(p.source)
+    rec = {'src': [os.path.realpath(p.source), st.st_size, int(st.st_mtime)], 'luts': [_file_sha(x) for x in base['luts']],
+           'cfg': fixed, 'weights': hashlib.sha1(json.dumps(base.get('weights')).encode()).hexdigest(), 'ss': p.ss, 't': p.t}
+    return hashlib.sha1(json.dumps(rec, sort_keys=True, default=str).encode()).hexdigest()[:20]
+
+
+class SizeBook:
+    """per film: {key: {'video_bytes', 'low', 'high', 'when', 'actual'?}} and the film's correction factor"""
+
+    def __init__(self, p):
+        self.path = os.path.join(cache_dir(p), 'sizebook.json')
+
+    def load(self):
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) and isinstance(d.get('entries'), dict) else {'entries': {}}
+        except (OSError, ValueError):
+            return {'entries': {}}
+
+    def save(self, d):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + '.tmp%d' % os.getpid()
+        with open(tmp, 'w') as f:
+            json.dump(d, f, indent=0)
+        os.replace(tmp, self.path)
+
+    def correction(self, d):
+        r = [e['actual'] / e['est_raw'] for e in d['entries'].values() if e.get('actual') and e.get('est_raw')]
+        return float(np.median(r)) if r else 1.0, len(r)
+
+
+def _audio_bytes(p):
+    if not p.info['audio']:
+        return 0
+    if p.audio_mode == 'aac':
+        return int(p.audio_bitrate * p.duration_s / 8)
+    return int((p.info['audio'].get('bps') or 0) * p.duration_s / 8)
+
+
+def estimate_size(p, pieces=None, piece_frames=None, workers=2, cancel=None):
+    """Projected file size of plan p in seconds (Metal engine). Returns {'bytes', 'bytes_low', 'bytes_high',
+    'video_bytes', 'audio_bytes', 'basis', 'seconds' (cost of this estimate), 'pieces'}."""
+    t0 = time.time()
+    work = p.work or default_work()
+    os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
+    luts = _bake(p, work, {})
+    base = metal_config(p, luts)
+    if p.partial:
+        base = dict(base)
+    key = _size_key(p, base)
+    book = SizeBook(p)
+    d = book.load()
+    aud = _audio_bytes(p)
+    e = d['entries'].get(key)
+    if e and e.get('actual'):
+        v = e['actual']
+        return {'bytes': v + aud, 'bytes_low': v + aud, 'bytes_high': v + aud, 'video_bytes': v, 'audio_bytes': aud,
+                'basis': 'measured export', 'seconds': round(time.time() - t0, 2), 'pieces': 0}
+    corr, ncorr = book.correction(d)
+    if e and e.get('est_raw'):
+        v = e['est_raw'] * corr
+        lo, hi = e['low'] * corr, e['high'] * corr
+        return {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v),
+                'audio_bytes': aud, 'basis': 'size book', 'seconds': round(time.time() - t0, 2), 'pieces': 0}
+    fps = float(p.fps)
+    f0 = math.ceil(p.ss * fps - 1e-6)
+    n = p.frames
+    src = np.ones(n)
+    k = int(pieces or SIZE_PIECES)
+    pf = int(piece_frames or SIZE_PIECE_FRAMES)
+    k = max(1, min(k, n // pf))
+    # piece i: centre of slice i, on the 24-frame keyframe grid of the camera file
+    jobs = []
+    for i in range(k):
+        s0, s1 = i * n // k, (i + 1) * n // k
+        a = f0 + max(s0, min(s1 - pf, ((s0 + s1) // 2 - pf // 2 + f0) // 24 * 24 - f0))
+        a = max(a, f0)
+        jobs.append((i, s0, s1, a, min(a + pf, f0 + n)))
+    out_b = {}
+    lock = threading.Lock()
+    q = list(jobs)
+    cdir = os.path.join(work, 'sizeprobe')
+    os.makedirs(cdir, exist_ok=True)
+
+    def worker():
+        while True:
+            with lock:
+                if not q or _is_cancelled(cancel):
+                    return
+                i, s0, s1, a, b = q.pop(0)
+            tmp = os.path.join(cdir, '%s.%d.mov' % (key, i))
+            cfg = _set_out(base, tmp)
+            ss0 = f0 / fps
+            cfg['seg'] = [max((a - 0.5) / fps, ss0), (b - 0.5) / fps]
+            cfgp = tmp + '.json'
+            with open(cfgp, 'w') as f:
+                json.dump(cfg, f)
+            r = subprocess.run([p.tool, cfgp], capture_output=True, text=True)
+            os.remove(cfgp)
+            if r.returncode == 0:
+                r2 = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=size', '-of', 'csv=p=0', tmp],
+                                    capture_output=True, text=True)
+                pk = [int(x) for x in r2.stdout.split()]
+                with lock:
+                    out_b[i] = (sum(pk), len(pk))
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    ths = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, workers))]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    if _is_cancelled(cancel):
+        raise Cancelled()
+    if len(out_b) < k:
+        raise ExportError('the size probe failed')
+    # each piece: output bytes per frame, applied to the frames of the slice it stands for
+    ratios, slices = [], []
+    for i, s0, s1, a, b in jobs:
+        ob, nf = out_b[i]
+        sb = float(src[a - f0:a - f0 + nf].sum())
+        ratios.append(ob / max(sb, 1.0))
+        slices.append(float(src[s0:s1].sum()))
+    ratios, slices = np.array(ratios), np.array(slices)
+    raw = float((ratios * slices).sum())
+    # spread: the ratio varies between pieces; the total's uncertainty is that of a mean over k pieces (+ 3 % model)
+    rel = float(np.std(ratios) / np.mean(ratios) / math.sqrt(k)) if k > 1 else 0.25
+    rel = min(max(2 * rel, 0.0) + 0.03, 0.5)
+    d['entries'][key] = {'est_raw': raw, 'low': raw * (1 - rel), 'high': raw * (1 + rel), 'when': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                         'size': list(p.out_size), 'quality': p.quality, 'bitrate': p.bitrate, 'kind': p.kind}
+    book.save(d)
+    v, lo, hi = raw * corr, raw * (1 - rel) * corr, raw * (1 + rel) * corr
+    return {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v), 'audio_bytes': aud,
+            'basis': 'pieces' + (' (corrected by %d export%s of this film)' % (ncorr, '' if ncorr == 1 else 's') if ncorr else ''),
+            'seconds': round(time.time() - t0, 2), 'pieces': k}
+
+
+def record_size(p, out_path):
+    """after an export: its video bytes against the estimate (the size book learns)"""
+    try:
+        base = metal_config(p, _bake(p, p.work or default_work(), {}))
+        key = _size_key(p, base)
+        r = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=bit_rate,duration',
+                            '-of', 'json', out_path], capture_output=True, text=True)
+        st = json.loads(r.stdout)['streams'][0]
+        vb = int(int(st['bit_rate']) * float(st['duration']) / 8)
+        book = SizeBook(p)
+        d = book.load()
+        d['entries'].setdefault(key, {})['actual'] = vb
+        book.save(d)
+    except (OSError, ValueError, KeyError, IndexError, ExportError):
+        pass
 
 
 # --------------------------------------------------------------------------------------------------------- verify
@@ -688,7 +1166,7 @@ def verify(path, p):
     if frames != p.frames:
         fail.append('frames %d, expected %d' % (frames, p.frames))
     want = {'codec_name': 'hevc', 'profile': 'Main 10', 'pix_fmt': 'yuv420p10le', 'color_range': 'tv', 'color_primaries': 'bt709',
-            'color_transfer': 'bt709', 'color_space': 'bt709', 'codec_tag_string': 'hvc1', 'width': p.canvas[0], 'height': p.canvas[1]}
+            'color_transfer': 'bt709', 'color_space': 'bt709', 'codec_tag_string': 'hvc1', 'width': p.out_size[0], 'height': p.out_size[1]}
     tags = {k: v.get(k) for k in want}
     bad = [k for k in want if tags[k] != want[k]]
     if bad:
@@ -697,6 +1175,9 @@ def verify(path, p):
     if p.info['audio']:
         if a is None:
             fail.append('the sound is missing')
+        elif p.audio_mode == 'aac':
+            if a.get('codec_name') != 'aac':
+                fail.append('the sound is %s, expected aac' % a.get('codec_name'))
         elif not p.partial:
             audio = _audio_md5(path) == _audio_md5(p.source)
             if not audio:
@@ -904,6 +1385,16 @@ def main(argv=None):
     e.add_argument('--work')
     e.add_argument('--speed-book')
     e.add_argument('--no-record', action='store_true')
+    e.add_argument('--size', help='WxH: a smaller deliverable straight from the camera file (e.g. 1920x1080)')
+    e.add_argument('--bitrate', type=int, help='video bits per second (instead of the quality setting)')
+    e.add_argument('--aac', type=int, metavar='BPS', help='sound as AAC at this bit rate (default: camera sound copied)')
+    e.add_argument('--no-cache', action='store_true', help='do not use / fill the pre-render cache')
+    e.add_argument('--cache-dir')
+    e.add_argument('--parallel', type=int, default=2, help='encoder sessions (segment workers)')
+    e.add_argument('--segment-frames', type=int)
+    e.add_argument('--prerender', action='store_true', help='only fill the pre-render cache (low priority), no file')
+    e.add_argument('--size-only', action='store_true', help='only estimate the file size (seconds), no file')
+    e.add_argument('--quality-step', type=int, dest='quality_alias', help=argparse.SUPPRESS)
     s = sub.add_parser('estimate')
     s.add_argument('--duration', type=float, required=True)
     s.add_argument('--src')
@@ -925,8 +1416,21 @@ def main(argv=None):
         with open(a.wb) as f:
             wb = json.load(f)
     opts = {'engine': a.engine, 'ss': a.ss, 't': a.t, 'quality': a.quality, 'fast_encode': not a.best_encode, 'glow_scale': a.glow_scale if a.glow_scale == 'auto' else int(a.glow_scale),
-            'work': a.work, 'speed_book': a.speed_book, 'record': not a.no_record}
+            'work': a.work, 'speed_book': a.speed_book, 'record': not a.no_record, 'cache': not a.no_cache, 'cache_dir': a.cache_dir,
+            'parallel': a.parallel, 'segment_frames': a.segment_frames}
+    if a.size:
+        opts['size'] = tuple(int(v) for v in a.size.lower().split('x'))
+    if a.bitrate:
+        opts['bitrate'] = a.bitrate
+    if a.aac:
+        opts['audio'], opts['audio_bitrate'] = 'aac', a.aac
     p = plan_clip(a.src, grade, a.look, a.strength, wb, opts)
+    if a.size_only:
+        print(json.dumps(estimate_size(p)), flush=True)
+        return 0
+    if a.prerender:
+        print(json.dumps(prerender(p)), flush=True)
+        return 0
     print(json.dumps({'plan': {'engine': p.engine, 'reasons': p.reasons, 'frames': p.frames, 'estimate': p.estimate}}), flush=True)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
