@@ -248,9 +248,38 @@ def frame_path(clip, index=None, time_s=None, cache=None):
     files = sorted(f for f in os.listdir(d) if f.endswith('.jpg'))
     if not files:
         raise FileNotFoundError('no frames for %s' % clip)
-    i = int(index) if index is not None else int(float(time_s or 0.0)) + 1
+    if index is not None:
+        i = int(index)
+    else:
+        # the cached frame that shows the moment nearest time_s (logframes.py), not int(time_s) + 1 (one step early)
+        import logframes
+        i = logframes.pick(_cache_record(clip, cache), len(files), float(time_s or 0.0))[0] + 1
     i = min(max(i, 1), len(files))
     return os.path.join(d, files[i - 1])
+
+
+def _cache_record(clip, cache=None):
+    """The analysis cache's record of CLIP (clips.json), {} when there is none."""
+    try:
+        with open(os.path.join(cache or CACHE_DIR, 'clips.json')) as f:
+            return next((r for r in json.load(f) if r.get('clip') == clip), {})
+    except (OSError, ValueError):
+        return {}
+
+
+def _frame_time(path):
+    """The source time of a cached frame file frames_log/<clip>/NNNNN.jpg as the steady white balance's track was
+    measured: the exact time the library gives it, else (a cache made before the times were exact) (N - 1) x step, the
+    reading wbsteady.py measured that track with."""
+    try:
+        n = int(os.path.splitext(os.path.basename(path))[0])
+    except ValueError:
+        return 0.0
+    rec = _cache_record(os.path.basename(os.path.dirname(path)), os.path.dirname(os.path.dirname(os.path.dirname(path))))
+    t = rec.get('frame_times') if rec.get('frame_times_basis') == 'frame' else None
+    if t and len(t) >= n:
+        return float(t[n - 1])
+    return (n - 1) * float(rec.get('frame_step_s') or 1.0)
 
 
 def _load_code(path):
@@ -267,10 +296,7 @@ def _steady(code, grade, path, time_s=None):
         return code
     import wbsteady
     if time_s is None:
-        try:
-            time_s = float(int(os.path.splitext(os.path.basename(path))[0]) - 1)     # frames_log/%05d.jpg: one per second
-        except ValueError:
-            time_s = 0.0
+        time_s = _frame_time(path)
     return wbsteady.apply_code(code, tr, float(time_s))
 
 

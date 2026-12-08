@@ -115,8 +115,18 @@ class Footage:
         return float(self.squeeze.get(clip, 1.0))
 
     def cached_index(self, clip, t):
+        """File number (from 1) of the cached frame that shows the moment nearest t (logframes.py: the library's exact
+        times, or the same rule for a cache made before them), never round(t) + 1 (one step early)."""
+        import logframes
         n = self.clips[clip].get('n_cached_frames') or len(os.listdir(self.clips[clip]['frames_log_dir']))
-        return int(min(max(round(t), 0), n - 1)) + 1
+        return logframes.pick(self.clips[clip], n, t)[0] + 1
+
+    def cached_time(self, clip, idx):
+        """The moment (s) cached file IDX (from 1) shows."""
+        import logframes
+        n = self.clips[clip].get('n_cached_frames') or len(os.listdir(self.clips[clip]['frames_log_dir']))
+        ts = logframes.times(self.clips[clip], n)
+        return ts[min(max(idx - 1, 0), len(ts) - 1)] if ts else float(idx - 1)
 
     def log_frame(self, clip, t, exact=False):
         """Camera code values (H x W x 3, 0..1) at time t of the clip, 960 x 540 as stored (squeezed), plus the face
@@ -137,7 +147,7 @@ class Footage:
         img = np.frombuffer(r.stdout[:960 * 540 * 6], dtype='<u2').reshape(540, 960, 3).astype(np.float64) / 65535.0
         # face boxes from the nearest cached frame if it is within half a second
         idx = self.cached_index(clip, t)
-        boxes = self.faces.get((clip, '%05d.jpg' % idx), []) if abs((idx - 1) - t) <= 0.5 else []
+        boxes = self.faces.get((clip, '%05d.jpg' % idx), []) if abs(self.cached_time(clip, idx) - t) <= 0.5 else []
         return img, boxes
 
 

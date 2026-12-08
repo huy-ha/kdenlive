@@ -74,6 +74,8 @@ def cache_record(c, root):
     fr = c.get('frames') or {}
     return {'clip': c['id'], 'file': os.path.basename(c['source']['path']), 'source_path': c['source']['path'],
             'frames_log_dir': os.path.join(root, fr.get('dir', '')), 'n_cached_frames': fr.get('count', 0),
+            # the moment each cached frame shows (logframes.py picks by it); absent in caches made before
+            'frame_times': fr.get('times'), 'frame_times_basis': fr.get('times_basis'), 'frame_step_s': fr.get('step_s'),
             'duration_s': c['facts']['duration_s'], 'fps': c['facts']['video']['fps'], 'width': c['facts']['video']['width'],
             'height': c['facts']['video']['height'], 'creation_time_utc_container': c['facts'].get('creation_time_utc'),
             'camera_local_time': c['facts'].get('capture_local'), 'camera_model': c['facts'].get('camera', {}).get('model'),

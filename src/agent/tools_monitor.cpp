@@ -47,7 +47,7 @@
 #include <mlt++/MltProfile.h>
 
 QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSec, int clipId, const QString &label = QString());
-QString agenticLogFrame(const QString &binName, double seconds, double *squeeze);
+QString agenticLogFrame(const QString &binName, double seconds, double *squeeze, double *frameTime = nullptr);
 QString agenticThumbnail(const QString &binName);
 QJsonObject agenticSceneOf(const QString &binName);
 QString agenticClipKey(const QString &binName);
@@ -397,15 +397,16 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
         return cell;
     }
     const int src = bestClip.value(QLatin1String("in")).toInt() + position - bestClip.value(QLatin1String("position")).toInt();
-    cell.frame = agenticLogFrame(fileOf(bestClip), src / qMax(1.0, fps()), &cell.squeeze);
+    double frameTime = src / qMax(1.0, fps());
+    cell.frame = agenticLogFrame(fileOf(bestClip), src / qMax(1.0, fps()), &cell.squeeze, &frameTime);
     cell.fill = findEffect(t->getClipEffectStackModel(best), QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
     cell.lut = gradeLut(t->getClipEffectStackModel(best));
-    // the cached frame's own time (frames are one per step, the time it starts): the steady white balance there
-    steadyAt(t->getClipEffectStackModel(best), src / qMax(1.0, fps()), &cell.steadyR, &cell.steadyB);
+    // the cached frame's own time (the moment its picture shows, from the library's times): the steady white balance there
+    steadyAt(t->getClipEffectStackModel(best), frameTime, &cell.steadyR, &cell.steadyB);
     if (cell.lut.isEmpty()) {
         if (auto bc = binClip(t->getClipBinId(best))) {
             cell.lut = gradeLut(bc->getEffectStack());
-            steadyAt(bc->getEffectStack(), src / qMax(1.0, fps()), &cell.steadyR, &cell.steadyB);
+            steadyAt(bc->getEffectStack(), frameTime, &cell.steadyR, &cell.steadyB);
         }
     }
     return cell;

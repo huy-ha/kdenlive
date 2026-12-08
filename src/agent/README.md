@@ -2687,3 +2687,13 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    read-out corrects less, never the wrong way: the lean left after steadying, corrected against not, is 0.124 % against
    0.329 % at 1024x576, 0.073 % against 0.311 % at 1280x720, 0.056 % against 0.258 % at 1920x1080 (960x540 is not
    steadied by the native exporter: its height is not a multiple of 8). Check: `tooltests/rollingsizes.py`.
+6. **Every cached-frame reader picks by the exact times.** `logframes.py` (Python) and `logFrameTimes` / `logFrameIndex`
+   (`tools_gradecards.cpp`) give each cached log frame the moment it shows (the library's times, or for a library made
+   before them the same rule from its step and rate) and pick the one nearest a time. `shotmatch.py cached_index`,
+   `service.py frame_path` and the app's `logFrame` (the monitor's fast cells and filmstrips, the colour card) used the
+   old reading (file int(t / step), one step late; 1.1 s picked the frame at 1.96 s instead of 0.96 s); the monitor's
+   steady white balance is taken at the picked frame's own time; `service.py` keeps (N - 1) x step for an old cache's
+   white-balance track, as it was measured with it. The analysis cache's records carry `frame_times`. Checks:
+   `tooltests/logtimes.py` (shotmatch and frame_path, with and without times, 23.976 and 25 fps) and
+   `cardtests-fix/fix-shot/monitorframes.py` (monitor.frame fast in the app: the picture matched against the cached
+   files).

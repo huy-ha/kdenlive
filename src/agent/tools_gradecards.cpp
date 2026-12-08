@@ -83,33 +83,22 @@ QString stem(const QString &name)
     return s;
 }
 
-/** log frame of a clip at a time in the source (seconds) */
-QString logFrame(const QString &clip, double seconds)
+/** The source time (s) of each of the clip's @p n cached log frames: the moment each picture really shows, as the
+    library's "times" say (ingest/media.py log_frame_times: file N is the last frame before N x step). A library made
+    before the times were exact ("times_basis" missing: its times are one step early) gets that same rule computed here
+    from the clip's rate, for that old data only. */
+QVector<double> logFrameTimes(const QString &clip, int n)
 {
-    const QDir d(libraryRoot() + QStringLiteral("/frames_log/") + clip);
-    const QStringList files = d.entryList({QStringLiteral("*.jpg")}, QDir::Files, QDir::Name);
-    if (files.isEmpty()) {
-        return {};
-    }
-    const QJsonObject c = libraryClips().value(clip).toObject();
-    const double step = c.value(QLatin1String("frames")).toObject().value(QLatin1String("step_s")).toDouble(1.0);
-    const int i = qBound(0, int(seconds / qMax(0.1, step)), int(files.size()) - 1);
-    return d.absoluteFilePath(files.at(i));
-}
-
-/** The source time (s) of the cached log frame logFrame() picks for @p seconds: the moment that picture really shows, as
-    the library's "times" say (ingest/media.py log_frame_times: file N is the last frame before N x step). The colour
-    card's scrub picture and the steady white balance use this time. A library made before the times were exact
-    ("times_basis" missing: its times are one step early) gets the same rule here, once, for that old data only. */
-double logFrameTime(const QString &clip, double seconds)
-{
+    QVector<double> out;
     const QJsonObject c = libraryClips().value(clip).toObject();
     const QJsonObject fo = c.value(QLatin1String("frames")).toObject();
     const double step = qMax(0.1, fo.value(QLatin1String("step_s")).toDouble(1.0));
-    const int i = qMax(0, int(seconds / step));
     const QJsonArray times = fo.value(QLatin1String("times")).toArray();
-    if (fo.value(QLatin1String("times_basis")).toString() == QLatin1String("frame") && !times.isEmpty()) {
-        return times.at(qMin(i, int(times.size()) - 1)).toDouble();
+    if (fo.value(QLatin1String("times_basis")).toString() == QLatin1String("frame") && times.size() >= n) {
+        for (int i = 0; i < n; ++i) {
+            out << times.at(i).toDouble();
+        }
+        return out;
     }
     const QJsonObject v = c.value(QLatin1String("facts")).toObject().value(QLatin1String("video")).toObject();
     double fps = v.value(QLatin1String("fps")).toDouble(0);
@@ -117,10 +106,48 @@ double logFrameTime(const QString &clip, double seconds)
     if (fr.size() == 2 && fr.at(1).toDouble() > 0) {
         fps = fr.at(0).toDouble() / fr.at(1).toDouble();
     }
-    if (fps <= 0) {
-        return double(i) * step;
+    for (int i = 0; i < n; ++i) {
+        out << (fps > 0 ? qMax(0, int(std::ceil((i + 1) * step * fps - 1e-6)) - 1) / fps : double(i) * step);
     }
-    return qMax(0, int(std::ceil((i + 1) * step * fps - 1e-6)) - 1) / fps;
+    return out;
+}
+
+/** Index of the cached frame whose time is nearest @p seconds (the earlier one on a tie); -1 without frames. */
+int logFrameIndex(const QVector<double> &times, double seconds)
+{
+    int best = -1;
+    for (int i = 0; i < times.size(); ++i) {
+        if (best < 0 || std::abs(times.at(i) - seconds) < std::abs(times.at(best) - seconds) - 1e-9) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+/** log frame of a clip at a time in the source (seconds): the cached frame that shows the moment nearest it (never the
+    old one-step-early reading, int(seconds / step)); @p frameTime gets that frame's own time */
+QString logFrame(const QString &clip, double seconds, double *frameTime = nullptr)
+{
+    const QDir d(libraryRoot() + QStringLiteral("/frames_log/") + clip);
+    const QStringList files = d.entryList({QStringLiteral("*.jpg")}, QDir::Files, QDir::Name);
+    if (files.isEmpty()) {
+        return {};
+    }
+    const QVector<double> times = logFrameTimes(clip, int(files.size()));
+    const int i = qMax(0, logFrameIndex(times, seconds));
+    if (frameTime) {
+        *frameTime = times.value(i, seconds);
+    }
+    return d.absoluteFilePath(files.at(i));
+}
+
+/** The source time (s) of the cached log frame logFrame() picks for @p seconds (the same choice): the colour card's scrub
+    picture and the steady white balance use it. */
+double logFrameTime(const QString &clip, double seconds)
+{
+    double t = seconds;
+    logFrame(clip, seconds, &t);
+    return t;
 }
 
 /** The pixel aspect of the clip's cached log frames: the picture's display aspect over the stored frames' aspect. A file
@@ -358,13 +385,13 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
 
 /** The ingest's cached log frame of a bin clip at a time in the source (seconds), and its de-squeeze; empty without an
     ingest library or frames for that clip (used by the fast monitor.frame / contact_sheet path). */
-QString agenticLogFrame(const QString &binName, double seconds, double *squeeze)
+QString agenticLogFrame(const QString &binName, double seconds, double *squeeze, double *frameTime)
 {
     const QString clip = stem(binName);
     if (squeeze) {
         *squeeze = squeezeOf(clip);
     }
-    return libraryRoot().isEmpty() ? QString() : logFrame(clip, seconds);
+    return libraryRoot().isEmpty() ? QString() : logFrame(clip, seconds, frameTime);
 }
 
 /** The ingest's thumbnail of a bin clip (a file URL), empty without an ingest library or a thumbnail for it. */

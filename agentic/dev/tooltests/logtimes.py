@@ -8,6 +8,8 @@ A synthetic 23.976 fps take whose every frame differs (moving test pattern) and 
 decode pass (media.decode_pass, software decode): each cached frame is matched against every frame of the camera file
 (smallest difference) and must be the frame its time names (round(time x fps)); the old reading (i x step) is shown for
 comparison. Then the keyframe-only decode (a long-GOP take): each cached frame is the keyframe its time names.
+[polish] shotmatch.py cached_index and service.py frame_path pick the cached frame nearest a time (logframes.py), from
+the times and, for a cache made before them, from the same rule (the app's own pick: monitorframes.py).
 
 usage: logtimes.py --out DIR
 """
@@ -62,7 +64,34 @@ def one(out, name, rate, seconds, gop, hw=False):
         got.append(int(np.argmin(((allf - im) ** 2).mean(axis=(1, 2)))))
         want.append(int(round(lf['times'][i] * fps)))
         old.append(int(round(i * lf['step_s'] * fps)))
-    return lf, got, want, old
+    return lf, got, want, old, root, fps
+
+
+def pickers(root, lf, got, fps, name):
+    """[polish] shotmatch.py's cached_index and service.py frame_path pick, for a time, the cached frame that shows the
+    moment nearest it: from the library's times, and (a cache made before them) from the same rule; never the old
+    one-step-early reading."""
+    import importlib
+    import shotmatch
+    import service
+    importlib.reload(service)
+    n = len(lf['times'])
+    step = float(lf['step_s'])
+    ts = [0.1, 1.1, 2.6, 3.95, 5.2, n * step - 0.3]
+    for label, rec in (('library times', {'frame_times': lf['times'], 'frame_times_basis': 'frame', 'frame_step_s': step}),
+                       ('a cache made before the times', {'frame_step_s': step})):
+        json.dump([dict({'clip': 'c', 'frames_log_dir': os.path.join(root, 'frames_log', 'c'), 'n_cached_frames': n, 'fps': fps,
+                         'duration_s': n * step, 'source_path': ''}, **rec)], open(os.path.join(root, 'clips.json'), 'w'))
+        fo = shotmatch.Footage(root)
+        sm = [got[fo.cached_index('c', t) - 1] for t in ts]
+        sv = [got[int(os.path.splitext(os.path.basename(service.frame_path('c', time_s=t, cache=root)))[0]) - 1] for t in ts]
+        # the truth: of the frames the files really hold (matched above), the one nearest each time
+        want = [min(got, key=lambda g: (abs(g / fps - t), g)) for t in ts]
+        old = [got[min(int(t / step), n - 1)] for t in ts]
+        check('%s, %s: shotmatch picks the cached frame nearest each time' % (name, label), sm == want,
+              'frames %s for %s s (nearest %s); the old reading picked %s' % (sm, ts, want, old))
+        check('%s, %s: service frame_path picks the cached frame nearest each time' % (name, label), sv == want,
+              'frames %s for %s s (nearest %s)' % (sv, ts, want))
 
 
 def main():
@@ -72,13 +101,14 @@ def main():
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     for name, rate, secs, gop in (('t2398', '24000/1001', 8, 12), ('t25', '25', 8, 12)):
-        lf, got, want, old = one(out, name, rate, secs, gop)
+        lf, got, want, old, root, fps = one(out, name, rate, secs, gop)
         check('%s: every cached frame is the frame its time names' % name, got == want and lf.get('times_basis') == 'frame',
               'matched %s; times say %s; the old reading said %s' % (got, want, old))
+        pickers(root, lf, got, fps, name)
     # a long take with a short keyframe interval decodes keyframes only (media.KEY_MIN_DURATION): its times are keyframes
     from ingest import media
     secs = max(int(media.KEY_MIN_DURATION) + 2, 8)
-    lf, got, want, old = one(out, 'tkey', '24000/1001', secs, 12)
+    lf, got, want, old, _, _ = one(out, 'tkey', '24000/1001', secs, 12)
     check('keyframes: every cached frame is the keyframe its time names', got == want,
           'decoder %s; matched %s...; times say %s...; old %s...' % (lf.get('decoder', '?'), got[:8], want[:8], old[:8]))
     for f in glob.glob(os.path.join(out, '*')):

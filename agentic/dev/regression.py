@@ -186,6 +186,7 @@ def main():
         'steadycrop': ('self', [os.path.join(TT, 'steadycrop.py'), '--out', '{out}'], {}, ()),
         'soundcard':  ('self', [os.path.join(CT, 'fix-sound', 'soundcard.py')], {}, ()),
         'cropcard':   ('self', [os.path.join(CT, 'fix-steady', 'cropcard.py')], {}, ()),
+        'monitorframes': ('self', [os.path.join(CT, 'fix-shot', 'monitorframes.py')], {}, ()),
         'shotplayer': ('self', [os.path.join(CT, 'fix-shot', 'shotcard.py')], {}, ()),
         'deliver':    ('self', [os.path.join(TT, 'deliver.py'), '--out', '{out}'], {}, ('ALONE',)),
         'sizecard':   ('self', [os.path.join(CT, 'fix-deliver', 'sizecard.py')], {}, ()),
