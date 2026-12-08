@@ -40,6 +40,8 @@ sys.path.insert(0, os.path.join(HERE, '..', 'fix-foundation'))
 import foundation as F  # noqa: E402
 from foundation import check, wait_for, show, undo_index, seq_clips  # noqa: E402
 from common.cards import Chat  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import chatwin  # noqa: E402,F401  (card queries bring the card into view first)
 
 TREE = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 PY = sys.executable

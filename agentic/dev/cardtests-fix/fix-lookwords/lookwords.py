@@ -44,6 +44,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'fix-options'))
 import optionsfix as of  # noqa: E402
 from common.cards import Chat  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import chatwin  # noqa: E402,F401  (card queries bring the card into view first)
 sys.path.insert(0, os.path.join(HERE, '..', 'fix-compare'))
 import synth4k  # noqa: E402
 

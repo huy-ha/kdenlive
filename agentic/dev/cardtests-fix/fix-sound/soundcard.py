@@ -30,6 +30,8 @@ from common.instance import Instance, scratch_dir  # noqa: E402
 import common.instance as kit_instance  # noqa: E402
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
 from common.cards import Chat  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import chatwin  # noqa: E402,F401  (card queries bring the card into view first)
 import importlib.util  # noqa: E402
 _spec = importlib.util.spec_from_file_location('soundtake_test', os.path.join(TREE, 'agentic', 'dev', 'tooltests', 'soundtake.py'))
 material = importlib.util.module_from_spec(_spec)   # the tooltest (make_library), not autoedit/soundtake.py of the same name

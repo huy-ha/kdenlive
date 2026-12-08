@@ -106,3 +106,74 @@ def click_clear(chat, cid, ctl, settle=0.15, tries=8):
     time.sleep(settle)
     chat.click_control(r)
     return r
+
+
+# ---------------------------------------------------------------------------------------------- cards not instantiated
+# The conversation is a ListView: a card's delegate exists only while it is near the view (cacheBuffer). When a new
+# message arrives or the list re-sticks to the latest while a test asks a card that has moved away (or, under load,
+# before its delegate has been created), the kit's card_eval raises "card ... is not instantiated" and card_items
+# returns []. Every card query here first brings the card into view and waits for its delegate, as the artist would
+# scroll to it (the index taken from the whole conversation, see _all_messages). Patched once into the kit's Chat when this module is imported (all card tests import it).
+INSTANTIATE_TIMEOUT = 12.0
+
+
+def _all_messages(chat):
+    """The whole conversation: the app's chat.messages answers only the last 20 by default, so an index taken from that
+    answer is off by (count - 20) in a longer conversation and positionViewAtIndex scrolls to the wrong row."""
+    return chat.inst.call('chat.messages', {'last': 1000000}).get('messages', [])
+
+
+def _bring(chat, cid, orig_items):
+    """Scroll the card `cid` into the list until its delegate exists (positionViewAtIndex, as the kit's ensure_visible)."""
+    try:
+        ids = [m['id'] for m in _all_messages(chat)]
+    except Exception:  # noqa: BLE001
+        return False
+    if cid not in ids:
+        return False
+    try:
+        lid = chat._list_id()
+        chat.qml('(function(l){l.stick=false; l.positionViewAtIndex(%d, 3); return true})(this)' % ids.index(cid), item=lid)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def _patch(Chat):
+    if getattr(Chat, '_chatwin_patched', False):
+        return
+    orig_eval, orig_items = Chat.card_eval, Chat.card_items
+
+    def card_items(self, cid, *a, **kw):
+        res = orig_items(self, cid, *a, **kw)
+        if res or cid is None:
+            return res
+        t0 = time.time()
+        while time.time() - t0 < INSTANTIATE_TIMEOUT:
+            if not _bring(self, cid, orig_items):
+                return res
+            time.sleep(0.25)
+            res = orig_items(self, cid, *a, **kw)
+            if res:
+                return res
+        return res
+
+    def card_eval(self, cid, js):
+        t0 = time.time()
+        while True:
+            try:
+                return orig_eval(self, cid, js)
+            except LookupError:
+                if time.time() - t0 > INSTANTIATE_TIMEOUT or not _bring(self, cid, orig_items):
+                    raise
+                time.sleep(0.25)
+
+    Chat.card_items, Chat.card_eval, Chat._chatwin_patched = card_items, card_eval, True
+    Chat.messages = _all_messages   # also the kit's ensure_visible, cards() and message(): the whole conversation
+
+
+try:
+    from common.cards import Chat as _KitChat  # the kit is on sys.path in every card test before this import
+    _patch(_KitChat)
+except ImportError:  # pragma: no cover - imported outside a card test
+    pass

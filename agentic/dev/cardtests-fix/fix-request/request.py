@@ -35,6 +35,8 @@ from common.instance import Instance, scratch_dir  # noqa: E402
 import common.instance as kit_instance  # noqa: E402
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')     # this tree's launcher and colour engine (not the kit's tree)
 from common.cards import Chat  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import chatwin  # noqa: E402,F401  (card queries bring the card into view first)
 
 FAILS = []
 PASSES = []
