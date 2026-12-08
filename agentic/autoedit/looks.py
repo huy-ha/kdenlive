@@ -245,7 +245,9 @@ def resolve_look(look):
         full = load_look(key)
         s = look.get('strength', 1.0)
         _num('look.strength', s, 0, 1.5)
-        return full, float(s)
+        # the look's own overall strength (a look offered held back, e.g. looks.match_photo at 55 %) scales with the
+        # reference's: a reference at 1.0 to a look kept at 0.55 applies it at 0.55, never at full strength
+        return full, float(min(1.5, float(s) * float(full.get('strength', 1.0))))
     return look, float(look.get('strength', 1.0))
 
 

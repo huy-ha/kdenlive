@@ -312,6 +312,7 @@ def main():
         check(len(hs) == 1 and set(m['pictures']) == {'current', 'new', 'reference'}, 'match: current / new / reference, the same height')
         NUM['match_s'] = m['took_s']
         print('     %s (%.1f s)' % (m['line'], m['took_s']))
+    hold_back_checks(root)
     src = open(os.path.join(AUTO, 'deliver.py')).read().lower()
     check(not any(w in src for w in ('import cv2', 'cascadeclassifier', 'vndetect', 'cidetector', 'mediapipe', 'face_recognition', 'landmark')),
           'match: no face or person analysis in the code')
@@ -367,6 +368,35 @@ def main():
     if a.socket:
         in_app(a, root, ref)
     return finish(a, root)
+
+
+def hold_back_checks(root):
+    """A look held back in strength (looks.match_photo's hold-back) is checked and applied at that strength: the film's
+    checks take a look by reference ({'file', 'strength': 1.0}); the look's own strength used to be ignored there, so
+    "shadows crush" stayed the same at every hold-back strength and the fit was refused (agent probe p-deliver-03)."""
+    import numpy as np
+    import looks as lk
+    import lookauthor as la
+    crushing = {'name': 'crushing', 'version': 1, 'tone': {'contrast': 1.8, 'pivot': 0.42, 'black': 0.1, 'ceiling': 1.0, 'mid_lift': -0.1}}
+    tmp = os.path.join(root, 'held.json')
+    rgb = np.random.default_rng(3).random((32, 32, 3)) ** 2.2
+    for st in (1.0, 0.25):
+        json.dump(dict(crushing, strength=st), open(tmp, 'w'))
+        os.utime(tmp, (time.time() + st, time.time() + st))       # a new modification time: the look cache reloads it
+        byref = lk.apply_look(rgb, {'file': tmp, 'strength': 1.0})
+        want = lk.apply_look(rgb, crushing, strength=st)
+        d = float(np.abs(byref - want).max())
+        check(d < 1e-9, 'hold-back: a look kept at %d %% applies at %d %% through a reference' % (100 * st, 100 * st), 'max diff %.4g' % d)
+    frames = la.default_frames(root, {'for': {'clips': ['S1', 'S2']}}, wait=0)
+    _, ck0, bad0 = la.check(root, dict(crushing, strength=0.0), frames)
+    check(ck0.get('crush') == ck0.get('crush_base') and ck0.get('clip') == ck0.get('clip_base') and not bad0,
+          'hold-back: a look at strength 0 changes nothing the checks measure (the base is the same pipeline)',
+          json.dumps({k: ck0.get(k) for k in ('crush', 'crush_base', 'clip', 'clip_base')}) + ' ' + str(bad0))
+    cl = {}
+    for st in (1.0, 0.25):
+        cl[st] = la.check(root, dict(crushing, strength=st), frames)[1]
+    NUM['holdback'] = {str(k): {x: v.get(x) for x in ('crush', 'clip')} for k, v in cl.items()}
+    check(cl[1.0] != cl[0.25], 'hold-back: the film\'s checks measure a look differently at 25 % and at full strength', json.dumps(NUM['holdback']))
 
 
 def in_app(a, root, ref):

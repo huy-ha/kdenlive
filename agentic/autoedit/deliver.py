@@ -833,6 +833,7 @@ def match_photo(root, photo, clips, outdir, current_look=None):
     if bad:
         look['skin'] = {'strength': 1.0}
         _, ck, bad = la.check(root, look, frames)
+    why = list(bad)
     st = 1.0
     while bad and st > 0.25:
         st = round(st - 0.15, 2)
@@ -867,7 +868,9 @@ def match_photo(root, photo, clips, outdir, current_look=None):
         im.save(pics['reference'])
     cannot = _cannot_match(s_new, ref)
     if held is not None:
-        cannot.append('It is offered at %d %% of the full match so skin tones stay natural.' % round(100 * held))
+        keep = [w for k, w in (('shadows', 'the shadows keep their detail'), ('highlights', 'the highlights keep their detail'),
+                               ('skin', 'skin tones stay natural'), ('levels', 'the levels stay legal')) if any(k in b for b in why)]
+        cannot.append('It is offered at %d %% of the full match so %s.' % (round(100 * held), ' and '.join(keep or ['the film\'s checks pass'])))
     res = {'look': look, 'frame': {'clip': f['clip'], 'time_s': f.get('time_s')}, 'pictures': pics,
            'distance': {'current': round(_dist(s_cur, ref), 4), 'new': round(_dist(s_new, ref), 4), 'start': round(before, 4)},
            'numbers': _numbers(s_cur, s_new, ref), 'cannot': cannot, 'took_s': round(time.time() - t0, 2), 'frames': len(frames),

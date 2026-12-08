@@ -224,10 +224,14 @@ def frame_checks(root, look_ref, frames):
         code = lf._small(p)
         base = f.get('base') or lf._library_base(lib, f['clip'])
         mask = lf._skin_mask(code)
-        for g, rows, sk in ((base, rows0, sk0), (dict(base, version=2, look=look_ref), rows1, sk1)):
+        # the reference row is the same grade pipeline with the look at strength 0: a look turns a grade into version 2,
+        # and comparing it with a version-1 base measured the pipeline change as the look's (88 % "clipped" in the base,
+        # 0.6 % "crushed" by a look at strength 0: every hold-back of looks.match_photo failed, agent probe p-deliver-03)
+        ref0 = dict(base, version=2, look=dict(look_ref, strength=0.0))
+        for g, rows, sk in ((ref0, rows0, sk0), (dict(base, version=2, look=look_ref), rows1, sk1)):
             d = np.clip(lf.cs_apply(code, sv.bake_table(g, 17, exact=False), 17), 0, 1)
             rows.append(((d.max(-1) >= 0.995).mean(), (d.min(-1) <= 0.004).mean()))
-            if g is base:
+            if g is ref0:
                 # skin that clips in the base has no measurable hue: only pixels inside the range in the base count
                 y = d @ np.array([0.2126, 0.7152, 0.0722])
                 chroma = np.hypot((d[..., 2] - y) / 1.8556, (d[..., 0] - y) / 1.5748)
