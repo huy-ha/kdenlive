@@ -65,6 +65,9 @@ CHECKS = {
     'recipe':         ('self', [os.path.join(TT, 'recipe.py'), '--out', '{out}'], {}, ()),
     'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
     'filtertitles':   ('self', [os.path.join(TT, 'filtertitles.py'), '--out', '{out}'], {}, ()),
+    'lutreuse':       ('self', [os.path.join(TT, 'lutreuse.py'), '--out', '{out}'], {}, ()),
+    'testroots':      ('self', [os.path.join(TT, 'testroots.py'), '--out', '{out}'], {}, ()),
+    'chatwincheck':   ('self', [os.path.join(CT, 'chatwin_check.py')], {}, ()),
     # ---- card checks (real input on synthetic media; each starts its own instance through the kit)
     'audiofix':       ('self', [os.path.join(CT, 'fix-audio', 'audiofix.py')], {}, ()),
     'checksfix':      ('self', [os.path.join(CT, 'fix-checks', 'checksfix.py')], {}, ()),
@@ -93,6 +96,12 @@ AGENT = ('sock', [os.path.join(HERE, 'agenttests', 'run.py'), '--split', 'dev'],
           'KDL_TRASH_DIR': '{out}/trash', 'KDL_EXPORT_JOBS': '{out}/exportjobs'}, ('STANDIN',))
 
 
+TEST_ROOTS = {'KDL_EXPORT_JOBS': 'exportjobs', 'KDL_EXPORT_ROOT': 'movies', 'KDL_EXPORT_WORK': 'exportwork',
+              'KDL_TRASH_DIR': 'trash', 'KDL_PICTURES': 'pictures', 'KDL_PRERENDER': 'prerender',
+              'KDL_FILTER_CACHE': 'filterfiles', 'KDL_SCRUB_CACHE': 'scrub', 'KDL_STEADY_CACHE': 'steady',
+              'KDL_DOWNLOADS': 'downloads', 'KDL_EXPORT_NO_OPEN': 'opened.txt'}
+
+
 def instance_env(name, extra, flags, out):
     env = dict(os.environ)
     env.update(MODELS)
@@ -105,6 +114,11 @@ def instance_env(name, extra, flags, out):
         ctl = os.path.join(out, 'standin-control.txt')
         open(ctl, 'w').close()
         env.update({'KDL_DEEP_STANDIN': STANDIN, 'KDL_STANDIN_SECONDS': '20', 'KDL_STANDIN_CONTROL': ctl})
+    # every test instance (socket checks, and the instances card checks start through run-dev.sh) keeps its exports,
+    # jobs, trash, pictures, pre-renders and scratch in the check's own folder, never in the filmmaker's folders
+    for k, v in TEST_ROOTS.items():
+        env[k] = os.path.join(out, 'roots', v)
+    env.pop('KDL_REAL_ROOTS', None)
     for k, v in extra.items():
         env[k] = v.replace('{out}', out)
     return env

@@ -34,6 +34,21 @@ start)
     # a named instance keeps its own conversation (a fresh instance never shows lines of another one)
     [ -n "${KDL_INSTANCE:-}" ] && export KDENLIVE_CHAT_STORE="${KDENLIVE_CHAT_STORE:-$RUN/chat}"
     export KDL_AUTOEDIT_DIR="${KDL_AUTOEDIT_DIR:-$HERE/autoedit}"
+    # Every instance started here is a development / test instance: it never writes export jobs, deliverables, trash,
+    # pictures, pre-renders or scratch into the filmmaker's own folders (Application Support, ~/Movies, the Trash,
+    # ~/Library/Caches, ~/Downloads). Roots the caller did not set go under the run folder (KDL_TEST_ROOTS=DIR moves
+    # them; KDL_REAL_ROOTS=1 keeps the real folders, for a developer who means it). Checked by tooltests/testroots.py.
+    if [ "${KDL_REAL_ROOTS:-0}" != "1" ]; then
+        TR="${KDL_TEST_ROOTS:-$RUN/roots}"
+        export KDL_EXPORT_JOBS="${KDL_EXPORT_JOBS:-$TR/exportjobs}" KDL_EXPORT_ROOT="${KDL_EXPORT_ROOT:-$TR/movies}" \
+               KDL_EXPORT_WORK="${KDL_EXPORT_WORK:-$TR/exportwork}" KDL_TRASH_DIR="${KDL_TRASH_DIR:-$TR/trash}" \
+               KDL_PICTURES="${KDL_PICTURES:-$TR/pictures}" KDL_PRERENDER="${KDL_PRERENDER:-$TR/prerender}" \
+               KDL_FILTER_CACHE="${KDL_FILTER_CACHE:-$TR/filterfiles}" KDL_SCRUB_CACHE="${KDL_SCRUB_CACHE:-$TR/scrub}" \
+               KDL_STEADY_CACHE="${KDL_STEADY_CACHE:-$TR/steady}" KDL_DOWNLOADS="${KDL_DOWNLOADS:-$TR/downloads}" \
+               KDL_EXPORT_NO_OPEN="${KDL_EXPORT_NO_OPEN:-$TR/opened.txt}"
+        mkdir -p "$KDL_EXPORT_JOBS" "$KDL_EXPORT_ROOT" "$KDL_EXPORT_WORK" "$KDL_TRASH_DIR" "$KDL_PICTURES" "$KDL_PRERENDER" \
+                 "$KDL_FILTER_CACHE" "$KDL_SCRUB_CACHE" "$KDL_STEADY_CACHE" "$KDL_DOWNLOADS"
+    fi
     [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$HERE/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$HERE/../../_venv/bin" && pwd)/python"; }
     # a hidden instance is never activated, so its window would keep a small default size: give it the size of a
     # maximised window on the built-in display (override with KDL_WINDOW_SIZE=WxH)
