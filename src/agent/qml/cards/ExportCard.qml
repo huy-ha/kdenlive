@@ -34,8 +34,10 @@ CardFrame {
     function exSizeOf(k) {
         if (exSizes.measuring) return " · measuring"
         var s = exSizes[k]
-        return s && s.size ? " · " + (s.error > 5 ? "about " : "") + s.size : ""
+        return s && s.size ? " · " + (s.error > 30 ? "roughly " : s.error > 5 ? "about " : "") + s.size : ""
     }
+    // a spread above 30 % reads as a rough guess, never as an absurd percentage
+    function exSpread(s) { return !s || s.error <= 5 ? "" : s.error <= 30 ? "; the size within about " + s.error + " %" : "; the size is a rough guess" }
     property string exStatus: ""
     property bool exDetails: false   // the raw cause of a failure, in the line's place (never moves anything)
 
@@ -125,9 +127,9 @@ CardFrame {
                 objectName: "exportHow"
                 visible: !card.exDeliver
                 enabled: card.interactive && !card.exRunning && !card.pending
-                model: [{ text: "For keeping" + card.exSizeOf("keeping"), tooltip: "Full quality, each shot its own frame, the camera's sound exactly as recorded" + (card.exSizes.keeping ? "; about " + card.exSizes.keeping.time + (card.exSizes.keeping.error > 5 ? "; the size within about " + card.exSizes.keeping.error + " %" : "") : "") },
-                        { text: "For sending" + card.exSizeOf("sending"), tooltip: "Smaller, quick to send" + (card.exSizes.sending ? "; about " + card.exSizes.sending.time + (card.exSizes.sending.error > 5 ? "; the size within about " + card.exSizes.sending.error + " %" : "") : "") },
-                        { text: "Master" + card.exSizeOf("master"), tooltip: "The highest quality, very large" + (card.exSizes.master ? "; about " + card.exSizes.master.time + (card.exSizes.master.error > 5 ? "; the size within about " + card.exSizes.master.error + " %" : "") : "") }]
+                model: [{ text: "For keeping" + card.exSizeOf("keeping"), tooltip: "Full quality, each shot its own frame, the camera's sound exactly as recorded" + (card.exSizes.keeping ? "; about " + card.exSizes.keeping.time + card.exSpread(card.exSizes.keeping) : "") },
+                        { text: "For sending" + card.exSizeOf("sending"), tooltip: "Smaller, quick to send" + (card.exSizes.sending ? "; about " + card.exSizes.sending.time + card.exSpread(card.exSizes.sending) : "") },
+                        { text: "Master" + card.exSizeOf("master"), tooltip: "The highest quality, very large" + (card.exSizes.master ? "; about " + card.exSizes.master.time + card.exSpread(card.exSizes.master) : "") }]
                 currentIndex: Math.max(0, card.exPresets.indexOf(card.p.preset || "keeping"))
                 onActivated: function (i) { card.exReplan({ preset: card.exPresets[i] }) }
             }

@@ -2663,3 +2663,11 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    shot_words` applies the same rule to whatever reaches a line (steadied shots, the size card's "measured on"), also for
    a job an older app wrote with a stem as the name. Checks: `tooltests/sizewords.py` (names), `sizecard.py` (the
    card's words carry no file of the footage).
+2. **The slower way's time is measured; rough sizes are ranges.** The size card's "not measured: unknown" and rows
+   saying "time: measuring" for ever came from the slower way's trial (`export.py plan`, render.py) failing on footage
+   without camera settings (`render.py` read `camera_settings_at_start` unguarded; the kit's test patterns and any file
+   without metadata have none). Now read with a fallback; a trial that still fails is logged and its rows say "no time"
+   (the card says "time: not known" once the measurement ended, "measuring" only while it runs). A size whose spread is
+   above 30 % (shots sized from the speed book: the slower way's 1.6x squeezed take measured 189 % and 237 %) is a plain
+   range ("5.2–36 MB") and the line says the sizes are rough; the export card says "roughly" instead of a percentage.
+   Check: `tooltests/sizewords.py` (slower and clips: every row timed, no percentage above 30, ranges).

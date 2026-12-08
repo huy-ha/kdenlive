@@ -257,6 +257,18 @@ def human_size(b):
     return EX._size(b)
 
 
+ROUGH_PCT = 30      # [polish] above this spread a size is shown as a plain range, never as an absurd percentage
+
+
+def size_words(vb, lo, hi, err):
+    """a row's size: "18 MB" when it is close, a plain range "9–40 MB" when the estimate is rough"""
+    if err <= ROUGH_PCT or not lo or not hi:
+        return human_size(vb)
+    a, b = human_size(lo), human_size(hi)
+    ua, ub = a.split()[-1], b.split()[-1]
+    return ('%s–%s' % (a.split()[0], b)) if ua == ub else '%s–%s' % (a, b)
+
+
 def human_time(s):
     if s is None:
         return 'an unknown time'
@@ -357,11 +369,13 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
             row = {'id': '%s-%d' % (fw, step), 'frame': fw, 'height': h, 'step': step,
                    'words': '%s %s' % (fw, STEP_WORDS[min(step, len(STEP_WORDS) - 1)]), 'quality': q, 'size_px': list(size),
                    'video_bytes': int(vb), 'video_low': int(lo), 'video_high': int(hi),
-                   'size': human_size(vb), 'error_pct': round(100 * rel), 'book': 'warm' if warm else 'cold', 'basis': ', '.join(sorted(basis)),
+                   'size': size_words(vb, lo, hi, round(100 * rel)), 'error_pct': round(100 * rel), 'rough': round(100 * rel) > ROUGH_PCT, 'book': 'warm' if warm else 'cold', 'basis': ', '.join(sorted(basis)),
                    'probe_s': round(probe_s, 2)}
             if tm and 'seconds' in tm:
                 row.update(seconds=tm['seconds'], seconds_low=tm['seconds_low'], seconds_high=tm['seconds_high'], time=human_time(tm['seconds']),
                            time_warm=tm['warm'])
+            elif with_time:
+                row.update(time='no time')
             rows.append(row)
             emit({'row': row})
             step += 1
@@ -410,7 +424,8 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
     if path != 'one pass' and with_time:
         try:
             slow_secs = EX.plan(job['_job_path'], sample=True).get('seconds') if job.get('_job_path') else None
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  (said on the card as "no time"; the reason to the log)
+            print('deliver: the slower way\'s trial failed: %s' % str(e)[-400:], file=sys.stderr, flush=True)
             slow_secs = None
     heights = [None] + [h for h in (frames or [1080]) if h and min(canvas) > h]
     rows, kept, all_warm = [], None, True
@@ -438,9 +453,10 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
             lo, hi = e['bytes_low'] - e['audio_bytes'], e['bytes_high'] - e['audio_bytes']
             row = {'id': '%s-%d' % (fw, step), 'frame': fw, 'height': h, 'step': step,
                    'words': '%s %s' % (fw, STEP_WORDS[min(step, len(STEP_WORDS) - 1)]), 'quality': q, 'size_px': list(size),
-                   'video_bytes': int(vb), 'video_low': int(lo), 'video_high': int(hi), 'size': human_size(vb),
+                   'video_bytes': int(vb), 'video_low': int(lo), 'video_high': int(hi),
                    'error_pct': round(100 * max(hi - vb, vb - lo) / max(vb, 1)), 'book': 'warm' if warm else 'cold',
                    'basis': ', '.join(e['basis']), 'probe_s': 0.0, 'path': path}
+            row.update(size=size_words(vb, lo, hi, row['error_pct']), rough=row['error_pct'] > ROUGH_PCT)
             if with_time:
                 secs = e['seconds'] if path == 'one pass' else slow_secs
                 if secs is not None:
@@ -448,6 +464,8 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
                     row.update(seconds=round(secs, 1), seconds_low=round(e['seconds_low'] if path == 'one pass' else secs * 0.8, 1),
                                seconds_high=round((e['seconds_high'] if path == 'one pass' else secs * 1.25) * w, 1), time=human_time(secs),
                                time_warm=False)
+                else:
+                    row.update(time='no time')     # the measurement ended without one: never "measuring" after it
             rows.append(row)
             emit({'row': row})
             step += 1
@@ -461,7 +479,8 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
         if st:
             line += ' ' + EX.steadied_words(st) + ' The times include the steadying.'
     else:
-        line += ' Times are of the slower way, measured on a short piece of the cut%s.' % ('' if slow_secs is not None else ' (not measured: unknown)')
+        line += (' Times are of the slower way, measured on a short piece of the cut.' if slow_secs is not None
+                 else ' The time of the slower way could not be measured, so no time is given.')
     lad = {'rows': rows, 'sound': {'words': ' and '.join(sorted(words)), 'rates': rates}, 'condition': cond, 'book': 'warm' if all_warm else 'cold',
            'took_s': round(time.time() - t0, 2), 'seconds_of_film': round(total, 2), 'shot': 'the cut', 'clip': None, 'shots': len(shots),
            'measured': [sh['name'] for sh in shots], 'measured_on': which, 'path': path, 'why': why, 'path_line': path_line, 'line': line}
@@ -477,7 +496,8 @@ def ladder_line(rows, cond, warm, which='this shot'):
         return 'Nothing could be measured.'
     err = max(r['error_pct'] for r in rows)
     how = 'remembered from an earlier measurement of' if warm else 'measured just now on short pieces of'
-    s = 'Sizes %s %s (within about %d %%). ' % (how, which, err)
+    s = ('Sizes %s %s (within about %d %%). ' % (how, which, err) if err <= ROUGH_PCT else
+         'Sizes %s %s, roughly: some could only be guessed from what this Mac has made before, so they are given as ranges. ' % (how, which))
     if cond['battery'] or cond['busy']:
         s += 'The Mac is %s, so the times may run longer; the ranges say how much.' % cond['words']
     else:

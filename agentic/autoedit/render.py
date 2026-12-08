@@ -387,7 +387,7 @@ def main():
             if hasattr(look_mod, 'prefilter'):
                 pre = look_mod.prefilter(look, g, cw, ch)     # [recipe] the photo recipe's local Highlights (before the LUT)
         sq = float(squeeze.get(s['clip'], 1.0))
-        iso = c['camera_settings_at_start'].get('iso')
+        iso = (c.get('camera_settings_at_start') or {}).get('iso')
         dn = denoise_filter(iso, a.denoise)
         deband = a.deband == 'on' or (a.deband == 'auto' and bool(dn))
         # the steady white balance (wbsteady.py, the grade's wb_track): colorlevels on the log code in front of the LUT,

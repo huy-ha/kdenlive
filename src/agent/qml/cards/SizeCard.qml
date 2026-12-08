@@ -51,7 +51,8 @@ CardFrame {
         else { szB = szA; szA = id }
     }
     function szRange(r) {
-        if (r.seconds === undefined) return "time: measuring"
+        // "measuring" only while the measurement runs: a row that ended without a time says so
+        if (r.seconds === undefined || r.seconds === null) return szMeasuring ? "time: measuring" : (r.time ? "time: " + r.time.replace(/^no time$/, "not known") : "time: not known")
         return r.time + (r.seconds_high > r.seconds * 1.5 ? " (up to " + Math.round(r.seconds_high) + " s)" : "")
     }
     function szCompare() {
@@ -134,7 +135,7 @@ CardFrame {
                         spacing: Theme.space3
                         UiText { text: parent.parent.isA ? "A" : parent.parent.isB ? "B" : ""; role: "value"; Layout.preferredWidth: 14 }
                         UiText { Layout.fillWidth: true; elide: Text.ElideRight; text: modelData.words }
-                        UiText { role: "value"; text: modelData.size; Layout.preferredWidth: 64; horizontalAlignment: Text.AlignRight }
+                        UiText { role: "value"; text: modelData.size; Layout.preferredWidth: modelData.rough ? 96 : 64; horizontalAlignment: Text.AlignRight }
                         UiText { role: "meta"; text: card.szRange(modelData); Layout.preferredWidth: 110; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight }
                         UiText {
                             role: "meta"
