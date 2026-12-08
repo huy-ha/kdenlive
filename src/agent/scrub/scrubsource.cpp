@@ -736,6 +736,7 @@ void ScrubRegistry::registerQmlTypes()
 {
     qmlRegisterType<ScrubSource>("org.kde.kdenlive.scrub", 1, 0, "ScrubSource");
     qmlRegisterType<SteadyPlan>("org.kde.kdenlive.scrub", 1, 0, "SteadyPlan");
+    qmlRegisterType<SteadyTrack>("org.kde.kdenlive.scrub", 1, 0, "SteadyTrack");
 }
 
 void ScrubRegistry::addProviders(QQmlEngine *engine)

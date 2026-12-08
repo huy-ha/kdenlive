@@ -37,6 +37,7 @@ struct Params {
     var ku: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 struct DownP { var sw: UInt32, sh: UInt32, dw: UInt32, dh: UInt32, planes: UInt32; var rx: Float, ry: Float }
+struct WarpP { var W: UInt32, H: UInt32; var cx: Float, cy: Float, ca: Float, sa: Float, k: Float, rs: Float; var plane: UInt32 }
 struct BlurP { var W: UInt32, H: UInt32, steps: UInt32; var nu: Float, bscale: Float }
 
 func gblurParams(_ sigma: Double, _ steps: Int) -> (nu: Float, bscale: Float, post: Double) {
@@ -105,6 +106,12 @@ let nullEncode = (cfg["null_encode"] as? Bool) == true     // benchmark: render 
 // (bits/s, else "quality")}); "primary": false skips the full-size file (direct 1080p export)
 let out2C = cfg["out2"] as? [String: Any]
 let primary = (cfg["primary"] as? Bool) ?? true
+// [steadyrender] the steadying transform track: "stab": {"first": n0, "frames": [[cx, cy, angle, k, rs], ...]}: entry i is
+// the source frame n0 + i (frame number = round(time x fps) in the camera file); applied to the decoded 10-bit source
+// before the grade (k_warp in Kernels.metal). rs: rolling-shutter shear (x shift per frame height, part of the width).
+// Absent: the picture is untouched.
+let stabFrames: [[Double]]? = (cfg["stab"] as? [String: Any])?["frames"] as? [[Double]]
+let stabFirst: Int = ((cfg["stab"] as? [String: Any])?["first"] as? Int) ?? 0
 
 // ---------------------------------------------------------------- metal
 guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else { die("no Metal") }
@@ -115,6 +122,7 @@ let lib: MTLLibrary
 do { lib = try dev.makeLibrary(source: ksrc, options: nil) } catch { die("metal compile: \(error)") }
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
 let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
+let pWarp = pso("k_warp")
 let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
 
 var S = 0; var lutData: [SIMD4<Float>] = []
@@ -384,6 +392,14 @@ let kG = dev.makeBuffer(length: kN * 4, options: dumpFrame >= 0 ? .storageModeSh
 let kTab = dev.makeBuffer(bytes: ktab, length: 65536 * 4, options: .storageModeShared)!
 let rsTmp = dev.makeBuffer(length: max(W2 * H * 8, 16), options: .storageModePrivate)!
 let bufC = dev.makeBuffer(length: N * 8, options: .storageModePrivate)!
+func privTex(_ fmt: MTLPixelFormat, _ w: Int, _ h: Int) -> MTLTexture {
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: false)
+    d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .private
+    return dev.makeTexture(descriptor: d)!
+}
+let warpY: MTLTexture? = stabFrames != nil ? privTex(.r16Uint, W, H) : nil
+let warpC: MTLTexture? = stabFrames != nil ? privTex(.rg16Uint, W / 2, H) : nil
+if let sf = stabFrames, sf.isEmpty || sf.contains(where: { $0.count < 4 }) { die("stab: frames must be [cx, cy, angle, k]") }
 
 func setW(_ p: inout Params, _ ws: [Double]) {
     var a = [Float](repeating: 0, count: 8)
@@ -473,11 +489,22 @@ while let sb = rout.copyNextSampleBuffer() {
     var outPB: CVPixelBuffer?
     CVPixelBufferPoolCreatePixelBuffer(nil, pool1, &outPB)
     guard let opb = outPB else { die("pool") }
-    let (yT, y1) = tex(ib, 0, .r16Uint), (cT, c1) = tex(ib, 1, .rg16Uint)
+    var (yT, y1) = tex(ib, 0, .r16Uint), (cT, c1) = tex(ib, 1, .rg16Uint)
     let (yo, y2) = tex(opb, 0, .r16Uint), (co, c2) = tex(opb, 1, .rg16Uint)
     let cb = queue.makeCommandBuffer()!
     let enc = cb.makeComputeCommandEncoder()!
     var p = P
+    if let sf = stabFrames, let wy = warpY, let wc = warpC {
+        let t = sf[min(max(Int((tsec * fps).rounded()) - stabFirst, 0), sf.count - 1)]
+        for (pl, (si, di, pw)) in [(yT, wy, W), (cT, wc, W / 2)].enumerated() {
+            var q = WarpP(W: UInt32(W), H: UInt32(H), cx: Float(t[0]), cy: Float(t[1]), ca: Float(cos(t[2])), sa: Float(sin(t[2])), k: Float(t[3]),
+                          rs: Float(t.count > 4 ? t[4] : 0), plane: UInt32(pl))
+            enc.setComputePipelineState(pWarp); enc.setTexture(si, index: 0); enc.setTexture(di, index: 1)
+            enc.setBytes(&q, length: MemoryLayout<WarpP>.stride, index: 0)
+            enc.dispatchThreads(MTLSize(width: pw, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        }
+        yT = wy; cT = wc
+    }
     p.dbg = (nOut == dumpFrame) ? 1 : 0
     if P.kOn == 1 {
         let kg = MTLSize(width: Int(P.kW), height: Int(P.kH), depth: 1), tg = MTLSize(width: 16, height: 16, depth: 1)

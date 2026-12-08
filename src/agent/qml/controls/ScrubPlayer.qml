@@ -13,6 +13,7 @@ import ".."
 //       seconds: 12.5 / frame: 300      // the position (two-way); the strip, arrow keys and play move it
 //       lut: someGradeLut               // the current look (GradedFrame's LUT shader): scrubbing shows the grade
 //       marks: [{t, color}]  ranges: [{from, to, color}]   // on the strip
+//       steadyFile: "<film>/steady/<key>.kdsteady.json"    // shown steadied (as the export renders it); steadied: false = as shot
 //       Rectangle { ... }               // overlays: children are laid over the PICTURE (0,0 = its top-left corner,
 //                                       // width / height = the picture's), drawn as geometry on top: they cost nothing
 //   }
@@ -26,6 +27,12 @@ FocusScope {
     property Item lut: null
     property real pixelAspect: 1.0
     property var steadyTrack: null
+    // [steadyrender] the take's steadying (the transform track the export renders): the picture is shown steadied
+    // through the display shader (no extra decode); steadied: false shows it as shot
+    property string steadyFile: ""
+    property bool steadied: true
+    readonly property bool showsSteadied: steadied && stabTrack.loaded
+    readonly property real steadyCrop: stabTrack.cropUsed
     property var marks: []
     property var ranges: []
     property bool showStrip: true
@@ -46,6 +53,8 @@ FocusScope {
     implicitWidth: 480
     implicitHeight: 270 + (showStrip ? stripHeight + 6 : 0)
     activeFocusOnTab: true
+
+    SteadyTrack { id: stabTrack; path: sp.steadyFile }
 
     ScrubSource {
         id: src
@@ -71,6 +80,7 @@ FocusScope {
             matte: sp.matte
             steadyTrack: sp.steadyTrack
             steadyTime: src.seconds
+            stab: sp.showsSteadied ? stabTrack.at(src.position) : null
             readonly property real fxW: frameAspect > 0 ? (width / height > frameAspect ? height * frameAspect : width) : width
             readonly property real fxH: frameAspect > 0 ? fxW / frameAspect : height
             readonly property real fxX: (width - fxW) / 2

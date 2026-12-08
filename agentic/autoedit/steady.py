@@ -18,8 +18,10 @@ plan(src, max_crop)      the strongest smoothing whose kept frame stays inside m
                          border, never more crop for the whole take; a floatiness guard; the transform track, the crop
                          actually used, the places it gave way, shake before / after, and the moments where the lost
                          margin holds something that matters.
-trial(src, budgets)      side by side grids on passages chosen by kind of shake, at several crop budgets, labelled in the
-                         picture: a short MP4 and a still per passage. Nothing is rendered by plan.
+trial(src, budgets)      before / after at full quality through the exporter itself (10-bit, the export's own warp): the
+                         worst and a typical passage, the original next to the steadied picture at each budget, labelled
+                         in the picture: the exporter's files, a side-by-side MP4 and a still per passage. Nothing is
+                         rendered by plan.
 
 Units. Analysis on frames ANALYSIS_W wide. Path: per frame (tx, ty, roll): the position of the picture content relative
 to frame 0, tx as a part of the width, ty of the height, roll in radians (clockwise on screen, y down).
@@ -61,7 +63,7 @@ sys.path.insert(0, HERE)
 import scrubproxy  # noqa: E402
 
 ANALYSIS_W = 256
-VERSION = 1
+VERSION = 2                                  # 2: the survey also fits the rolling-shutter read-out ([steadyrender])
 STEADY, MILD, SHAKY = 0.08, 0.25, 0.6        # tremor RMS % of width per second: class edges
 MOVE_PCT_S = 1.0                             # deliberate move: smoothed path speed above this (% width / s)
 SIGMAS_S = (0.04, 0.08, 0.12, 0.17, 0.25, 0.33, 0.5, 0.67, 0.83, 1.0, 1.33)   # smoothing ladder (Gaussian sigma, s)
@@ -194,7 +196,7 @@ def _measure_batch(frames, prev, win, bwin, w, h, start):
     g = np.einsum('nhwc,c->nhw', frames, lum, dtype=np.float32)
     if prev is not None:
         g = np.concatenate([np.einsum('hwc,c->hw', prev, lum, dtype=np.float32)[None], g])
-    out = np.zeros((0, 3))
+    out = np.zeros((0, 4))
     if len(g) >= 2:
         gm = g - g.mean(axis=(1, 2), keepdims=True)
         a, b = gm[:-1], gm[1:]
@@ -212,7 +214,10 @@ def _measure_batch(frames, prev, win, bwin, w, h, start):
         mx = np.median(np.stack([dx, dtl, dtr, dbl, dbr]), axis=0)
         my = np.median(np.stack([dy, ytl, ytr, ybl, ybr]), axis=0)
         bad = s < 0.04
-        out = np.stack([np.where(bad, 0, mx / w), np.where(bad, 0, my / h), np.where(bad, 0, roll)], axis=1)
+        # [steadyrender] rolling shutter: the bottom half's horizontal shift minus the top half's, without the part a
+        # roll explains (r1, from the vertical shifts of the left / right halves): part of the width
+        skew = ((dbl + dbr) - (dtl + dtr)) / 2.0 + r1 * (h / 2.0)
+        out = np.stack([np.where(bad, 0, mx / w), np.where(bad, 0, my / h), np.where(bad, 0, roll), np.where(bad, 0, skew / w)], axis=1)
     sel = [i for i in range(len(frames)) if (start + i) % PROFILE_STEP == 0]
     gp = g[-len(frames):][sel]
     e = np.abs(np.diff(gp, axis=2, append=gp[:, :, -1:])) + np.abs(np.diff(gp, axis=1, append=gp[:, -1:, :]))
@@ -238,10 +243,11 @@ def measure(path, fps, w=ANALYSIS_W, h=None, hw=True, batch=96, workers=4):
             prev = fr[-1].copy()
             start += len(fr)
         res = [f.result() for f in futs]
-    mot = np.concatenate([r[0] for r in res]) if res else np.zeros((0, 3))
-    path_ = np.concatenate([np.zeros((1, 3)), np.cumsum(mot, axis=0)])
+    mot = np.concatenate([r[0] for r in res]) if res else np.zeros((0, 4))
+    path_ = np.concatenate([np.zeros((1, 3)), np.cumsum(mot[:, :3], axis=0)])
+    prof_skew = np.concatenate([[0.0], mot[:, 3]]) if len(mot) else np.zeros(1)
     cat = lambda i, c: np.concatenate([r[1][i] for r in res]).astype(np.float16) if res else np.zeros((0, c), np.float16)
-    prof = {'cols': cat(0, w), 'rows': cat(1, h), 'skinCols': cat(2, w), 'skinRows': cat(3, h)}
+    prof = {'cols': cat(0, w), 'rows': cat(1, h), 'skinCols': cat(2, w), 'skinRows': cat(3, h), 'skew': prof_skew}
     return path_.astype(np.float64), prof, (w, h)
 
 
@@ -280,6 +286,100 @@ def crop_needed(D, aspect):
     ky = (0.5 - np.abs(D[:, 1])) / np.maximum(0.5 * c + 0.5 * s * aspect, 1e-9)
     k = np.minimum(np.minimum(kx, ky), 1.0)
     return (1.0 - k) * 100.0
+
+
+# [steadyrender] rolling shutter. A CMOS sensor reads its rows one after the other: when the camera moves sideways
+# during the read-out, row y sees the scene a little later, so the picture leans (shear). With the read-out time T (part
+# of a frame) and the picture's sideways speed v (part of the width per frame), row y is shifted by v T (y / H - 0.5);
+# from one frame to the next the bottom half moves T / 2 (v(t) - v(t-1)) more than the top half (v: velocity()). readout() fits T to
+# exactly that (least squares over the take), and uses it only when the fit is clear (correlation >= RS_MIN_R, enough
+# sideways acceleration, 0.05 < T < 1.2): otherwise no correction (a wrong T adds lean instead of removing it).
+RS_MIN_R = 0.5
+RS_MIN_ACC = 2e-6      # mean squared acceleration (part of the width per frame^2) needed to fit T at all
+
+
+def velocity(x):
+    """Per-frame speed of a path (its derivative at each frame), spectrally (exact for band-limited motion: a finite
+    difference is half a frame late and under-reads fast tremor); the linear trend is removed first and mirrored ends
+    avoid wrap-around."""
+    x = np.asarray(x, np.float64)
+    n = len(x)
+    if n < 3:
+        return np.zeros(n)
+    t = np.arange(n)
+    lin = np.polyfit(t, x, 1)
+    r = x - np.polyval(lin, t)
+    r = np.concatenate([r, r[::-1]])
+    N = len(r)
+    w = 2 * np.pi * np.fft.rfftfreq(N)
+    return np.fft.irfft(1j * w * np.fft.rfft(r), N)[:n] + lin[0]
+
+
+def readout(P, skew):
+    skew = np.asarray(skew, np.float64)
+    n = min(len(P), len(skew))
+    if n < 12:
+        return {'readout': 0.0, 'r': 0.0, 'used': False, 'why': 'too short'}
+    v = velocity(P[:n, 0])
+    a = np.diff(v, prepend=v[0])[3:n - 3]
+    q = skew[3:n - 3]
+    m = np.isfinite(q) & np.isfinite(a)
+    a, q = a[m], q[m]
+    sa = float(np.mean(a * a)) if len(a) else 0.0
+    if sa < RS_MIN_ACC:
+        return {'readout': 0.0, 'r': 0.0, 'used': False, 'why': 'not enough sideways movement to measure it'}
+    T = float(2.0 * np.sum(q * a) / np.sum(a * a))
+    r = float(np.corrcoef(q, a)[0, 1]) if np.std(q) > 0 else 0.0
+    used = bool(r >= RS_MIN_R and 0.05 < T < 1.2)
+    return {'readout': round(T, 4), 'r': round(r, 3), 'used': used,
+            'why': 'measured' if used else 'no clear rolling-shutter lean (fit r %.2f, read-out %.2f frame)' % (r, T)}
+
+
+def eased_crop(need, fps, max_crop):
+    """Eased zoom: per frame crop that follows what the correction needs, slowly (the envelope of the need over 1.5 s
+    each side, smoothed by 0.5 s), never less than this frame needs and never more than max_crop: calm passages keep more
+    of the frame, the budget is the same."""
+    need = np.asarray(need, np.float64)
+    n = len(need)
+    if n == 0:
+        return need
+    r = max(1, int(round(1.5 * fps)))
+    pad = np.pad(need, r, mode='edge')
+    from numpy.lib.stride_tricks import sliding_window_view
+    env = sliding_window_view(pad, 2 * r + 1).max(axis=1)
+    sm = gauss(env, 0.5 * fps)
+    return np.clip(np.maximum(sm, need), 0.0, max_crop)
+
+
+def _fit_rs(fr, aspect):
+    """Shrink each frame's rolling-shutter shear until the kept frame lies inside the source (corners, as the
+    exporter maps them)."""
+    W, H = aspect, 1.0
+
+    def excess(f):
+        worst = np.full(len(f), -np.inf)
+        for u in (0.0, 1.0):
+            for v in (0.0, 1.0):
+                dx, dy = (u - 0.5) * f[:, 3] * W, (v - 0.5) * f[:, 3] * H
+                c, s = np.cos(f[:, 2]), np.sin(f[:, 2])
+                sx = f[:, 0] * W + c * dx - s * dy
+                sy = f[:, 1] * H + s * dx + c * dy
+                sx = sx + f[:, 4] * (sy / H - 0.5) * W
+                worst = np.maximum(worst, np.max(np.stack([-sx, sx - W, -sy, sy - H]), axis=0))
+        return worst
+    lo = np.zeros(len(fr))
+    hi = np.ones(len(fr))
+    base = fr[:, 4].copy()
+    ok = excess(fr) <= 0
+    for _ in range(24):
+        mid = np.where(ok, 1.0, (lo + hi) / 2)
+        g = fr.copy()
+        g[:, 4] = base * mid
+        e = excess(g) <= 0
+        lo = np.where(e, mid, lo)
+        hi = np.where(e, hi, mid)
+    fr[:, 4] = np.where(ok, base, base * lo)
+    return fr
 
 
 class Planner:
@@ -371,11 +471,20 @@ class Planner:
                 'gaveWayShare': round(float(np.mean(gave)), 4) if self.n else 0.0,
                 'shakeBefore': round(jb, 4), 'shakeAfter': round(ja, 4)}
 
-    def track(self, res):
-        """Per frame [cx, cy, angle, k] (see the module docstring)."""
+    def track(self, res, zoom='fixed', rs=0.0):
+        """Per frame [cx, cy, angle, k] (see the module docstring); with rs (the read-out time, part of a frame) a fifth
+        column, the rolling-shutter shear. zoom 'fixed': k = 1 - maxCrop / 100 throughout; 'eased': k follows what the
+        correction needs, slowly (eased_crop), within the same maxCrop."""
         D = res['D']
-        k = 1.0 - res['maxCrop'] / 100.0
-        return np.stack([0.5 - D[:, 0], 0.5 - D[:, 1], -D[:, 2], np.full(len(D), k)], axis=1)
+        if zoom == 'eased' and res['maxCrop'] > 0:
+            k = 1.0 - eased_crop(crop_needed(D, self.aspect), self.fps, res['maxCrop']) / 100.0
+        else:
+            k = np.full(len(D), 1.0 - res['maxCrop'] / 100.0)
+        tr = np.stack([0.5 - D[:, 0], 0.5 - D[:, 1], -D[:, 2], k], axis=1)
+        if rs and res['maxCrop'] > 0:
+            v = velocity(self.P[:, 0])
+            tr = _fit_rs(np.concatenate([tr, (rs * v)[:, None]], axis=1), self.aspect)
+        return tr
 
 
 def jitter_pct(P, fps, aspect):
@@ -431,6 +540,14 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     ah = int(round(aw * (pr['height'] or 9) / (pr['width'] or 16) / 2)) * 2
     P, prof, (w, h) = measure(path_in, fps, aw, ah, hw=hw)
     t2 = time.time()
+    rsh = readout(P, prof['skew'])
+    if rsh['used']:
+        # the roll was measured as the mean of two estimates, one of which (the bottom half's sideways shift) also sees
+        # the rolling-shutter lean: take that share out, or the plan would turn half the lean into a roll correction
+        # and the shear correction would then overdo it (measured: lean left 0.097 % instead of 0.04 %)
+        dth = np.diff(P[:, 2], prepend=0.0)
+        sk = np.asarray(prof['skew'], np.float64)[:len(P)]
+        P[:, 2] = np.cumsum(np.where(dth != 0, dth + sk * (w / h), 0.0))
     aspect = (pr['width'] or 16) / (pr['height'] or 9)
     secs = _per_second(P, fps, aspect)
     n = max(1, len(secs))
@@ -457,7 +574,7 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     j = {'version': VERSION, 'source': os.path.abspath(src), 'key': key, 'fps': fps, 'frames': int(len(P)),
          'width': pr['width'], 'height': pr['height'], 'aspect': aspect, 'analysis': [w, h],
          'proxy': proxy['file'] if proxy else None, 'seconds': secs, 'share': share, 'deliberateShare': moving,
-         'verdict': verdict, 'tremorRmsPct': round(jitter_pct(P, fps, aspect), 4), 'cropByKind': by_kind,
+         'verdict': verdict, 'rollingShutter': rsh, 'tremorRmsPct': round(jitter_pct(P, fps, aspect), 4), 'cropByKind': by_kind,
          'profileStep': PROFILE_STEP, 'profileShape': [int(prof['cols'].shape[0]), int(w), int(h)], 'pathFile': os.path.basename(pf), 'profileFile': os.path.basename(prf),
          'timing': {'proxyS': round(t1 - t0, 2), 'measureS': round(t2 - t1, 2), 'totalS': round(time.time() - t0, 2)},
          'marksBasis': 'detail (edge density) and skin-coloured pixels in the margin the crop removes; no subject tracking'}
@@ -541,7 +658,7 @@ def marks(sv, prof, res, k=None, limit=40):
     return out
 
 
-def plan(src, max_crop, cache=None, track_out=None):
+def plan(src, max_crop, cache=None, track_out=None, zoom='fixed'):
     t0 = time.time()
     sv, P, prof = load(src, cache)
     t1 = time.time()
@@ -561,21 +678,31 @@ def plan(src, max_crop, cache=None, track_out=None):
                 'typical': {'t': round(typical / sv['fps'], 2), 'crop': round(float(need[typical]), 2)} if len(need) else None,
                 'timing': {'loadMs': round((t1 - t0) * 1e3, 1), 'ladderMs': round((t2 - t1) * 1e3, 1), 'solveMs': round((t3 - t2) * 1e3, 1)},
                 'marksBasis': sv.get('marksBasis')})
+    rsh = sv.get('rollingShutter') or {'used': False, 'why': 'not measured (survey older than the rolling-shutter fit)'}
+    out['rollingShutter'] = rsh
+    out['zoom'] = zoom
+    if zoom == 'eased' and len(need):
+        ec = eased_crop(need, sv['fps'], res['maxCrop'])
+        out['cropRange'] = [round(float(ec.min()), 2), round(float(ec.max()), 2)]
+        out['keptMore'] = round(float(np.mean(res['maxCrop'] - ec)), 2)    # mean crop saved against the fixed crop, %
     if track_out:
-        write_track(track_out, sv, pl, res)
+        write_track(track_out, sv, pl, res, zoom)
         out['track'] = track_out
     return out
 
 
-def write_track(path, sv, pl, res):
-    tr = pl.track(res)
+def write_track(path, sv, pl, res, zoom='fixed'):
+    rsh = sv.get('rollingShutter') or {}
+    rs = rsh.get('readout', 0.0) if rsh.get('used') else 0.0
+    tr = pl.track(res, zoom, rs)
     s = os.stat(sv['source'])
     j = {'format': 'kdenlive-steady-track', 'version': 1,
          'source': {'path': sv['source'], 'size': s.st_size, 'mtime': int(s.st_mtime), 'frames': sv['frames'],
                     'fps': sv['fps'], 'width': sv['width'], 'height': sv['height']},
          'maxCrop': res['maxCrop'], 'cropUsed': res['cropUsed'], 'sigma': round(pl.sigmas[res['level']], 3),
-         'fields': ['cx', 'cy', 'angle', 'k'], 'gaveWay': res['gaveWay'],
-         'frames': [[round(float(a), 6), round(float(b), 6), round(float(c), 7), round(float(d), 6)] for a, b, c, d in tr]}
+         'fields': ['cx', 'cy', 'angle', 'k'] + (['rs'] if tr.shape[1] > 4 else []), 'gaveWay': res['gaveWay'],
+         'zoom': zoom, 'rollingShutter': {'readout': rs, 'used': bool(rs)},
+         'frames': [[round(float(x), 7) for x in r] for r in tr]}
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(j, f, separators=(',', ':'))
@@ -612,88 +739,89 @@ def passages(sv, length=5.0):
     return out
 
 
-def _warp(img, cx, cy, ang, k, ow, oh):
-    """Bilinear sample of the kept rectangle into (oh, ow)."""
-    H, W = img.shape[:2]
-    u = (np.arange(ow) + 0.5) / ow - 0.5
-    v = (np.arange(oh) + 0.5) / oh - 0.5
-    U, V = np.meshgrid(u * k * W, v * k * H)
-    c, s = np.cos(ang), np.sin(ang)
-    X = cx * W + c * U - s * V - 0.5
-    Y = cy * H + s * U + c * V - 0.5
-    X = np.clip(X, 0, W - 1.001)
-    Y = np.clip(Y, 0, H - 1.001)
-    x0 = X.astype(int)
-    y0 = Y.astype(int)
-    fx = (X - x0)[..., None]
-    fy = (Y - y0)[..., None]
-    a = img[y0, x0].astype(np.float32)
-    b = img[y0, x0 + 1].astype(np.float32)
-    c2 = img[y0 + 1, x0].astype(np.float32)
-    d = img[y0 + 1, x0 + 1].astype(np.float32)
-    return ((a * (1 - fx) + b * fx) * (1 - fy) + (c2 * (1 - fx) + d * fx) * fy).astype(np.uint8)
+def trial_passages(sv, res, need, length=5.0):
+    """The worst moment (most crop needed) and a typical one (needed crop nearest the median), LENGTH s around each."""
+    fps, n = sv['fps'], sv['frames']
+    L = int(round(length * fps))
+    out = []
+    worst = int(np.argmax(need)) if len(need) else 0
+    med = float(np.median(need)) if len(need) else 0.0
+    order = np.argsort(np.abs(need - med)) if len(need) else [0]
+    typical = next((int(i) for i in order if abs(int(i) - worst) >= L), int(order[0]))
+    for kind, c in (('the worst moment', worst), ('a typical moment', typical)):
+        a = int(min(max(c - L // 2, 0), max(n - L, 0)))
+        out.append({'kind': kind, 'from': round(a / fps, 3), 'to': round(min(a + L, n) / fps, 3), 'at': round(c / fps, 2),
+                    'crop': round(float(need[c]), 2) if len(need) else 0.0})
+    return out
 
 
-def trial(src, out_dir, budgets=(1, 2, 4, 6), cache=None, length=5.0, tile_w=480):
+def trial(src, out_dir, budgets=(3,), cache=None, length=5.0, zoom='fixed', grade=None, width=1920):
+    """[steadyrender] Before / after at full quality, through the export path itself (fastexport + the native exporter:
+    10-bit, the same warp and resampler as the final export): the worst and a typical passage, the original next to the
+    steadied picture at each budget, labelled in the picture. Per passage: before.mov / after-<X>.mov (the exporter's
+    own files, HEVC 10-bit) and a side-by-side MP4 + still for the card (a viewing copy)."""
     from PIL import Image, ImageDraw, ImageFont
+    import fastexport as fx
     sv, P, prof = load(src, cache)
     pl = Planner(P, sv['fps'], sv['aspect'], sv.get('deliberateShare', 0))
     fps = sv['fps']
     os.makedirs(out_dir, exist_ok=True)
-    path_in, _ = _source_for_analysis(src, None, make_proxy=False)
-    tile_h = int(round(tile_w / sv['aspect'] / 2)) * 2
-    sols = [(X, pl.solve(X)) for X in budgets]
-    tracks = [(X, pl.track(r), r) for X, r in sols]
+    sols = []
+    for X in budgets:
+        r = pl.solve(X)
+        tp = os.path.join(out_dir, 'trial-%g-%s.kdsteady.json' % (X, zoom))
+        write_track(tp, sv, pl, r, zoom)
+        sols.append((X, r, tp))
+    need = crop_needed(sols[0][1]['D'], sv['aspect'])
+    ow = min(width, sv['width'])
+    oh = int(round(ow / sv['aspect'] / 2)) * 2
     try:
-        font = ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc', 18)
+        font = ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc', max(18, ow // 60))
     except OSError:
         font = ImageFont.load_default()
     results = []
-    cols = 3
-    tiles = 1 + len(budgets)
-    rows = (tiles + cols - 1) // cols
-    for pi, ps in enumerate(passages(sv, length)):
-        a = int(round(ps['from'] * fps))
-        b = min(sv['frames'], int(round(ps['to'] * fps)))
+    work = os.path.join(out_dir, 'work')
+    for pi, ps in enumerate(trial_passages(sv, sols[0][1], need, length)):
         name = 'passage%d' % (pi + 1)
+        a, b = int(round(ps['from'] * fps)), int(round(ps['to'] * fps))
+        base = {'ss': ps['from'], 't': ps['to'] - ps['from'], 'cache': False, 'record': False, 'size_book': False, 'work': work}
+        if (ow, oh) != (sv['width'], sv['height']):
+            base['size'] = (ow, oh)
+        files = [os.path.join(out_dir, name + '-before.mov')]
+        fx.run(fx.plan_clip(src, grade or {}, None, None, None, base), files[0])
+        labels = ['original - shake %.2f %%' % jitter_pct(P[a:b], fps, sv['aspect'])]
+        for X, r, tp in sols:
+            f = os.path.join(out_dir, '%s-after-%g.mov' % (name, X))
+            fx.run(fx.plan_clip(src, grade or {}, None, None, None, dict(base, stab=tp)), f)
+            files.append(f)
+            used = float(np.max(crop_needed(r['D'][a:b], sv['aspect']))) if b > a else 0
+            labels.append('steadied, %g %% allowed - used %.1f %% - shake %.2f %%' % (X, min(used, X), jitter_pct((P + r['D'])[a:b], fps, sv['aspect'])))
+        # the labels, drawn into the picture (an overlay image: this ffmpeg has no text filter)
+        cols = len(files)
+        lab = Image.new('RGBA', (ow * cols, oh), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(lab)
+        bh = font.size + 14
+        for i, t in enumerate(labels):
+            dr.rectangle([i * ow, 0, (i + 1) * ow, bh], fill=(0, 0, 0, 200))
+            dr.text((i * ow + 10, 6), t, fill=(235, 235, 235, 255), font=font)
+        dr.rectangle([0, oh - bh, ow * cols, oh], fill=(0, 0, 0, 200))
+        dr.text((10, oh - bh + 6), '%s, %d:%04.1f' % (ps['kind'], int(ps['at'] // 60), ps['at'] % 60), fill=(235, 235, 235, 255), font=font)
+        lp = os.path.join(out_dir, name + '-labels.png')
+        lab.save(lp)
         mp4 = os.path.join(out_dir, name + '.mp4')
         png = os.path.join(out_dir, name + '.png')
-        sw, sh = 960, int(round(960 / sv['aspect'] / 2)) * 2
-        enc = subprocess.Popen([scrubproxy.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo',
-                                '-pix_fmt', 'rgb24', '-s', '%dx%d' % (tile_w * cols, tile_h * rows), '-r', str(fps), '-i', '-',
-                                '-c:v', 'h264_videotoolbox', '-b:v', '8M', '-pix_fmt', 'yuv420p', mp4], stdin=subprocess.PIPE)
-        # the shake left in this passage at each budget
-        labels = ['original - shake %.2f %%' % jitter_pct(P[a:b], fps, sv['aspect'])]
-        for X, tr, r in tracks:
-            left = jitter_pct((P + r['D'])[a:b], fps, sv['aspect'])
-            used = float(np.max(crop_needed(r['D'][a:b], sv['aspect']))) if b > a else 0
-            labels.append('%g %% allowed - used %.1f %% - shake %.2f %%' % (X, min(used, X), left))
-        mid = (a + b) // 2
-        for n, f in enumerate(_frames(path_in, sw, sh, start=a / fps, dur=(b - a) / fps)):
-            t = a + n
-            if t >= b:
-                break
-            canvas = np.zeros((tile_h * rows, tile_w * cols, 3), np.uint8)
-            canvas[0:tile_h, 0:tile_w] = _warp(f, 0.5, 0.5, 0.0, 1.0, tile_w, tile_h)
-            for i, (X, tr, r) in enumerate(tracks):
-                cx, cy, ang, k = tr[t]
-                ti = i + 1
-                y, x = (ti // cols) * tile_h, (ti % cols) * tile_w
-                canvas[y:y + tile_h, x:x + tile_w] = _warp(f, cx, cy, ang, k, tile_w, tile_h)
-            im = Image.fromarray(canvas)
-            dr = ImageDraw.Draw(im)
-            for ti, lab in enumerate(labels):
-                y, x = (ti // cols) * tile_h, (ti % cols) * tile_w
-                dr.rectangle([x, y, x + tile_w, y + 26], fill=(0, 0, 0))
-                dr.text((x + 8, y + 4), lab, fill=(235, 235, 235), font=font)
-            dr.text((8, tile_h * rows - 26), '%s, %d:%04.1f' % (ps['kind'], int(ps['from'] // 60), ps['from'] % 60), fill=(235, 235, 235), font=font)
-            enc.stdin.write(np.asarray(im).tobytes())
-            if t == mid:
-                im.save(png)
-        enc.stdin.close()
-        enc.wait()
-        results.append(dict(ps, video=mp4, still=png, labels=labels))
-    return {'passages': results, 'budgets': list(budgets)}
+        ins = sum([['-i', f] for f in files], [])
+        stack = ''.join('[%d:v]' % i for i in range(cols)) + ('hstack=inputs=%d[s];' % cols if cols > 1 else 'null[s];')
+        r = subprocess.run([fx.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error'] + ins + ['-i', lp, '-filter_complex',
+                            stack + '[s][%d:v]overlay=0:0,format=p010le[v]' % cols, '-map', '[v]', '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10',
+                            '-q:v', '75', '-tag:v', 'hvc1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', mp4],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError('trial: side by side failed: ' + r.stderr[-300:])
+        subprocess.run([fx.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error', '-ss', '%.3f' % ((b - a) / fps / 2), '-i', mp4,
+                        '-frames:v', '1', png], capture_output=True)
+        results.append(dict(ps, video=mp4, still=png, labels=labels, before=files[0], after=files[1:]))
+    return {'passages': results, 'budgets': list(budgets), 'zoom': zoom, 'engine': 'native exporter (10-bit, the export path)'}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -728,7 +856,7 @@ def words_to_crop(words):
     return None
 
 
-def use(film, src=None, max_crop=None, off=False, words='', default=False, cache=None):
+def use(film, src=None, max_crop=None, off=False, words='', default=False, cache=None, zoom='fixed'):
     import artistprefs
     if default:
         e = artistprefs.set_pref('steady_crop', not off, words, max_crop=max_crop)
@@ -743,8 +871,8 @@ def use(film, src=None, max_crop=None, off=False, words='', default=False, cache
         res = pl.solve(max_crop)
         os.makedirs(os.path.join(film, 'steady'), exist_ok=True)
         tr = os.path.join(film, 'steady', sv['key'] + '.kdsteady.json')
-        write_track(tr, sv, pl, res)
-        entry.update(track=tr, cropUsed=res['cropUsed'], gaveWay=res['gaveWay'][:20], shakeBefore=res['shakeBefore'], shakeAfter=res['shakeAfter'])
+        write_track(tr, sv, pl, res, zoom)
+        entry.update(track=tr, zoom=zoom, cropUsed=res['cropUsed'], gaveWay=res['gaveWay'][:20], shakeBefore=res['shakeBefore'], shakeAfter=res['shakeAfter'])
     takes[key] = entry
     os.makedirs(os.path.join(film, 'steady'), exist_ok=True)
     p = _choices_path(film)
@@ -800,11 +928,14 @@ def main(argv=None):
     p.add_argument('--max-crop', type=float, required=True)
     p.add_argument('--cache')
     p.add_argument('--track')
+    p.add_argument('--zoom', choices=('fixed', 'eased'), default='fixed')
     p = sub.add_parser('trial')
     p.add_argument('src')
     p.add_argument('--out', required=True)
-    p.add_argument('--budgets', default='1,2,4,6')
+    p.add_argument('--budgets', default='3')
     p.add_argument('--cache')
+    p.add_argument('--zoom', choices=('fixed', 'eased'), default='fixed')
+    p.add_argument('--grade', help='the shot\'s grade (JSON file); default: the technical neutral')
     sub.add_parser('selftest')
     p = sub.add_parser('use')
     p.add_argument('--film', required=True)
@@ -814,6 +945,7 @@ def main(argv=None):
     p.add_argument('--default', action='store_true')
     p.add_argument('--words', default='')
     p.add_argument('--cache')
+    p.add_argument('--zoom', choices=('fixed', 'eased'), default='fixed')
     p = sub.add_parser('state')
     p.add_argument('--film')
     p.add_argument('--src')
@@ -821,7 +953,7 @@ def main(argv=None):
     p.add_argument('text')
     a = ap.parse_args(argv)
     if a.cmd == 'use':
-        json.dump(use(a.film, a.src, a.max_crop, a.off, a.words, a.default, a.cache), sys.stdout)
+        json.dump(use(a.film, a.src, a.max_crop, a.off, a.words, a.default, a.cache, a.zoom), sys.stdout)
         print()
         return 0
     if a.cmd == 'state':
@@ -838,9 +970,10 @@ def main(argv=None):
         r = survey(a.src, a.cache, a.force)
         r = {k: v for k, v in r.items() if k != 'seconds'} | {'secondsCount': len(r['seconds'])}
     elif a.cmd == 'plan':
-        r = plan(a.src, a.max_crop, a.cache, a.track)
+        r = plan(a.src, a.max_crop, a.cache, a.track, a.zoom)
     else:
-        r = trial(a.src, a.out, tuple(float(x) for x in a.budgets.split(',')), a.cache)
+        g = json.load(open(a.grade)) if a.grade else None
+        r = trial(a.src, a.out, tuple(float(x) for x in a.budgets.split(',')), a.cache, zoom=a.zoom, grade=g)
     json.dump(r, sys.stdout, indent=1)
     print()
     return 0

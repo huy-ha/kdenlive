@@ -37,6 +37,11 @@ class SteadyPlan : public QObject
     Q_PROPERTY(double fps READ fps NOTIFY loadedChanged)
     Q_PROPERTY(double aspect READ aspect NOTIFY loadedChanged)
     Q_PROPERTY(QString marksBasis READ marksBasis NOTIFY loadedChanged)
+    // [steadyrender] "fixed" (the crop throughout) | "eased" (the crop follows what the steadying needs, slowly; same
+    // maximum): rectAt's k per frame, and how much more of the frame is kept on average / at the calmest
+    Q_PROPERTY(QString zoom READ zoom WRITE setZoom NOTIFY solved)
+    Q_PROPERTY(double keptMore READ keptMore NOTIFY solved)
+    Q_PROPERTY(double cropMin READ cropMin NOTIFY solved)
 
 public:
     explicit SteadyPlan(QObject *parent = nullptr);
@@ -59,6 +64,10 @@ public:
     double fps() const { return m_fps; }
     double aspect() const { return m_aspect; }
     QString marksBasis() const { return m_basis; }
+    QString zoom() const { return m_zoom; }
+    void setZoom(const QString &z);
+    double keptMore() const { return m_keptMore; }
+    double cropMin() const { return m_cropMin; }
 
     /** {cx, cy, angle, k} of FRAME at the current crop */
     Q_INVOKABLE QVariantMap rectAt(int frame) const;
@@ -99,6 +108,38 @@ private:
     // result
     double m_X = 3.0, m_used = 0, m_sigmaS = 0, m_before = 0, m_after = 0, m_solveMs = 0;
     QVector<V3> m_D;
+    QString m_zoom = QStringLiteral("fixed");
+    QVector<double> m_k; // per frame (eased zoom); empty: 1 - maxCrop / 100 throughout
+    double m_keptMore = 0, m_cropMin = 0;
     QVariantList m_gave, m_marks;
     QVariantMap m_worst, m_typical;
+};
+
+// [steadyrender] A take's transform track as the export renders it (steady.py TRANSFORM TRACK, "<film>/steady/
+// <key>.kdsteady.json"), for the scrub display: the shot card shows the steadied picture through the same mapping.
+//   SteadyTrack { path: payload.steady.track }   at(frame) -> {cx, cy, angle, k, rs}   ({} when not loaded)
+class SteadyTrack : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString path READ path WRITE setPath NOTIFY changed)
+    Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
+    Q_PROPERTY(int frames READ frames NOTIFY changed)
+    Q_PROPERTY(double cropUsed READ cropUsed NOTIFY changed)
+    Q_PROPERTY(QString zoom READ zoom NOTIFY changed)
+public:
+    explicit SteadyTrack(QObject *parent = nullptr);
+    QString path() const { return m_path; }
+    void setPath(const QString &p);
+    bool loaded() const { return !m_frames.isEmpty(); }
+    int frames() const { return m_frames.size(); }
+    double cropUsed() const { return m_crop; }
+    QString zoom() const { return m_zoom; }
+    Q_INVOKABLE QVariantMap at(int frame) const;
+Q_SIGNALS:
+    void changed();
+
+private:
+    QString m_path, m_zoom;
+    double m_crop = 0;
+    QVector<std::array<float, 5>> m_frames;
 };

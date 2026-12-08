@@ -2393,9 +2393,7 @@ C++ for the live card, checked equal to the Python), `src/agent/tools_steady.cpp
 original frame; output pixel (u, v) in [0, 1]^2 samples the source at `(cx W, cy H) + R(angle) ((u - 0.5) k W,
 (v - 0.5) k H)`; every kept rectangle lies inside the source.
 
-**Not yet** (next stream): the 10-bit full-quality stabilised render inside the export path (a Metal warp of the
-transform track in the fast exporter, `fastexport.py` / the Metal exporter); rolling-shutter and mesh correction (the
-reference stabiliser has them); a brief eased zoom where the artist allows it instead of giving way.
+The render of the track, the eased zoom and the rolling-shutter correction: section 30.
 
 Tests: `agentic/dev/tooltests/steadycrop.py --out DIR [--long]` (synthetic shaky take with a scripted camera: classes,
 the pan, budgets 1-6 %: within budget, no border, gives way at the jolt and locally, shake reduced, the pan kept, solve
@@ -2556,3 +2554,53 @@ deliver checks are in the regression list.
 - **The agent suite's fixture** writes `clips.json` (the export, sizes and photo match read it), a warm reference
   picture into KDL_PICTURES and two exports into KDL_EXPORT_ROOT, all made on the fly; the regression runner starts the
   suite's instance with those folders (and KDL_EXPORT_JOBS) inside the check's own folder.
+
+## 30. Steadied export: the chosen crop rendered at full quality (steadyrender)
+
+A take with a crop chosen on the crop card ("Use this crop", section 26) is exported steadied, automatically, and is
+watched steadied. Code: `native/Kernels.metal` (`k_warp`), `native/gradeexport.swift` (config `"stab"`),
+`fastexport.py` (`load_stab`, `stab_excess`, `stab_words`, option `stab`), `export.py` (`steady_track`,
+`steadied_shots`), `deliver.py` (`plan_for`), `steady.py` (`readout`, `eased_crop`, `trial`), `scrub/steadyplan.*`
+(`SteadyPlan.zoom`, `SteadyTrack`), `shaders/lut3d.frag`, `controls/GradedFrame.qml`, `controls/ScrubPlayer.qml`,
+`cards/ShotCard.qml`, `cards/SteadyCropCard.qml`, `tools_steady.cpp`, `tools_shot.cpp`.
+
+1. **The exporter.** The track is applied per frame on the GPU to the camera's decoded 10-bit 4:2:2 code BEFORE the
+   grade, in the same command buffer as the grade and the delivery scaling: no extra decode or encode generation. The
+   result keeps 16-bit precision. Resampler: lanczos3 (6 x 6 taps) with an anti-ringing clamp to the 2 x 2 neighbours,
+   in the camera's log code. Measured against an analytic band-limited scene with a hard edge (0.95 zoom, a sub-pixel
+   shift and a roll; `tooltests/steadyrender.py` "resampler"), rms error in 10-bit codes / overshoot on a step / mean
+   light: bilinear 4.96 / 0 % / -0.57 %; Mitchell 3.98 / 3.5 % / -0.47 %; Catmull-Rom 2.49 / 7.3 % / -0.17 %; lanczos3
+   1.08 / 11.7 % / +0.01 %; **lanczos3 + clamp 1.52 / 0 % / -0.05 %** (no ringing, no darkening). The exporter refuses
+   a track that would show outside the picture, one planned on another version of the file, or one with the wrong frame
+   count. Only the native exporter renders steadying: a steadied shot whose deliverable would need the ffmpeg or
+   render.py chain (a ProRes master, an 8-bit or 4:2:0 source) stops with that said, never silently unsteadied.
+2. **Cache.** Only the segment's own frames of the track enter the pre-render segment key: a crop changed in one
+   passage re-renders only that passage's segments (checked: 5 of 6 segments reused).
+3. **Speed** (M3 Max, `tooltests/steadyrender.py`, best of two, encoder sessions as exported): 4K full size 125 -> 117
+   fps (6 %), 4K -> 1080p direct 173 -> 133 fps (23 %), 1080p 214 -> 203 fps (5 %); the warp alone costs 1.95 ms of GPU
+   per 4K frame (0.26 ms at 1080p). The speed book keeps "steadied" as its own kind; without a measurement of it, the
+   estimate is slowed by STEADIED_SLOWER (1.15).
+4. **In film words.** The export plan's line and the size card's line say which shots are steadied and with what crop
+   ("… is steadied (3.0 % crop, easing out where it is calm).") and the times include it.
+5. **Trial** (`steady.try`): the worst and a typical moment (5 s each), through the export path itself with the shot's
+   look; before and after each budget side by side, labelled in the picture (an overlay image: this ffmpeg has no text
+   filter); the exporter's own files are kept next to the side-by-side viewing copy. The old 8-bit trial grid is gone.
+6. **Watching.** `shot.show` puts the take's chosen track in the shot card; the ScrubPlayer (`steadyFile`) shows the
+   picture steadied through the display shader (the same mapping as the exporter, rolling-shutter term included; no
+   extra decode). "As shot" / "Steadied" switches.
+7. **Eased zoom** (crop card: "The same crop throughout" / "Ease out where it is calm"): the crop per frame follows what
+   the correction needs (its envelope over 1.5 s each side, smoothed 0.5 s), never less than the frame needs, never more
+   than the artist's maximum; the correction itself is the same. On the synthetic take at 4 %: 2.1 % in the calm half,
+   3.8 % in the shaky half. The C++ card solver gives the same k per frame as steady.py.
+8. **Rolling shutter.** The survey fits the read-out time from the bottom half's sideways shift against the top
+   half's (minus what a roll explains), against the sideways acceleration (spectral velocity); used only when the fit is
+   clear (r >= 0.5, 0.05 < T < 1.2 frame). Then the roll estimate loses its lean share, and the track gets a fifth field
+   `rs` (shear, part of the width per frame height), shrunk where it would show outside. Synthetic take with a 0.6-frame
+   read-out: measured 0.56 (r 0.94); none found on the global-shutter twin (r 0.00); the lean left after steadying
+   0.257 % -> 0.056 % of the width. Only sideways lean is corrected (vertical squash and mesh warps are not).
+
+Tests: `agentic/dev/tooltests/steadyrender.py --out DIR [--tool T] [--skip-speed]` (synthetic analytic footage with a
+scripted camera; residual shake before / after in % of the frame, inside, crop <= maximum, 10-bit ramp, frames /
+duration / sound, cache reuse, rolling shutter, speed, trial), `tooltests/steadycrop.py`, `cardtests-fix/fix-steady/
+cropcard.py` (eased zoom, the player shows the track steadied), `tooltests/scrubspeed.py --app` (drags with the
+steadied display).

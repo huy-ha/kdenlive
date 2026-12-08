@@ -192,6 +192,15 @@ void SteadyPlan::setSurveyDir(const QString &d)
     solve();
 }
 
+void SteadyPlan::setZoom(const QString &z)
+{
+    if (z == m_zoom) {
+        return;
+    }
+    m_zoom = z;
+    solve();
+}
+
 void SteadyPlan::setMaxCrop(double x)
 {
     x = std::max(0.0, x);
@@ -341,6 +350,31 @@ void SteadyPlan::solve()
         }
     }
     m_after = jitter(out);
+    // [steadyrender] eased zoom (steady.py eased_crop): the crop follows what the correction needs, slowly
+    m_k.clear();
+    m_keptMore = 0;
+    m_cropMin = m_X;
+    if (m_zoom == QLatin1String("eased") && m_X > 0) {
+        const int rr = std::max(1, int(std::lround(1.5 * m_fps)));
+        QVector<V3> env(m_n, V3{0, 0, 0});
+        for (int i = 0; i < m_n; ++i) {
+            double mx = 0;
+            for (int j = i - rr; j <= i + rr; ++j) {
+                mx = std::max(mx, need[qBound(0, j, m_n - 1)]);
+            }
+            env[i][0] = mx;
+        }
+        const QVector<V3> sm = gauss(env, 0.5 * m_fps);
+        m_k.resize(m_n);
+        double saved = 0;
+        for (int i = 0; i < m_n; ++i) {
+            const double c = qBound(0.0, std::max(sm[i][0], need[i]), m_X);
+            m_k[i] = 1.0 - c / 100.0;
+            saved += m_X - c;
+            m_cropMin = std::min(m_cropMin, c);
+        }
+        m_keptMore = saved / m_n;
+    }
     m_gave.clear();
     for (int i = 0; i < m_n;) {
         if (r.gave[i]) {
@@ -430,11 +464,15 @@ void SteadyPlan::computeMarks(double k)
 
 QVariantMap SteadyPlan::rectAt(int frame) const
 {
-    const double k = 1.0 - m_X / 100.0;
+    double k = 1.0 - m_X / 100.0;
     if (m_D.isEmpty()) {
         return {{QStringLiteral("cx"), 0.5}, {QStringLiteral("cy"), 0.5}, {QStringLiteral("angle"), 0.0}, {QStringLiteral("k"), k}};
     }
-    const V3 &d = m_D[qBound(0, frame, int(m_D.size()) - 1)];
+    const int f = qBound(0, frame, int(m_D.size()) - 1);
+    if (f < m_k.size()) {
+        k = m_k[f];
+    }
+    const V3 &d = m_D[f];
     return {{QStringLiteral("cx"), 0.5 - d[0]}, {QStringLiteral("cy"), 0.5 - d[1]}, {QStringLiteral("angle"), -d[2]}, {QStringLiteral("k"), k}};
 }
 
@@ -467,4 +505,64 @@ QVariantMap SteadyPlan::probe(double x)
     }
     return {{QStringLiteral("cropUsed"), std::min(used, x)}, {QStringLiteral("sigmaS"), x > 0 ? kSigmasS[r.level] : 0.0},
             {QStringLiteral("ms"), t.nsecsElapsed() / 1e6}};
+}
+
+// ------------------------------------------------------------------------------------------------ SteadyTrack
+
+SteadyTrack::SteadyTrack(QObject *parent)
+    : QObject(parent)
+{
+}
+
+void SteadyTrack::setPath(const QString &p)
+{
+    if (p == m_path) {
+        return;
+    }
+    m_path = p;
+    m_frames.clear();
+    m_crop = 0;
+    m_zoom.clear();
+    QFile f(p);
+    if (!p.isEmpty() && f.open(QIODevice::ReadOnly)) {
+        const QJsonObject j = QJsonDocument::fromJson(f.readAll()).object();
+        if (j.value(QLatin1String("format")).toString() == QLatin1String("kdenlive-steady-track") && j.value(QLatin1String("version")).toInt() == 1) {
+            const QJsonArray fields = j.value(QLatin1String("fields")).toArray();
+            int idx[5] = {-1, -1, -1, -1, -1};
+            const char *names[5] = {"cx", "cy", "angle", "k", "rs"};
+            for (int i = 0; i < fields.size(); ++i) {
+                for (int c = 0; c < 5; ++c) {
+                    if (fields.at(i).toString() == QLatin1String(names[c])) {
+                        idx[c] = i;
+                    }
+                }
+            }
+            if (idx[0] >= 0 && idx[1] >= 0 && idx[2] >= 0 && idx[3] >= 0) {
+                const QJsonArray fr = j.value(QLatin1String("frames")).toArray();
+                m_frames.reserve(fr.size());
+                for (const QJsonValue &v : fr) {
+                    const QJsonArray a = v.toArray();
+                    std::array<float, 5> e{0.5f, 0.5f, 0.f, 1.f, 0.f};
+                    for (int c = 0; c < 5; ++c) {
+                        if (idx[c] >= 0) {
+                            e[c] = float(a.at(idx[c]).toDouble());
+                        }
+                    }
+                    m_frames << e;
+                }
+                m_crop = j.value(QLatin1String("cropUsed")).toDouble();
+                m_zoom = j.value(QLatin1String("zoom")).toString(QStringLiteral("fixed"));
+            }
+        }
+    }
+    Q_EMIT changed();
+}
+
+QVariantMap SteadyTrack::at(int frame) const
+{
+    if (m_frames.isEmpty()) {
+        return {};
+    }
+    const auto &e = m_frames[qBound(0, frame, int(m_frames.size()) - 1)];
+    return {{QStringLiteral("cx"), e[0]}, {QStringLiteral("cy"), e[1]}, {QStringLiteral("angle"), e[2]}, {QStringLiteral("k"), e[3]}, {QStringLiteral("rs"), e[4]}};
 }
