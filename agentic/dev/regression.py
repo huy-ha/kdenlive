@@ -120,6 +120,7 @@ def instance_env(name, extra, flags, out):
     for k, v in TEST_ROOTS.items():
         env[k] = os.path.join(out, 'roots', v)
     env.pop('KDL_REAL_ROOTS', None)
+    env['KDL_SCRUB_AUDIO_SINK'] = 'null'     # the scrub player's sound: pulled in real time, never heard from a check
     for k, v in extra.items():
         env[k] = v.replace('{out}', out)
     return env
@@ -182,6 +183,7 @@ def main():
     # checks that arrive with merged branches register themselves here when their scripts exist
     extra = {
         'soundtake':  ('self', [os.path.join(TT, 'soundtake.py'), '--out', '{out}'], {}, ()),
+        'scrubsound': ('self', [os.path.join(TT, 'scrubsound.py'), '--out', '{out}'], {}, ()),
         'scrubspeed': ('self', [os.path.join(TT, 'scrubspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
         'steadycrop': ('self', [os.path.join(TT, 'steadycrop.py'), '--out', '{out}'], {}, ()),
         'soundcard':  ('self', [os.path.join(CT, 'fix-sound', 'soundcard.py')], {}, ()),

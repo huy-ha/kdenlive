@@ -2705,3 +2705,17 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    the time came from the speed book and ignored the size. A first plan costs about 9 s more. Check:
    `tooltests/cuttime.py` (three synthetic takes, 720p and 1080p, nothing reused): estimate against the export's wall
    time within 25 % (measured +11 % and +14 %; 4.0 s against 3.6 s, 4.2 s against 3.7 s).
+7. **Sound while scrubbing** (`scrub/scrubaudio.*`, `ScrubSource.sound / soundReady / hasSound`, the speaker on the
+   `ScrubPlayer` picture, on by default). The take's sound is decoded once into the scrub cache (`sound/<key>.s16`,
+   48 kHz stereo 16-bit, sample 0 = the first frame's moment, from the streams' start times) and memory-mapped. Scrubbing:
+   an 80 ms Hann grain of the sound at the pointer, at normal speed (pitch kept), a new one every half grain while the
+   pointer moves (overlap-add); none while the pointer moves faster than 4x real time. Playing (Space): the sound streams
+   from the frame shown and is the clock; the picture follows the moment heard (output played less what the device still
+   holds), so no timer drift. Output: QAudioSink (40 ms buffer); `KDL_SCRUB_AUDIO_SINK=null` pulls in real time silently
+   (every check; regression.py sets it), `KDL_SCRUB_AUDIO_RECORD` writes what was output. Check `tooltests/scrubsound.py`
+   (synthetic beep take): beeps in the decoded sound within 0.06 ms of their frames; 38 grains on a slow drag, every
+   frame shown, worst lag 1.4 ms; a fast drag 60 shown / s, grains only at its eased ends; playing: the heard moment
+   inside the shown frame's span at every frame (worst 0 ms, null output: device latency not included), the beeps
+   output at their frames within 0.06 ms; the speaker turns it off. `scrubspeed.py --app` with the sound on: 62 frames
+   shown / s, worst lag 2.5-7.8 ms. Known: in the hidden test instance playing showed about 12 frames / s (its timers
+   are throttled); the sound file is not counted in the scrub cache's 40 GB bound.

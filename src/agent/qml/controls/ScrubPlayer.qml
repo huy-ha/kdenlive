@@ -42,6 +42,9 @@ FocusScope {
     default property alias overlays: overlayLayer.data
     readonly property alias engine: src
     readonly property alias playing: src.playing
+    // [polish] sound: short grains at the pointer while scrubbing (off while dragging fast), the sound with the picture
+    // when playing; the speaker on the picture turns it off and on (on by default)
+    property alias sound: src.sound
     readonly property bool exact: src.exact
     readonly property bool scrubbing: strip.dragging
     readonly property string status: src.status
@@ -93,6 +96,19 @@ FocusScope {
             y: frameItem.fxY
             width: frameItem.fxW
             height: frameItem.fxH
+        }
+        IconButton {
+            objectName: "scrubSound"
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.space2
+            visible: src.hasSound && src.ready
+            small: true
+            icon: src.sound ? "speaker" : "mute"
+            checked: src.sound
+            tooltip: src.sound ? "Sound on while scrubbing and playing: click to turn it off" : "Sound off: click to hear the take while scrubbing and playing"
+            Accessible.name: src.sound ? "Sound on" : "Sound off"
+            onClicked: { src.sound = !src.sound; sp.forceActiveFocus() }
         }
         UiText {
             anchors.centerIn: parent

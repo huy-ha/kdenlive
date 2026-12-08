@@ -32,6 +32,7 @@
 
 class ScrubDecoder;
 class ScrubTextureProvider;
+class ScrubAudio;
 class QProcess;
 
 /** Proxy bookkeeping: source path -> proxy path; makes missing proxies in the background (scrubproxy.py ensure), one at
@@ -130,6 +131,11 @@ class ScrubSource : public QQuickItem
     Q_PROPERTY(int restMs READ restMs WRITE setRestMs NOTIFY restMsChanged)
     Q_PROPERTY(bool exactAtRest READ exactAtRest WRITE setExactAtRest NOTIFY restMsChanged)
     Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
+    // [polish] sound: grains at the pointer while scrubbing, the sound with the picture while playing (the audio is the
+    // clock then); soundReady once the take's sound is decoded; hasSound false for a silent take
+    Q_PROPERTY(bool sound READ sound WRITE setSound NOTIFY soundChanged)
+    Q_PROPERTY(bool soundReady READ soundReady NOTIFY soundChanged)
+    Q_PROPERTY(bool hasSound READ hasSound NOTIFY soundChanged)
     // measurements for checks (README "Scrubbing", budget N1)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY shownChanged)
 
@@ -163,6 +169,10 @@ public:
     void setExactAtRest(bool on);
     bool playing() const { return m_playing; }
     void setPlaying(bool on);
+    bool sound() const { return m_sound; }
+    void setSound(bool on);
+    bool soundReady() const;
+    bool hasSound() const;
     QVariantMap stats() const;
 
     Q_INVOKABLE void resetStats();
@@ -180,6 +190,7 @@ Q_SIGNALS:
     void exactWidthChanged();
     void restMsChanged();
     void playingChanged();
+    void soundChanged();
     void rested(int frame);
 
 protected:
@@ -215,6 +226,15 @@ private:
     int m_shownCount = 0;
     qint64 m_statsStartNs = 0;
     QMetaObject::Connection m_proxyConn;
+    // sound
+    ScrubAudio *m_audio = nullptr;
+    bool m_sound = true;
+    bool m_audioClock = false;    // playing on the sound's clock
+    qint64 m_lastMoveNs = 0;
+    int m_lastMovePos = 0;
+    double m_syncWorstMs = 0;     // while playing: the worst |heard - shown| when a frame was shown
+    int m_syncSamples = 0;
+    QVariantList m_syncLog;       // [[frame, heard s]] of the last play (checks; at most 2000)
 };
 
 /** image://scrub/<frame>/<url-encoded source>  - a small frame (thumbnail width = requested width, default 160) of a

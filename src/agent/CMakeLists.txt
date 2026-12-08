@@ -44,6 +44,7 @@ set(kdenlive_SRCS
   agent/chatwindow.cpp
   agent/scrub/scrubdecoder.cpp
   agent/scrub/scrubsource.cpp
+  agent/scrub/scrubaudio.cpp
   agent/scrub/steadyplan.cpp
   agent/tools_steady.cpp
   agent/tools_shot.cpp

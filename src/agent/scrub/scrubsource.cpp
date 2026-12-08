@@ -3,6 +3,7 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 #include "scrubsource.h"
+#include "scrubaudio.h"
 
 #include <cmath>
 #include "scrubdecoder.h"
@@ -423,12 +424,30 @@ ScrubSource::ScrubSource(QQuickItem *parent)
         Q_EMIT rested(m_position);
     });
     connect(&m_playTimer, &QTimer::timeout, this, [this]() {
+        if (m_audioClock) {
+            // the picture follows the sound being heard (the sound is the clock: no drift, no timer rounding)
+            const double heard = m_audio ? m_audio->heardSeconds() : -1;
+            if (heard < 0) {
+                return;
+            }
+            const int f = int(std::floor(heard * m_fps + 1e-6));
+            if (f >= m_frames) {
+                setPlaying(false);
+                return;
+            }
+            if (f != m_position && f >= 0) {
+                setPosition(f);
+            }
+            return;
+        }
         if (m_position + 1 >= m_frames) {
             setPlaying(false);
             return;
         }
         setPosition(m_position + 1);
     });
+    m_audio = new ScrubAudio(this);
+    connect(m_audio, &ScrubAudio::readyChanged, this, &ScrubSource::soundChanged);
     m_playTimer.setTimerType(Qt::PreciseTimer);
 }
 
@@ -456,6 +475,7 @@ void ScrubSource::setSource(const QString &s0)
     }
     m_source = s;
     Q_EMIT sourceChanged();
+    m_audio->setSource(s);
     disconnect(m_proxyConn);
     m_image = QImage();
     m_shown = -1;
@@ -544,6 +564,15 @@ void ScrubSource::setPosition(int f)
     }
     if (!m_playing) {
         agenticNoteViewerMoved(); // a drag or step on the strip, not playback
+        if (m_sound && m_fps > 0) {
+            // a grain of the sound at the pointer, unless the pointer moves faster than ScrubAudio::FAST_RATIO x real time
+            const qint64 now = m_clock.nsecsElapsed();
+            const double dt = qMax(1e-3, (now - m_lastMoveNs) / 1e9);
+            const double ratio = dt > 0.25 ? 1.0 : std::abs(f - m_lastMovePos) / m_fps / dt;
+            m_lastMoveNs = now;
+            m_lastMovePos = f;
+            m_audio->scrubTo(f / m_fps, ratio);
+        }
     }
     m_lastDir = f > m_position ? 1 : -1;
     m_position = f;
@@ -604,6 +633,21 @@ void ScrubSource::onFrame(int frame, const QImage &img, bool exact, double ms)
     if (exact) {
         m_restExactMs = (now - m_restStartNs) / 1e6 + m_restMs;
     }
+    if (m_audioClock && m_fps > 0) {
+        // sync: the moment heard when this frame is shown, against the frame's own span [f, f + 1) / fps
+        const double heard = m_audio->heardSeconds();
+        if (heard >= 0) {
+            const double t0 = frame / m_fps, t1 = (frame + 1) / m_fps;
+            const double off = heard < t0 ? heard - t0 : heard > t1 ? heard - t1 : 0.0;
+            if (m_syncSamples > 0) { // the first frame of a play is the one already shown
+                m_syncWorstMs = qMax(m_syncWorstMs, std::abs(off) * 1000.0);
+            }
+            ++m_syncSamples;
+            if (m_syncLog.size() < 2000) {
+                m_syncLog.append(QVariant(QVariantList{frame, heard}));
+            }
+        }
+    }
     update();
     Q_EMIT shownChanged();
 }
@@ -632,15 +676,53 @@ void ScrubSource::setExactAtRest(bool on)
     }
 }
 
+void ScrubSource::setSound(bool on)
+{
+    if (on == m_sound) {
+        return;
+    }
+    m_sound = on;
+    if (!on) {
+        m_audio->stop();
+        if (m_audioClock) { // playing on: the picture's own timer takes over
+            m_audioClock = false;
+            m_playTimer.start(int(1000.0 / qMax(1.0, m_fps)));
+        }
+    }
+    Q_EMIT soundChanged();
+}
+
+bool ScrubSource::soundReady() const
+{
+    return m_audio && m_audio->ready();
+}
+
+bool ScrubSource::hasSound() const
+{
+    return m_audio && m_audio->hasSound();
+}
+
 void ScrubSource::setPlaying(bool on)
 {
     if (on == m_playing) {
         return;
     }
     m_playing = on;
+    m_audioClock = false;
     if (on && m_fps > 0) {
-        m_playTimer.start(int(1000.0 / m_fps));
+        m_syncWorstMs = 0;
+        m_syncSamples = 0;
+        m_syncLog.clear();
+        if (m_sound && m_audio->ready() && m_audio->hasSound()) {
+            // the sound plays from the frame shown, and the picture follows it (checked often: a frame within 4 ms)
+            m_audio->play(m_position / m_fps);
+            m_audioClock = true;
+            m_playTimer.start(4);
+        } else {
+            m_playTimer.start(int(1000.0 / m_fps));
+        }
     } else {
+        m_audio->stop();
         m_playTimer.stop();
         request();
     }
@@ -657,7 +739,11 @@ QVariantMap ScrubSource::stats() const
             {QStringLiteral("lastDecodeMs"), m_decodeMs},
             {QStringLiteral("restExactMs"), m_restExactMs},
             {QStringLiteral("cached"), m_worker ? m_worker->cachedCount() : 0},
-            {QStringLiteral("seconds"), secs}};
+            {QStringLiteral("seconds"), secs},
+            {QStringLiteral("sound"), m_audio ? m_audio->stats() : QVariantMap()},
+            {QStringLiteral("syncWorstMs"), m_syncWorstMs},
+            {QStringLiteral("syncSamples"), m_syncSamples},
+            {QStringLiteral("syncLog"), m_syncLog}};
 }
 
 void ScrubSource::resetStats()
