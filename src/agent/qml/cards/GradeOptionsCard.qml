@@ -893,6 +893,9 @@ CardFrame {
                     fillMode: card.fillOf(loupe.clip)
                     lut: card.lutOf(card.hoverRow, card.hoverCol)
                     busy: loupe.opt.state === "pending" || loupe.opt.state === "baking"
+                    selected: loupe.opt.id !== undefined && loupe.opt.id === card.selectedId
+                    // KA-11: the loupe's cell is a cell too: it says which option and shot it enlarges
+                    spoken: (loupe.opt.letter ? "Option " + loupe.opt.letter : "Option") + (loupe.opt.name ? " · " + loupe.opt.name : "") + ", " + (loupe.clip.name || "")
                     enabled: false
                 }
                 UiText { y: parent.height - Theme.rowHeight; height: Theme.rowHeight; width: parent.width; verticalAlignment: Text.AlignVCenter

@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 huy-ha
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+"""The regression list (src/agent/README.md section 9.10a "The regression list"), run against THIS tree's build.
+
+    KDL_BUILD=<build dir> python agentic/dev/regression.py --out DIR [--only a,b] [--skip a,b] [--jobs 3] [--list]
+                                                            [--agent]   (also the agent suite's dev split: real
+                                                                         claude-sonnet-5-5 chat + scripted editor, cents)
+
+Every check runs in the chat window (the default, README 23) unless it is marked CLASSIC: those assert old-editor
+widgets and run with KDL_CLASSIC_WINDOW=1 explicitly. A socket check gets a fresh hidden instance of its own
+(KDL_INSTANCE=rg-<name>, its chat store emptied first), stopped afterwards. Load-sensitive benchmarks (marked ALONE)
+run one at a time after the others, and once more alone when they fail. Synthetic media only.
+Writes DIR/<name>.log and DIR/summary.json; the exit code is the number of failed checks.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TREE = os.path.abspath(os.path.join(HERE, '..', '..'))
+RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
+PY = os.environ.get('KDL_TEST_PYTHON') or os.path.join(os.path.dirname(TREE), '_venv', 'bin', 'python')
+TT = os.path.join(HERE, 'tooltests')
+CT = os.path.join(HERE, 'cardtests-fix')
+MODELS = {'KDL_CHAT_MODEL': 'claude-sonnet-5-5', 'KDL_EDITOR_MODEL': 'claude-opus-5-5'}
+STANDIN = os.path.join(HERE, 'agenttests', 'standin_editor.py')
+
+# name: (kind, script and args, extra env, flags)
+#   kind  sock   a fresh instance; the script gets --socket S --out D
+#         self   the script manages its own instance / needs none; {out} is replaced
+#   flags SERIAL (shares a kit instance with another check: after the parallel ones), CLASSIC (KDL_CLASSIC_WINDOW=1), ALONE (load sensitive: alone, after the others), STANDIN (scripted editor)
+CHECKS = {
+    # ---- tool checks against an instance
+    'chatonly':       ('sock', [os.path.join(TT, 'chatonly.py'), '--no-restart'], {}, ()),
+    'dialogguard':    ('sock', [os.path.join(TT, 'dialogguard.py')], {}, ()),
+    'duettasks':      ('sock', [os.path.join(TT, 'duettasks.py')], {}, ()),
+    'filmmemory':     ('sock', [os.path.join(TT, 'filmmemory.py')], {}, ('STANDIN',)),
+    'filmswitch':     ('sock', [os.path.join(TT, 'filmswitch.py')], {}, ()),
+    'footagearrival': ('sock', [os.path.join(TT, 'footagearrival.py')], {}, ()),
+    'holdprobe':      ('sock', [os.path.join(TT, 'holdprobe.py')], {}, ()),
+    'integration':    ('sock', [os.path.join(TT, 'integration.py')], {}, ()),
+    'keepcost':       ('sock', [os.path.join(TT, 'keepcost.py')], {'KDL_KEEP_INTERVAL_MS': '3000', 'KDL_KEEP_IDLE_MS': '1500'}, ()),
+    'longtasks':      ('sock', [os.path.join(TT, 'longtasks.py'), '--sink', '{out}/notify-sink.jsonl'],
+                       {'KDL_NOTIFY_SINK': '{out}/notify-sink.jsonl', 'KDL_NOTIFY_SHORT': '1'}, ()),
+    'lookframes':     ('sock', [os.path.join(TT, 'lookframes.py')], {}, ()),
+    'lutcache':       ('sock', [os.path.join(TT, 'lutcache.py')], {}, ()),
+    'optioncolor':    ('sock', [os.path.join(TT, 'optioncolor.py')], {}, ()),
+    'proposalsafety': ('sock', [os.path.join(TT, 'proposalsafety.py')], {}, ()),
+    'scenario':       ('sock', [os.path.join(TT, 'scenario.py')], {}, ()),
+    'steadycolour':   ('sock', [os.path.join(TT, 'steadycolour.py')], {}, ()),
+    'words':          ('sock', [os.path.join(TT, 'words.py')], {}, ()),
+    'crashkeep':      ('self', [os.path.join(TT, 'crashkeep.py'), '--instance', 'rg-crashkeep', '--out', '{out}'], {}, ()),
+    # ---- tool checks without the application
+    'duettheme':      ('self', [os.path.join(TT, 'duettheme.py'), '--out', '{out}'], {}, ()),
+    'exportclips':    ('self', [os.path.join(TT, 'exportclips.py'), '--out', '{out}'], {}, ()),
+    'recipe':         ('self', [os.path.join(TT, 'recipe.py'), '--out', '{out}'], {}, ()),
+    'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
+    # ---- card checks (real input on synthetic media; each starts its own instance through the kit)
+    'audiofix':       ('self', [os.path.join(CT, 'fix-audio', 'audiofix.py')], {}, ()),
+    'checksfix':      ('self', [os.path.join(CT, 'fix-checks', 'checksfix.py')], {}, ()),
+    'checkschat':     ('self', [os.path.join(CT, 'fix-checks', 'checkschat.py')], {}, ()),
+    'colorfix':       ('self', [os.path.join(CT, 'fix-color', 'colorfix.py')], {}, ()),
+    'compare':        ('self', [os.path.join(CT, 'fix-compare', 'compare.py')], {}, ()),
+    'export':         ('self', [os.path.join(CT, 'fix-export', 'export.py')], {}, ()),
+    'sharefix':       ('self', [os.path.join(CT, 'fix-export', 'sharefix.py')], {}, ()),
+    'foundation':     ('self', [os.path.join(CT, 'fix-foundation', 'foundation.py')], {}, ()),
+    'fixlayout':      ('self', [os.path.join(CT, 'fix-layout', 'fixlayout.py')], {}, ()),
+    'lookwords':      ('self', [os.path.join(CT, 'fix-lookwords', 'lookwords.py')], {}, ()),
+    'models':         ('self', [os.path.join(CT, 'fix-models', 'models.py')], {}, ()),
+    'optionsfix':     ('self', [os.path.join(CT, 'fix-options', 'optionsfix.py')], {}, ()),
+    'recipecard':     ('self', [os.path.join(CT, 'fix-recipe', 'recipecard.py')], {}, ()),
+    'request':        ('self', [os.path.join(CT, 'fix-request', 'request.py')], {}, ()),
+    'trimfix':        ('self', [os.path.join(CT, 'fix-trim', 'trimfix.py')], {}, ()),
+    'trim2':          ('self', [os.path.join(CT, 'fix-trim2', 't_trim.py')], {}, ()),
+    'versions':       ('self', [os.path.join(CT, 'fix-versions', 'versions.py')], {}, ()),
+    'versions-discard-classic': ('self', [os.path.join(CT, 'fix-versions', 'versions.py'), '--only', 'discard'], {}, ('CLASSIC', 'SERIAL')),
+    'restored_ids':   ('self', [os.path.join(CT, 'fix-versions', 'restored_ids.py')], {}, ('SERIAL',)),
+}
+# the agent suite's dev split (real chat agent, scripted editor): only with --agent
+AGENT = ('sock', [os.path.join(HERE, 'agenttests', 'run.py'), '--split', 'dev'], {}, ('STANDIN',))
+
+
+def instance_env(name, extra, flags, out):
+    env = dict(os.environ)
+    env.update(MODELS)
+    env['KDL_INSTANCE'] = 'rg-' + name
+    if 'CLASSIC' in flags:
+        env['KDL_CLASSIC_WINDOW'] = '1'
+    else:
+        env.pop('KDL_CLASSIC_WINDOW', None)
+    if 'STANDIN' in flags:
+        ctl = os.path.join(out, 'standin-control.txt')
+        open(ctl, 'w').close()
+        env.update({'KDL_DEEP_STANDIN': STANDIN, 'KDL_STANDIN_SECONDS': '20', 'KDL_STANDIN_CONTROL': ctl})
+    for k, v in extra.items():
+        env[k] = v.replace('{out}', out)
+    return env
+
+
+def run_one(name, spec, root, timeout):
+    kind, argv, extra, flags = spec
+    out = os.path.join(root, name)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out, exist_ok=True)
+    env = instance_env(name, extra, flags, out)
+    argv = [a.replace('{out}', out) for a in argv]
+    log = open(os.path.join(root, name + '.log'), 'w')
+    t0 = time.time()
+    sock = None
+    try:
+        if kind == 'sock':
+            build = os.path.basename(os.path.normpath(env['KDL_BUILD']))
+            run = '/tmp/kdl-%s-rg-%s' % (build, name)
+            sock = run + '.sock'
+            subprocess.run([RUN_DEV, 'stop'], env=env, capture_output=True)
+            shutil.rmtree(os.path.join(run, 'chat'), ignore_errors=True)
+            subprocess.run([RUN_DEV, 'start'], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=120)
+            for _ in range(240):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.5)
+            time.sleep(3)
+            argv = argv + ['--socket', sock, '--out', out]
+        cmd = [PY] + argv
+        log.write('$ ' + ' '.join(cmd) + '\n')
+        log.flush()
+        try:
+            rc = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, cwd=TREE).returncode
+        except subprocess.TimeoutExpired:
+            rc = 124
+            log.write('\nTIMEOUT after %d s\n' % timeout)
+    finally:
+        if kind == 'sock':
+            subprocess.run([RUN_DEV, 'stop'], env=env, capture_output=True)
+        log.close()
+    return {'name': name, 'rc': rc, 'seconds': round(time.time() - t0, 1), 'classic': 'CLASSIC' in flags}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--only', default='')
+    ap.add_argument('--skip', default='')
+    ap.add_argument('--jobs', type=int, default=3)
+    ap.add_argument('--timeout', type=int, default=2400)
+    ap.add_argument('--agent', action='store_true')
+    ap.add_argument('--list', action='store_true')
+    a = ap.parse_args()
+    if not os.environ.get('KDL_BUILD'):
+        os.environ['KDL_BUILD'] = os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE))
+    checks = dict(CHECKS)
+    if a.agent:
+        checks['agenttests'] = AGENT
+    # checks that arrive with merged branches register themselves here when their scripts exist
+    extra = {
+        'soundtake':  ('self', [os.path.join(TT, 'soundtake.py'), '--out', '{out}'], {}, ()),
+        'scrubspeed': ('self', [os.path.join(TT, 'scrubspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
+        'steadycrop': ('self', [os.path.join(TT, 'steadycrop.py'), '--out', '{out}'], {}, ()),
+        'soundcard':  ('self', [os.path.join(CT, 'fix-sound', 'soundcard.py')], {}, ()),
+        'cropcard':   ('self', [os.path.join(CT, 'fix-steady', 'cropcard.py')], {}, ()),
+        'shotplayer': ('self', [os.path.join(CT, 'fix-shot', 'shotcard.py')], {}, ()),
+    }
+    for k, v in extra.items():
+        if os.path.exists(v[1][0]):
+            checks[k] = v
+    if a.list:
+        for k, v in checks.items():
+            print('%-26s %s %s' % (k, v[0], ' '.join(v[3])))
+        return 0
+    names = [n for n in checks if (not a.only or n in a.only.split(',')) and n not in a.skip.split(',')]
+    os.makedirs(a.out, exist_ok=True)
+    par = [n for n in names if 'ALONE' not in checks[n][3] and 'SERIAL' not in checks[n][3]]
+    serial = [n for n in names if 'SERIAL' in checks[n][3]]
+    alone = [n for n in names if 'ALONE' in checks[n][3]]
+    results = []
+    with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
+        for r in ex.map(lambda n: run_one(n, checks[n], a.out, a.timeout), par):
+            print('%s %-26s %6.0f s' % ('PASS' if r['rc'] == 0 else 'FAIL', r['name'], r['seconds']), flush=True)
+            results.append(r)
+    for n in serial:
+        r = run_one(n, checks[n], a.out, a.timeout)
+        print('%s %-26s %6.0f s (serial)' % ('PASS' if r['rc'] == 0 else 'FAIL', r['name'], r['seconds']), flush=True)
+        results.append(r)
+    for n in alone:
+        r = run_one(n, checks[n], a.out, a.timeout)
+        if r['rc'] != 0:   # load sensitive: once more, alone
+            r = run_one(n, checks[n], a.out, a.timeout)
+            r['rerun'] = True
+        print('%s %-26s %6.0f s (alone)' % ('PASS' if r['rc'] == 0 else 'FAIL', r['name'], r['seconds']), flush=True)
+        results.append(r)
+    failed = [r['name'] for r in results if r['rc'] != 0]
+    json.dump({'results': results, 'failed': failed}, open(os.path.join(a.out, 'summary.json'), 'w'), indent=1)
+    print('%d checks, %d failed%s' % (len(results), len(failed), (': ' + ', '.join(failed)) if failed else ''))
+    return len(failed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

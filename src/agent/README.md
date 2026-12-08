@@ -1115,6 +1115,19 @@ passes (an editor crash fails it); no chat reply in cases or sessions over two s
 over the warm cases AND over all cases; with `--real-editor`, every sampled task finishes and an options task shows
 the options card or two or more versions.
 
+### 9.8a The regression list
+
+`agentic/dev/regression.py --out DIR [--agent]` runs the whole list against this tree's build (`--list` prints it):
+the tool checks of `agentic/dev/tooltests/` (each socket check on a fresh hidden instance of its own), the card checks
+of `agentic/dev/cardtests-fix/`, and with `--agent` the agent suite's dev split (real claude-sonnet-5-5 chat, scripted
+editor). Checks of merged features register themselves when their scripts exist. Everything runs in the chat window
+(section 23); a check marked CLASSIC asserts old-editor widgets and runs with `KDL_CLASSIC_WINDOW=1` explicitly (today:
+`versions-discard-classic`, the discarded version's timeline tab). Load-sensitive benchmarks (exportspeed, scrubspeed)
+run alone after the others and once more alone when they fail. Stress and soak runs (playstress, quitstress, tracecost)
+are not in the list. The card checks find the artist's window through `cardtests-fix/chatwin.py` (the chat window, or
+the old one in classic mode) instead of the kit's MainWindow, and click a control only once it is clear of the
+"Latest" band (`click_clear`).
+
 ### 9.9 [duet] The task board: tasks with threads and children (`taskboard.h`)
 
 Every task of the editor agent is mirrored on the board (`AgentRuntime::syncBoard`, at start and at each card update);

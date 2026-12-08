@@ -53,6 +53,8 @@ import common.instance as kit_instance  # noqa: E402
 from common.instance import Instance, scratch_dir  # noqa: E402
 from common.cards import Chat  # noqa: E402
 import synth  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+from chatwin import size_window  # noqa: E402  (this tree's override: the chat window, not the engine's)
 
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
 FAILS = []
@@ -476,6 +478,16 @@ def picture_facts(path):
 
 # ----------------------------------------------------------------------------------------------------------- pager
 def sec_pager(chat):
+    # the chat window's conversation is wider than the old chat dock: a window of 1100 points gives a conversation
+    # about as wide as the dock was (README 23), so 8 shots do not fit and the pager is needed
+    size_window(chat.inst, 1100, 945)
+    try:
+        _pager(chat)
+    finally:
+        size_window(chat.inst, 1720, 1080)
+
+
+def _pager(chat):
     chat.clear()
     cid = post_options(chat, shots=8)
     n = len(payload(chat, cid)['clips'])

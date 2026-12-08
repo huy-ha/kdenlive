@@ -178,6 +178,9 @@ CardFrame {
         committedGrade = copy(grade)
         probeTools(); if (!payload.scopes) requestScopes()
         if (interactive) lutCheck.start()
+        for (var q = card.parent; q; q = q.parent)
+            if (q.objectName === "messageList") { card.hostList = q; break }
+        fitTimer.restart()
     }
 
     // ---------------------------------------------------------------- the baked picture (color-8)
@@ -274,6 +277,30 @@ CardFrame {
     // fit a laptop-sized list together (fix-layout: 1039 px tall at 335 px wide before)
     readonly property bool tight: !wide && !side
     readonly property int tightPictureHeight: 150
+    // the conversation list this card sits in, and the picture height that keeps the whole card inside it (0 = no cap).
+    // Recomputed after layout (never a binding through the card's own height): the rest of the card does not depend on
+    // the picture's size, so one pass settles it.
+    property Item hostList: null
+    property real pictureCap: 0
+    // wide in a short list (the chat window on a laptop: a wide but short conversation): the scopes go under the
+    // picture, as in side, so the controls column alone sets the card's height and the card fits the list
+    readonly property bool scopesLeft: wide && hostList !== null && hostList.height < 860
+    function fitPicture() {
+        if (!hostList || tight) { pictureCap = 0; return }
+        var rest = card.implicitHeight - viewer.height
+        var cap = Math.floor(hostList.height - Theme.space5 - rest)
+        cap = Math.max(tightPictureHeight, cap)
+        // steady picture: within one list size and width the cap only ever shrinks (content arriving later, as the
+        // scopes, never makes the picture jump back and forth); a new list size or width starts again
+        if (pictureCap > 0 && !refit) cap = Math.min(cap, pictureCap)
+        refit = false
+        pictureCap = cap
+    }
+    property bool refit: true
+    Timer { id: fitTimer; interval: 0; onTriggered: card.fitPicture() }
+    onImplicitHeightChanged: fitTimer.restart()
+    onWidthChanged: { refit = true; fitTimer.restart() }
+    Connections { target: card.hostList; function onHeightChanged() { card.refit = true; fitTimer.restart() } }
     property bool scopesOpen: ui && ui.scopes !== undefined ? ui.scopes === true : !tight
     property bool dirty: false
     readonly property bool unsaved: dirty || commitQueue.length > 0
@@ -648,6 +675,10 @@ CardFrame {
                     id: viewer
                     Layout.fillWidth: !card.tight
                     Layout.alignment: Qt.AlignHCenter
+                    // wide / side: the picture never makes the card taller than the conversation (the chat window's
+                    // list on a laptop is shorter than it is wide): its height is capped by what the list leaves
+                    Layout.maximumWidth: card.tight || card.pictureCap <= 0 ? Number.POSITIVE_INFINITY
+                                         : Math.round(card.pictureCap * Math.max(16 / 9, Math.min(frameAspect, 2.4)))
                     // tight: the box keeps the picture's shape at a capped height (the width follows from the aspect)
                     Layout.preferredWidth: card.tight ? Math.min(mainGrid.width, Math.round(card.tightPictureHeight * Math.max(16 / 9, Math.min(frameAspect, 2.4)))) : -1
                     Layout.preferredHeight: implicitHeight
@@ -688,7 +719,7 @@ CardFrame {
                 }
                 // side: the scopes under the picture, side by side (the controls column beside stays short)
                 MiniScopes {
-                    visible: card.side
+                    visible: card.side || card.scopesLeft
                     Layout.fillWidth: true
                     stacked: false
                     small: true
@@ -721,7 +752,7 @@ CardFrame {
                         onToggled: (e) => { card.scopesOpen = e; card.saveUi({ scopes: e }) }
                     }
                     MiniScopes {
-                        visible: !card.side && (!card.tight || card.scopesOpen)
+                        visible: !card.side && !card.scopesLeft && (!card.tight || card.scopesOpen)
                         Layout.row: card.tight ? 1 : 0
                         Layout.column: card.compact || card.wide ? 0 : 1
                         Layout.alignment: Qt.AlignTop

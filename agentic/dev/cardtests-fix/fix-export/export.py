@@ -42,6 +42,8 @@ KIT = os.environ.get('CARDTESTS_KIT', os.path.join(os.path.dirname(TREE), 'mac-p
 os.environ.setdefault('KDL_BUILD', os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE)))
 sys.path.insert(0, KIT)
 from common.instance import Instance, scratch_dir  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from chatwin import click_clear  # noqa: E402  (a control clear of the "Latest" band, not only its card in view)
 import common.instance as kit_instance  # noqa: E402
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')     # this tree's launcher and colour engine (not the kit's tree)
 from common.cards import Chat  # noqa: E402
@@ -109,7 +111,7 @@ def click(chat, cid, name):
     c = wait_for(lambda: [x for x in chat.controls(cid, name=name) if x.get('visible', True)])
     if not c:
         return False
-    chat.click_control(c[0])
+    click_clear(chat, cid, c[0])
     return True
 
 
@@ -266,13 +268,13 @@ def main():
         job1 = payload(chat, c2).get('jobId')
         m = wait_for(lambda: [x for x in chat.controls(c2, text='Master') if x.get('visible', True)])
         if m:
-            chat.click_control(m[0])
+            click_clear(chat, c2, m[0])
         q = wait_for(lambda: (lambda q: q if q.get('preset') == 'master' and q.get('jobId') != job1 else None)(payload(chat, c2)), 10)
         check('share: a click on Master plans again in the same card', bool(q) and q.get('presetWords') == 'master', payload(chat, c2))
         wait_phase(chat, c2, ('ready',), 120)
         sn = wait_for(lambda: [x for x in chat.controls(c2, text='For sending') if x.get('visible', True)])
         if sn:
-            chat.click_control(sn[0])
+            click_clear(chat, c2, sn[0])
         q = wait_for(lambda: (lambda q: q if q.get('preset') == 'sending' and q.get('phase') == 'ready' else None)(payload(chat, c2)), 120)
         check('share: For sending is chosen and measured', bool(q) and q['line'].startswith('Will make the cut'), q)
         click(chat, c2, 'exportStart')

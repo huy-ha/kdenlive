@@ -21,7 +21,7 @@ build (KDL_BUILD) and launcher. Instance: fix-layout.
   a11y2     KA-2 / KA-6 / KA-8 / KA-11 / L4: messages read as 'You: / Assistant:' static text; an arrow key on a
             clicked slider shows the focus ring; a question card is announced; grade cells are selectable table cells;
             an empty chat over an open library has its own empty state
-  colorfit  (also at 780 and 700 px windows: the stacked card with its Light / White balance / Colour groups fits)
+  colorfit  (also at 780 and 520 px windows (700 in the old window): the stacked card with its Light / White balance / Colour groups fits)
   strip     L2: the trim card's filmstrip frames the 1.6x clip as the sequence does (de-squeezed, bars unless filled)
   numfield  KA-4: Return on the Temperature slider opens the field in kelvin; typing 7000 gives 7000 K
   keyburst  KA-5: a burst of arrow keys on a slider is one grade.set and one undo step
@@ -45,6 +45,8 @@ import common.instance as kit_instance  # noqa: E402
 from common.instance import Instance, scratch_dir  # noqa: E402
 from common.cards import Chat  # noqa: E402
 from common import library  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+from chatwin import classic, size_window  # noqa: E402  (this tree's override: the chat window, not the engine's)
 
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
 SCRATCH = scratch_dir('fix-layout')
@@ -103,10 +105,7 @@ def fresh_start(inst, qml_tree=False, qml_dir=''):
 
 def laptop_window(inst):
     """Size the main window as on the filmmaker's built-in display (1512 x 982 points, less the menu bar)."""
-    w = [x for x in inst.call('windows', {})['windows'] if x.get('class') == 'MainWindow']
-    if w:
-        inst.call('setprop', {'target': w[0]['id'], 'name': 'size', 'value': [1512, 945]})
-        time.sleep(1.5)
+    size_window(inst, 1512, 945)
 
 
 def list_eval(chat, js):
@@ -161,11 +160,11 @@ def sec_colorfit(chat):
     check('colorfit: the picture is at least 150 px tall', m['picture'][1] >= 150, m['picture'])
     check('colorfit: every slider is within the list together with the picture', m['sliders_bottom'] <= m['list'][1], m['sliders_bottom'])
     # a narrower chat column (the artist can resize it, or the window): below 520 px the card stacks, and must still fit
-    w = [x for x in chat.inst.call('windows', {})['windows'] if x.get('class') == 'MainWindow'][0]
     try:
-        for W in (780, 700):   # the chat dock is 65 % of the window (README 22.6): these give a chat column under 520 px
-            chat.inst.call('setprop', {'target': w['id'], 'name': 'size', 'value': [W, 945]})
-            time.sleep(1.5)
+        # chat column under 520 px: in the chat window (README 23) 780 keeps the sidebar (a 535 px conversation) and 520
+        # is folded to one column; in the old window (KDL_CLASSIC_WINDOW=1) the chat dock is 65 % of it (README 22.6)
+        for W in ((780, 700) if classic(chat.inst) else (780, 520)):
+            size_window(chat.inst, W, 945)
             chat.clear()
             time.sleep(0.3)
             m = measure_color(chat, os.path.join(SCRATCH, 'colorfit-%d.png' % W))

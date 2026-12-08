@@ -255,13 +255,17 @@ def sec_nolut(chat):
         n = int(os.path.basename(src).split('.')[0]) - 1 if src else 0
         t = (clip['position'] - clip['in']) / seq['fps'] + n
         t = max(t, clip['position'] / seq['fps'])
-        mf = chat.tool('monitor.frame', {'position': '%.3fs' % t, 'quality': 'fast', 'width': 960,
-                                         'path': os.path.join(SCRATCH, 'nolut-monitor.png')}, timeout=90)
-        # the top 85 % of both pictures: the card draws its clip label over the picture's bottom-left corner
+        # the viewer's frame at the card picture's own size (a test pattern scaled down by different amounts differs in
+        # its mean by aliasing alone; the chat window's short list makes the card's picture smaller than 960)
         from PIL import Image
         cw, ch = Image.open(card).size
+        mf = chat.tool('monitor.frame', {'position': '%.3fs' % t, 'quality': 'fast', 'width': min(960, cw),
+                                         'path': os.path.join(SCRATCH, 'nolut-monitor.png')}, timeout=90)
+        # the top 85 % of both pictures: the card draws its clip label over the picture's bottom-left corner
         mw, mh = Image.open(mf['path']).size
-        d = compare.diff(card, mf['path'], a_box=(0, 0, cw, int(ch * 0.85)), b_box=(0, 0, mw, int(mh * 0.85)))
+        # inside the card's 1 px frame edge (it weighs more on a smaller picture): 2 % in from the sides and the top
+        ia, ib = (int(cw * 0.02), int(ch * 0.02)), (int(mw * 0.02), int(mh * 0.02))
+        d = compare.diff(card, mf['path'], a_box=(ia[0], ia[1], cw - ia[0], int(ch * 0.85)), b_box=(ib[0], ib[1], mw - ib[0], int(mh * 0.85)))
         check('nolut: the viewer matches the card (mean delta %s)' % d['mean_delta'], max(abs(x) for x in d['mean_delta']) <= 2.5)
         chat.shot_card(cid, os.path.join(SCRATCH, 'nolut-card-full.png'))
         # the repair is no undo step: the stack holds only the test's own grade, and one Cmd+Z (a real key press) undoes THAT
