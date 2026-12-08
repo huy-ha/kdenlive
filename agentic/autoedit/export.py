@@ -27,6 +27,7 @@ JOB.json: {"title": film name, "dest": folder, "preset": "keeping" | "sending" |
 Frame rate: a clip keeps its own rate (read from the camera file: 23.976, 25, 29.97, 50, 59.94, 119.88 ...); a cut is
 made at the film's rate (job "fps", default 24000/1001).
 """
+import hashlib
 import json
 import os
 import re
@@ -442,7 +443,7 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
                       'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
-                      'fast_work': os.path.join(job['_work'], 'fast'), 'size': out_size, 'fx': job.get('fx')}, progress, cancel)
+                      'fast_work': fast_work(job), 'size': out_size, 'fx': job.get('fx')}, progress, cancel)
         if out_size and LAST.get('engine') not in ('metal', 'ffmpeg'):
             raise ExportError('picture', 'a smaller deliverable needs the fast exporter')
         LAST['size'] = out_size
@@ -487,6 +488,15 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         for f in (out_path + '.partial' + PRESETS[preset]['ext'],):
             if os.path.exists(f):
                 os.remove(f)
+
+
+def fast_work(job):
+    """[deliver] fastexport's scratch (LUTs, configs) for this job: in its own cache folder, never under the export's
+    place, whose name is the film's and the artist's words (a comma there broke the picture chain: ffmpeg reads a
+    comma in a LUT path as the end of a filter)"""
+    base = os.environ.get('KDL_EXPORT_WORK') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/fastexport')
+    key = hashlib.sha1(job['dest'].encode()).hexdigest()[:12]
+    return os.path.join(base, 'jobs', re.sub(r'[^A-Za-z0-9_-]', '_', str(job.get('id') or 'job'))[:40] + '-' + key)
 
 
 def speed_book(job):
@@ -735,7 +745,7 @@ def _book_estimate(job, item, c):
     source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
               'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)}
     options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
-               'speed_book': speed_book(job), 'fast_work': os.path.join(job['_work'], 'fast')}
+               'speed_book': speed_book(job), 'fast_work': fast_work(job)}
     if not _fast_ok(source, options):
         return None
     try:

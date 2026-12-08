@@ -83,12 +83,35 @@ def payload(chat, cid):
     return ((chat.message(cid) or {}).get('payload')) or {}
 
 
+def _band(chat):
+    b = [x for x in chat.find(name='jumpBand') if x.get('visible', True)]
+    return b[0] if b else None
+
+
 def click(chat, cid, name):
+    """A real click on a card control. The chat keeps an opaque "Latest" band over the foot of the conversation (it
+    swallows clicks there, by design): the kit's ensure_visible only knows the list's rectangle, so a control at the
+    foot of a tall card could be reported visible while it sat under the band, and the click never reached it (the
+    cause of "Export" and "Make this one" not taking). The control is scrolled clear of the band first."""
     chat.ensure_visible(cid)
     c = wait_for(lambda: [x for x in chat.controls(cid, name=name) if x.get('visible', True)])
     if not c:
         return False
     r = chat.ensure_visible(cid, c[0]) or c[0]
+    for _ in range(8):
+        r = next(iter(chat.controls(cid, name=name)), r)
+        band, vp = _band(chat), chat.viewport()
+        top = band['y'] if band else vp['y'] + vp['h']
+        if r['y'] + r['h'] + 4 <= top and r['y'] >= vp['y']:
+            break
+        pill = [x for x in chat.find(name='jumpToLatest') if x.get('visible', True)]
+        if band and pill and chat.messages()[-1]['id'] == cid:
+            chat.click_control(pill[0])          # what the artist does: "Latest" brings the newest card clear of the band
+        else:
+            chat.wheel(vp['x'] + vp['w'] / 2, vp['y'] + vp['h'] / 2, dy=-1 if r['y'] + r['h'] > top else 1)
+        time.sleep(0.5)
+    else:
+        raise AssertionError('%s stays under the band at the foot of the conversation' % name)
     chat.click_control(r)
     return True
 
@@ -104,7 +127,7 @@ def main():
     ap.add_argument('--shots')
     a = ap.parse_args()
     work = scratch_dir('fix-deliver')
-    for d in ('movies', 'trash', 'dl', 'pictures', 'pre', 'jobs'):
+    for d in ('movies', 'trash', 'dl', 'pictures', 'pre', 'jobs', 'work'):
         shutil.rmtree(os.path.join(work, d), ignore_errors=True)
         os.makedirs(os.path.join(work, d))
     played = os.path.join(work, 'played.txt')
@@ -117,7 +140,7 @@ def main():
     shutil.rmtree(os.path.join(work, 'media'), ignore_errors=True)
     inst.start(env={'KDL_DOWNLOADS': os.path.join(work, 'dl'), 'KDL_SOUND_NO_PLAY': played, 'KDL_EXPORT_ROOT': os.path.join(work, 'movies'),
                     'KDL_TRASH_DIR': os.path.join(work, 'trash'), 'KDL_PRERENDER': os.path.join(work, 'pre'), 'KDL_PICTURES': os.path.join(work, 'pictures'),
-                    'KDL_EXPORT_JOBS': os.path.join(work, 'jobs'), 'KDL_EXPORT_NO_OPEN': os.path.join(work, 'opened.txt'), 'KDL_PRERENDER_IGNORE_LOAD': '1'},
+                    'KDL_EXPORT_JOBS': os.path.join(work, 'jobs'), 'KDL_EXPORT_NO_OPEN': os.path.join(work, 'opened.txt'), 'KDL_PRERENDER_IGNORE_LOAD': '1', 'KDL_EXPORT_WORK': os.path.join(work, 'work')},
                fresh_settings=True)
     try:
         chat = Chat(inst)
@@ -125,24 +148,26 @@ def main():
         check('footage arrived (synthetic)', bool(lib), lib)
         clips = json.load(open(os.path.join(lib, 'clips.json')))
         stem = next(c['clip'] for c in clips if 'testsrc2' in c['clip'])
+        stem2 = next(c['clip'] for c in clips if 'smptehd' in c['clip'])
         # ---- the size card
         box = {}
 
         def call_sizes():
-            box['r'] = chat.tool('deliver.sizes', {'clipIds': [stem], 'frames': [720]}, actor='agent', timeout=900)
+            box['r'] = chat.tool('deliver.sizes', {'clipIds': [stem, stem2], 'frames': [720]}, actor='agent', timeout=900)
         th = threading.Thread(target=call_sizes)
         t0 = time.time()
         th.start()
         cid = wait_for(lambda: newest(chat, 'size'), timeout=20)
-        first = payload(chat, cid) if cid else {}
-        check('size card: "measuring" first', first.get('phase') == 'measuring' and 'Measuring' in (first.get('line') or ''), first.get('line'))
         th.join(900)
+        log = [x[1] for x in (payload(chat, cid).get('phaseLog') or [])]
+        check('size card: "measuring" first, then rows, then ready (what the card showed, in order)', log == ['measuring', 'first row', 'ready'], log)
         r = box.get('r') or {}
         NUM['size_card_filled_s'] = round(time.time() - t0, 2)
         p = payload(chat, cid)
         NUM['size_card_first_row_ms'] = p.get('firstRowMs')
         check('size card: filled with measured rows, then ready', p.get('phase') == 'ready' and len(p.get('rows') or []) >= 4, json.dumps(p)[:300])
         check('size card: the reply names rows in words for the chat', len(r.get('rows') or []) >= 4 and 'high' in r['rows'][0]['row'], r)
+        check('size card: both shots measured, and said', 'all 2 shots' in (r.get('measuredOn') or '') and 'all 2 shots' in (p.get('line') or ''), r.get('measuredOn'))
         rows = wait_for(lambda: [x for x in chat.controls(cid) if str(x.get('name', '')).startswith('sizeRow')], timeout=10)
         check('size card: drawn by SizeCard', bool(rows) and len(rows) == len(p.get('rows') or []), rows)
         h0 = chat.card_eval(cid, 'card.height')
@@ -152,10 +177,9 @@ def main():
         click(chat, cid, 'sizeCompare')
         cmp = wait_for(lambda: payload(chat, cid).get('compare'), timeout=300)
         check('compare: the two at the same moment', bool(cmp) and cmp['a']['row'] != cmp['b']['row'], json.dumps(cmp)[:300])
-        time.sleep(1.0)
-        dpr_ok = chat.card_eval(cid, '(function(){ var it = card; function f(o){ if (!o) return null; if (o.objectName === "sizeImage") return o;'
+        dpr_ok = wait_for(lambda: chat.card_eval(cid, '(function(){ var it = card; function f(o){ if (!o) return null; if (o.objectName === "sizeImage") return o;'
                                      ' for (var i = 0; i < o.children.length; ++i) { var r = f(o.children[i]); if (r) return r } return null }'
-                                     ' var im = f(card); return im && im.status === 1 && Math.abs(im.width * Screen.devicePixelRatio - im.implicitWidth) < 1.5 })()')
+                                     ' var im = f(card); return im && im.status === 1 && Math.abs(im.width * Screen.devicePixelRatio - im.implicitWidth) < 1.5 })()') is True or None, timeout=20)
         check('compare: shown at actual pixels (one picture pixel per screen pixel)', dpr_ok is True, dpr_ok)
         chat.card_eval(cid, 'card.szShowB = true')
         check('compare: flips to B in place', chat.card_eval(cid, 'card.szShowB') is True)
@@ -165,8 +189,10 @@ def main():
         click(chat, cid, 'sizeListen')
         lis = wait_for(lambda: (payload(chat, cid).get('listen') or {}).get('files'), timeout=120)
         check('listen: the sound levels prepared from the same passage', lis and len(lis) == 4, lis)
+        wait_for(lambda: not chat.card_eval(cid, 'card.pending'), timeout=60)
         chat.card_eval(cid, 'card.szPlay(3)')
-        lines = wait_for(lambda: open(played).read().splitlines() if os.path.exists(played) else None)
+        lines = wait_for(lambda: (lambda ls: ls if ls and '96k' in ls[-1] else None)(open(played).read().splitlines() if os.path.exists(played) else None),
+                         timeout=20)
         check('listen: a level plays (96k)', lines and '96k' in lines[-1], lines)
         h1 = chat.card_eval(cid, 'card.height')
         # choose: 720p, sound 96k -> the export card
@@ -176,35 +202,17 @@ def main():
         chat.card_eval(cid, 'card.szSound = 3')
         wait_for(lambda: not chat.card_eval(cid, 'card.pending'), timeout=30)
         clicked = click(chat, cid, 'sizeChoose')
-        if not wait_for(lambda: payload(chat, cid).get('chosen'), timeout=5):
-            # the pointer may land while the list still settles after a scroll: once more
-            clicked = click(chat, cid, 'sizeChoose')
         ecid = wait_for(lambda: newest(chat, 'export', before), timeout=60)
         ep = payload(chat, ecid) if ecid else {}
         check('choose: the export card for that deliverable', ep.get('preset') == 'deliver' and '720p' in (ep.get('presetWords') or ''),
               'clicked=%s state=%s interactive=%s status=%s chosen=%s %s' % (clicked, chat.card_eval(cid, 'card.cardState'), chat.card_eval(cid, 'card.interactive'), chat.card_eval(cid, 'card.szStatus'), payload(chat, cid).get('chosen'), json.dumps(ep)[:300]))
         if not ecid:
-            print('diag szA=%r rows=%r' % (chat.card_eval(cid, 'card.szA'), [x['id'] for x in p['rows']]))
-            c0 = chat.controls(cid, name='sizeChoose')[0]
-            print('diag control:', json.dumps(c0)[:300], 'viewport', chat.viewport())
-            chat.shot(os.path.join(work, 'diag.png'))
-            print('diag enabled:', [x.get('enabled') for x in chat.controls(cid, name='sizeChoose')])
-            print('diag status=%r chosen=%r' % (chat.card_eval(cid, 'card.szStatus'), payload(chat, cid).get('chosen')))
             raise SystemExit('no export card')
         sz = wait_for(lambda: (lambda s: s if s and not s.get('measuring') else None)(payload(chat, ecid).get('sizes')), timeout=120) if ecid else None
         check('export card: every choice carries its measured size', bool(sz) and all((sz.get(k) or {}).get('size') for k in ('keeping', 'sending', 'master')), sz)
         NUM['export_card_sizes_cold_ms'] = (sz or {}).get('ms')
-        t_ready = time.time()
-        wait_for(lambda: payload(chat, ecid).get('phase') == 'ready', timeout=300)
-        print('diag export card ready after %.1f s: %s' % (time.time() - t_ready, payload(chat, ecid).get('phase')))
+        wait_for(lambda: payload(chat, ecid).get("phase") == "ready", timeout=120)
         click(chat, ecid, 'exportStart')
-        if not wait_for(lambda: payload(chat, ecid).get('phase') != 'ready', timeout=5):
-            click(chat, ecid, 'exportStart')     # the list may still have been settling after a scroll
-        if payload(chat, ecid).get('phase') != 'running':
-            print('diag export phase after click: %s' % payload(chat, ecid).get('phase'))
-            c0 = (chat.controls(ecid, name='exportStart') or [{}])[0]
-            print('diag export: status=%r ctl=%s viewport=%s' % (chat.card_eval(ecid, 'card.exStatus'), json.dumps(c0)[:250], chat.viewport()))
-            chat.shot(os.path.join(work, 'diag-export.png'))
         done = wait_for(lambda: payload(chat, ecid).get('phase') in ('done', 'problem', 'failed'), timeout=600)
         ep = payload(chat, ecid)
         check('deliverable: made and checked', done and ep.get('phase') == 'done', ep.get('line'))
@@ -222,7 +230,11 @@ def main():
         ecid2 = wait_for(lambda: newest(chat, 'export', before), timeout=30)
         check('"same as last time": the same deliverable planned again', ecid2 and payload(chat, ecid2).get('presetWords') == ep.get('presetWords'),
               json.dumps(r)[:200])
-        # the export card's sizes when warm
+        # the export card's sizes when warm: the same shot asked twice (the first time measures it)
+        before = [m['id'] for m in chat.cards('export')]
+        chat.tool('export.plan', {'what': 'clips', 'clipIds': [stem]}, actor='agent', timeout=60)
+        e0 = wait_for(lambda: newest(chat, 'export', before), timeout=30)
+        wait_for(lambda: (lambda s: s if s and not s.get('measuring') else None)(payload(chat, e0).get('sizes')), timeout=300)
         before = [m['id'] for m in chat.cards('export')]
         t1 = time.time()
         chat.tool('export.plan', {'what': 'clips', 'clipIds': [stem]}, actor='agent', timeout=60)
@@ -247,13 +259,19 @@ def main():
             check('reference: drawn by MatchPhotoCard', len(pics) == 3, pics)
             if a.shots:
                 chat.shot_card(mcid, os.path.join(a.shots, 'match-card.png'))
+            tl = [c for c in chat.sequence().get('clips', []) if c.get('file', '').startswith(stem) and c.get('track', '').startswith('V')]
+            g0 = [inst.call('grade.get', {'clipId': c['id']})['grades'][0] for c in tl]
+            check('reference: before, the shot has no such look', tl and not any('like' in json.dumps(g.get('grade') or {}) for g in g0), g0)
             click(chat, mcid, 'matchUse')
-            applied = wait_for(lambda: payload(chat, mcid).get('applied'), timeout=60)
-            if not applied:
-                c0 = (chat.controls(mcid, name='matchUse') or [{}])[0]
-                print('diag use: status=%r ctl=%s' % (chat.card_eval(mcid, 'card.mpStatus'), json.dumps(c0)[:250]))
-                chat.shot(os.path.join(work, 'diag-use.png'))
-            check('reference: "Use this look" gives the shots the look', bool(applied), payload(chat, mcid))
+            applied = wait_for(lambda: payload(chat, mcid).get('applied'), timeout=180)
+            g1 = wait_for(lambda: (lambda gs: gs if all('like-the-picture' in json.dumps(g) for g in gs) else None)(
+                [inst.call('grade.get', {'clipId': c['id']})['grades'][0] for c in tl]), timeout=60)
+            check('reference: "Use this look" gives the shots the look', bool(applied) and bool(g1), json.dumps(g1 or payload(chat, mcid))[:300])
+            chat.undo()
+            g2 = wait_for(lambda: (lambda gs: gs if not any('like-the-picture' in json.dumps(g) for g in gs) else None)(
+                [inst.call('grade.get', {'clipId': c['id']})['grades'][0] for c in tl]), timeout=30)
+            check('reference: one undo step brings the previous look back', bool(g2) and [g.get('graded') for g in g2] == [g.get('graded') for g in g0],
+                  json.dumps(g2)[:300])
         # ---- background preparation
         r = chat.tool('prerender.start', {}, actor='agent', timeout=60)
         check('background: starts', isinstance(r, dict) and 'state' in r, r)
@@ -289,7 +307,7 @@ def main():
         # ---- removal
         # ("the bigger one" among several is checked by agentic/dev/tooltests/deliver.py --socket, where there are several)
         if made:
-            r = chat.tool('export.remove', {'name': '720p'}, actor='agent')
+            r = chat.tool('export.remove', {'name': 'shot 1'}, actor='agent')
             check('removal: the named one goes to the (test) trash', isinstance(r, dict) and r.get('removed') is True and os.listdir(os.path.join(work, 'trash')), r)
         check('size card: keeps its height through flips', h0 is not None and abs((h1 or 0) - (chat.card_eval(cid, 'card.height') or 0)) < 1.0, '%s %s' % (h0, h1))
         check('app alive', inst.running())

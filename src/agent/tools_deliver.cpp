@@ -204,10 +204,12 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
     QStringList a{QStringLiteral("sizes")};
     QString job = work + QStringLiteral("/job.json");
     if (!lib.isEmpty()) {
-        a << QStringLiteral("--library") << lib << QStringLiteral("--clip") << shots.first() << QStringLiteral("--work") << work;
+        a << QStringLiteral("--library") << lib << QStringLiteral("--clip") << shots.join(QLatin1Char(',')) << QStringLiteral("--work") << work;
     } else {
         QJsonArray ids;
-        ids.append(shots.first());
+        for (const QString &s : shots) {
+            ids.append(s); // every shot asked for: deliver.py measures each (or a stated sample) and says which
+        }
         err = exportSnapshotJob(QJsonObject{{QStringLiteral("clipIds"), ids}}, ctx, work);
         if (!err.isEmpty()) {
             reply.fail(err);
@@ -223,15 +225,17 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
         a << QStringLiteral("--frames") << f.join(QLatin1Char(','));
     }
     QVariantMap p{{QStringLiteral("title"), QStringLiteral("Sizes")},
-                  {QStringLiteral("subtitle"), shots.size() > 1 ? QStringLiteral("measured on the first of %1 shots").arg(shots.size()) : QString()},
+                  {QStringLiteral("subtitle"), shots.size() > 1 ? QStringLiteral("%1 shots").arg(shots.size()) : QString()},
                   {QStringLiteral("phase"), QStringLiteral("measuring")},
                   {QStringLiteral("rows"), QVariantList()},
                   {QStringLiteral("line"), QStringLiteral("Measuring sizes on short pieces of this shot…")},
                   {QStringLiteral("job"), job},
                   {QStringLiteral("work"), work},
                   {QStringLiteral("shot"), shots.first()},
-                  {QStringLiteral("clipIds"), lib.isEmpty() ? QVariant(QStringList{shots.first()}) : QVariant()},
-                  {QStringLiteral("startedMs"), double(QDateTime::currentMSecsSinceEpoch())}};
+                  {QStringLiteral("clipIds"), lib.isEmpty() ? QVariant(shots) : QVariant()},
+                  {QStringLiteral("startedMs"), double(QDateTime::currentMSecsSinceEpoch())},
+                  // what the card showed, in order, with when (checks read it: "measuring" first, then rows, then ready)
+                  {QStringLiteral("phaseLog"), QVariantList{QVariantList{0.0, QStringLiteral("measuring")}}}};
     if (!lib.isEmpty()) {
         p.insert(QStringLiteral("library"), lib);
     }
@@ -250,14 +254,17 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
         a,
         [cardId, rows, skipped, t0](const QJsonObject &o) {
             if (o.contains(QLatin1String("sound"))) {
-                patch(cardId, {{QStringLiteral("sound"), o.value(QLatin1String("sound")).toObject().toVariantMap()},
+                patch(cardId, {{QStringLiteral("measuredOn"), o.value(QLatin1String("measured_on")).toString()},
+                               {QStringLiteral("sound"), o.value(QLatin1String("sound")).toObject().toVariantMap()},
                                {QStringLiteral("condition"), o.value(QLatin1String("condition")).toObject().toVariantMap()},
                                {QStringLiteral("seconds"), o.value(QLatin1String("seconds_of_film")).toDouble()}});
             } else if (o.contains(QLatin1String("row"))) {
                 rows->append(o.value(QLatin1String("row")).toObject().toVariantMap());
                 QVariantMap pt{{QStringLiteral("rows"), *rows}};
                 if (rows->size() == 1) {
-                    pt.insert(QStringLiteral("firstRowMs"), double(QDateTime::currentMSecsSinceEpoch() - t0));
+                    const double ms = double(QDateTime::currentMSecsSinceEpoch() - t0);
+                    pt.insert(QStringLiteral("firstRowMs"), ms);
+                    pt.insert(QStringLiteral("phaseLog"), QVariantList{QVariantList{0.0, QStringLiteral("measuring")}, QVariantList{ms, QStringLiteral("first row")}});
                 }
                 patch(cardId, pt);
             } else if (o.contains(QLatin1String("skipped"))) {
@@ -286,7 +293,10 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
             }
             exportRememberDeliverable(QStringLiteral("ladder"), ladder); // "two steps down" in words means these steps
             const double ms = double(QDateTime::currentMSecsSinceEpoch() - t0);
+            QVariantList log = payloadOf(cardId).value(QLatin1String("phaseLog")).toArray().toVariantList();
+            log << QVariant(QVariantList{ms, QStringLiteral("ready")});
             patch(cardId, {{QStringLiteral("phase"), QStringLiteral("ready")},
+                           {QStringLiteral("phaseLog"), log},
                            {QStringLiteral("rows"), rowsV},
                            {QStringLiteral("line"), lad.value(QLatin1String("line")).toString()},
                            {QStringLiteral("book"), lad.value(QLatin1String("book")).toString()},
@@ -305,6 +315,7 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
                                  {QStringLiteral("sound"), rates},
                                  {QStringLiteral("soundOf"), lad.value(QLatin1String("sound")).toObject().value(QLatin1String("words"))},
                                  {QStringLiteral("line"), lad.value(QLatin1String("line"))},
+                                 {QStringLiteral("measuredOn"), lad.value(QLatin1String("measured_on"))},
                                  {QStringLiteral("seconds"), ms / 1000.0}});
         });
 }
@@ -392,7 +403,7 @@ void choose(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
                   {QStringLiteral("height"), row.value(QLatin1String("height"))},
                   {QStringLiteral("quality"), row.value(QLatin1String("quality"))},
                   {QStringLiteral("aac"), kbps.isDouble() ? kbps : QJsonValue()},
-                  {QStringLiteral("label"), QStringLiteral("%1, sound %2").arg(row.value(QLatin1String("words")).toString(),
+                  {QStringLiteral("label"), QStringLiteral("%1 · sound %2").arg(row.value(QLatin1String("words")).toString(),
                                                                              kbps.isDouble() ? QString::number(kbps.toInt()) + QLatin1Char('k') : QStringLiteral("as recorded"))}};
     exportRememberDeliverable(QStringLiteral("chosen"), d);
     patch(cardId, {{QStringLiteral("chosen"), QVariantMap{{QStringLiteral("row"), row.value(QLatin1String("id")).toString()}, {QStringLiteral("sound"), sound}}}});
@@ -568,7 +579,7 @@ void useMatched(const QJsonObject &args, const ToolContext &ctx, ToolReply reply
         if (code != 0 || made.isEmpty()) {
             const QJsonArray rej = r.value(QLatin1String("rejected")).toArray();
             reply.fail(rej.isEmpty() ? QStringLiteral("the look could not be kept")
-                                     : QStringLiteral("the look did not pass its checks: %1").arg(rej.first().toObject().value(QLatin1String("why")).toVariant().toString()));
+                                     : QStringLiteral("the look did not pass its checks: %1").arg(rej.first().toObject().value(QLatin1String("why")).toVariant().toStringList().join(QStringLiteral("; "))));
             return;
         }
         const QJsonObject m = made.first().toObject();

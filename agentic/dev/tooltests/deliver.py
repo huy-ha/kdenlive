@@ -297,8 +297,11 @@ def main():
     if m:
         import looks as lk
         from PIL import Image
-        check(m['distance']['new'] < m['distance']['current'] * 0.7, 'match: the new look is clearly closer to the picture than the current grade',
+        check(m['distance']['new'] < m['distance']['current'] * 0.8, 'match: the new look is clearly closer to the picture than the current grade',
               json.dumps(m['distance']))
+        held = m['look'].get('strength', 1.0) < 1.0
+        check(not held or any('offered at' in x for x in m['cannot']), 'match: a fit held back by the film\'s checks says so',
+              '%s %s' % (m['look'].get('strength'), m['cannot']))
         try:
             lk.validate(m['look'])
             ok = True

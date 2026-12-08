@@ -2074,7 +2074,7 @@ Code: `agentic/autoedit/deliver.py`, `export.py` (the deliverable), `fastexport.
 | `deliver.compare {cardId, a, b}` | chat agent, the card | two rows at actual pixels |
 | `deliver.listen {cardId}` | chat agent, the card | the sound levels from the same passage |
 | `deliver.choose {cardId, row, sound}` | the artist only (hidden from agents, refused for them) | the export card for that deliverable |
-| `export.plan {..., deliverable: {frame, step, sound} \| same: true}` | chat agent | a deliverable named in words / the last one |
+| `export.plan {..., deliverable: {size, step, sound} \| same: true}` | chat agent | a deliverable named in words / the last one |
 | `looks.match_photo {photo \| words, clipIds? \| shoot?}` | chat agent | the reference-picture card (offered) |
 | `looks.use_matched {cardId}` | the artist only | keeps the look, gives it to the shots |
 | `prerender.state`, `prerender.pause {on}`, `prerender.stop`, `prerender.start` | anyone | the background preparation |
@@ -2087,3 +2087,18 @@ warm, a 1080p deliverable at 96k in one pass, estimates against the real exports
 three sizes, the reference fit, the background preparation with pause / floor / stop and its effect on export time, a
 recording's time span; with a socket the tools); `agentic/dev/cardtests-fix/fix-deliver/sizecard.py` (the cards, real
 clicks, through the real arrival of synthetic footage).
+
+**Found while showing the clicks (22.1).** (a) A click on a control at the foot of a tall card could land on the chat's
+opaque "Latest" band (it swallows clicks there by design, ChatView `jumpBand`); the card-test kit's `ensure_visible`
+only knows the list's rectangle and reported such a control visible. The size card's check (`fix-deliver/sizecard.py
+click`) brings the control clear of the band the way the artist does ("Latest", else the wheel) and fails if it cannot;
+other card tests that click the last card's bottom row can meet the same cause. (b) A tool called from inside another
+tool's handler waits for it: `deliver.choose` and `looks.use_matched` reply first and make their follow-up call
+(`export.plan`, `grade.set`) right after. (c) A comma in an export place ("720p high, sound 96k") broke the ffmpeg chain
+(it read the comma in a LUT path as the end of a filter): fastexport's scratch now lives in its own cache folder per
+job (`export.fast_work`), and deliverable places use "·". (d) The assistant's path guard reads an argument named
+"frame" as a picture file: the words form of a deliverable is `{size, step, sound}`. (e) A fitted reference look meets
+the same checks as every new look; one that would move skin-coloured swatches too far gets the looks' skin-tone band
+and is held back in strength until it passes, and the card says so ("offered at 55 % of the full match ..."). (f) A
+ladder for several shots measures each (at most 4, the longest included, then scaled by length) and says which; an
+export card's choices for films up to 20 s are made whole and measured exactly, longer ones say their spread.

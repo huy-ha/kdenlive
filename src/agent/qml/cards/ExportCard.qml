@@ -17,7 +17,7 @@ import "../controls"
 //   phase (planning | ready | running | stopped | done | problem | failed), line, warning, check, where, progress 0..1,
 //   n, total, made [{name, ok, check}], details (failed: the raw cause, shown only behind Details)
 //   sizes {measuring | keeping/sending/master: {size, time}} (each choice's size measured on this film; deliver.py presets)
-//   preset "deliver": a deliverable chosen on the size card or named in words; presetWords says which ("1080p high, sound 96k")
+//   preset "deliver": a deliverable chosen on the size card or named in words; presetWords says which ("1080p high · sound 96k")
 CardFrame {
     id: card
     readonly property var p: payload || ({})
@@ -34,7 +34,7 @@ CardFrame {
     function exSizeOf(k) {
         if (exSizes.measuring) return " · measuring"
         var s = exSizes[k]
-        return s && s.size ? " · " + s.size : ""
+        return s && s.size ? " · " + (s.error > 5 ? "about " : "") + s.size : ""
     }
     property string exStatus: ""
     property bool exDetails: false   // the raw cause of a failure, in the line's place (never moves anything)
@@ -125,9 +125,9 @@ CardFrame {
                 objectName: "exportHow"
                 visible: !card.exDeliver
                 enabled: card.interactive && !card.exRunning && !card.pending
-                model: [{ text: "For keeping" + card.exSizeOf("keeping"), tooltip: "Full quality, each shot its own frame, the camera's sound exactly as recorded" + (card.exSizes.keeping ? "; about " + card.exSizes.keeping.time : "") },
-                        { text: "For sending" + card.exSizeOf("sending"), tooltip: "Smaller, quick to send" + (card.exSizes.sending ? "; about " + card.exSizes.sending.time : "") },
-                        { text: "Master" + card.exSizeOf("master"), tooltip: "The highest quality, very large" + (card.exSizes.master ? "; about " + card.exSizes.master.time : "") }]
+                model: [{ text: "For keeping" + card.exSizeOf("keeping"), tooltip: "Full quality, each shot its own frame, the camera's sound exactly as recorded" + (card.exSizes.keeping ? "; about " + card.exSizes.keeping.time + (card.exSizes.keeping.error > 5 ? "; the size within about " + card.exSizes.keeping.error + " %" : "") : "") },
+                        { text: "For sending" + card.exSizeOf("sending"), tooltip: "Smaller, quick to send" + (card.exSizes.sending ? "; about " + card.exSizes.sending.time + (card.exSizes.sending.error > 5 ? "; the size within about " + card.exSizes.sending.error + " %" : "") : "") },
+                        { text: "Master" + card.exSizeOf("master"), tooltip: "The highest quality, very large" + (card.exSizes.master ? "; about " + card.exSizes.master.time + (card.exSizes.master.error > 5 ? "; the size within about " + card.exSizes.master.error + " %" : "") : "") }]
                 currentIndex: Math.max(0, card.exPresets.indexOf(card.p.preset || "keeping"))
                 onActivated: function (i) { card.exReplan({ preset: card.exPresets[i] }) }
             }

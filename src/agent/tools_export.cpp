@@ -926,7 +926,7 @@ QJsonObject planSchema()
                                                                                 "master: ProRes"))},
                                {QStringLiteral("cardId"), TR::str(QStringLiteral("re-plan this export card (its choices changed)"))},
                                {QStringLiteral("deliverable"),
-                                TR::obj({{QStringLiteral("frame"), enumOf({QStringLiteral("full"), QStringLiteral("4K"), QStringLiteral("1080p"), QStringLiteral("720p")})},
+                                TR::obj({{QStringLiteral("size"), enumOf({QStringLiteral("full"), QStringLiteral("4K"), QStringLiteral("1080p"), QStringLiteral("720p")})},
                                          {QStringLiteral("step"), TR::str(QStringLiteral("the picture step as the size card names it: high, one step down, two steps down ..."))},
                                          {QStringLiteral("sound"), TR::str(QStringLiteral("as recorded | 192k | 128k | 96k"))}},
                                         {}, QStringLiteral("a deliverable named in words ('1080p high quality 96k'): made in one pass at that size with the chosen sound"))},
@@ -988,7 +988,8 @@ QJsonObject resolveDeliverable(const QJsonObject &args, QString *error)
         return {};
     }
     const QJsonObject w = args.value(QLatin1String("deliverable")).toObject();
-    QString frame = w.value(QLatin1String("frame")).toString(QStringLiteral("full"));
+    // "size", not "frame": the assistant's path guard reads a "frame" argument as a picture file (toolregistry.cpp)
+    QString frame = w.value(QLatin1String("size")).toString(w.value(QLatin1String("frame")).toString(QStringLiteral("full")));
     const int height = frame == QLatin1String("1080p") ? 1080 : frame == QLatin1String("720p") ? 720 : 0;
     if (height == 0) {
         frame = QStringLiteral("4K");
@@ -1016,7 +1017,7 @@ QJsonObject resolveDeliverable(const QJsonObject &args, QString *error)
                   {QStringLiteral("height"), height ? QJsonValue(height) : QJsonValue()},
                   {QStringLiteral("quality"), qs.value(qMin(si, qs.size() - 1))},
                   {QStringLiteral("aac"), m.hasMatch() ? QJsonValue(m.captured(1).toInt()) : QJsonValue()}};
-    d.insert(QStringLiteral("label"), QStringLiteral("%1 %2, sound %3").arg(frame, stepWords().value(si), m.hasMatch() ? m.captured(1) + QLatin1Char('k') : QStringLiteral("as recorded")));
+    d.insert(QStringLiteral("label"), QStringLiteral("%1 %2 · sound %3").arg(frame, stepWords().value(si), m.hasMatch() ? m.captured(1) + QLatin1Char('k') : QStringLiteral("as recorded")));
     return d;
 }
 
@@ -1049,6 +1050,7 @@ void startPresetSizes(const QString &jobId)
                 const QJsonObject o = r.value(QLatin1String(k)).toObject();
                 sizes.insert(QLatin1String(k), QVariantMap{{QStringLiteral("size"), o.value(QLatin1String("size")).toString()},
                                                            {QStringLiteral("time"), o.value(QLatin1String("time")).toString()},
+                                                           {QStringLiteral("error"), o.value(QLatin1String("error_pct")).toInt()},
                                                            {QStringLiteral("bytes"), o.value(QLatin1String("bytes")).toDouble()}});
             }
         } else {

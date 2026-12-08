@@ -67,12 +67,14 @@ def job_from_library(lib, clip, work):
     """tests: a one-shot export job from a library's clips.json / grades.json (what the app's snapshot writes)"""
     os.makedirs(work, exist_ok=True)
     clips = {c['clip']: c for c in json.load(open(os.path.join(lib, 'clips.json')))}
-    if clip not in clips:
-        raise SystemExit('no shot %r' % clip)
+    names = [x for x in clip.split(',') if x]
+    for n in names:
+        if n not in clips:
+            raise SystemExit('no shot %r' % n)
     gp = os.path.join(lib, 'grades.json')
     job = {'title': os.path.basename(lib.rstrip('/')) or 'Film', 'preset': 'keeping', 'mode': 'clips', 'cache': lib, 'grades': gp,
-           'dest': os.path.join(work, 'dest'), 'items': [{'clip': clip, 'name': clip, 'in_s': 0.0,
-                                                          'out_s': float(clips[clip].get('duration_s') or 0) or None, 'grade': clip}]}
+           'dest': os.path.join(work, 'dest'), 'items': [{'clip': n, 'name': n, 'in_s': 0.0,
+                                                          'out_s': float(clips[n].get('duration_s') or 0) or None, 'grade': n} for n in names]}
     jp = os.path.join(work, 'job.json')
     json.dump(job, open(jp, 'w'))
     return jp
@@ -113,7 +115,7 @@ def plan_for(job, it, c, height, quality, ss=None, t=None, fx=None):
     if ss is not None:
         src.update(in_s=ss, out_s=ss + t, whole=False)
     opts = {'canvas': canvas, 'quality': quality, 'fast': True, 'grades': job['grades'], 'size': size,
-            'fast_work': os.path.join(job['_work'], 'fast'), 'speed_book': EX.speed_book(job), 'fx': dict(fx or {})}
+            'fast_work': EX.fast_work(job), 'speed_book': EX.speed_book(job), 'fx': dict(fx or {})}
     return FX_plan(src, grade, opts), (size or canvas)
 
 
@@ -263,50 +265,99 @@ def human_time(s):
     return '%d min' % m if s < 3600 else '%d h %02d min' % (m // 60, m % 60)
 
 
-def sizes(job_path, item=0, frames=None, qualities=None, pieces=PIECES, emit=out, with_time=True):
-    """the ladder; rows are emitted one by one as they are measured ({'row': ...}), then the whole ({'ladder': ...})"""
+SAMPLE_SHOTS = 4    # a ladder for many shots measures this many (spread over them, the longest first) and scales by length
+
+
+def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=out, with_time=True):
+    """the ladder for the job's shots; rows are emitted one by one as they are measured ({'row': ...}), then the whole
+    ({'ladder': ...}). With several shots every shot is measured (at most SAMPLE_SHOTS: then a stated sample, scaled
+    by length); item names one shot."""
     t0 = time.time()
-    job, it, c = load_job(job_path, item)
-    _, _, canvas = shot_source(job, it, c)
+    job = EX._prepare(job_path)
+    if job['mode'] != 'clips':
+        raise SystemExit('a ladder is made for shots (what=clips)')
+    clips = EX._clips(job)
+    idx = [item] if item is not None else list(range(len(job['items'])))
+    shots = [(job['items'][i], clips[job['items'][i]['clip']]) for i in idx]
+    total = sum(float(it['out_s'] - it['in_s']) for it, _ in shots)
+    if len(shots) > SAMPLE_SHOTS:
+        order = sorted(range(len(shots)), key=lambda k: -(shots[k][0]['out_s'] - shots[k][0]['in_s']))
+        pick = sorted({order[0]} | {int(k * len(shots) / SAMPLE_SHOTS) for k in range(SAMPLE_SHOTS)})[:SAMPLE_SHOTS]
+        sample = [shots[k] for k in pick]
+    else:
+        sample = shots
+    sample_s = sum(float(it['out_s'] - it['in_s']) for it, _ in sample)
+    scale = total / max(sample_s, 1e-6)
+    names = [it.get('name') or it['clip'] for it, _ in sample]
+    which = ('this shot' if len(shots) == 1 else 'all %d shots' % len(shots) if sample is shots
+             else '%d of the %d shots (%s), scaled by length' % (len(sample), len(shots), ', '.join(names)))
+    it0, c0 = max(sample, key=lambda x: x[0]['out_s'] - x[0]['in_s'])
+    _, _, canvas = shot_source(job, it0, c0)
     cond = condition()
-    dur = float(it['out_s'] - it['in_s'])
     heights = [None]
     for h in (frames or [1080]):
         if h and min(canvas) > h:
             heights.append(h)
-    snd = sound_info(job, it, c)
+    rec_b = 0
+    words = set()
+    for it, c in shots:
+        si = sound_info(job, it, c)
+        words.add(si['words'])
+        rec_b += int(si['recorded_bps'] * float(it['out_s'] - it['in_s']) / 8)
+    snd = {'words': ' and '.join(sorted(words))}
     rates = []
     for r in RATES:
-        b = int(snd['recorded_bps'] * dur / 8) if r is None else int(r * 1000 * dur / 8)
+        b = rec_b if r is None else int(r * 1000 * total / 8)
         rates.append({'key': 'recorded' if r is None else str(r), 'kbps': r, 'words': 'as recorded' if r is None else '%dk' % r,
                       'bytes': b, 'size': human_size(b)})
-    emit({'sound': {'words': snd['words'], 'rates': rates}, 'condition': cond, 'seconds_of_film': round(dur, 2)})
-    rows, all_warm, errors = [], True, []
+    emit({'sound': {'words': snd['words'], 'rates': rates}, 'condition': cond, 'seconds_of_film': round(total, 2), 'measured_on': which})
+    rows, all_warm = [], True
     for h in heights:
         fw = frame_words(canvas, h)
         tm = None
         if with_time:
             try:
-                tm = measure_time(job, it, c, h, 70, cond)
+                # the trial on the longest shot measured, its speed applied to every shot (a start-up cost per shot)
+                t1 = measure_time(job, it0, c0, h, 70, cond)
+                d0 = float(it0['out_s'] - it0['in_s'])
+                rate = d0 / max(t1['seconds'] - START_S - JOB_S, 1e-3)
+                secs = JOB_S + sum(START_S + float(it['out_s'] - it['in_s']) / rate for it, _ in shots)
+                k = secs / max(t1['seconds'], 1e-3)
+                tm = {'seconds': round(secs, 1), 'seconds_low': round(t1['seconds_low'] * k, 1), 'seconds_high': round(t1['seconds_high'] * k, 1),
+                      'warm': t1['warm']}
             except (FX.ExportError, SystemExit) as e:
                 tm = {'error': str(e)}
         kept_bytes = None
         step = 0
         for q in (qualities or QUALITIES):
-            e, size = _size_of(job, it, c, h, q, pieces)
-            vb = e['video_bytes']
+            vb = lo = hi = 0.0
+            warm = True
+            basis = set()
+            probe_s = 0.0
+            size = None
+            for it, c in sample:
+                e, sz = _size_of(job, it, c, h, q, pieces)
+                size = size or sz
+                vb += e['video_bytes']
+                lo += e['bytes_low'] - e['audio_bytes']
+                hi += e['bytes_high'] - e['audio_bytes']
+                warm = warm and not e['basis'].startswith('pieces')
+                basis.add(e['basis'])
+                probe_s += e['seconds']
+            vb, lo, hi = vb * scale, lo * scale, hi * scale
+            if sample is not shots:
+                lo, hi = lo * 0.85, hi * 1.15            # shots not measured: the spread says so
             if kept_bytes is not None and vb > kept_bytes * SAME_CLASS:
-                emit({'skipped': {'frame': fw, 'quality': q, 'bytes': vb, 'why': 'the same size class as the step above'}})
+                emit({'skipped': {'frame': fw, 'quality': q, 'bytes': int(vb), 'why': 'the same size class as the step above'}})
                 continue
             kept_bytes = vb
-            warm = e['basis'] != 'pieces' and not e['basis'].startswith('pieces')
             all_warm = all_warm and warm
-            rel = max(e['bytes_high'] - e['bytes'], e['bytes'] - e['bytes_low']) / max(e['bytes'], 1)
+            rel = max(hi - vb, vb - lo) / max(vb, 1)
             row = {'id': '%s-%d' % (fw, step), 'frame': fw, 'height': h, 'step': step,
                    'words': '%s %s' % (fw, STEP_WORDS[min(step, len(STEP_WORDS) - 1)]), 'quality': q, 'size_px': list(size),
-                   'video_bytes': vb, 'video_low': e['bytes_low'] - e['audio_bytes'], 'video_high': e['bytes_high'] - e['audio_bytes'],
-                   'size': human_size(vb), 'error_pct': round(100 * rel), 'book': 'warm' if warm else 'cold', 'basis': e['basis'],
-                   'probe_s': e['seconds']}
+                   'video_bytes': int(vb), 'video_low': int(lo), 'video_high': int(hi),
+                   'size': human_size(vb), 'error_pct': round(100 * rel), 'book': 'warm' if warm else 'cold', 'basis': ', '.join(sorted(basis)),
+                   'probe_s': round(probe_s, 2)}
             if tm and 'seconds' in tm:
                 row.update(seconds=tm['seconds'], seconds_low=tm['seconds_low'], seconds_high=tm['seconds_high'], time=human_time(tm['seconds']),
                            time_warm=tm['warm'])
@@ -315,19 +366,20 @@ def sizes(job_path, item=0, frames=None, qualities=None, pieces=PIECES, emit=out
             step += 1
     took = round(time.time() - t0, 2)
     lad = {'rows': rows, 'sound': {'words': snd['words'], 'rates': rates}, 'condition': cond, 'book': 'warm' if all_warm else 'cold',
-           'took_s': took, 'seconds_of_film': round(dur, 2), 'shot': it.get('name') or it['clip'], 'clip': it['clip'],
-           'line': ladder_line(rows, cond, all_warm)}
+           'took_s': took, 'seconds_of_film': round(total, 2), 'shot': it0.get('name') or it0['clip'], 'clip': it0['clip'],
+           'shots': len(shots), 'measured': names, 'measured_on': which,
+           'line': ladder_line(rows, cond, all_warm, which)}
     json.dump(lad, open(os.path.join(job['_work'], 'ladder.json'), 'w'))
     emit({'ladder': lad})
     return lad
 
 
-def ladder_line(rows, cond, warm):
+def ladder_line(rows, cond, warm, which='this shot'):
     if not rows:
         return 'Nothing could be measured.'
     err = max(r['error_pct'] for r in rows)
-    how = 'remembered from an earlier measurement of this shot' if warm else 'measured just now on short pieces of this shot'
-    s = 'Sizes %s (within about %d %%). ' % (how, err)
+    how = 'remembered from an earlier measurement of' if warm else 'measured just now on short pieces of'
+    s = 'Sizes %s %s (within about %d %%). ' % (how, which, err)
     if cond['battery'] or cond['busy']:
         s += 'The Mac is %s, so the times may run longer; the ranges say how much.' % cond['words']
     else:
@@ -514,6 +566,10 @@ def presets(job_path, pieces=3):
         items = job['items']
     res = {}
     total_s = sum(i['out_s'] - i['in_s'] for i in items)
+    if job['mode'] == 'clips' and total_s <= SHORT_S:
+        # short: each choice is made whole, exactly as the export makes it, and measured (pieces of a 12 s shot were
+        # off by -9 % / +11 %); remembered, so the second time is instant
+        return _presets_whole(job, items, t0)
     probe = items if len(items) <= 6 else [items[int(k * len(items) / 6)] for k in range(6)]
     probe_s = sum(i['out_s'] - i['in_s'] for i in probe)
     for name in ('keeping', 'sending', 'master'):
@@ -542,7 +598,7 @@ def presets(job_path, pieces=3):
             if not whole:
                 s2['whole'] = False
             opts = {'canvas': canvas, 'quality': pr['quality'], 'fast': True, 'grades': job['grades'], 'size': size,
-                    'fast_work': os.path.join(job['_work'], 'fast'), 'speed_book': EX.speed_book(job), 'fx': fx}
+                    'fast_work': EX.fast_work(job), 'speed_book': EX.speed_book(job), 'fx': fx}
             try:
                 p = EX.fast_plan(s2, grade, opts)
                 if p.engine == 'metal':
@@ -569,8 +625,54 @@ def presets(job_path, pieces=3):
             snd += int((si['recorded_bps'] if pr['audio'] == 'pcm' else 192000) * dur / 8)
         b = int(vb * k + snd)
         res[name] = {'bytes': b, 'bytes_low': int(lo * k + snd), 'bytes_high': int(hi * k + snd), 'size': human_size(b), 'seconds': round(secs * k, 1),
-                     'time': human_time(secs * k), 'basis': sorted(basis)}
+                     'time': human_time(secs * k), 'basis': sorted(basis),
+                     # measured against real exports (2026-12-08): pieces held within 1 % for keeping; sending and master
+                     # (other chains than the pieces) within about 12 %: said as such
+                     'error_pct': max(int(round(100 * max(hi * k + snd - b, b - lo * k - snd) / max(b, 1))), 3 if name == 'keeping' else 12)}
     res['took_s'] = round(time.time() - t0, 2)
+    out({'presets': res})
+    return res
+
+
+SHORT_S = 20.0
+
+
+def _presets_whole(job, items, t0):
+    h = hashlib.sha1()
+    h.update(open(job['grades'], 'rb').read())
+    for i in items:
+        src = EX._clips(job)[i['clip']]['source_path']
+        st = os.stat(src)
+        h.update(json.dumps([src, st.st_size, int(st.st_mtime), i['in_s'], i['out_s'], job.get('squeeze'), job.get('look')]).encode())
+    book = os.path.join(os.path.dirname(EX.fast_work(job)), 'presets-whole.json')
+    try:
+        known = json.load(open(book))
+    except (OSError, ValueError):
+        known = {}
+    key = h.hexdigest()[:20]
+    res = known.get(key)
+    if not res:
+        res = {}
+        for name in ('keeping', 'sending', 'master'):
+            tmpd = tempfile.mkdtemp(prefix='whole_', dir=job['_work'])
+            b = secs = 0.0
+            try:
+                tj = dict(job, preset=name, _work=tmpd)
+                for n, it in enumerate(items):
+                    o = os.path.join(tmpd, '%d%s' % (n, EX.PRESETS[name]['ext']))
+                    t1 = time.time()
+                    EX.render_shot(tj, it, o, name)
+                    secs += time.time() - t1
+                    b += os.path.getsize(o)
+            finally:
+                shutil.rmtree(tmpd, ignore_errors=True)
+            res[name] = {'bytes': int(b), 'bytes_low': int(b), 'bytes_high': int(b), 'size': human_size(b), 'seconds': round(secs + JOB_S, 1),
+                         'time': human_time(secs + JOB_S), 'basis': ['made whole'], 'error_pct': 0}
+        known[key] = res
+        os.makedirs(os.path.dirname(book), exist_ok=True)
+        json.dump(known, open(book + '.tmp', 'w'))
+        os.replace(book + '.tmp', book)
+    res = dict(res, took_s=round(time.time() - t0, 2))
     out({'presets': res})
     return res
 
@@ -723,6 +825,22 @@ def match_photo(root, photo, clips, outdir, current_look=None):
     r = minimize(cost, x0, method='Powell', options={'maxiter': 3000, 'xtol': 1e-3, 'ftol': 1e-5})
     look = look_from_params(r.x)
     lk.validate(look)
+    # the same checks every new look of the film meets (lookauthor: levels, clipping, colour-only skin swatches): a fit that
+    # fails them is protected (the looks' own skin-tone band), then held back in strength until it passes; said plainly
+    import lookauthor as la
+    held = None
+    _, ck, bad = la.check(root, look, frames)
+    if bad:
+        look['skin'] = {'strength': 1.0}
+        _, ck, bad = la.check(root, look, frames)
+    st = 1.0
+    while bad and st > 0.25:
+        st = round(st - 0.15, 2)
+        look['strength'] = st
+        _, ck, bad = la.check(root, look, frames)
+        held = st
+    if bad:
+        raise SystemExit('no look that passes the film\'s checks could be fitted to that picture')
     cur = current_look
     s_cur = stats_with(lk.resolve_look(cur)[0] if cur else None) if cur else stats_with(None)
     s_new = stats_with(look)
@@ -748,6 +866,8 @@ def match_photo(root, photo, clips, outdir, current_look=None):
         pics['reference'] = os.path.join(outdir, 'reference.png')
         im.save(pics['reference'])
     cannot = _cannot_match(s_new, ref)
+    if held is not None:
+        cannot.append('It is offered at %d %% of the full match so skin tones stay natural.' % round(100 * held))
     res = {'look': look, 'frame': {'clip': f['clip'], 'time_s': f.get('time_s')}, 'pictures': pics,
            'distance': {'current': round(_dist(s_cur, ref), 4), 'new': round(_dist(s_new, ref), 4), 'start': round(before, 4)},
            'numbers': _numbers(s_cur, s_new, ref), 'cannot': cannot, 'took_s': round(time.time() - t0, 2), 'frames': len(frames),
@@ -868,7 +988,7 @@ def prerender_run(d, jobs, budget_gb=20.0, floor_gb=20.0, idle_load=0.6):
                 size = EX.deliver_size(canvas, pr['deliver'].get('height'))
                 size = None if size == tuple(canvas) else size
             opts = {'canvas': canvas, 'quality': pr['quality'], 'fast': pr['fast'], 'grades': job['grades'], 'size': size,
-                    'fast_work': os.path.join(job['_work'], 'fast'), 'speed_book': EX.speed_book(job), 'fx': {'cache_gb': budget_gb}}
+                    'fast_work': EX.fast_work(job), 'speed_book': EX.speed_book(job), 'fx': {'cache_gb': budget_gb}}
             p = EX.fast_plan(source, grade, opts)
         except Exception as e:  # noqa: BLE001  (a shot that cannot be prepared is skipped and said)
             st.setdefault('skipped', []).append({'job': jp, 'why': str(e)[-300:]})
@@ -983,7 +1103,7 @@ def main(argv=None):
         s.add_argument('--library')
         s.add_argument('--clip')
         s.add_argument('--work')
-        s.add_argument('--item', type=int, default=0)
+        s.add_argument('--item', type=int, default=None if name == 'sizes' else 0)
         if name == 'sizes':
             s.add_argument('--frames', default='1080')
             s.add_argument('--qualities')
