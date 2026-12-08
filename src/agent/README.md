@@ -2572,8 +2572,14 @@ watched steadied. Code: `native/Kernels.metal` (`k_warp`), `native/gradeexport.s
    light: bilinear 4.96 / 0 % / -0.57 %; Mitchell 3.98 / 3.5 % / -0.47 %; Catmull-Rom 2.49 / 7.3 % / -0.17 %; lanczos3
    1.08 / 11.7 % / +0.01 %; **lanczos3 + clamp 1.52 / 0 % / -0.05 %** (no ringing, no darkening). The exporter refuses
    a track that would show outside the picture, one planned on another version of the file, or one with the wrong frame
-   count. Only the native exporter renders steadying: a steadied shot whose deliverable would need the ffmpeg or
-   render.py chain (a ProRes master, an 8-bit or 4:2:0 source) stops with that said, never silently unsteadied.
+   count. Only the native exporter renders steadying. A steadied shot from a source it does not take as it is (8-bit,
+   4:2:0, video range: a phone or a small camera) is converted on decode (config `"decode": "convert"`: VideoToolbox
+   hands over 10-bit 4:2:2 with the codes' range kept as stored, which is how the ffmpeg chain reads them), so the chosen
+   crop is rendered, never ignored and never a reason to stop. Measured on an 8-bit 4:2:0 video-range file through an
+   identity track against the ffmpeg chain unsteadied (`tooltests/cutexport.py` "convert"): mean level 431.7 vs 430.1
+   (10-bit codes), mean difference 3.1, p99 12.7 (the 10-bit 4:2:2 path against the same chain: under 1 mean; the rest
+   is chroma upsampling at hard colour edges). Only the native exporter's other limits remain: a ProRes master or a
+   frame turned by its file stops with that said, never silently unsteadied.
 2. **Cache.** Only the segment's own frames of the track enter the pre-render segment key: a crop changed in one
    passage re-renders only that passage's segments (checked: 5 of 6 segments reused).
 3. **Speed** (M3 Max, `tooltests/steadyrender.py`, best of two, encoder sessions as exported): 4K full size 125 -> 117
@@ -2590,7 +2596,10 @@ watched steadied. Code: `native/Kernels.metal` (`k_warp`), `native/gradeexport.s
    extra decode). "As shot" / "Steadied" switches.
 7. **Eased zoom** (crop card: "The same crop throughout" / "Ease out where it is calm"): the crop per frame follows what
    the correction needs (its envelope over 1.5 s each side, smoothed 0.5 s), never less than the frame needs, never more
-   than the artist's maximum; the correction itself is the same. On the synthetic take at 4 %: 2.1 % in the calm half,
+   than the artist's maximum; the correction itself is the same. The card's own preview carries the rolling-shutter
+   term too (`SteadyPlan.rectAt` returns `rs`, read-out from the survey x the spectral sideways speed, shrunk where it
+   would show outside, as steady.py's track): the outline is sheared by it and "what the audience sees" is drawn
+   through the display shader's export mapping (checked against steady.py's track on a 0.6-frame read-out take). On the synthetic take at 4 %: 2.1 % in the calm half,
    3.8 % in the shaky half. The C++ card solver gives the same k per frame as steady.py.
 8. **Rolling shutter.** The survey fits the read-out time from the bottom half's sideways shift against the top
    half's (minus what a roll explains), against the sideways acceleration (spectral velocity); used only when the fit is
@@ -2604,3 +2613,7 @@ scripted camera; residual shake before / after in % of the frame, inside, crop <
 duration / sound, cache reuse, rolling shutter, speed, trial), `tooltests/steadycrop.py`, `cardtests-fix/fix-steady/
 cropcard.py` (eased zoom, the player shows the track steadied), `tooltests/scrubspeed.py --app` (drags with the
 steadied display).
+In the running app (`cardtests-fix/fix-steady/steadyapp.py`, every step a tool through the socket): grade.set, steady.use
+with the artist's words, shot.show steadied (and "As shot"), steady.try with the shot's current look (the trial's
+exporter file matches that look through the exporter: 0.00 codes; 173 from no look), export.plan / export.start of the
+shot: made by the native exporter (converted on decode: the synthetic take is 8-bit 4:2:0) with the look and the track.

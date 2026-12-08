@@ -69,7 +69,7 @@ public:
     double keptMore() const { return m_keptMore; }
     double cropMin() const { return m_cropMin; }
 
-    /** {cx, cy, angle, k} of FRAME at the current crop */
+    /** {cx, cy, angle, k, rs} of FRAME at the current crop (rs: the rolling-shutter shear, as the export track) */
     Q_INVOKABLE QVariantMap rectAt(int frame) const;
     /** the next / previous mark after / before time T (s); -1 when none */
     Q_INVOKABLE double nextMark(double t, int direction = 1) const;
@@ -86,6 +86,7 @@ private:
     QVector<V3> gauss(const QVector<V3> &x, double sigma) const;
     double jitter(const QVector<V3> &p) const;
     void computeMarks(double k);
+    static QVector<double> velocity(const QVector<V3> &p);
     struct Result {
         QVector<V3> D;
         QVector<bool> gave;
@@ -109,6 +110,8 @@ private:
     double m_X = 3.0, m_used = 0, m_sigmaS = 0, m_before = 0, m_after = 0, m_solveMs = 0;
     QVector<V3> m_D;
     QString m_zoom = QStringLiteral("fixed");
+    double m_rsT = 0;      // [steadyrender] rolling-shutter read-out (part of a frame), 0: none
+    QVector<double> m_vel; // sideways speed per frame (steady.py velocity)
     QVector<double> m_k; // per frame (eased zoom); empty: 1 - maxCrop / 100 throughout
     double m_keptMore = 0, m_cropMin = 0;
     QVariantList m_gave, m_marks;

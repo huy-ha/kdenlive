@@ -188,6 +188,8 @@ def main():
         'shotplayer': ('self', [os.path.join(CT, 'fix-shot', 'shotcard.py')], {}, ()),
         'deliver':    ('self', [os.path.join(TT, 'deliver.py'), '--out', '{out}'], {}, ('ALONE',)),
         'sizecard':   ('self', [os.path.join(CT, 'fix-deliver', 'sizecard.py')], {}, ()),
+        'steadyrender': ('self', [os.path.join(TT, 'steadyrender.py'), '--out', '{out}', '--skip-speed'], {}, ('ALONE',)),
+        'steadyapp':  ('self', [os.path.join(CT, 'fix-steady', 'steadyapp.py')], {}, ()),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):

@@ -24,6 +24,8 @@ Instance: fix-steady (hidden), stopped at the end unless --keep.
            eased track
   steadied [steadyrender] the scrub player shows the chosen track steadied through the display shader (showsSteadied,
            a different picture from the one as shot)
+  rolling  [steadyrender] the preview's rolling-shutter shear (rectAt rs = steady.py's track, outline sheared, the
+           audience view drawn with it) on a synthetic take read out over 0.6 frame
   shots    dark screenshots at two crops and of 'only what is lost' (--shots)
 """
 import argparse
@@ -347,6 +349,53 @@ def run(chat, take, work, shots):
           'showsSteadied %s; mean picture change %.2f levels' % (shown, diff))
     if shots:
         shutil.copy(pic2, os.path.join(shots, 'steadied-picture.png'))
+
+    rolling(chat, work)
+
+
+def rolling(chat, work):
+    """[steadyrender] the card's own preview carries the rolling-shutter term: on a synthetic take read out over 0.6
+    frame, rectAt(f).rs = steady.py track()'s fifth column (what the export renders), the outline is sheared by it and
+    the "what the audience sees" picture is drawn through the same mapping."""
+    import steadyrender as sr
+    take = os.path.join(work, 'rolling.mov')
+    if not os.path.exists(take):
+        n = 6 * sr.FPS
+        sr.make_take(take, sr.pose_rs(n), readout=0.6, w=960, h=540, pose_fn=sr.pose_rs)
+    r = chat.as_user('steady.plan', {'take': take, 'maxCrop': 5}, timeout=300)
+    cid = r.get('cardId')
+    chat.ensure_visible(cid)
+    wait_for(lambda: chat.card_eval(cid, 'card.scPlan.loaded'), 20)
+    chat.card_eval(cid, 'card.scSetCrop(5)')
+    sv, P, _ = steady.load(take, os.path.join(work, 'steady'))
+    rsh = sv.get('rollingShutter') or {}
+    T = rsh.get('readout', 0.0) if rsh.get('used') else 0.0
+    pl = steady.Planner(P, sv['fps'], sv['aspect'], sv.get('deliberateShare', 0))
+    tr = pl.track(pl.solve(5), 'fixed', T)
+    frames = (10, 40, 70, 100, 130)
+    cpp = chat.card_eval(cid, '[%s].map(function(f){return card.scPlan.rectAt(f).rs || 0})' % ','.join(str(f) for f in frames)) or []
+    py = [float(tr[f][4]) if tr.shape[1] > 4 else 0.0 for f in frames]
+    err = max(abs(a - b) for a, b in zip(cpp, py)) if len(cpp) == len(frames) else 1
+    check('rolling shutter: the card measures the read-out and its preview shear = the export track',
+          T > 0 and err < 2e-4 and max(abs(v) for v in py) > 1e-3,
+          'read-out %.3f frame; rs C++ %s vs Python %s' % (T, [round(v, 5) for v in cpp], [round(v, 5) for v in py]))
+    f = int(frames[int(np.argmax(np.abs(py)))])
+    chat.card_eval(cid, 'card.scPlayer.frame = %d' % f)
+    time.sleep(0.3)
+    sh = chat.card_eval(cid, '(function(){var o=null;var find=function(it){if(it.objectName==="steadyOutline")return it;'
+                             'var c=it.children||[];for(var k=0;k<c.length;++k){var x=find(c[k]);if(x)return x}return null};'
+                             'o=find(card);return o ? o.parent.shear : null})()')
+    want = py[frames.index(f)] * sv['aspect']
+    check('rolling shutter: the outline is sheared by it', sh is not None and abs(sh - want) < 1e-3,
+          'shear %s (x per y in picture units), want %.5f at frame %d' % (sh, want, f))
+    chat.card_eval(cid, 'card.scSetView(1)')
+    time.sleep(0.3)
+    st = chat.card_eval(cid, '(function(){var find=function(it){if(it.objectName==="steadyAudience")return it;'
+                             'var c=it.children||[];for(var k=0;k<c.length;++k){var x=find(c[k]);if(x)return x}return null};'
+                             'var a=find(card);return a && a.stab ? a.stab.rs : null})()')
+    check('rolling shutter: what the audience sees is drawn with it', st is not None and abs(st - py[frames.index(f)]) < 2e-4,
+          'audience rs %s' % st)
+    chat.card_eval(cid, 'card.scSetView(0)')
 
 
 if __name__ == '__main__':

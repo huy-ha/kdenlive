@@ -124,6 +124,18 @@ CardFrame {
                 anchors.fill: parent
                 clip: true
                 readonly property var r: card.scRect
+                // [steadyrender] the rolling-shutter shear (the export's mapping: x += rs (y - centre) in width units per
+                // height), applied around the picture's middle row over the rotated rectangle: the outline is the export's
+                Item {
+                    id: shearBox
+                    width: keep.width; height: keep.height
+                    readonly property real shear: (keep.r.rs || 0) * keep.width / Math.max(1, keep.height)
+                    transform: Matrix4x4 {
+                        matrix: Qt.matrix4x4(1, shearBox.shear, 0, -shearBox.shear * keep.height / 2,
+                                             0, 1, 0, 0,
+                                             0, 0, 1, 0,
+                                             0, 0, 0, 1)
+                    }
                 // the kept frame's rectangle, rotated about its centre
                 Item {
                     id: keptBox
@@ -148,6 +160,7 @@ CardFrame {
                         border.width: 1.5
                         visible: card.scView !== 1
                     }
+                }
                 }
                 // drag the outline: the distance from the centre sets the crop
                 MouseArea {
@@ -175,21 +188,14 @@ CardFrame {
             x: player.pictureRect.x; y: player.pictureRect.y
             width: player.pictureRect.width; height: player.pictureRect.height
             clip: true
+            // the export's own mapping in the display shader (centre, roll, zoom and the rolling-shutter shear)
             GradedFrame {
                 objectName: "steadyAudience"
                 lut: card.scLut
-                width: parent.width / keep.r.k
-                height: parent.height / keep.r.k
-                x: parent.width / 2 - keep.r.cx * width
-                y: parent.height / 2 - keep.r.cy * height
-                transformOrigin: Item.TopLeft
+                anchors.fill: parent
                 frameSource: player.engine
                 frameSize: Qt.size(player.engine.frameWidth, player.engine.frameHeight)
-                transform: Rotation {
-                    origin.x: keep.r.cx * parent.width / keep.r.k
-                    origin.y: keep.r.cy * parent.height / keep.r.k
-                    angle: -keep.r.angle * 180 / Math.PI
-                }
+                stab: keep.r
             }
         }
 

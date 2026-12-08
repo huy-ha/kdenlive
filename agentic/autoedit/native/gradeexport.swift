@@ -139,8 +139,13 @@ let ssT = CMTime(seconds: ss, preferredTimescale: ts)
 let rd0 = seg?[0] ?? ss, rd1 = seg?[1] ?? (dur > 0 ? ss + dur : -1)
 reader.timeRange = CMTimeRange(start: CMTime(seconds: max(rd0 - 0.5, 0), preferredTimescale: ts),
                                duration: rd1 > 0 ? CMTime(seconds: rd1 - max(rd0 - 0.5, 0) + 0.5, preferredTimescale: ts) : .positiveInfinity)
+// [cutexport] "decode": "convert" takes a source that is not 10-bit 4:2:2 full range (an 8-bit 4:2:0 phone or camera
+// file, video range): VideoToolbox converts it on decode to 10-bit 4:2:2 WITHOUT changing its code values' range (the
+// video-range buffer keeps the codes as stored), which is what the ffmpeg chain does (scale in_range=pc: the stored codes
+// are read as they are); 8-bit codes become 10-bit codes x 4, the chroma is upsampled by VideoToolbox.
+let convertRange = (cfg["decode"] as? String) == "convert" && (cfg["range"] as? String) == "video"
 let rout = AVAssetReaderTrackOutput(track: vtrack, outputSettings: [
-    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_422YpCbCr10BiPlanarFullRange,
+    kCVPixelBufferPixelFormatTypeKey as String: convertRange ? kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_422YpCbCr10BiPlanarFullRange,
     kCVPixelBufferMetalCompatibilityKey as String: true,
     kCVPixelBufferIOSurfacePropertiesKey as String: [:]])
 rout.alwaysCopiesSampleData = false

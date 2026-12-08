@@ -119,6 +119,11 @@ void SteadyPlan::setSurveyDir(const QString &d)
     m_fps = j.value(QLatin1String("fps")).toDouble(24);
     m_aspect = j.value(QLatin1String("aspect")).toDouble(16.0 / 9.0);
     m_moving = j.value(QLatin1String("deliberateShare")).toDouble();
+    {
+        // [steadyrender] the rolling-shutter read-out the survey measured (used only when the fit was clear)
+        const QJsonObject rsh = j.value(QLatin1String("rollingShutter")).toObject();
+        m_rsT = rsh.value(QLatin1String("used")).toBool() ? rsh.value(QLatin1String("readout")).toDouble() : 0.0;
+    }
     m_step = j.value(QLatin1String("profileStep")).toInt(2);
     m_basis = j.value(QLatin1String("marksBasis")).toString();
     const QByteArray raw = pf.readAll();
@@ -186,6 +191,7 @@ void SteadyPlan::setSurveyDir(const QString &d)
         m_S << S;
         m_need << need;
     }
+    m_vel = m_rsT > 0 ? velocity(m_P) : QVector<double>();
     m_n = n;
     m_before = jitter(m_P);
     Q_EMIT loadedChanged();
@@ -473,7 +479,92 @@ QVariantMap SteadyPlan::rectAt(int frame) const
         k = m_k[f];
     }
     const V3 &d = m_D[f];
-    return {{QStringLiteral("cx"), 0.5 - d[0]}, {QStringLiteral("cy"), 0.5 - d[1]}, {QStringLiteral("angle"), -d[2]}, {QStringLiteral("k"), k}};
+    const double cx = 0.5 - d[0], cy = 0.5 - d[1], a = -d[2];
+    // [steadyrender] the rolling-shutter shear as steady.py track() writes it (rs = read-out x sideways speed), shrunk
+    // until the kept frame lies inside the source (_fit_rs): the card shows what the export renders
+    double rs = 0;
+    if (m_rsT > 0 && m_X > 0 && f < m_vel.size()) {
+        const double base = m_rsT * m_vel[f];
+        auto excess = [&](double r) {
+            double worst = -1e300;
+            const double c = std::cos(a), s = std::sin(a);
+            for (double u : {0.0, 1.0}) {
+                for (double v : {0.0, 1.0}) {
+                    const double dx = (u - 0.5) * k * m_aspect, dy = (v - 0.5) * k;
+                    double sx = cx * m_aspect + c * dx - s * dy;
+                    const double sy = cy + s * dx + c * dy;
+                    sx += r * (sy - 0.5) * m_aspect;
+                    worst = std::max({worst, -sx, sx - m_aspect, -sy, sy - 1.0});
+                }
+            }
+            return worst;
+        };
+        if (excess(base) <= 0) {
+            rs = base;
+        } else {
+            double lo = 0, hi = 1;
+            for (int it = 0; it < 24; ++it) {
+                const double mid = (lo + hi) / 2;
+                if (excess(base * mid) <= 0) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            rs = base * lo;
+        }
+    }
+    return {{QStringLiteral("cx"), cx}, {QStringLiteral("cy"), cy}, {QStringLiteral("angle"), a}, {QStringLiteral("k"), k}, {QStringLiteral("rs"), rs}};
+}
+
+QVector<double> SteadyPlan::velocity(const QVector<V3> &p)
+{
+    // steady.py velocity(): the per-frame speed of x, spectrally (linear trend removed, mirrored to 2n, d/dt in the
+    // frequency domain); a plain DFT, once per survey (O(n^2) with a table)
+    const int n = p.size();
+    QVector<double> out(n, 0.0);
+    if (n < 3) {
+        return out;
+    }
+    double st = 0, sx = 0, stt = 0, stx = 0;
+    for (int t = 0; t < n; ++t) {
+        st += t;
+        sx += p[t][0];
+        stt += double(t) * t;
+        stx += t * p[t][0];
+    }
+    const double slope = (n * stx - st * sx) / (n * stt - st * st), icpt = (sx - slope * st) / n;
+    const int N = 2 * n;
+    QVector<double> r(N);
+    for (int t = 0; t < n; ++t) {
+        r[t] = p[t][0] - (icpt + slope * t);
+        r[N - 1 - t] = r[t];
+    }
+    QVector<double> re(N / 2 + 1), im(N / 2 + 1);
+    QVector<double> cs(N), sn(N);
+    for (int m = 0; m < N; ++m) {
+        cs[m] = std::cos(2 * M_PI * m / N);
+        sn[m] = std::sin(2 * M_PI * m / N);
+    }
+    for (int kk = 1; kk < N / 2; ++kk) {
+        double a = 0, b = 0;
+        for (int t = 0, m = 0; t < N; ++t, m = (m + kk) % N) {
+            a += r[t] * cs[m];
+            b -= r[t] * sn[m];
+        }
+        re[kk] = a;
+        im[kk] = b;
+    }
+    for (int t = 0; t < n; ++t) {
+        double acc = 0;
+        for (int kk = 1, m = t; kk < N / 2; ++kk, m = (m + t) % N) {
+            // Re((i w X) e^{i w t}) = -w (re sin(wt) + im cos(wt))
+            const double w = 2 * M_PI * kk / N;
+            acc += -w * (re[kk] * sn[m] + im[kk] * cs[m]);
+        }
+        out[t] = 2 * acc / N + slope;
+    }
+    return out;
 }
 
 double SteadyPlan::nextMark(double t, int direction) const

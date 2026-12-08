@@ -458,8 +458,21 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     cfg = parse_graph(p.chain.replace('LUTPLACEHOLDER', '/x.cube'))
     if cfg is None:
         reasons.append('the chain uses a step the native path does not have')
+    # [cutexport] a steadied shot from a source the native path does not take as it is (8-bit, 4:2:0, video range): the
+    # exporter converts it on decode (VideoToolbox to 10-bit 4:2:2, the codes' range kept as stored, as the ffmpeg chain
+    # reads them) so the artist's chosen crop is rendered, never ignored and never a reason to stop. Measured against the
+    # ffmpeg chain on an 8-bit 4:2:0 video-range file (tooltests/cutexport.py "convert", with the whole-cut export): mean level within 0.5 of 1023,
+    # mean difference about 3 codes (the 10-bit 4:2:2 path: under 1), the rest at hard colour edges (chroma upsampling).
+    p.decode = None
+    fmt_only = [r for r in reasons if r.startswith('the source is ')]
+    if p.stab and reasons and len(fmt_only) == len(reasons) and o.get('engine', 'auto') != 'ffmpeg':
+        p.decode = {'decode': 'convert', 'range': 'video' if info['color_range'] not in ('pc',) else 'full'}
+        p.converted = list(reasons)
+        reasons = []
     p.reasons = reasons
     p.engine = 'metal' if not reasons else 'ffmpeg'
+    if p.decode:
+        p.kind += '+converted'
     if p.stab and p.engine != 'metal':
         raise ExportError('this shot is steadied, and only the native exporter renders steadying: ' + '; '.join(reasons))
     if want == 'metal' and p.engine != 'metal':
@@ -531,6 +544,8 @@ def metal_config(p, luts):
                 'glow_scale': glow_scale(p, cfg)})
     if getattr(p, 'stab', None):
         cfg['stab'] = {'first': p.stab['first'], 'frames': p.stab['frames']}
+    if getattr(p, 'decode', None):
+        cfg.update(p.decode)              # [cutexport] converted on decode
     if p.fast_encode:
         cfg['vt_props'] = {'PrioritizeEncodingSpeedOverQuality': True}
     if p.out_size != p.canvas:
