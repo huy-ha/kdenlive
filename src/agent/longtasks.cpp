@@ -1218,8 +1218,8 @@ QString LongTasks::answer(const QString &textIn, QString *intent)
     Job &j = *jobs.first();
     m_lastJob = j.id;
     // a part named in the question. A word that names every part (or none) names the whole task ("how is the piano
-    // export going"); a word in the title that names only some parts names those ("is christina's done" in
-    // "Kiro and Christina's clips").
+    // export going"); a word in the title that names only some parts names those ("is garden done" in
+    // "Lake and Garden clips").
     const Part *named = nullptr;
     QStringList namedAll;
     QList<const Part *> group;
@@ -1237,7 +1237,7 @@ QString LongTasks::answer(const QString &textIn, QString *intent)
             }
         }
         if (hits.isEmpty() || (activeHits >= activeParts && nameMatches(j.title, {k}))) continue;
-        // a number after the word narrows it to one ("christina 2")
+        // a number after the word narrows it to one ("garden 2")
         const QStringList all = keyWords(t);
         const int at = int(all.indexOf(k));
         if (at >= 0 && at + 1 < all.size()) {
@@ -1471,8 +1471,8 @@ void LongTasks::registerTools()
                                       {QStringLiteral("parts"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}, {QStringLiteral("items"), part}}}},
                                      {QStringLiteral("title"), QStringLiteral("parts")});
     add(QStringLiteral("longtask.start"), ToolSpec::Edit, false,
-        QStringLiteral("Pipelines: start a long task (kind export | looks | arrival | compare; title; what (\"export Kiro's 14 clips\"); unit (\"clip\"); "
-                       "where (in words, \"Movies › Kiro exports\"); review (\"Ready to compare\" when the artist reviews the result); parts "
+        QStringLiteral("Pipelines: start a long task (kind export | looks | arrival | compare; title; what (\"export Lake 14 clips\"); unit (\"clip\"); "
+                       "where (in words, \"Movies › Lake exports\"); review (\"Ready to compare\" when the artist reviews the result); parts "
                        "[{name, units (seconds of footage, pictures...), argv}]). Says what, how big, how long and where before it starts; "
                        "a board task with a child per part."),
         spec, [](const QJsonObject &args, const ToolContext &) -> QJsonObject {

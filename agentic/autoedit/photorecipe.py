@@ -17,7 +17,7 @@ times) against the photos' capture_time, trying whole-hour clock offsets (a came
 and taking the one that matches most edited photos; among folders, the one with the most matched photos, ties broken by
 the place in the folder tree (shared path with the video files, a shared date in the folder names). When no edited photo
 was taken during the shoot, the folder closest in time (within three days) is used and the distance said. When the
-artist points at the photos ("the kiro photos"), the folder whose name holds their words is used, whatever the time.
+artist points at the photos ("the lake photos"), the folder whose name holds their words is used, whatever the time.
 
 The recipe: every develop control that has the SAME value on all matched edited photos (the artist's synchronised
 settings) is taken as is. Exposure and white balance are per photo by nature: left out, and reported. A control that
@@ -183,7 +183,7 @@ NEAREST_S = 72 * 3600.0     # no photo during the shoot: the nearest edited fold
 
 
 def match_folder(photos, words):
-    """The artist pointed at the photos ("the kiro photos"): edited photos whose folder name holds their words
+    """The artist pointed at the photos ("the lake photos"): edited photos whose folder name holds their words
     (case ignored); the folder with the most of them. (photos, folder)."""
     w = [x for x in str(words or '').lower().replace('photos', ' ').replace('folder', ' ').split() if len(x) > 1]
     by = {}

@@ -74,7 +74,7 @@ def make_media(d):
 
 
 def job(d, clips, preset, dest):
-    items = [{'clip': 'C01', 'name': 'Kiro at the window', 'in_s': 0.0, 'out_s': 3.0},
+    items = [{'clip': 'C01', 'name': 'Lake at the window', 'in_s': 0.0, 'out_s': 3.0},
              {'clip': 'C02', 'name': 'C02', 'in_s': 0.5, 'out_s': 2.0},                       # trimmed inside the clip
              {'clip': 'C03', 'name': 'Wide', 'in_s': 0.0, 'out_s': 3.0}]                      # anamorphic
     j = {'title': 'Test film', 'dest': dest, 'preset': preset, 'mode': 'clips', 'cache': os.path.join(d, 'cache'),
@@ -125,8 +125,8 @@ def main():
     proc.send_signal(signal.SIGTERM)
     proc.wait(60)
     s = json.load(open(st_path))
-    first = os.path.join(dest, 'Kiro at the window.mov')
-    check(s['state'] == 'stopped' and list(s['done']) == ['Kiro at the window.mov'] and os.path.exists(first),
+    first = os.path.join(dest, 'Lake at the window.mov')
+    check(s['state'] == 'stopped' and list(s['done']) == ['Lake at the window.mov'] and os.path.exists(first),
           'stop keeps the finished shot', json.dumps(s)[:400])
     check(s['line'].startswith('Stopped after 1 of 3'), 'stop is told plainly', s['line'])
     check(not [f for f in os.listdir(dest) if 'partial' in f] and not os.path.exists(os.path.join(dest, 'C02.mov')),
@@ -139,7 +139,7 @@ def main():
     check(s.get('work_s', 0) > 0 and s.get('film_s', 0) > 0, 'measured speed is kept for the time left')
 
     # 2. what was made
-    for name, it in (('Kiro at the window.mov', ('C01', 0.0, 3.0)), ('C02.mov', ('C02', 0.5, 2.0)), ('Wide.mov', ('C03', 0.0, 3.0))):
+    for name, it in (('Lake at the window.mov', ('C01', 0.0, 3.0)), ('C02.mov', ('C02', 0.5, 2.0)), ('Wide.mov', ('C03', 0.0, 3.0))):
         out = os.path.join(dest, name)
         v = ex.verify(out, src[it[0]], it[1], it[2], untouched=True, squeeze=1.6 if it[0] == 'C03' else 1.0)
         check(v['ok'] and v['sound_identical'], '%s: frames, length, Rec.709, hvc1, the camera\'s sound bit for bit' % name, json.dumps(v))
@@ -168,7 +168,7 @@ def main():
     dest2 = os.path.join(d, 'sending')
     jp2 = job(d, clips, 'sending', dest2)
     r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', jp2], capture_output=True, text=True)
-    out = os.path.join(dest2, 'Kiro at the window.mp4')
+    out = os.path.join(dest2, 'Lake at the window.mp4')
     ok = r.returncode == 0 and os.path.exists(out)
     check(ok, 'for sending is made', r.stderr[-400:])
     if ok:
@@ -271,7 +271,7 @@ def main():
     m0 = os.path.getmtime(first)
     subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', jp3], capture_output=True, text=True)
     s3 = json.load(open(st_path))
-    check(s3.get('job') == 'second' and os.path.getmtime(first) > m0 and list(s3['done']) == ['Kiro at the window.mov'],
+    check(s3.get('job') == 'second' and os.path.getmtime(first) > m0 and list(s3['done']) == ['Lake at the window.mov'],
           'another export in the same place does not reuse the first one\'s state', json.dumps(s3)[:300])
 
     # 10. compressed camera sound, whole clip: copied untouched
@@ -402,7 +402,7 @@ def main():
     r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', sj], capture_output=True, text=True)
     s2 = json.load(open(os.path.join(cd_, 'out', '.export', 'state.json')))
     made = sorted(s2['done'])
-    check(s2['state'] == 'done' and made == ['Kiro at the window.mov', 'Wide.mov'] and 'C02.mov' in s2.get('left_out', [])
+    check(s2['state'] == 'done' and made == ['Lake at the window.mov', 'Wide.mov'] and 'C02.mov' in s2.get('left_out', [])
           and 'left out as asked' in s2['line'], '"just these": the others are left out, the finished one kept', json.dumps(s2)[:400])
     json.dump({'job': 'scope', 'first': ['C03']}, open(ctl, 'w'))
     shutil.rmtree(os.path.join(cd_, 'out'), ignore_errors=True)

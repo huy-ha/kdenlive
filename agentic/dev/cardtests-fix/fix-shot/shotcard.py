@@ -166,6 +166,9 @@ def run(chat, shots):
         time.sleep(0.8)
         f1 = chat.card_eval(c2, 'card.shPlayer.frame')
         check('drag: a real drag along the strip moves the picture', f1 is not None and f0 is not None and f1 > f0 + 10, (f0, f1))
+        pr = chat.tool('prerender.state', {}, actor='agent') or {}
+        check('drag: moving the scrub player counts as the artist moving a viewer (the background preparation holds)',
+              0 <= (pr.get('viewerMovedMsAgo') or 1e9) < 3000, pr.get('viewerMovedMsAgo'))
     else:
         check('drag: the strip is there', False)
 

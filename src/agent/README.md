@@ -1147,8 +1147,8 @@ Notification hook: `TaskBoard::attention(film, id, status, title)`.
 A long task (export, footage arrival, look authoring, a comparison) is a JOB of PARTS: the job is a board task, every
 part its child (9.9), so status, progress and time left roll up. Design:
 - Before it starts, one line (conversation and its thread): what, how many, how much footage, how big, how long, where
-  ("I'll export Kiro's clips: 6 clips, 20 seconds of footage, about 2.1 GB. It should take about 20 seconds; it will be
-  in Movies › Kiro exports."). How long comes from the speed knowledge: `<chat store>/speeds.json`, units per second
+  ("I'll export Lake clips: 6 clips, 20 seconds of footage, about 2.1 GB. It should take about 20 seconds; it will be
+  in Movies › Lake exports."). How long comes from the speed knowledge: `<chat store>/speeds.json`, units per second
   per kind, learnt from every finished part (measured defaults until then: export 0.5 s of footage per second, looks
   0.25, arrival 3, compare 2). INTERFACE for the export work (tree twotier): `longtask.estimate {kind, units}` ->
   `{seconds, source: measured | default}`; its exporter should start its parts through `longtask.start` (argv per
@@ -1167,12 +1167,12 @@ part its child (9.9), so status, progress and time left roll up. Design:
   failed). Jobs are kept in `<chat store>/longtasks.json`: after a restart finished parts are kept, a part that was in
   work is made again from its start, and the thread says so.
 - The instant layer (10) answers before any model, also in a new session: "how long will it take", "how's it going",
-  "how's the export coming along", "is it done", "is christina's done", "where will christina's export be", and acts on
-  "pause everything", "continue", "do the piano clips first", "just the piano clips", "skip christina 2", "stop after
-  this one", "undo" (just after a skip, within 10 minutes), "put kiro 3 back", "do take 2 after all" (a left-out or
+  "how's the export coming along", "is it done", "is garden done", "where will garden export be", and acts on
+  "pause everything", "continue", "do the piano clips first", "just the piano clips", "skip garden 2", "stop after
+  this one", "undo" (just after a skip, within 10 minutes), "put lake 3 back", "do take 2 after all" (a left-out or
   set-aside part goes back in the queue; a task that ended because of the skip opens again, for 30 minutes). A word
-  that is also in the task's title but names only some parts names those ("is christina's done" in "Kiro and
-  Christina's clips" rolls up her clips); with several tasks under way and none named, the answer gives one line per
+  that is also in the task's title but names only some parts names those ("is garden done" in "Lake and
+  Garden clips" rolls up those clips); with several tasks under way and none named, the answer gives one line per
   task. The question's own words ("take", "long", "done") never name a part. Each pattern matches the whole message,
   and a re-scoping one only when every named word is found in a part under way; anything else goes to the chat agent,
   which has `longtask.status` / `longtask.control`.
@@ -2524,3 +2524,12 @@ the same checks as every new look; one that would move skin-coloured swatches to
 and is held back in strength until it passes, and the card says so ("offered at 55 % of the full match ..."). (f) A
 ladder for several shots measures each (at most 4, the longest included, then scaled by length) and says which; an
 export card's choices for films up to 20 s are made whole and measured exactly, longer ones say their spread.
+
+**In the chat window (integration).** The size card and the reference-picture card use the face's Theme tokens and
+shared controls only (dark by default, light works). Measuring the sizes, fitting a look to a picture and the
+background preparation are long tasks on the board like an export (`LongTasks::watchSlow`: the first two after 8 s,
+the preparation from its start; "how long", "stop"). The preparation also holds while the artist drags or steps a scrub
+player (`ScrubSource::setPosition` marks the same "moving a viewer" time as the monitors; `prerender.state` reports it
+as `viewerMovedMsAgo`). Checks: `tooltests/deliver.py`, `cardtests-fix/fix-deliver/sizecard.py` (the window and the
+one card click from `cardtests-fix/chatwin.py`), `fix-shot/shotcard.py` (a strip drag holds the preparation); both
+deliver checks are in the regression list.

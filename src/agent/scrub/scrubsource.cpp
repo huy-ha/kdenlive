@@ -6,6 +6,8 @@
 #include "scrubdecoder.h"
 #include "steadyplan.h"
 
+void agenticNoteViewerMoved(); // tracerecorder.cpp: the background preparation pauses while a viewer moves
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -532,6 +534,9 @@ void ScrubSource::setPosition(int f)
     }
     if (f == m_position) {
         return;
+    }
+    if (!m_playing) {
+        agenticNoteViewerMoved(); // a drag or step on the strip, not playback
     }
     m_lastDir = f > m_position ? 1 : -1;
     m_position = f;

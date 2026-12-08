@@ -53,14 +53,56 @@ def band_height(chat):
         return 0
 
 
-def click_clear(chat, cid, ctl, settle=0.15):
-    """Scroll the control itself (not only its card) clear of the list's edges and of the "Latest" band, then click
-    its centre where it is now. Returns the rect clicked."""
+def _wait(fn, timeout=6.0, poll=0.2):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            v = fn()
+        except Exception:  # noqa: BLE001
+            v = None
+        if v:
+            return v
+        time.sleep(poll)
+    return None
+
+
+def click_clear(chat, cid, ctl, settle=0.15, tries=8):
+    """The one card-test click: a real click on a card control, clear of the list's edges and of the opaque "Latest"
+    band over the foot of the conversation (it swallows clicks there, as for the artist). `ctl` is a control rect from
+    chat.controls() or its objectName. The control itself (not only its card) is scrolled into the clear part of the
+    list; when it is the newest card under the band, "Latest" is clicked as the artist would. Returns the rect clicked,
+    or None when the named control never showed."""
+    name = ctl if isinstance(ctl, str) else ctl.get('name') or ctl.get('objectName')
+
+    def fresh():
+        if not name:
+            return None
+        return next(iter([x for x in chat.controls(cid, name=name) if x.get('visible', True)]), None)
+
+    chat.ensure_visible(cid)
+    r = _wait(fresh) if isinstance(ctl, str) else ctl
+    if not r:
+        return None
     margin = 8 + max(band_height(chat), 40)
     try:
-        r = chat.ensure_visible(cid, item=ctl, margin=margin)
-    except RuntimeError:
-        r = chat.ensure_visible(cid, item=ctl)
+        r = chat.ensure_visible(cid, item=r, margin=margin) or r
+    except (RuntimeError, TypeError):
+        r = chat.ensure_visible(cid, r) or r
+    for _ in range(tries):
+        r = fresh() or r
+        bands = [x for x in chat.find(name='jumpBand') if x.get('visible', True)]
+        vp = chat.viewport()
+        top = bands[0]['y'] if bands else vp['y'] + vp['h']
+        if r['y'] + r['h'] + 4 <= top and r['y'] >= vp['y']:
+            break
+        pill = [x for x in chat.find(name='jumpToLatest') if x.get('visible', True)]
+        if bands and pill and chat.messages()[-1]['id'] == cid:
+            chat.click_control(pill[0])
+        else:
+            chat.wheel(vp['x'] + vp['w'] / 2, vp['y'] + vp['h'] / 2, dy=-1 if r['y'] + r['h'] > top else 1)
+        time.sleep(0.5)
+    else:
+        raise AssertionError('%s stays under the "Latest" band at the foot of the conversation' % (name or r))
     time.sleep(settle)
     chat.click_control(r)
     return r

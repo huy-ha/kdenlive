@@ -752,6 +752,12 @@ qint64 agenticLastSeekMs()
     return s_lastSeekMs;
 }
 
+/** [deliver] the scrub player (scrub/scrubsource.cpp) moved by the artist: the same "artist is moving a viewer" signal */
+void agenticNoteViewerMoved()
+{
+    s_lastSeekMs = QDateTime::currentMSecsSinceEpoch();
+}
+
 void TraceRecorder::onSeek(const QString &monitor, int pos)
 {
     s_lastSeekMs = QDateTime::currentMSecsSinceEpoch();

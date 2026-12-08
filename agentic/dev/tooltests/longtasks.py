@@ -14,10 +14,10 @@ through the test hook KDL_NOTIFY_SINK (each request a JSON line; the notificatio
 instance), "in front" / "not in front" through notify.debug, the click through notify.click (the same path as the click).
 KDL_NOTIFY_SHORT=1 lets a short scripted task count as a long run. Checks:
  1. before it starts: what, how many, how long (from the stored speed), where; a board task with a child per part;
- 2. while it runs: the instant answers ("how long will it take", "how's it going", "is it done", "where will christina's
+ 2. while it runs: the instant answers ("how long will it take", "how's it going", "is it done", "where will garden
     export be") from its state, also typed into the chat (route local, no model);
  3. re-scoping: "do the piano clips first" (the next part is a piano one), "pause everything" (no work while paused),
-    "continue", "skip christina 2" (left out, finished kept), "just the piano clips", "stop after this one";
+    "continue", "skip garden 2" (left out, finished kept), "just the piano clips", "stop after this one";
  4. the end line: result, where, checks, time taken against time said; board status;
  5. the estimate corrects itself (stored speed 4x too fast): a plain "slower than I said" line with a reason, time left
     within 35 % of the truth after 10 s of work;
@@ -129,17 +129,17 @@ def main():
     ed.ok("longtask.estimate", {"kind": "export", "set": 1.0})
     est = ed.ok("longtask.estimate", {"kind": "export", "units": 18})
     check(abs(est["seconds"] - 18) < 0.01 and est["source"] == "measured", "the estimate comes from the stored speed (18 s for 18 s of footage)")
-    names = ["Kiro 1", "Kiro 2", "Christina 1", "Christina 2", "Piano 1", "Piano 2"]
-    plan = ed.ok("longtask.plan", {"kind": "export", "title": "Kiro's clips", "what": "export Kiro's clips", "unit": "clip",
-                                   "where": "Movies › Kiro exports", "sizeBytes": 2.1e9, "parts": [{"name": n, "units": 3} for n in names]})
+    names = ["Lake 1", "Lake 2", "Garden 1", "Garden 2", "Piano 1", "Piano 2"]
+    plan = ed.ok("longtask.plan", {"kind": "export", "title": "Lake clips", "what": "export Lake clips", "unit": "clip",
+                                   "where": "Movies › Lake exports", "sizeBytes": 2.1e9, "parts": [{"name": n, "units": 3} for n in names]})
     t0 = time.time()
-    A = ed.ok("longtask.start", {"kind": "export", "title": "Kiro's clips", "what": "export Kiro's clips", "unit": "clip",
-                                 "where": "Movies › Kiro exports", "sizeBytes": 2.1e9, "parts": parts(a.out, names, 3, 1.0)})
+    A = ed.ok("longtask.start", {"kind": "export", "title": "Lake clips", "what": "export Lake clips", "unit": "clip",
+                                 "where": "Movies › Lake exports", "sizeBytes": 2.1e9, "parts": parts(a.out, names, 3, 1.0)})
     metrics["start_ms"] = round((time.time() - t0) * 1000, 1)
     said = A["said"]
     print("  said: " + said)
     check(said == plan["said"], "longtask.plan says the same line without starting")
-    check("6 clips" in said and "about 2.1 GB" in said and "about 20 seconds" in said and "Movies › Kiro exports" in said,
+    check("6 clips" in said and "about 2.1 GB" in said and "about 20 seconds" in said and "Movies › Lake exports" in said,
           "it says what, how many, how big, how long and where")
     check(said in last_agent(ed), "the line is in the conversation")
     jid = A["id"]
@@ -149,7 +149,7 @@ def main():
     print("2. while it runs: instant answers")
     wait(lambda: job(ed, jid)["activeS"] >= 2, 10)
     for q, want in [("how long will it take?", "left"), ("how's it going?", "working on"), ("is it done?", "Not yet"),
-                    ("where will christina's export be?", "will be in Movies › Kiro exports"), ("how's the export coming along?", "of 6")]:
+                    ("where will garden export be?", "will be in Movies › Lake exports"), ("how's the export coming along?", "of 6")]:
         t1 = time.perf_counter()
         r = ask(ed, q)
         metrics.setdefault("answer_ms", []).append(round((time.perf_counter() - t1) * 1000, 1))
@@ -187,10 +187,10 @@ def main():
     print("  -> " + r["reply"])
     check(r["intent"] == "long.resume" and not job(ed, jid)["paused"], "\"continue\" carries on")
     wait(lambda: job(ed, jid)["activeS"] > j2["activeS"] + 1, 5)
-    r = ask(ed, "skip christina 2")
+    r = ask(ed, "skip garden 2")
     print("  -> " + r["reply"])
     st = {p["name"]: p["state"] for p in job(ed, jid)["parts"]}
-    check(st["Christina 2"] == "cancelled", "\"skip christina 2\" leaves that one out")
+    check(st["Garden 2"] == "cancelled", "\"skip garden 2\" leaves that one out")
     done_before = [n for n, s in st.items() if s == "done"]
     if a.shots:
         ed.ok("ui.screenshot", {"target": "main", "path": os.path.join(a.out, "longtask-running.png")})
@@ -203,7 +203,7 @@ def main():
         check(all(st[n] == "done" for n in done_before), "parts finished before re-scoping are kept")
         line = j["line"]
         print("  end: " + line)
-        check("5 clips" in line and "Movies › Kiro exports" in line and "Checked: plays through, sound kept" in line and "It took" in line and "I said" in line
+        check("5 clips" in line and "Movies › Lake exports" in line and "Checked: plays through, sound kept" in line and "It took" in line and "I said" in line
               and "1 clip left out" in line, "the end line: result, where, checks, time taken against time said, what was left out")
         check(line in last_agent(ed) or line in thread_text(ed, jid), "the end line is said")
         b = ed.ok("task.thread", {"id": jid})
@@ -257,8 +257,8 @@ def main():
 
     print("7. notifications")
     before = len(sink_lines(a.sink))
-    C = ed.ok("longtask.start", {"title": "Kiro's looks", "kind": "looks", "unit": "look", "review": "are ready to compare", "film": "filmC",
-                                 "filmTitle": "Kiro", "parts": parts(a.out, ["Honey"], 1, 1.0), "quiet": True})
+    C = ed.ok("longtask.start", {"title": "Lake looks", "kind": "looks", "unit": "look", "review": "are ready to compare", "film": "filmC",
+                                 "filmTitle": "Lake", "parts": parts(a.out, ["Honey"], 1, 1.0), "quiet": True})
     D = ed.ok("longtask.start", {"title": "The baby clips", "unit": "clip", "film": "filmD", "filmTitle": "Baby film",
                                  "parts": parts(a.out, ["Baby 1"], 1, 1.0), "quiet": True})
     wait(lambda: job(ed, C["id"])["ended"] and job(ed, D["id"])["ended"], 20)
@@ -286,7 +286,7 @@ def main():
     check(ed.ok("notify.list", {})["settings"].get("level") == "all", "\"notify me again\" turns them back on")
     r = ed.ok("notify.answer", {"text": "what did I miss?"})
     print("  missed: " + r["reply"])
-    check(r["intent"] == "notify.missed" and ("Piano film" in r["reply"] or "Kiro" in r["reply"]), "\"what did I miss\" lists what happened")
+    check(r["intent"] == "notify.missed" and ("Piano film" in r["reply"] or "Lake" in r["reply"]), "\"what did I miss\" lists what happened")
     nl = ed.ok("notify.list", {})
     films = ed.ok("films.list", {})["films"]
     check(films[0]["state"] == nl["everything"] and nl["everything"], "Everything shows the latest line: " + films[0]["state"])
@@ -298,35 +298,35 @@ def main():
     check(nl2["badge"] < badge, "the Dock count goes down (%s -> %s)" % (badge, nl2["badge"]))
 
     print("9. names in the title, several tasks, putting back, what leads a group, quiet while typing, the long-run rule")
-    K = ed.ok("longtask.start", {"title": "Kiro and Mara's clips", "unit": "clip", "where": "Movies › Mara", "quiet": True,
-                                 "parts": parts(a.out, ["Kiro 1", "Kiro 2", "Mara 1", "Mara 2"], 3, 1.0)})
+    K = ed.ok("longtask.start", {"title": "Lake and Field clips", "unit": "clip", "where": "Movies › Field", "quiet": True,
+                                 "parts": parts(a.out, ["Lake 1", "Lake 2", "Field 1", "Field 2"], 3, 1.0)})
     kid = K["id"]
     wait(lambda: job(ed, kid)["activeS"] >= 1, 10)
-    r = ask(ed, "is mara's done?")
+    r = ask(ed, "are the field clips done?")
     print("  -> " + r["reply"])
-    check(r["intent"] == "long.parts" and "Mara clips" in r["reply"] and "0 of 2" in r["reply"],
+    check(r["intent"] == "long.parts" and "Field clips" in r["reply"] and "0 of 2" in r["reply"],
           "a name that is also in the title answers about that person's clips")
-    r = ask(ed, "is kiro 2 done?")
-    check("Kiro 2" in r["reply"] and r["intent"] == "long.part", "a name with a number answers about that one: " + r["reply"])
+    r = ask(ed, "is lake 2 done?")
+    check("Lake 2" in r["reply"] and r["intent"] == "long.part", "a name with a number answers about that one: " + r["reply"])
     L = ed.ok("longtask.start", {"title": "Piano looks", "kind": "looks", "unit": "look", "quiet": True,
                                  "parts": parts(a.out, ["Warm", "Cool"], 2, 1.0)})
     r = ask(ed, "how's it going?")
     print("  -> " + r["reply"])
-    check("Kiro and Mara's clips" in r["reply"] and "Piano looks" in r["reply"], "two tasks under way: both are described")
+    check("Lake and Field clips" in r["reply"] and "Piano looks" in r["reply"], "two tasks under way: both are described")
     r = ask(ed, "is it done")
-    check(r["reply"].startswith("Not yet") and "Piano looks" in r["reply"] and "Kiro and" in r["reply"], "\"is it done\" with two: " + r["reply"])
+    check(r["reply"].startswith("Not yet") and "Piano looks" in r["reply"] and "Lake and" in r["reply"], "\"is it done\" with two: " + r["reply"])
     r = ask(ed, "how are the piano looks coming along")
-    check("Piano looks" not in r["reply"] or "Kiro" not in r["reply"], "a task named by its title is the one answered: " + r["reply"])
-    r = ask(ed, "skip mara 2")
-    check(job(ed, kid)["parts"][3]["state"] == "cancelled", "skip mara 2")
+    check("Piano looks" not in r["reply"] or "Lake" not in r["reply"], "a task named by its title is the one answered: " + r["reply"])
+    r = ask(ed, "skip field 2")
+    check(job(ed, kid)["parts"][3]["state"] == "cancelled", "skip field 2")
     r = ask(ed, "undo")
     print("  undo -> " + r["reply"])
     check(r["intent"] == "long.restore" and job(ed, kid)["parts"][3]["state"] == "queued", "\"undo\" right after a skip puts it back")
-    ask(ed, "skip kiro 2")
-    r = ask(ed, "put kiro 2 back")
+    ask(ed, "skip lake 2")
+    r = ask(ed, "put lake 2 back")
     print("  -> " + r["reply"])
-    check(r["intent"] == "long.restore" and "Kiro 2" in r["reply"] and job(ed, kid)["parts"][1]["state"] in ("queued", "running", "done"),
-          "\"put kiro 2 back\" puts it back and says so")
+    check(r["intent"] == "long.restore" and "Lake 2" in r["reply"] and job(ed, kid)["parts"][1]["state"] in ("queued", "running", "done"),
+          "\"put lake 2 back\" puts it back and says so")
     check(ask(ed, "put the sky back")["reply"] == "", "\"put X back\" about something else is left to the agents")
     jk = wait(lambda: (lambda x: x if x["ended"] else None)(job(ed, kid)), 60)
     check(bool(jk) and all(p["state"] == "done" for p in jk["parts"]), "every part put back was made")
@@ -396,11 +396,11 @@ def main():
     if a.ask:
         print("8. the real chat agent")
         ed.ok("longtask.estimate", {"kind": "export", "set": 1.0})
-        I = ed.ok("longtask.start", {"title": "Christina's clips", "unit": "clip", "where": "Movies › Christina",
-                                     "parts": parts(a.out, ["Christina 1", "Christina 2", "Christina 3"], 20, 1.0)})
+        I = ed.ok("longtask.start", {"title": "Garden clips", "unit": "clip", "where": "Movies › Garden",
+                                     "parts": parts(a.out, ["Garden 1", "Garden 2", "Garden 3"], 20, 1.0)})
         running = wait(lambda: any(p["state"] == "running" for p in job(ed, I["id"])["parts"]), 15)
-        check(bool(running), "Christina's clips are under way before the question")
-        mid = ed.ok("chat.send", {"text": "roughly when can I watch all of christina's clips?"}, ctx={"actor": "user", "origin": "longtasks"})["id"]
+        check(bool(running), "Garden clips are under way before the question")
+        mid = ed.ok("chat.send", {"text": "roughly when can I watch all of garden clips?"}, ctx={"actor": "user", "origin": "longtasks"})["id"]
         m = wait(lambda: (lambda x: x if x.get("reply_complete") is not None or x.get("state") == "failed" else None)(ed.ok("agent.metrics", {"message": mid})), 120, 0.5)
         reply = last_agent(ed)
         tools = json.dumps((m or {}).get("tools") or [])
@@ -409,7 +409,7 @@ def main():
         check("longtask" in tools, "it read the task's state (%s)" % tools[:200])
         check(any(w in reply.lower() for w in ("minute", "second")), "it answers with a time")
         ask(ed, "stop after this one")
-        ed.ok("longtask.control", {"id": I["id"], "action": "cancel", "match": "christina"})
+        ed.ok("longtask.control", {"id": I["id"], "action": "cancel", "match": "garden"})
 
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(metrics, f, indent=1)

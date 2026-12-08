@@ -268,13 +268,13 @@ CardFrame {
                     }
                     Rectangle {   // the label is in the picture, not only beside it
                         x: Theme.space2; y: Theme.space2
-                        color: "#B0000000"; radius: 2
-                        width: szLabel.implicitWidth + 8; height: szLabel.implicitHeight + 4
+                        color: Theme.scrim; radius: Theme.radiusSmall
+                        width: szLabel.implicitWidth + Theme.space2 * 2; height: szLabel.implicitHeight + Theme.space
                         visible: !!szView.shown
                         UiText {
                             id: szLabel
                             anchors.centerIn: parent
-                            color: "white"
+                            color: Theme.textOnPicture
                             text: szView.shown ? (card.szShowB ? "B · " : "A · ") + szView.shown.words + (card.szScreen && szView.shown.screen ? " · as on a full-size screen" : " · actual pixels") : ""
                         }
                     }

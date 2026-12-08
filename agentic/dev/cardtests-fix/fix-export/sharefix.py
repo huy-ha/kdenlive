@@ -226,11 +226,14 @@ def main():
             before = [x['id'] for x in chat.cards('export')]
             chat.tool('grade.apply_option', {'card': old, 'option': oopts[-1]['id']}, actor='user')
             time.sleep(3.0)
-            check('after: a look chosen on an older looks card does not bring the export', len(chat.cards('export')) == len(before)
-                  and chat.tool('export.status', {}).get('afterLook') == 1)
+            st_after = chat.tool('export.status', {})
+            check('after: a look chosen on an older looks card does not bring the export', not [x for x in chat.cards('export') if x['id'] not in before]
+                  and st_after.get('afterLook') == 1, (len(before), [(x['id'], (x.get('payload') or {}).get('what')) for x in chat.cards('export')], st_after.get('afterLook')))
             gid = chat.grade_options(timeout=180)
             opts = payload(chat, gid).get('options', [])
-            check('after: no export card before a look is chosen', len(chat.cards('export')) == len(before))
+            # by id: an older export card leaving the list (folded away) is not a new one
+            check('after: no export card before a look is chosen', not [x for x in chat.cards('export') if x['id'] not in before],
+                  [(x['id'], (x.get('payload') or {}).get('what'), (x.get('payload') or {}).get('phase'), (x.get('payload') or {}).get('line')) for x in chat.cards('export') if x['id'] not in before])
             chat.tool('grade.apply_option', {'card': gid, 'option': opts[0]['id']}, actor='user')
             new = wait_for(lambda: [x for x in chat.cards('export') if x['id'] not in before], 15, 0.5)
             q = (new[-1].get('payload') or {}) if new else {}

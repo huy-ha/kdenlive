@@ -21,8 +21,8 @@ its results in this check's scratch (KDL_EXPORT_ROOT) and no Finder or QuickTime
            in the same card; Export makes the cut at the film's rate with the frames of the cut, checked
   toolbar  the toolbar's Share (its action) in the Chat workspace posts the export card, not the render window
   height   the live card keeps its height when the chat turns busy and from planning to running to done
-  agent    (--agent, the real chat agent claude-sonnet-5-5, about $0.03) "export Kiro's clips" (a shoot titled
-           "Kiro at the lake") posts the card for that shoot's shots; "export this cut for sending" the cut, for sending;
+  agent    (--agent, the real chat agent claude-sonnet-5-5, about $0.03) "export the picnic clips" (a shoot titled
+           "Picnic at the lake") posts the card for that shoot's shots; "export this cut for sending" the cut, for sending;
            nothing is started by the agent
 
   KDL_BUILD=<build dir> python export.py [--keep] [--agent]
@@ -304,8 +304,8 @@ def main():
 
         # ---- the real chat agent, from words
         if a.agent:
-            chat.tool('library.title_shoot', {'shoot': 'shoot-01', 'title': 'Kiro at the lake'})
-            for words, want in (("export Kiro's clips", lambda q: 'Kiro' in q.get('whatWords', '') and q.get('what') == 'clips'),
+            chat.tool('library.title_shoot', {'shoot': 'shoot-01', 'title': 'Picnic at the lake'})
+            for words, want in (("export the picnic clips", lambda q: 'picnic' in q.get('whatWords', '').lower() and q.get('what') == 'clips'),
                                 ('export this cut for sending', lambda q: q.get('what') == 'cut' and q.get('preset') == 'sending')):
                 before = [c['id'] for c in chat.cards('export')]
                 chat.tool('chat.send', {'text': words}, actor='user')

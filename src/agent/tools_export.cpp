@@ -250,7 +250,7 @@ QJsonObject shotGrade(const QString &binId, const QList<std::shared_ptr<Timeline
 struct Snapshot
 {
     QString error;
-    QString what;    // in words: "the cut “Picnic”", "5 shots of “Kiro”"
+    QString what;    // in words: "the cut “Picnic”", "5 shots of “Lake”"
     QString title;   // the film or the cut's name (the file of a cut)
     QJsonObject job; // export.py's job
     int count{0};

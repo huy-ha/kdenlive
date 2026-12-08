@@ -281,7 +281,7 @@ void registerRecipeTools()
     photosSchema.insert(QStringLiteral("allow"), TR::boolean(QStringLiteral("true after the artist answered yes on the card (or typed a plain yes); "
                                                                              "without their yes it reads nothing")));
     photosSchema.insert(QStringLiteral("name"), TR::str(QStringLiteral("optional name for the look (default: like my photos)")));
-    photosSchema.insert(QStringLiteral("photos"), TR::str(QStringLiteral("optional: the artist's own words naming the photos' folder (\"the kiro photos\" -> kiro), "
+    photosSchema.insert(QStringLiteral("photos"), TR::str(QStringLiteral("optional: the artist's own words naming the photos' folder (\"the lake photos\" -> lake), "
                                                                        "when they point at particular photos")));
     addAsync(
         QStringLiteral("looks.from_photos"), ToolSpec::View,

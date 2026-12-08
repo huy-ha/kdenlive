@@ -22,6 +22,7 @@
 
 #include "agent/agentruntime.h"
 #include "agent/chatcontroller.h"
+#include "agent/longtasks.h"
 #include "agent/tracerecorder.h"
 #include "bin/projectclip.h"
 #include "core.h"
@@ -250,7 +251,7 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
     auto rows = std::make_shared<QVariantList>();
     auto skipped = std::make_shared<int>(0);
     const qint64 t0 = QDateTime::currentMSecsSinceEpoch();
-    runDeliver(
+    QProcess *sizesProc = runDeliver(
         a,
         [cardId, rows, skipped, t0](const QJsonObject &o) {
             if (o.contains(QLatin1String("sound"))) {
@@ -318,6 +319,16 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
                                  {QStringLiteral("measuredOn"), lad.value(QLatin1String("measured_on"))},
                                  {QStringLiteral("seconds"), ms / 1000.0}});
         });
+    // [deliver] measuring the sizes is long work like an export: on the board ("how long", "stop") when it runs past 8 s
+    if (sizesProc) {
+        LongTasks::watchSlow(sizesProc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("compare")},
+                                   {QStringLiteral("title"), QStringLiteral("The sizes")},
+                                   {QStringLiteral("what"), QStringLiteral("measure the export sizes")},
+                                   {QStringLiteral("unit"), QStringLiteral("size")},
+                                   {QStringLiteral("review"), QStringLiteral("Ready to choose")},
+                                   {QStringLiteral("seconds"), 30},
+                                   {QStringLiteral("part"), QStringLiteral("the sizes")}});
+    }
 }
 
 QString rowArg(const QJsonValue &v)
@@ -518,7 +529,7 @@ void matchPhoto(const QJsonObject &args, const ToolContext &ctx, ToolReply reply
     if (cardId.isEmpty() || !ChatController::self()->updateCard(cardId, p, QStringLiteral("live"))) {
         cardId = ChatController::self()->postCard(QStringLiteral("match-photo"), p);
     }
-    runDeliver(a, {}, [cardId, reply, work](const QJsonObject &last, const QString &e) {
+    QProcess *matchProc = runDeliver(a, {}, [cardId, reply, work](const QJsonObject &last, const QString &e) {
         const QJsonObject m = last.value(QLatin1String("match")).toObject();
         if (!e.isEmpty() || m.isEmpty()) {
             patch(cardId, {{QStringLiteral("phase"), QStringLiteral("failed")}, {QStringLiteral("line"), QStringLiteral("No look could be fitted to that picture.")}});
@@ -535,6 +546,16 @@ void matchPhoto(const QJsonObject &args, const ToolContext &ctx, ToolReply reply
         reply.ok(QJsonObject{{QStringLiteral("cardId"), cardId}, {QStringLiteral("line"), m.value(QLatin1String("line"))},
                              {QStringLiteral("cannot"), m.value(QLatin1String("cannot"))}, {QStringLiteral("offered"), true}, {QStringLiteral("applied"), false}});
     });
+    // [deliver] fitting a look to the picture is long work: on the board past 8 s, like an export
+    if (matchProc) {
+        LongTasks::watchSlow(matchProc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("looks")},
+                                   {QStringLiteral("title"), QStringLiteral("A look like the picture")},
+                                   {QStringLiteral("what"), QStringLiteral("fit a look to the reference picture")},
+                                   {QStringLiteral("unit"), QStringLiteral("look")},
+                                   {QStringLiteral("review"), QStringLiteral("Ready to compare")},
+                                   {QStringLiteral("seconds"), 25},
+                                   {QStringLiteral("part"), QStringLiteral("the look")}});
+    }
 }
 
 void useMatched(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
@@ -695,6 +716,15 @@ QString startPrerender(const QStringList &args)
     proc->start(AgenticPaths::python(), QStringList{QStringLiteral("-u"), script(), QStringLiteral("prerender"), prDir()} + args);
     p.proc = proc;
     p.started = QDateTime::currentMSecsSinceEpoch();
+    // [deliver] the background preparation is long work on the board from its start ("how long", "stop" ends it; what
+    // was prepared is kept for the export)
+    LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("export")},
+                                   {QStringLiteral("title"), QStringLiteral("Preparing the chosen look")},
+                                   {QStringLiteral("what"), QStringLiteral("prepare the chosen look for the export")},
+                                   {QStringLiteral("unit"), QStringLiteral("shot")},
+                                   {QStringLiteral("review"), QStringLiteral("Ready for the export")},
+                                   {QStringLiteral("seconds"), 120},
+                                   {QStringLiteral("part"), QStringLiteral("the chosen look")}}, 0);
     if (!p.timer) {
         p.timer = new QTimer(qApp);
         p.timer->setInterval(500);
@@ -727,6 +757,8 @@ QJsonObject prerenderState()
     if (!p.why.isEmpty() && running) {
         o.insert(QStringLiteral("pausedBecause"), p.why);
     }
+    // when the artist last moved a viewer (the monitors or a scrub player): under 3 s it holds the preparation
+    o.insert(QStringLiteral("viewerMovedMsAgo"), double(QDateTime::currentMSecsSinceEpoch() - agenticLastSeekMs()));
     return o;
 }
 

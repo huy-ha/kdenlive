@@ -43,6 +43,8 @@ import common.instance as kit_instance  # noqa: E402
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
 from common.cards import Chat  # noqa: E402
 from common import library  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+from chatwin import click_clear, size_window  # noqa: E402  (the chat window; the one card click)
 
 FAILS, PASSES, NUM = [], [], {}
 FF = os.path.expanduser('~/CraftRoot/bin/ffmpeg')
@@ -83,37 +85,9 @@ def payload(chat, cid):
     return ((chat.message(cid) or {}).get('payload')) or {}
 
 
-def _band(chat):
-    b = [x for x in chat.find(name='jumpBand') if x.get('visible', True)]
-    return b[0] if b else None
-
-
 def click(chat, cid, name):
-    """A real click on a card control. The chat keeps an opaque "Latest" band over the foot of the conversation (it
-    swallows clicks there, by design): the kit's ensure_visible only knows the list's rectangle, so a control at the
-    foot of a tall card could be reported visible while it sat under the band, and the click never reached it (the
-    cause of "Export" and "Make this one" not taking). The control is scrolled clear of the band first."""
-    chat.ensure_visible(cid)
-    c = wait_for(lambda: [x for x in chat.controls(cid, name=name) if x.get('visible', True)])
-    if not c:
-        return False
-    r = chat.ensure_visible(cid, c[0]) or c[0]
-    for _ in range(8):
-        r = next(iter(chat.controls(cid, name=name)), r)
-        band, vp = _band(chat), chat.viewport()
-        top = band['y'] if band else vp['y'] + vp['h']
-        if r['y'] + r['h'] + 4 <= top and r['y'] >= vp['y']:
-            break
-        pill = [x for x in chat.find(name='jumpToLatest') if x.get('visible', True)]
-        if band and pill and chat.messages()[-1]['id'] == cid:
-            chat.click_control(pill[0])          # what the artist does: "Latest" brings the newest card clear of the band
-        else:
-            chat.wheel(vp['x'] + vp['w'] / 2, vp['y'] + vp['h'] / 2, dy=-1 if r['y'] + r['h'] > top else 1)
-        time.sleep(0.5)
-    else:
-        raise AssertionError('%s stays under the band at the foot of the conversation' % name)
-    chat.click_control(r)
-    return True
+    """A real click on a card control, clear of the "Latest" band (chatwin.click_clear, the one click for card tests)."""
+    return click_clear(chat, cid, name) is not None
 
 
 def newest(chat, kind, after=()):
