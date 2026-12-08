@@ -1526,7 +1526,7 @@ outcome), a progress bar, one reserved line (the disk warning, where it goes, or
 one button row (Export / Stop / Resume, Show in Finder, Play). Every row has a fixed height in every phase. A card
 restored after a restart whose export was running says it stopped (Resume goes on).
 
-The chat agent (`prompts/chat_system.md` rule 9): "export Kiro's clips" -> `export_plan what=clips shoot=Kiro`;
+The chat agent (`prompts/chat_system.md` rule 9): "export the picnic clips" -> `export_plan what=clips shoot=picnic`;
 "export this cut for sending" -> `what=cut preset=sending`; it never says it was exported.
 
 Measured (one 4K 10-bit S-Log3 clip, 6 s, M3 Max, read only, output deleted): for keeping 7.1 s with the check
@@ -1926,3 +1926,80 @@ numpy guided filter: mean 0.7, p99 7.5 ten-bit codes (edges of a hard window); M
 0.02, p99.9 1. The view's local mean vs the export's: mean 1.0, p99 17 codes of offset at hard edges. A 65-point LUT of
 the recipe vs direct: mean 1.2, p99 10 codes (the recipe's own kinks: black anchor, hard display white, display gamma
 near black; the colourist's exports were made the same way).
+
+## 21. A better sound recording for a take (sound)
+
+(Section number as of the sound branch; the integration branch will renumber.) The artist's words: "i have a phone voice
+recording that i started about 30 seconds too late ... make sure that automatic alignment based on audio cross
+correlation works ... look into voice enhancer ... the first 15 to 16 seconds the phone was being passed along ... you
+should listen to it and judge yourself". Code: `agentic/autoedit/audiosync.py` (alignment), `soundclean.py` (the
+voice), `soundmix.py` (handover, mix, samples), `soundtake.py` (the steps per take, the store, the choice),
+`native/voiceisolate.swift` (Apple's on-device voice isolation), `src/agent/tools_sound.cpp`, `cards/SoundCard.qml`.
+
+**Design.**
+- Store: everything for a take is in `<library>/sound/<take>/` (state.json, aligned.wav, clean.wav, mix.wav,
+  mix-clean.wav, samples/); the recording is copied to `<library>/sound/recordings/` (size checked), the original stays.
+  Every file is on the camera's timeline with the camera's sample rate and exact number of samples.
+- Arrival: a file (dragged, `file`), words naming one in Downloads (`words`), else the newest sound file in Downloads
+  (`KDL_DOWNLOADS` overrides; 72 h). Matched to takes by content only: `audiosync.match` measures it against every take
+  and keeps those it is sure of; a recording may cover part of a take, start before it, or run through several takes.
+- Alignment (`audiosync.py`): speech band at 8 kHz, PHAT-weighted correlation; coarse offset by a vote of pieces (pieces
+  that cannot lie inside the take at that offset are not counted against it), then windows (20 s; 5 s when the overlap
+  is under 2 min) along the overlap and a robust line = offset + clock drift. Refuses when not sure ("does not match
+  the take ... nothing was aligned"). `apply` conforms the recording (drift by resampling, offset, padding) and
+  measures the result again: in sync means offset under 2 ms, drift under 5 ppm, the exact length. Line: "Starts 43 s
+  after the camera; clocks drift 18 ms over the take; sure."
+- Voice (`soundclean.py`): the native tool (amount 0-100 = its wet/dry mix), found like gradeexport
+  (`KDL_VOICEISOLATE`, `KDL_BUILD`'s bundle, the app's MacOS folder; built by `native/build.sh`); without it an ffmpeg
+  denoise, named as such. Sync after cleaning is checked: the output is correlated with the input (through a
+  half-strength pass when the full clean leaves too little), a delay is removed sample-exact and measured again
+  (the unit was found 76 ms late in one macOS build, 0 ms in the next). "Background lowered by" = the quietest tenth of
+  the recording before / after (padding excluded).
+- Handover (`soundmix.analyse`): per second, handling (rumble below 120 Hz the camera does not hear), level, position
+  stability (recording minus camera in speech, over 3 s), agreement with the camera (correlation within 3 ms). Takes
+  over 0.5 s after the last handled moment once 6 s in a row are good; hands back when the recording is handled or gone
+  for 2 s, or moved / deaf for 6 s, or ends before the take; single knocks after it are reported, not acted on. The
+  artist moves it in words (`move`, `at`, `back`), the line says it was moved from the proposal.
+- Mix (`soundmix.mix`): camera until the handover, equal-power crossfade (3 s), then cleaned voice + room/100 x (raw
+  recording + camera, each at the voice's loudness); BS.1770 loudness of the camera and of the new side over the same
+  15 s after the crossfade, matched in passes measured after the limiter (to 0.3 LU); look-ahead true-peak limiter at
+  -1 dBTP (4x oversampled). The camera is untouched before the handover. Measured for sync. `mix-clean.wav` is the same
+  with room 0 ("fully cleaned").
+- Samples: the loudest 10 s after the crossfade in four versions (camera / recording aligned / voice cleaned / cleaned +
+  room), each at the camera's loudness, and the handover moment of the mix.
+- The choice: `soundtake.py use --by user` only; recorded with the artist's words. Export (`export.py`
+  `chosen_sound`): a whole-clip export of that take carries the chosen file: 24-bit PCM for keeping / master (verified
+  sample-exact against it), AAC at the chosen level for sending (`aac`, default 192k; verified in sync by correlation);
+  the camera's sound again when the choice is the camera. `done[name].sound` names the sound of every made file.
+- Removal (`export.remove`, ASKS G11): when the words fit more than one export, or "the bigger / smaller one" between
+  exports that differ only in sound, nothing is removed and the reply names them ("the one with the camera's sound,
+  2.6 GB (film > For keeping), or the one with the mix, 1.1 GB ..."); one named by its sound goes to the Trash.
+
+| tool | who | what |
+|---|---|---|
+| `sound.arrived {file?, words?, takes?}` | chat agent, anyone | match by content, align, propose the handover; one line |
+| `sound.align {take, file?}` | chat agent | align again / another recording |
+| `sound.clean_voice {take, amount?}` | chat agent | clean the voice, sync checked |
+| `sound.handover {take, move?, at?, back?, cardId?}` | chat agent, the card | the proposal and its reason; moves in words; with cardId remakes mix + samples and refreshes the card |
+| `sound.mix {take, room?, cardId?}` | chat agent, the card | the mix (does not choose it) |
+| `sound.samples {take, cardId?}` | chat agent | posts / refreshes the sound card (makes what is missing) |
+| `sound.use {take, choice, words?, aac?}` | the artist only (card buttons; hidden from agents, refused for actor agent) | which sound the take uses from now on |
+| `sound.state {take?}` | anyone | what exists, the choice |
+| `sound.listen {file, at?, keepPosition?, stop?}` | the card only | plays a version in place (ffplay, no window); a flip keeps the place; `KDL_SOUND_NO_PLAY=<file>` records instead (tests) |
+| `export.remove {sound?, name?, which?}` | chat agent | names the candidates or moves one to the Trash |
+
+All `sound.*` take `library` (tests only; the agent's path policy refuses it). The chat agent is offered the tools
+above except `sound.use` and `sound.listen`.
+
+The card (`SoundCard.qml`, members `sd…`): one line (the passage), five rows (play in place; keys 1-5 flip, Space
+stops), the handover moment with "A second earlier / later" and two reserved lines for its reason, the room slider
+(remakes the mix), the numbers (offset, drift, how sure, background lowered, loudness at the handover), one reserved
+status line, "Keep the camera's sound" / "Use this". Fixtures: `agentic/dev/fixtures/sound*.json`.
+
+Tests: `agentic/dev/tooltests/soundtake.py --out DIR [--socket S]` (the three self-tests; synthetic take and phone
+recording: late, drifting, handled at the start, AAC; arrival by content, alignment, handover within 1 s, a move, mix,
+samples, the choice refused for an agent, exports carrying the mix (keeping: sample-exact; sending 96k: in sync) and
+the camera's sound again; in the app the tools and export.remove; start the app with `KDL_DOWNLOADS=DIR/dl
+KDL_EXPORT_ROOT=DIR`); `agentic/dev/cardtests-fix/fix-sound/soundcard.py` (the card, real clicks).
+
+Real pair (read-only run, 2026-12-07, outputs in scratch only): see the session report.

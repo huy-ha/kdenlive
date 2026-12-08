@@ -37,7 +37,11 @@ const QStringList &AgentRoles::chatTools()
         // the runtime's task table
         QStringLiteral("task.start"), QStringLiteral("task.steer"), QStringLiteral("task.cancel"), QStringLiteral("task.status"),
         // [checks] what the assistant noticed in the footage (README 18)
-        QStringLiteral("checks.list"), QStringLiteral("checks.run"), QStringLiteral("checks.set")};
+        QStringLiteral("checks.list"), QStringLiteral("checks.run"), QStringLiteral("checks.set"),
+        // [sound] a better recording for a take: arrival, alignment, cleaning, the handover, the mix, the card to listen
+        // (the choice itself, sound.use, is the artist's click); removing an export names the candidates first
+        QStringLiteral("sound.arrived"), QStringLiteral("sound.align"), QStringLiteral("sound.clean_voice"), QStringLiteral("sound.handover"),
+        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove")};
     return t;
 }
 

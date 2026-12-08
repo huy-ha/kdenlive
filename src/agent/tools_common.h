@@ -40,6 +40,7 @@ void registerProjectTools();
 void registerLibraryTools();
 void registerSequenceTools();
 void registerGradeTools();
+void registerSoundTools();
 void registerProposalTools();
 void registerMonitorTools();
 void registerShootTools();
