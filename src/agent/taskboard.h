@@ -34,6 +34,8 @@ class TaskBoard : public QObject
     Q_PROPERTY(QString film READ film WRITE selectFilm NOTIFY changed)
     Q_PROPERTY(QString openFilm READ openFilm NOTIFY changed)
     Q_PROPERTY(QString openId READ openId NOTIFY openChanged)
+    /** [chatonly] the task threads open as panes on the right, oldest first (the last is openId) */
+    Q_PROPERTY(QStringList openIds READ openIds NOTIFY openChanged)
 
 public:
     static TaskBoard *self();
@@ -46,10 +48,13 @@ public:
     QString film() const { return m_film; }
     QString openFilm() const;
     QString openId() const { return m_openId; }
+    QStringList openIds() const { return m_openIds; }
 
     Q_INVOKABLE QVariantMap task(const QString &id) const;   // with thread and children
     Q_INVOKABLE void open(const QString &id);
     Q_INVOKABLE void close();
+    /** [chatonly] close one pane (the others stay) */
+    Q_INVOKABLE void closePane(const QString &id);
     Q_INVOKABLE bool reply(const QString &id, const QString &text);
     Q_INVOKABLE bool markDone(const QString &id);
     Q_INVOKABLE void selectFilm(const QString &film);
@@ -86,6 +91,7 @@ private:
     QList<Item> m_items;
     QString m_film;
     QString m_openId;
+    QStringList m_openIds;
     QStringList m_dirtyFilms;
     Item *find(const QString &id);
     const Item *find(const QString &id) const;

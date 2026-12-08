@@ -41,8 +41,10 @@ Item {
             }
             return {}
         }
-        function open(id) { openId = id || "" }
-        function close() { openId = "" }
+        property var openIds: []
+        function open(id) { if (id && !tasks.some(function (t) { return t.id === id })) return; openId = id || ""; if (id) openIds = openIds.filter(function (x) { return x !== id }).concat([id]) }
+        function close() { closePane(openId) }
+        function closePane(id) { openIds = openIds.filter(function (x) { return x !== id }); openId = openIds.length ? openIds[openIds.length - 1] : "" }
         function reply(id, text) { var th = threads[id] || { thread: [] }; th.thread = (th.thread || []).concat([{ kind: "user", text: text }]); threads[id] = th; changed(); return true }
         function markDone(id) { tasks = tasks.map(function (t) { return t.id === id ? Object.assign({}, t, { status: "done" }) : t }); changed(); return true }
         function selectFilm(f) { film = f }
@@ -97,6 +99,7 @@ Item {
             var b = f.board
             board.tasks = b.tasks || []; board.films = b.films || []; board.counts = b.counts || {}
             board.threads = b.threads || {}; board.film = b.film || ""; board.openId = b.openId || ""
+            board.openIds = b.openIds || (b.openId ? [b.openId] : [])
         }
         if (f.productName) productName = f.productName
         if (f.busy !== undefined) { busy = !!f.busy; busyText = f.busyText || "" }

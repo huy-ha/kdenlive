@@ -7,7 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 
-// [duet] The pill tab bar of the folded (one-column) chat: Chat, Tasks, Cut, icon above label; the selected tab sits on
+// [duet] The pill tab bar of the folded (one-column) chat: Chat, Tasks, icon above label; the selected tab sits on
 // a lighter pill. Tasks carries a dot and the count of what waits for the artist. Cmd+Option+1 / 2 / 3 (Chat menu) choose them.
 Item {
     id: tb
@@ -24,8 +24,7 @@ Item {
     implicitWidth: compact ? Theme.controlHeight + Theme.space4 + 3 * 64 + 2 * Theme.space2 : 360
 
     readonly property var tabs: [{ name: "chat", label: "Chat", icon: "sparkle" },
-                                 { name: "tasks", label: "Tasks", icon: "list" },
-                                 { name: "cut", label: "Cut", icon: "sequence" }]
+                                 { name: "tasks", label: "Tasks", icon: "list" }]
     IconButton {   // the films (the phone's drawer; on a wide pane it brings the sidebar back)
         objectName: "filmsButton"
         anchors.left: parent.left; anchors.leftMargin: tb.compact ? 0 : Theme.space4

@@ -2165,3 +2165,28 @@ what was kept; an external job answers "how long" / "is it done" / "where"; `wat
 a grain preference noted as free text is stored as `grain` = `none` and the look loader leaves the grain out;
 `artistprefs` reads the same store; the export, compare and checks hooks write the film memory. The consent card's
 imitations: `cardtests-fix/fix-recipe/recipecard.py` section `imitation`.
+
+## 23. The window is the chat (`chatwindow.*`, [chatonly])
+
+The application's one window is `ChatWindow`: films on the left (sidebar), the conversation in the middle, and on the
+right one pane per open task thread (a subagent's or a pipeline's work: title, status, its own messages and cards with
+live progress, a reply field that steers only that task). Panes sit side by side in a `SplitView` (stacked when each
+would be narrower than `Theme.threadMin`), the dividers drag, the sizes are kept (setting `agenticPanes/panes`), the
+open panes per film are kept with the layout (`chatLayout.<film>.panes`). `TaskBoard::openIds` holds the open panes (at
+most four, the oldest gives way); `task.open {id}` adds one, `task.open {close: id}` / `closePane` closes one; a
+notification's click opens its film's task as a pane and raises the window. At 1512 x 982 the three regions show
+without folding; narrower, the existing fold applies (one column, a thread over the conversation).
+
+The editor's main window (`MainWindow`) is still constructed, because the engine lives in it (document, timeline models,
+the monitors' MLT consumers, the bin): it carries `Qt::WA_DontShowOnScreen`, so the code that asks finds it "shown" but
+nothing reaches the screen, the Dock or the menu bar; its application-wide shortcuts become window shortcuts of a
+window that is never in front, and its menu bar is never the Mac's. The chat dock inside it is an empty placeholder: the
+chat's panel lives in `ChatWindow`. The menu bar keeps the application menu (About, Light Appearance, Quit), Edit (undo
+and redo through `project.undo_stack`; cut, copy, paste, select all to the focused text) and Window (Minimize, Zoom).
+The sidebar's "Cut" room is gone. Closing the window quits through the engine's own orderly close.
+
+Developer switch, never in the interface: `KDL_CLASSIC_WINDOW=1` brings the old window back with the chat as its dock
+(the socket tests that drive old widgets use it). The automation target `main` is the chat's window in chat-only mode
+(`editor` is always the engine's window); `ui.chat_window {size?}` describes the windows on screen and the menus.
+`src/agent/MISSING-UI.md` lists what the old window offered that has no chat equivalent yet.
+Check: `agentic/dev/tooltests/chatonly.py`.

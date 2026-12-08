@@ -170,6 +170,7 @@ Rectangle {
         }
     }
     Component.onCompleted: {
+        try { paneShare = JSON.parse(paneStore.value("shares", "{}")) } catch (e) { paneShare = {} }
         if (typeof chat !== "undefined" && chat && !Theme.chatRef) Theme.chatRef = chat
         scanPinned()
         rebuildHistory()
@@ -234,16 +235,19 @@ Rectangle {
     property real threadW: Theme.threadWidth
     readonly property bool wide: width >= Theme.foldWidth && !sidebarHidden
     readonly property string openThread: board ? board.openId : ""
+    // [chatonly] the panes on the right: one per open task thread (a subagent's work), side by side, stacked when narrow
+    readonly property var paneIds: board && board.openIds ? board.openIds : (openThread.length ? [openThread] : [])
+    readonly property int nPanes: paneIds.length
     // [integration] with a thread open the panes give way before the thread goes over the conversation: the sidebar and
     // the thread shrink towards their minimum widths (the artist's own sizes come back when there is room again)
     readonly property real _room: width - 2 * Theme.dividerWidth - Theme.conversationMin
-    readonly property bool threadBeside: openThread.length > 0 && _room - (wide ? Theme.sidebarMin : 0) - Theme.threadMin >= 0
+    readonly property bool threadBeside: nPanes > 0 && _room - (wide ? Theme.sidebarMin : 0) - Theme.threadMin >= 0
     readonly property real sidebarShown: !threadBeside ? sidebarW : Math.max(Theme.sidebarMin, Math.min(sidebarW, _room - Math.min(threadW, Math.max(Theme.threadMin, _room - Theme.sidebarMin))))
-    readonly property real threadShown: Math.max(Theme.threadMin, Math.min(threadW, _room - (wide ? sidebarShown : 0)))
+    readonly property real threadShown: Math.max(Theme.threadMin, Math.min(threadW * Math.max(1, nPanes), _room - (wide ? sidebarShown : 0)))
+    readonly property bool panesStacked: false   // side by side; when there is no room the front pane goes over the conversation
     readonly property bool threadOver: openThread.length > 0 && !threadBeside
     function chooseTab(name) {
         tab = name
-        if (name === "cut" && board) board.showCut()
         if (name === "chat") Qt.callLater(focusComposer)
     }
     function showFilms() { if (width >= Theme.foldWidth) sidebarHidden = false; else drawerOpen = true }
@@ -266,22 +270,41 @@ Rectangle {
         if (l.sidebarW) sidebarW = l.sidebarW
         if (l.threadW) threadW = l.threadW
         sidebarHidden = l.sidebarHidden === true
+        // [chatonly] the panes that were open come back
+        if (board && l.panes && l.panes.length) for (var i = 0; i < l.panes.length; ++i) board.open(l.panes[i])
         _layoutLoaded = true
     }
     function saveLayout() {
         if (!_layoutLoaded) return
         var all = {}
         try { all = JSON.parse(layoutStore.value("chatLayout", "{}")) } catch (e) { all = {} }
-        all[filmKey] = { sidebarW: Math.round(sidebarW), threadW: Math.round(threadW), sidebarHidden: sidebarHidden }
+        all[filmKey] = { sidebarW: Math.round(sidebarW), threadW: Math.round(threadW), sidebarHidden: sidebarHidden, panes: paneIds.slice(0) }
         all["default"] = all[filmKey]
         layoutStore.setValue("chatLayout", JSON.stringify(all))
     }
     onFilmKeyChanged: loadLayout()
     onSidebarHiddenChanged: saveLayout()
+    onPaneIdsChanged: layoutSave.restart()
     Timer { id: layoutSave; interval: 400; onTriggered: root.saveLayout() }
     onSidebarWChanged: layoutSave.restart()
     onThreadWChanged: layoutSave.restart()
     Settings { id: layoutStore; category: "agentic" }
+
+    property var paneShare: ({})          // task id -> relative size (1 = an equal share)
+    function shareOf(id) { return paneShare[id] > 0 ? paneShare[id] : 1 }
+    function shareSum() { var t = 0; for (var i = 0; i < paneIds.length; ++i) t += shareOf(paneIds[i]); return t }
+    function movePaneDivider(i, d) {      // between pane i and i + 1, by d pixels
+        var total = panes.avail
+        var a = paneIds[i], b = paneIds[i + 1], sum = shareSum()
+        var pa = shareOf(a) / sum * total + d, pb = shareOf(b) / sum * total - d
+        var minPx = Theme.threadMin * 0.6
+        if (pa < minPx || pb < minPx) return
+        var m = Object.assign({}, paneShare)
+        m[a] = pa / total * sum; m[b] = pb / total * sum
+        paneShare = m
+        paneStore.setValue("shares", JSON.stringify(m))
+    }
+    Settings { id: paneStore; category: "agenticPanes" }
 
     component Divider: Rectangle {
         id: dv
@@ -349,9 +372,9 @@ Rectangle {
             anchors.margins: Theme.space5
             spacing: Theme.space4
             UiText { Layout.fillWidth: true; role: "body"; font.weight: Theme.fontWeightMedium
-                     text: root.filmOffer ? "Open " + root.filmOffer.title + " in the cut room?" : "" }
+                     text: root.filmOffer ? "Switch to " + root.filmOffer.title + "?" : "" }
             UiText { Layout.fillWidth: true; role: "body"; color: Theme.text2
-                     text: "Your film stays as it is, kept. Undo starts fresh in the other one. Its tasks keep running either way." }
+                     text: "This film stays as it is, kept. Undo starts fresh in the other one. Its tasks keep running either way." }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.space4
@@ -605,15 +628,54 @@ Rectangle {
 
     Divider {
         visible: root.threadBeside
-        onDragged: (dx) => root.threadW = Math.max(Theme.threadMin, Math.min(root.width - Theme.conversationMin - (root.wide ? root.sidebarShown : 0), root.threadShown - dx))
+        onDragged: (dx) => root.threadW = Math.max(Theme.threadMin, Math.min(root.width - Theme.conversationMin - (root.wide ? root.sidebarShown : 0), root.threadShown - dx) / Math.max(1, root.nPanes))
         onFolded: root.board.close()
     }
-    TaskThread {
+    // [chatonly] one pane per open thread; the dividers between them drag, their shares are remembered
+    Item {
+        id: panes
+        objectName: "threadPanes"
         visible: root.threadBeside
         Layout.fillHeight: true
         Layout.preferredWidth: root.threadShown
-        onCloseRequested: root.board.close()
-        onRevealCard: (id) => { root.tab = "chat"; root.revealCard(id) }
+        Layout.maximumWidth: root.threadShown
+        readonly property real avail: width - (root.nPanes - 1) * Theme.dividerWidth
+        function xOf(i) { var t = 0; for (var j = 0; j < i; ++j) t += root.shareOf(root.paneIds[j]); return t / root.shareSum() * avail + i * Theme.dividerWidth }
+        Repeater {
+            model: root.threadBeside ? root.paneIds : []
+            TaskThread {
+                required property string modelData
+                required property int index
+                objectName: "pane_" + modelData
+                taskId: modelData
+                x: panes.xOf(index)
+                width: root.shareOf(modelData) / root.shareSum() * panes.avail
+                height: panes.height
+                onCloseRequested: root.board.closePane(modelData)
+                onRevealCard: (id) => { root.tab = "chat"; root.revealCard(id) }
+            }
+        }
+        Repeater {
+            model: root.threadBeside ? Math.max(0, root.nPanes - 1) : 0
+            Rectangle {
+                required property int index
+                objectName: "paneDivider"
+                x: panes.xOf(index + 1) - Theme.dividerWidth
+                width: Theme.dividerWidth
+                height: panes.height
+                color: pdm.containsMouse || pdm.pressed ? Theme.dividerHover : Theme.divider
+                MouseArea {
+                    id: pdm
+                    anchors.fill: parent
+                    anchors.leftMargin: -Theme.space2; anchors.rightMargin: -Theme.space2
+                    hoverEnabled: true
+                    cursorShape: Qt.SplitHCursor
+                    property real p0: 0
+                    onPressed: (m) => p0 = mapToItem(root, m.x, m.y).x
+                    onPositionChanged: (m) => { if (pressed) { var c = mapToItem(root, m.x, m.y).x; root.movePaneDivider(parent.index, c - p0); p0 = c } }
+                }
+            }
+        }
     }
     }
 

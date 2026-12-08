@@ -39,6 +39,7 @@ set(kdenlive_SRCS
   agent/filmmemory.cpp
   agent/longtasks.cpp
   agent/notifier.cpp
+  agent/chatwindow.cpp
   )
 if(APPLE)
   # [longtasks] native notifications and the Dock count

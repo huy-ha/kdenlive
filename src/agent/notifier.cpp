@@ -4,6 +4,7 @@
 */
 
 #include "notifier.h"
+#include "agent/chatwindow.h"
 
 #include "agent/chatcontroller.h"
 #include "agent/longtasks.h"
@@ -331,6 +332,12 @@ void Notifier::clicked(const QString &film, const QString &task)
     auto finish = [b, film, task]() {
         b->selectFilm(film);
         b->open(task);
+        if (ChatWindow *w = ChatWindow::self()) { // [chatonly] the window comes forward with the task's pane open
+            if (w->isMinimized()) {
+                w->showNormal();
+            }
+            w->raise(); // NotifierPlatform::activate brings the application itself forward
+        }
     };
     if (!film.isEmpty() && film != open) {
         // the artist's own click opens that film in the cut room

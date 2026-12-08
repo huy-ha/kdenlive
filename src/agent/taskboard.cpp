@@ -334,8 +334,21 @@ QVariantMap TaskBoard::task(const QString &id) const
 
 void TaskBoard::open(const QString &id)
 {
+    if (id.isEmpty()) {
+        closePane(m_openId);
+        return;
+    }
     Item *it = id.isEmpty() ? nullptr : find(id);
     m_openId = it ? it->id : QString();
+    // [chatonly] several panes side by side: opening one adds it (at most four; the oldest gives way); close() closes
+    // the one in front
+    if (it) {
+        m_openIds.removeAll(it->id);
+        m_openIds << it->id;
+        while (m_openIds.size() > 4) {
+            m_openIds.removeFirst();
+        }
+    }
     if (it && it->unread) {
         it->unread = false;
         scheduleSave(it->film);
@@ -346,7 +359,14 @@ void TaskBoard::open(const QString &id)
 
 void TaskBoard::close()
 {
-    open(QString());
+    closePane(m_openId);
+}
+
+void TaskBoard::closePane(const QString &id)
+{
+    m_openIds.removeAll(id);
+    m_openId = m_openIds.isEmpty() ? QString() : m_openIds.last();
+    Q_EMIT openChanged();
 }
 
 void TaskBoard::selectFilm(const QString &film)
@@ -741,9 +761,13 @@ void TaskBoard::init()
             return b->markDone(id) ? b->toJson(id, false) : TR::error(QStringLiteral("no task %1").arg(id));
         });
     add(QStringLiteral("task.open"), ToolSpec::View, false, QStringLiteral("Open a task's thread beside the conversation (id empty: close it)."),
-        TR::obj({{QStringLiteral("id"), TR::str()}}), [b](const QJsonObject &args, const ToolContext &) -> QJsonObject {
-            b->open(args.value(QLatin1String("id")).toString());
-            return QJsonObject{{QStringLiteral("open"), b->m_openId}};
+        TR::obj({{QStringLiteral("id"), TR::str()}, {QStringLiteral("close"), TR::str()}}), [b](const QJsonObject &args, const ToolContext &) -> QJsonObject {
+            if (args.contains(QLatin1String("close"))) {
+                b->closePane(args.value(QLatin1String("close")).toString());
+            } else {
+                b->open(args.value(QLatin1String("id")).toString());
+            }
+            return QJsonObject{{QStringLiteral("open"), b->m_openId}, {QStringLiteral("panes"), QJsonArray::fromStringList(b->m_openIds)}};
         });
     add(QStringLiteral("films.list"), ToolSpec::Read, false,
         QStringLiteral("The artist's films (Everything first): each with its shoots, its one-line state, the count of new things and whether "

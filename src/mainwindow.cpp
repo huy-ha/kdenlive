@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "mainwindow.h"
+#include "agent/chatwindow.h"
 #include "assets/assetpanel.hpp"
 #include "audiomixer/mixermanager.hpp"
 #include "bin/clipcreator.hpp"
@@ -146,6 +147,10 @@ MainWindow::MainWindow(QWidget *parent)
     , m_mousePosition(0)
     , m_effectBasket(nullptr)
 {
+    // [chatonly] the editor's window is the engine's, never on screen: the chat is the application's window (src/agent)
+    if (ChatWindow::chatOnly()) {
+        setAttribute(Qt::WA_DontShowOnScreen, true);
+    }
     // Init all action categories that are used by other parts of the software
     // before we call MainWindow::init and therefore can't be initialized there
     KActionCategory *category = new KActionCategory(i18n("Monitor"), actionCollection());

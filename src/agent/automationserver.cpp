@@ -4,6 +4,7 @@
 */
 
 #include "automationserver.h"
+#include "agent/chatwindow.h"
 #include "keepsafe.h"
 #include "agentroles.h"
 #include "toolregistry.h"
@@ -395,6 +396,10 @@ AutomationServer *AutomationServer::startFromEnvironment(QObject *parent)
                     if (w && w->isVisible()) {
                         w->setWindowState(w->windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
                         w->resize(size);
+                    }
+                    if (ChatWindow *cw = ChatWindow::self(); cw && cw->isVisible()) { // [chatonly] the chat's window too
+                        cw->setWindowState(cw->windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+                        cw->resize(size);
                     }
                     if ((w && w->isVisible()) || ++*tries > 600) {
                         timer->stop();
@@ -966,6 +971,12 @@ QObject *AutomationServer::objectFor(const QJsonValue &value) const
     }
     const QString name = value.toString();
     QWidget *mainWindow = pCore ? static_cast<QWidget *>(pCore->window()) : nullptr;
+    if (name == QLatin1String("editor")) {
+        return mainWindow; // [chatonly] the engine's window (off screen unless KDL_CLASSIC_WINDOW)
+    }
+    if (ChatWindow::chatOnly() && ChatWindow::self()) {
+        mainWindow = ChatWindow::self(); // [chatonly] the application's window is the chat
+    }
     if (name.isEmpty() || name == QLatin1String("main")) {
         return mainWindow;
     }

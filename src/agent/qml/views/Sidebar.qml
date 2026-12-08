@@ -9,7 +9,7 @@ import "../controls"
 
 // [duet] The films sidebar (DESIGN.md D3), the desktop form of the phone's drawer:
 //   [toggle]  Dailies (serif)  [search]
-//   Chat · Tasks · Cut            the three rooms, with the count of what waits under Tasks
+//   Chat · Tasks                  the two rooms, with the count of what waits under Tasks
 //   Everything                    every film: what needs you anywhere, what finished anywhere
 //    └ Film A          •          a film, its one-line state, a dot when something new happened there
 //       └ Shoot 1                 its shoots, indented
@@ -51,7 +51,7 @@ Rectangle {
         color: selected ? Theme.rowSelected : ma.containsMouse ? Theme.rowHover : "transparent"
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: title + (line.length ? ", " + line : "") + (dot ? ", something new" : "") + (open ? ", open in the cut room" : "")
+        Accessible.name: title + (line.length ? ", " + line : "") + (dot ? ", something new" : "") + (open ? ", open now" : "")
         Accessible.onPressAction: activated()
         Keys.onReturnPressed: activated()
         Keys.onSpacePressed: activated()
@@ -122,7 +122,6 @@ Rectangle {
         Row_ { objectName: "navChat"; icon: "sparkle"; title: "Chat"; selected: bar.tab === "chat"; onActivated: bar.tabRequested("chat") }
         Row_ { objectName: "navTasks"; icon: "list"; title: "Tasks"; selected: bar.tab === "tasks"; count: bar.waiting
                dot: (bar.counts.unread || 0) > 0; onActivated: bar.tabRequested("tasks") }
-        Row_ { objectName: "navCut"; icon: "sequence"; title: "Cut"; selected: bar.tab === "cut"; onActivated: bar.tabRequested("cut") }
 
         Separator { Layout.fillWidth: true; Layout.topMargin: Theme.space4; Layout.bottomMargin: Theme.space4 }
 
@@ -147,7 +146,7 @@ Rectangle {
                             objectName: f.everything ? "filmEverything" : "film_" + f.id
                             icon: f.everything ? "grid" : "film"
                             title: f.title || "Untitled film"
-                            line: (f.open ? "In the cut room · " : "") + (f.state || "")
+                            line: (f.open ? "Open now · " : "") + (f.state || "")
                             depth: f.everything ? 0 : 1
                             elbow: !f.everything
                             open: !!f.open

@@ -46,6 +46,7 @@
 #include <QQuickWidget>
 #include <QQmlContext>
 #include <QVBoxLayout>
+#include "agent/chatwindow.h"
 
 #include <kddockwidgets/LayoutSaver.h>
 #include <kddockwidgets/core/DockRegistry.h>
@@ -207,12 +208,24 @@ QWidget *AgentFrontend::createChatWidget(QWidget *parent)
         s_view = new ChatViewWidget(s_panel.data());
         layout->addWidget(s_view.data());
         s_panel->setFocusProxy(s_view.data());
+        if (ChatWindow::chatOnly()) {
+            // [chatonly] the chat is the application's window (README 23); the editor's window gets an empty dock
+            ChatWindow::create(s_panel.data());
+        }
+    }
+    if (ChatWindow::chatOnly()) {
+        auto *empty = new QWidget(parent);
+        empty->setObjectName(QStringLiteral("chatDockEmpty"));
+        return empty;
     }
     return s_panel.data();
 }
 
 bool AgentFrontend::chatInFront()
 {
+    if (ChatWindow::chatOnly()) {
+        return true; // [chatonly] the chat is the only window
+    }
     if (!s_panel) {
         return false;
     }
@@ -231,6 +244,28 @@ void AgentFrontend::init()
     }
     done = true;
     ChatController::self();
+    if (ChatWindow::chatOnly()) {
+        // [chatonly] the editor's window stays off screen; its application-wide shortcuts become its own (it is never in
+        // front, so none of them reaches the artist); the chat's window comes forward
+        ChatWindow::keepOffScreen(pCore ? pCore->window() : nullptr);
+        QTimer::singleShot(0, qApp, []() {
+            if (pCore && pCore->window()) {
+                for (QAction *a : pCore->window()->findChildren<QAction *>()) {
+                    if (a->shortcutContext() == Qt::ApplicationShortcut) {
+                        a->setShortcutContext(Qt::WindowShortcut);
+                    }
+                }
+                if (QMenuBar *mb = pCore->window()->menuBar()) {
+                    mb->setNativeMenuBar(false); // never the Mac's menu bar
+                }
+            }
+            if (ChatWindow *w = ChatWindow::self()) {
+                w->show();
+                w->raise();
+                w->activateWindow();
+            }
+        });
+    }
     // nothing blocks: the dialog guard (answers the classic editor's questions by policy) and the keeping (no save)
     DialogGuard::self()->install();
     KeepSafe::self()->install();
@@ -398,6 +433,21 @@ void AgentFrontend::init()
                            {QStringLiteral("errors"), QJsonArray::fromStringList(view->lastErrors())}};
     };
     r->add(reload);
+
+    ToolSpec cw;
+    cw.name = QStringLiteral("ui.chat_window");
+    cw.description = QStringLiteral("Developer tool: the windows on screen, the menus and whether the window is the chat alone (chatonly.py).");
+    cw.effect = ToolSpec::Read;
+    cw.agent = false;
+    cw.run = [](const QJsonObject &a, const ToolContext &) -> QJsonObject {
+        if (a.contains(QLatin1String("size")) && ChatWindow::self()) {
+            const QJsonArray sz = a.value(QLatin1String("size")).toArray();
+            ChatWindow::self()->showNormal();
+            ChatWindow::self()->resize(sz.at(0).toInt(1512), sz.at(1).toInt(945));
+        }
+        return QJsonObject::fromVariantMap(ChatWindow::describe());
+    };
+    r->add(cw);
 
     ToolSpec workspace;
     workspace.name = QStringLiteral("ui.chat_workspace");
