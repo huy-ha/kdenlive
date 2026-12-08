@@ -229,7 +229,7 @@ QtObject {
     // 760 px left half of it empty. Their own layouts decide what grows (bigger frames, more tiles, picture beside the
     // controls); prose keeps its reading measure (bubbleMaxWidth).
     readonly property int pictureCardMaxWidth: 1600
-    readonly property var pictureCards: ["grade-options", "color", "library", "trim", "ingest", "shot", "steady-crop"]
+    readonly property var pictureCards: ["grade-options", "color", "library", "trim", "ingest", "shot"]
     function cardMaxWidthFor(kind) { return pictureCards.indexOf(kind) >= 0 ? pictureCardMaxWidth : cardMaxWidth }
     readonly property int narrowWidth: 480           // below this width cards use their narrow layout
     readonly property int thumbWidth: 160            // 16:9 thumbnail in library grids
