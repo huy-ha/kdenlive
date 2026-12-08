@@ -46,6 +46,7 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QCoreApplication>
+#include <cmath>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -447,10 +448,29 @@ Snapshot snapshot(const QJsonObject &args, const ToolContext &ctx, const QString
                 squeeze.insert(stem, squeezeOf(clip));
             }
             const int in = t->getClipIn(id), len = t->getClipPlaytime(id);
-            segs.append(QJsonObject{{QStringLiteral("clip"), stem},
-                                    {QStringLiteral("in_s"), in / rate},
-                                    {QStringLiteral("out_s"), (in + len) / rate},
-                                    {QStringLiteral("grade"), gid}});
+            QJsonObject seg{{QStringLiteral("clip"), stem},
+                            {QStringLiteral("in_s"), in / rate},
+                            {QStringLiteral("out_s"), (in + len) / rate},
+                            {QStringLiteral("grade"), gid}};
+            // [cutexport] what the one-pass export cannot make: a speed change, a dissolve into the next shot
+            const double speed = t->getClipSpeed(id);
+            if (std::abs(speed - 1.0) > 1e-6) {
+                seg.insert(QStringLiteral("speed"), speed);
+            }
+            if (t->hasClipEndMix(id)) {
+                seg.insert(QStringLiteral("mix"), true);
+            }
+            segs.append(seg);
+        }
+        // [cutexport] pictures on the other video tracks (titles, overlays) are made only by the slower path
+        int overlays = 0;
+        for (auto it = byTrack.constBegin(); it != byTrack.constEnd(); ++it) {
+            if (it.key() != best) {
+                overlays += it.value().size();
+            }
+        }
+        if (overlays > 0) {
+            job.insert(QStringLiteral("titles"), overlays);
         }
         if (segs.isEmpty()) {
             s.error = QStringLiteral("the cut has no shots yet");
@@ -1785,7 +1805,8 @@ QStringList exportShotStems(const QJsonObject &args, const ToolContext &ctx, QSt
 QString exportSnapshotJob(const QJsonObject &argsIn, const ToolContext &ctx, const QString &dir, const QJsonObject &deliver)
 {
     QJsonObject args = argsIn;
-    args.insert(QStringLiteral("what"), QStringLiteral("clips"));
+    // [cutexport] the size card for the whole cut asks for the cut's job; everything else for shots
+    args.insert(QStringLiteral("what"), argsIn.value(QLatin1String("what")).toString() == QLatin1String("cut") ? QStringLiteral("cut") : QStringLiteral("clips"));
     args.insert(QStringLiteral("preset"), deliver.isEmpty() ? QStringLiteral("keeping") : QStringLiteral("deliver"));
     if (!deliver.isEmpty()) {
         args.insert(QStringLiteral("deliver"), deliver);

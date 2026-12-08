@@ -190,6 +190,8 @@ def main():
         'sizecard':   ('self', [os.path.join(CT, 'fix-deliver', 'sizecard.py')], {}, ()),
         'steadyrender': ('self', [os.path.join(TT, 'steadyrender.py'), '--out', '{out}', '--skip-speed'], {}, ('ALONE',)),
         'steadyapp':  ('self', [os.path.join(CT, 'fix-steady', 'steadyapp.py')], {}, ()),
+        'cutexport':  ('self', [os.path.join(TT, 'cutexport.py'), '--out', '{out}'], {}, ('ALONE',)),
+        'logtimes':   ('self', [os.path.join(TT, 'logtimes.py'), '--out', '{out}'], {}, ()),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):

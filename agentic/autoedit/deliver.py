@@ -275,8 +275,8 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
     by length); item names one shot."""
     t0 = time.time()
     job = EX._prepare(job_path)
-    if job['mode'] != 'clips':
-        raise SystemExit('a ladder is made for shots (what=clips)')
+    if job['mode'] == 'cut':
+        return sizes_cut(job, frames, qualities, emit, with_time, t0)
     clips = EX._clips(job)
     idx = [item] if item is not None else list(range(len(job['items'])))
     shots = [(job['items'][i], clips[job['items'][i]['clip']]) for i in idx]
@@ -374,6 +374,99 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
     if st:                                     # [steadyrender] the times above are of the steadied render
         lad['steadied'] = st
         lad['line'] += ' ' + EX.steadied_words(st) + ' The times include the steadying.'
+    json.dump(lad, open(os.path.join(job['_work'], 'ladder.json'), 'w'))
+    emit({'ladder': lad})
+    return lad
+
+
+def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=None):
+    """[cutexport] the ladder for a whole cut: each row's size from every shot's own short pieces at that setting (with
+    its look, steadying, in / out points), its time from the shots' estimates on the path the cut takes. The line says
+    which path the cut takes (one pass, or the slower way and why) and so why the times are what they are."""
+    t0 = t0 or time.time()
+    path, why, shots = EX.cut_path(job)
+    if not shots:
+        raise SystemExit('the cut could not be read')
+    clips = EX._clips(job)
+    total = sum(sh['out_s'] - sh['in_s'] for sh in shots)
+    info = FX.probe(shots[0]['source'])
+    canvas = (int(info['width']), int(info['height']))
+    cond = condition()
+    rec_b = 0
+    words = set()
+    for sh in shots:
+        si = sound_info(dict(job, mode='clips'), {'clip': sh['clip'], 'in_s': sh['in_s'], 'out_s': sh['out_s']}, clips[sh['clip']])
+        words.add(si['words'])
+        rec_b += int(si['recorded_bps'] * (sh['out_s'] - sh['in_s']) / 8)
+    rates = []
+    for r in RATES:
+        b = rec_b if r is None else int(r * 1000 * total / 8)
+        rates.append({'key': 'recorded' if r is None else str(r), 'kbps': r, 'words': 'as recorded' if r is None else '%dk' % r,
+                      'bytes': b, 'size': human_size(b)})
+    which = 'the cut (%d shots)' % len(shots)
+    emit({'sound': {'words': ' and '.join(sorted(words)), 'rates': rates}, 'condition': cond, 'seconds_of_film': round(total, 2),
+          'measured_on': which, 'path': path})
+    slow_secs = None
+    if path != 'one pass' and with_time:
+        try:
+            slow_secs = EX.plan(job['_job_path'], sample=True).get('seconds') if job.get('_job_path') else None
+        except Exception:  # noqa: BLE001
+            slow_secs = None
+    heights = [None] + [h for h in (frames or [1080]) if h and min(canvas) > h]
+    rows, kept, all_warm = [], None, True
+    o0 = EX.cut_options(job, shots)
+    # the slower way's shots can include ones the native exporter cannot read: those are sized by the speed book
+    for h in heights:
+        fw = frame_words(canvas, h)
+        size = EX.deliver_size(canvas, h) if h else canvas
+        kept = None
+        step = 0
+        for q in (qualities or QUALITIES):
+            o = dict(o0, size=None if size == canvas else size, quality=q)
+            try:
+                e = FX.estimate_cut(shots, o, size_pieces=2)
+            except FX.ExportError as ex:
+                emit({'skipped': {'frame': fw, 'quality': q, 'why': str(ex)}})
+                continue
+            vb = e['bytes'] - e['audio_bytes']
+            if kept is not None and vb > kept * SAME_CLASS:
+                emit({'skipped': {'frame': fw, 'quality': q, 'bytes': int(vb), 'why': 'the same size class as the step above'}})
+                continue
+            kept = vb
+            warm = all('pieces' not in b for b in e['basis'])
+            all_warm = all_warm and warm
+            lo, hi = e['bytes_low'] - e['audio_bytes'], e['bytes_high'] - e['audio_bytes']
+            row = {'id': '%s-%d' % (fw, step), 'frame': fw, 'height': h, 'step': step,
+                   'words': '%s %s' % (fw, STEP_WORDS[min(step, len(STEP_WORDS) - 1)]), 'quality': q, 'size_px': list(size),
+                   'video_bytes': int(vb), 'video_low': int(lo), 'video_high': int(hi), 'size': human_size(vb),
+                   'error_pct': round(100 * max(hi - vb, vb - lo) / max(vb, 1)), 'book': 'warm' if warm else 'cold',
+                   'basis': ', '.join(e['basis']), 'probe_s': 0.0, 'path': path}
+            if with_time:
+                secs = e['seconds'] if path == 'one pass' else slow_secs
+                if secs is not None:
+                    w = cond['widen']
+                    row.update(seconds=round(secs, 1), seconds_low=round(e['seconds_low'] if path == 'one pass' else secs * 0.8, 1),
+                               seconds_high=round((e['seconds_high'] if path == 'one pass' else secs * 1.25) * w, 1), time=human_time(secs),
+                               time_warm=False)
+            rows.append(row)
+            emit({'row': row})
+            step += 1
+    st = EX.steadied_shots(job)
+    path_line = EX.cut_path_words(path, why, st if path != 'one pass' else None)
+    line = ladder_line(rows, cond, all_warm, which) + ' ' + path_line
+    if path == 'one pass':
+        tb = {b for r in rows for b in r['basis'].split(', ') if b.startswith('time ')}
+        line += (' Times are of that one pass, from what this Mac has measured before.' if tb and all('measured' in b for b in tb)
+                 else ' Times are of that one pass, from the exporter\'s usual speeds: this Mac has not timed such a cut yet.')
+        if st:
+            line += ' ' + EX.steadied_words(st) + ' The times include the steadying.'
+    else:
+        line += ' Times are of the slower way, measured on a short piece of the cut%s.' % ('' if slow_secs is not None else ' (not measured: unknown)')
+    lad = {'rows': rows, 'sound': {'words': ' and '.join(sorted(words)), 'rates': rates}, 'condition': cond, 'book': 'warm' if all_warm else 'cold',
+           'took_s': round(time.time() - t0, 2), 'seconds_of_film': round(total, 2), 'shot': 'the cut', 'clip': None, 'shots': len(shots),
+           'measured': [sh['name'] for sh in shots], 'measured_on': which, 'path': path, 'why': why, 'path_line': path_line, 'line': line}
+    if st:
+        lad['steadied' if path == 'one pass' else 'unsteadied'] = st
     json.dump(lad, open(os.path.join(job['_work'], 'ladder.json'), 'w'))
     emit({'ladder': lad})
     return lad

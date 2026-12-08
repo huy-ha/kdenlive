@@ -2617,3 +2617,40 @@ In the running app (`cardtests-fix/fix-steady/steadyapp.py`, every step a tool t
 with the artist's words, shot.show steadied (and "As shot"), steady.try with the shot's current look (the trial's
 exporter file matches that look through the exporter: 0.00 codes; 173 from no look), export.plan / export.start of the
 shot: made by the native exporter (converted on decode: the synthetic take is 8-bit 4:2:0) with the look and the track.
+
+## 31. A whole cut in one pass (cutexport)
+
+A cut ("what": "cut") is made as ONE deliverable straight from the camera files when nothing in it needs render.py's
+programme. Code: `export.py` (`cut_path`, `cut_shots`, `cut_options`, `_plan_cut_fast`, `_render_cut_fast`,
+`cut_path_words`), `fastexport.py` (`cut_ranges`, `cut_shot_plan`, `run_cut`, `estimate_cut`; `_render_segments` takes
+any frame ranges), `deliver.py` (`sizes_cut`), `tools_export.cpp` (the cut's snapshot marks speed changes, dissolves and
+pictures on other tracks), `tools_deliver.cpp` (`deliver.sizes` with `cut: true`).
+
+1. **One pass.** Every shot (its own grade and look, its steadying, its in / out points) is rendered at the delivery
+   size by the native exporter into pieces that each start on a keyframe: the pre-render grid's own segment files where
+   the shot covers whole segments of its clip, its own head and tail pieces otherwise, all kept in the pre-render cache
+   by what makes their picture (`_seg_key`). The pieces are joined by stream copy; the sound of every shot (its chosen
+   sound, else the camera's) is cut at its first frame for exactly its frames, resampled to 48 kHz stereo, joined and
+   encoded in the same ffmpeg job (AAC at the deliverable's level, or 24-bit PCM). No full-size picture file is made.
+2. **Reuse.** A shot whose look or crop changes re-renders only its own pieces; background pre-render of a clip (same
+   look, same size) is used by the cut's whole segments.
+3. **The slower way** (render.py's programme, the existing path) for the WHOLE cut when it has a dissolve, a speed
+   change, pictures on other video tracks (titles), an anamorphic shot to widen, a shot at another frame rate or frame
+   size, a turned frame, a ProRes master, or a shot the native exporter does not read exactly (not 10-bit 4:2:2, unless
+   it is steadied: then it is converted on decode). The export card and the size card say it in film words ("Made the
+   slower way because there is a dissolve between shots, so it takes longer than a cut without it.") and, when a shot
+   has a chosen crop, that this way it stays as filmed (render.py has no steadying).
+4. **Estimates.** The export card: each shot's time from the speed book and its size from short pieces of its own frames
+   at the delivery size (`estimate_cut`), summed, plus the join. The size card for the cut (`deliver.sizes` with
+   `cut: true`): a row per frame size and picture step from the same pieces; the line names the path and what its times
+   rest on (this Mac's measurements, or the exporter's usual speeds when it has not timed such a cut yet); on the slower
+   way the time is render.py's, measured on a short piece of the cut.
+5. **Measured** (`tooltests/cutexport.py`, three synthetic 1920x1080 10-bit 4:2:2 takes, 120 + 90 + 150 frames, 720p,
+   AAC 96k, pre-render grid of 48 frames): 360 frames exactly; every frame's number read from its picture: each output
+   frame is the right frame of the right take (the cut points frame-exact); each shot's patches against the same frames
+   exported alone: within 1.4 codes (the shots differ from each other by 83 codes); 15 beeps all within 0.2 ms of their
+   frame; the steadied take 0.11 % residual shake against 0.68 % as filmed; the same cut again: 10 of 10 pieces reused
+   (1.3 s against 3.5 s); one shot's look changed: 8 of 10 reused (its 2 made again, 2.4 s); size estimate 16.0 MB
+   against 16.6 MB made; time 6.4 s estimated (lab speeds) against 3.5 s.
+
+Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.

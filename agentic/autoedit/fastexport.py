@@ -461,7 +461,7 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     # [cutexport] a steadied shot from a source the native path does not take as it is (8-bit, 4:2:0, video range): the
     # exporter converts it on decode (VideoToolbox to 10-bit 4:2:2, the codes' range kept as stored, as the ffmpeg chain
     # reads them) so the artist's chosen crop is rendered, never ignored and never a reason to stop. Measured against the
-    # ffmpeg chain on an 8-bit 4:2:0 video-range file (tooltests/cutexport.py "convert", with the whole-cut export): mean level within 0.5 of 1023,
+    # ffmpeg chain on an 8-bit 4:2:0 video-range file (tooltests/cutexport.py "convert"): mean level within 0.5 of 1023,
     # mean difference about 3 codes (the 10-bit 4:2:2 path: under 1), the rest at hard colour edges (chroma upsampling).
     p.decode = None
     fmt_only = [r for r in reasons if r.startswith('the source is ')]
@@ -913,13 +913,13 @@ def _on_battery():
         return False
 
 
-def _render_segments(p, base, cdir, counter, t0, progress, cancel, workers=2, background=False, pause=None):
+def _render_segments(p, base, cdir, counter, t0, progress, cancel, workers=2, background=False, pause=None, segs=None, total=None):
     """Render the missing segments (several encoder sessions pull from one queue); returns all segment paths in order.
     background: low priority (taskpolicy -b: background QoS, the GPU / media engines yield to the app), stops between
     segments on battery or when pause() says the artist is working."""
     os.makedirs(cdir, exist_ok=True)
     fps = float(p.fps)
-    segs = segments(p)
+    segs = segs if segs is not None else segments(p)     # [cutexport] any consecutive frame ranges of the clip
     paths, todo = [], []
     for i, (a, b) in enumerate(segs):
         path = os.path.join(cdir, '%06d-%06d-%s.mov' % (a, b, _seg_key(p, base, a, b)))
@@ -1001,11 +1001,12 @@ def _render_segments(p, base, cdir, counter, t0, progress, cancel, workers=2, ba
                     pr.terminate()
         now = time.time()
         if progress and now - last >= 0.25:
-            done = min(sum(counter), p.frames)
+            tot = total or p.frames
+            done = min(sum(counter), tot)
             el = max(now - t0, 1e-3)
             rate = (done - done_frames) / el
-            left = (p.frames - done) / rate + 1.0 if rate > 0 else p.estimate['seconds']
-            progress({'stage': 'picture', 'frames_done': done, 'frames_total': p.frames, 'fps': round(rate, 1),
+            left = (tot - done) / rate + 1.0 if rate > 0 else p.estimate['seconds']
+            progress({'stage': 'picture', 'frames_done': done, 'frames_total': tot, 'fps': round(rate, 1),
                       'seconds_left': round(max(left, 0.0), 1), 'engine': p.engine, 'segments_reused': len(segs) - len(todo)})
             last = now
         time.sleep(0.05)
@@ -1466,6 +1467,188 @@ def estimate(duration_s, look=None, fmt=None, engine=None, fast_encode=True, qua
     return {'seconds': round(secs, 1), 'seconds_low': round(s_lo, 1), 'seconds_high': round(s_hi, 1),
             'bytes': b(m_mid), 'bytes_low': b(m_lo), 'bytes_high': b(m_hi), 'engine': engine, 'kind': kind, 'format': fkey,
             'basis': basis, 'source': src, 'samples': len(use)}
+
+
+# ------------------------------------------------------------------------------------ a whole cut in one pass [cutexport]
+# A cut of several shots (each its own grade and look, steadying, in / out points) made as ONE deliverable straight from
+# the camera files: every shot's frames are rendered at the delivery size by the native exporter into pieces that each
+# start on a keyframe (the pre-render cache's own segment files where a shot covers whole segments of its clip, the
+# shot's own head and tail pieces otherwise, all kept in the same cache by what makes their picture), then the pieces are
+# joined by stream copy and the sound of every shot (its chosen sound, else the camera's) is cut at sample positions,
+# joined and encoded in the same ffmpeg job. No full-size picture file is ever written. A shot changed later (its look,
+# its crop) re-renders only its own pieces.
+
+def cut_ranges(p, f0, f1):
+    """The pieces of frames [f0, f1) of plan p's clip: the head up to the first segment border, the whole segments of the
+    pre-render grid inside, the tail. Each piece is rendered from its own keyframe."""
+    k = int(p.options.get('segment_frames') or SEG_FRAMES)
+    out = []
+    a = f0
+    while a < f1:
+        b = min(f1, (a // k + 1) * k)
+        out.append((a, b))
+        a = b
+    return out
+
+
+def cut_shot_plan(shot, opts):
+    """plan_clip for one shot of a cut: the WHOLE clip (the frame numbering, track and cache keys of the pre-render), the
+    shot's frames chosen later. shot: {'source', 'grade', 'look', 'look_strength', 'stab', 'in_s', 'out_s'}."""
+    o = {'quality': opts.get('quality') or DEFAULT_QUALITY, 'fast_encode': opts.get('fast_encode', True), 'record': False,
+         'verify': False, 'work': opts.get('work'), 'speed_book': opts.get('speed_book'), 'headroom': True}
+    if opts.get('size'):
+        o['size'] = tuple(opts['size'])
+    if opts.get('cache_dir'):
+        o['cache_dir'] = opts['cache_dir']
+    if shot.get('stab'):
+        o['stab'] = shot['stab']
+    if opts.get('segment_frames'):
+        o['segment_frames'] = opts['segment_frames']
+    return plan_clip(shot['source'], shot['grade'], look=shot.get('look'), look_strength=shot.get('look_strength'), options=o)
+
+
+def _shot_frames(shot, fps):
+    f0 = int(round(float(shot['in_s']) * fps))
+    return f0, f0 + int(round((float(shot['out_s']) - float(shot['in_s'])) * fps))
+
+
+def run_cut(shots, out, opts, progress=None, cancel=None):
+    """Make the cut. opts: {'fps': Fraction (the cut's rate; every shot must have it), 'size': (w, h) or None, 'quality',
+    'fast_encode', 'audio': 'pcm' | 'aac', 'audio_bitrate' (bits/s), 'work', 'cache_dir', 'speed_book'}. Each shot may
+    carry 'sound': a file on the camera's timeline (the take's chosen sound) instead of the camera's. Returns
+    {'out', 'frames', 'seconds', 'bytes', 'shots': [{'frames', 'pieces', 'reused', 'rendered', 'engine', 'kind',
+    'steadied', 'converted'}], 'pieces_reused', 'pieces_total'}."""
+    out = os.path.abspath(out)
+    fps = Fraction(opts['fps'])
+    t0 = time.time()
+    work = opts.get('work') or default_work()
+    os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
+    plans, ranges = [], []
+    for sh in shots:
+        p = cut_shot_plan(sh, opts)
+        if p.engine != 'metal':
+            raise ExportError('a shot of the cut cannot go through the native exporter: ' + '; '.join(p.reasons))
+        if abs(float(p.fps) - float(fps)) > 1e-6:
+            raise ExportError('a shot of the cut is at %s frames a second, the cut at %s' % (p.fps, fps))
+        f0, f1 = _shot_frames(sh, fps)
+        if f0 < 0 or f1 > p.frames or f1 <= f0:
+            raise ExportError('a shot of the cut reaches outside its clip (%d..%d of %d frames)' % (f0, f1, p.frames))
+        plans.append(p)
+        ranges.append(cut_ranges(p, f0, f1))
+    total = sum(b - a for r in ranges for a, b in r)
+    if _same_file(out, '/') or any(_same_file(out, sh['source']) for sh in shots):
+        raise ExportError('the export would replace a camera file: choose another name')
+    outdir = os.path.dirname(out)
+    os.makedirs(outdir, exist_ok=True)
+    stem, ext = os.path.splitext(os.path.basename(out))
+    part = os.path.join(outdir, '.%s.partial%s' % (stem, ext or '.mov'))
+    lst = os.path.join(work, '%s-%s.cut.txt' % (stem, hashlib.sha1(out.encode()).hexdigest()[:8]))
+    done_before = [0]
+    report = []
+    vids = []
+    try:
+        for p, rr, sh in zip(plans, ranges, shots):
+            luts = _bake(p, work, {})
+            base = metal_config(p, luts)
+            n_sh = sum(b - a for a, b in rr)
+            off = done_before[0]
+
+            def prog(d, off=off):
+                if progress:
+                    progress(dict(d, frames_done=off + d.get('frames_done', 0), frames_total=total))
+            paths = _render_segments(p, base, cache_dir(p), [0], time.time(), prog if progress else None, cancel,
+                                     workers=int(opts.get('parallel', 2)), segs=rr, total=n_sh)
+            vids += paths
+            report.append({'frames': n_sh, 'pieces': len(rr), 'reused': p.reused_segments, 'rendered': p.rendered_segments,
+                           'engine': p.engine, 'kind': p.kind, 'steadied': bool(p.stab), 'converted': bool(getattr(p, 'decode', None)),
+                           'source': p.source})
+            done_before[0] += n_sh
+        if _is_cancelled(cancel):
+            raise Cancelled()
+        if progress:
+            progress({'stage': 'finishing', 'frames_done': total, 'frames_total': total, 'fps': 0.0, 'seconds_left': 2.0, 'engine': 'metal'})
+        with open(lst, 'w') as f:
+            f.write(''.join("file '%s'\n" % v.replace("'", "'\\''") for v in vids))
+        # the sound: each shot's own (its chosen sound, else the camera's), cut at its first frame for exactly its frames,
+        # one stream at 48 kHz stereo, encoded once
+        cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst]
+        filt, labels = [], []
+        for i, (sh, p) in enumerate(zip(shots, plans)):
+            f0, f1 = _shot_frames(sh, fps)
+            a_s, d_s = float(Fraction(f0) / fps), float(Fraction(f1 - f0) / fps)
+            cmd += ['-i', sh.get('sound') or p.source]
+            if sh.get('sound') or p.info.get('audio'):
+                filt.append('[%d:a:0]atrim=start=%.6f:duration=%.6f,asetpts=PTS-STARTPTS,aresample=48000,'
+                            'aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=%.6f[a%d]' % (i + 1, a_s, d_s, d_s, i))
+            else:
+                filt.append('anullsrc=r=48000:cl=stereo,atrim=duration=%.6f,aformat=sample_fmts=fltp[a%d]' % (d_s, i))
+            labels.append('[a%d]' % i)
+        filt.append('%sconcat=n=%d:v=0:a=1[a]' % (''.join(labels), len(labels)))
+        acodec = (['-c:a', 'aac', '-b:a', str(int(opts.get('audio_bitrate') or 96000))] if opts.get('audio', 'aac') == 'aac'
+                  else ['-c:a', 'pcm_s24le'])
+        cmd += ['-filter_complex', ';'.join(filt), '-map', '0:v', '-map', '[a]', '-c:v', 'copy'] + acodec + [
+            '-tag:v', 'hvc1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+            '-movflags', '+faststart+write_colr', '-f', 'mov' if out.endswith('.mov') else 'mp4', part]
+        pr = _popen(cmd, [0], 0, '')
+        bad = _watch([pr], [total], total, time.time(), plans[0], None, cancel)
+        if bad is not None:
+            raise ExportError('joining the cut failed:\n' + _err_text(bad))
+        os.replace(part, out)
+    except BaseException:
+        for f in (part,):
+            if os.path.exists(f):
+                os.remove(f)
+        raise
+    finally:
+        if os.path.exists(lst):
+            os.remove(lst)
+    for p in plans:
+        _evict(os.path.dirname(cache_dir(p)), float(opts.get('cache_gb', CACHE_GB)))
+    pr_ = sum(r['pieces'] for r in report)
+    ru = sum(r['reused'] for r in report)
+    return {'out': out, 'frames': total, 'seconds': round(time.time() - t0, 2), 'bytes': os.path.getsize(out), 'shots': report,
+            'pieces_reused': ru, 'pieces_total': pr_, 'engine': 'metal'}
+
+
+def estimate_cut(shots, opts, size_pieces=2):
+    """Time and size of the cut before it starts: each shot's own estimate (speed book, size probe of its frames at the
+    delivery size), summed, plus the join. {'seconds', 'seconds_low', 'seconds_high', 'bytes', 'bytes_low', 'bytes_high',
+    'basis': sorted bases}."""
+    fps = Fraction(opts['fps'])
+    secs = lo = hi = 0.0
+    b = bl = bh = 0
+    basis = set()
+    for sh in shots:
+        o = {'quality': opts.get('quality') or DEFAULT_QUALITY, 'fast_encode': opts.get('fast_encode', True), 'record': False,
+             'verify': False, 'work': opts.get('work'), 'speed_book': opts.get('speed_book'),
+             'ss': float(sh['in_s']), 't': float(sh['out_s']) - float(sh['in_s'])}
+        if opts.get('size'):
+            o['size'] = tuple(opts['size'])
+        if sh.get('stab'):
+            o['stab'] = sh['stab']
+        p = plan_clip(sh['source'], sh['grade'], look=sh.get('look'), look_strength=sh.get('look_strength'), options=o)
+        e = p.estimate
+        secs += e['seconds']
+        lo += e.get('seconds_low', e['seconds'])
+        hi += e.get('seconds_high', e['seconds'])
+        basis.add('time ' + str(e.get('basis')))
+        if p.engine == 'metal' and p.frames >= 24:
+            z = estimate_size(p, pieces=size_pieces, piece_frames=min(SIZE_PIECE_FRAMES, p.frames // 24 * 24))
+            b += z['video_bytes']
+            bl += z['bytes_low'] - z['audio_bytes']
+            bh += z['bytes_high'] - z['audio_bytes']
+            basis.add('size ' + z['basis'])
+        else:
+            b += e['bytes']
+            bl += e.get('bytes_low', e['bytes'])
+            bh += e.get('bytes_high', e['bytes'])
+            basis.add('size speed book')
+    dur = sum(float(sh['out_s']) - float(sh['in_s']) for sh in shots)
+    ab = int((opts.get('audio_bitrate') or 96000) * dur / 8) if opts.get('audio', 'aac') == 'aac' else int(48000 * 2 * 3 * dur)
+    join = 1.0 + 0.02 * dur
+    return {'seconds': round(secs + join, 1), 'seconds_low': round(lo + join, 1), 'seconds_high': round(hi + join, 1),
+            'bytes': int(b + ab), 'bytes_low': int(bl + ab), 'bytes_high': int(bh + ab), 'audio_bytes': ab, 'basis': sorted(basis),
+            'frames': sum(_shot_frames(sh, fps)[1] - _shot_frames(sh, fps)[0] for sh in shots)}
 
 
 def export_clip(source, grade, out, look=None, look_strength=None, wb=None, options=None, progress=None, cancel=None):

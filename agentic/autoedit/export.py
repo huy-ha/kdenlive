@@ -655,6 +655,7 @@ def verify_cut(out, frames, fps):
 
 def _prepare(job_path):
     job = json.load(open(job_path))
+    job['_job_path'] = os.path.abspath(job_path)
     job.setdefault('preset', 'keeping')
     job.setdefault('mode', 'clips')
     if job['preset'] == 'deliver':
@@ -713,8 +714,9 @@ def _speed_key(job, clip, preset):
 def steady_track(job, src):
     """[steadyrender] The take's steadying when the artist chose a crop for it on the crop card (steady.use writes
     <film>/steady/choices.json and the transform track): {'track', 'cropUsed', 'maxCrop', 'zoom'}, else None. Whole shots
-    only ("clips"; a cut keeps render.py's programme picture)."""
-    if job.get('mode') != 'clips' or not job.get('cache'):
+    and the shots of a cut made in one pass ([cutexport]); render.py's programme picture has no steadying (its plan says
+    so, see cut_path)."""
+    if not job.get('cache'):
         return None
     try:
         with open(os.path.join(job['cache'], 'steady', 'choices.json')) as f:
@@ -724,6 +726,157 @@ def steady_track(job, src):
     if not t or t.get('off') or not t.get('track') or not os.path.exists(t['track']):
         return None
     return {'track': t['track'], 'cropUsed': t.get('cropUsed'), 'maxCrop': t.get('maxCrop'), 'zoom': t.get('zoom', 'fixed')}
+
+
+# ---------------------------------------------------------------------------------- a whole cut in one pass [cutexport]
+# A cut ("mode": "cut") is made in one pass through the fast exporter (fastexport.run_cut: every shot from its camera file
+# with its own grade, look, steadying and in / out points, at the delivery size, the chosen sound in the same job, no
+# full-size file in between, the pre-render cache reused per shot) when nothing in it needs render.py's programme; else the
+# WHOLE cut takes the existing path (render.py), and the plan says which path and why in film words.
+
+CUT_SLOW = {
+    'engine': 'the slower path was asked for',
+    'master': 'a ProRes master is made by the slower path',
+    'speed': 'a shot plays at another speed',
+    'mix': 'there is a dissolve between shots',
+    'titles': 'there are titles over the picture',
+    'squeeze': 'an anamorphic shot is widened',
+    'rate': 'a shot was filmed at another frame rate than the cut',
+    'size': 'the shots have different frame sizes',
+    'turned': 'a shot is turned upright by its file',
+    'format': 'a shot comes from a camera file the quick path does not read exactly (not 10-bit 4:2:2)',
+    'other': 'a shot needs a step the quick path does not have',
+}
+
+
+def _cut_segments(job):
+    return json.load(open(job['edl']))['segments']
+
+
+def cut_shots(job):
+    """The cut's shots for fastexport.run_cut: camera file, grade, the cut's look, steadying, sound, in / out."""
+    import colorsci as cs
+    clips = _clips(job)
+    grades = cs.load_grades(job['grades'])
+    out = []
+    for s in _cut_segments(job):
+        c = clips[s['clip']]
+        gid = s.get('grade') or s['clip']
+        st = steady_track(job, c['source_path'])
+        snd = None
+        try:
+            import soundtake
+            snd = soundtake.chosen(job['cache'], s['clip']).get('file')
+        except Exception:  # noqa: BLE001  (a broken sound state: the camera's sound)
+            snd = None
+        out.append({'clip': s['clip'], 'name': c.get('name') or s['clip'], 'source': c['source_path'], 'grade': grades[gid],
+                    'look': job.get('look'), 'look_strength': job.get('look_strength'), 'stab': (st or {}).get('track'),
+                    'crop': (st or {}).get('cropUsed'), 'zoom': (st or {}).get('zoom'), 'sound': snd,
+                    'in_s': float(s['in_s']), 'out_s': float(s['out_s']), 'speed': float(s.get('speed', 1.0) or 1.0), 'mix': bool(s.get('mix'))})
+    return out
+
+
+def cut_options(job, shots):
+    """fastexport.run_cut's options for this job: the cut's rate, the delivery size, quality and sound."""
+    pr = PRESETS[job['preset']]
+    fx = _fx()
+    info = fx.probe(shots[0]['source'])
+    canvas = (int(info['width']), int(info['height']))
+    size = None
+    if pr.get('deliver'):
+        size = deliver_size(canvas, pr['deliver'].get('height'))
+    elif pr.get('half'):
+        size = (canvas[0] // 4 * 2, canvas[1] // 4 * 2)
+    if size == canvas:
+        size = None
+    o = {'fps': _cut_fps(job), 'size': size, 'quality': pr['quality'], 'fast_encode': pr['fast'],
+         'audio': 'aac' if pr['audio'] == 'aac' else 'pcm', 'audio_bitrate': int(pr.get('aac_kbps') or 192) * 1000,
+         'work': fast_work(job), 'speed_book': speed_book(job)}
+    if os.environ.get('KDL_PRERENDER'):
+        o['cache_dir'] = os.environ['KDL_PRERENDER']
+    o.update(job.get('cut_fx') or {})          # checks: fastexport options as they are (segment_frames ...)
+    return o
+
+
+def cut_path(job):
+    """('one pass', []) when the fast exporter makes the whole cut, else ('slower', [reasons in film words]) for the WHOLE
+    cut. Also the shots it looked at (None when it could not)."""
+    why = []
+    if ENGINE != 'fast':
+        why.append(CUT_SLOW['engine'])
+    pr = PRESETS[job['preset']]
+    if pr['codec'] != 'hevc':
+        why.append(CUT_SLOW['master'])
+    if job.get('titles'):
+        why.append(CUT_SLOW['titles'])
+    try:
+        shots = cut_shots(job)
+    except Exception:  # noqa: BLE001
+        return 'slower', why + [CUT_SLOW['other']], None
+    fps = _cut_fps(job)
+    if any(abs(sh['speed'] - 1.0) > 1e-6 for sh in shots):
+        why.append(CUT_SLOW['speed'])
+    if any(sh['mix'] for sh in shots):
+        why.append(CUT_SLOW['mix'])
+    if any(float((job.get('squeeze') or {}).get(sh['clip'], 1.0)) > 1.01 for sh in shots):
+        why.append(CUT_SLOW['squeeze'])
+    fx = _fx()
+    sizes = set()
+    for sh in shots:
+        info = fx.probe(sh['source'])
+        sizes.add((info['width'], info['height']))
+        if abs(float(info['fps']) - float(fps)) > 1e-6:
+            why.append(CUT_SLOW['rate'])
+        if rotation(sh['source']) in (90, 270):
+            why.append(CUT_SLOW['turned'])
+    if len(sizes) > 1:
+        why.append(CUT_SLOW['size'])
+    if not why:
+        o = cut_options(job, shots)
+        for sh in shots:
+            try:
+                p = fx.cut_shot_plan(sh, dict(o, work=o['work']))
+            except fx.ExportError:
+                why.append(CUT_SLOW['other'])
+                continue
+            if p.engine != 'metal':
+                why.append(CUT_SLOW['format'] if any(r.startswith('the source is ') for r in p.reasons) else CUT_SLOW['other'])
+    seen = []
+    for w in why:
+        if w not in seen:
+            seen.append(w)
+    return ('one pass' if not seen else 'slower'), seen, shots
+
+
+def cut_path_words(path, why, steadied=None):
+    """The card's sentence on how the cut is made, and why its estimate is what it is."""
+    if path == 'one pass':
+        return 'Made in one pass from the camera files, each shot with its own look, straight at this size.'
+    s = 'Made the slower way because %s, so it takes longer than a cut without %s.' % (
+        ' and '.join(why) if len(why) <= 2 else ', '.join(why[:-1]) + ' and ' + why[-1], 'it' if len(why) == 1 else 'them')
+    if steadied:
+        names = ', '.join(x['name'] for x in steadied)
+        s += ' The steadying you chose for %s is made only in one pass, so this way %s as filmed.' % (
+            names, 'it stays' if len(steadied) == 1 else 'they stay')
+    return s
+
+
+def _render_cut_fast(job, out, cancel=None, progress=None):
+    fx = _fx()
+    shots = cut_shots(job)
+    o = cut_options(job, shots)
+    t0 = time.time()
+    try:
+        res = fx.run_cut(shots, out, o, (lambda d: progress(min(1.0, d.get('frames_done', 0) / float(max(d.get('frames_total') or 1, 1))),
+                                                           d.get('seconds_left'), 'metal')) if progress else None, cancel)
+    except fx.Cancelled:
+        raise ExportError('cancelled', 'stopped')
+    except fx.ExportError as e:
+        if cancel and cancel():
+            raise ExportError('cancelled', 'stopped')
+        raise ExportError(_kind_of(str(e), 'picture'), str(e))
+    LAST.update(engine='metal', result=dict(res, segments_reused=res['pieces_reused'], segments_total=res['pieces_total']), cut=res)
+    return time.time() - t0
 
 
 def load_speeds(job):
@@ -787,6 +940,11 @@ def plan(job_path, sample=True):
     outs = _outputs(job)
     total = _seconds(job)
     clips = _clips(job)
+    cut_how = None
+    if job['mode'] == 'cut':
+        cut_how = cut_path(job)
+        if cut_how[0] == 'one pass':
+            return _plan_cut_fast(job, outs, total, cut_how[2], sample)
     if job['mode'] == 'clips':
         shots = [dict(it) for it in job['items']]
     else:
@@ -856,7 +1014,14 @@ def plan(job_path, sample=True):
     res['line'] = 'Will make %s, about %s, in about %s, into %s.' % (what, _size(est_bytes), _dur(est_secs), job.get('where') or _where(job['dest']))
     # [steadyrender] shots the artist chose a crop for are made steadied: said in film words, the time above includes it
     st = steadied_shots(job)
-    if st:
+    if cut_how is not None:
+        # [cutexport] the whole cut the slower way: said, with why its estimate is longer
+        res.update(path='slower', why=cut_how[1])
+        res['path_line'] = cut_path_words('slower', cut_how[1], st)
+        res['line'] += ' ' + res['path_line']
+        if st:
+            res['unsteadied'] = st
+    elif st:
         res['steadied'] = st
         res['line'] += ' ' + steadied_words(st)
     if not fits:
@@ -864,13 +1029,41 @@ def plan(job_path, sample=True):
     return res
 
 
+def _plan_cut_fast(job, outs, total, shots, sample=True):
+    """[cutexport] the plan of a cut made in one pass: its time and size from each shot's own estimate (speed book, size
+    probe at the delivery size), the path in film words."""
+    fx = _fx()
+    o = cut_options(job, shots)
+    e = fx.estimate_cut(shots, o, size_pieces=2) if sample else None
+    free = shutil.disk_usage(job['dest']).free
+    b = e['bytes'] if e else None
+    secs = e['seconds'] if e else None
+    res = {'preset': job['preset'], 'words': PRESETS[job['preset']]['words'], 'count': 1, 'seconds_of_film': round(total, 2),
+           'bytes': b, 'bytes_low': e and e['bytes_low'], 'bytes_high': e and e['bytes_high'], 'seconds': secs,
+           'seconds_low': e and e['seconds_low'], 'seconds_high': e and e['seconds_high'], 'free_bytes': free,
+           'fits': b is None or b * 1.1 < free, 'dest': job['dest'], 'where': job.get('where') or _where(job['dest']),
+           'files': [os.path.basename(x) for _, x in outs], 'classes': 0, 'engine': ENGINE, 'measured': 'per shot' if e else 'none',
+           'basis': e and e['basis'], 'from_book': 0, 'path': 'one pass', 'why': [], 'shots': len(shots),
+           'size_px': list(o['size']) if o.get('size') else None,
+           'mbps': None if not b or not total else round(b * 8 / total / 1e6, 1)}
+    res['path_line'] = cut_path_words('one pass', [])
+    res['line'] = 'Will make the cut, about %s, in about %s, into %s. %s' % (_size(b), _dur(secs), res['where'], res['path_line'])
+    st = steadied_shots(job)
+    if st:
+        res['steadied'] = st
+        res['line'] += ' ' + steadied_words(st)
+    if not res['fits']:
+        res['warning'] = 'Not enough room on the disk: it needs about %s and %s is free.' % (_size(b), _size(free))
+    return res
+
+
 def steadied_shots(job):
     """[steadyrender] [{name, crop, zoom}] of the job's shots that will be made steadied."""
-    if job.get('mode') != 'clips':
-        return []
     clips = _clips(job)
     out = []
-    for it in job.get('items') or []:
+    its = job.get('items') or [] if job.get('mode') == 'clips' else [
+        dict(s, name=(clips.get(s['clip']) or {}).get('name') or s['clip']) for s in json.load(open(job['edl']))['segments']]
+    for it in its:
         c = clips.get(it['clip']) or {}
         st = steady_track(job, c['source_path']) if c.get('source_path') else None
         if st:
@@ -1053,7 +1246,9 @@ def run(job_path):
         try:
             if job['mode'] == 'cut':
                 LAST.clear()
-                secs = _render_cut(job, out, cancel)
+                how = cut_path(job)
+                st['path'] = how[0]
+                secs = _render_cut_fast(job, out, cancel, on_progress) if how[0] == 'one pass' else _render_cut(job, out, cancel)
                 fps = _cut_fps(job)
                 frames = sum(_frames(s['in_s'], s['out_s'], fps) for s in json.load(open(job['edl']))['segments'])
                 v = verify_cut(out, frames, fps)

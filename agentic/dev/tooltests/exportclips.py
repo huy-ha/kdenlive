@@ -433,16 +433,22 @@ def main():
 
     def pids():
         # what the export started names this check's folder, or the export scratch (KDL_EXPORT_WORK: the regression
-        # runner puts it in the check's own roots, outside od)
+        # runner puts it in the check's own roots, outside od), or the pre-render cache (KDL_PRERENDER: a whole clip on the
+        # native exporter is made as cached segments, whose configs live there; without it the check saw only export.py)
         out = set()
-        for pat in [od] + [os.environ[k] for k in ('KDL_EXPORT_WORK',) if os.environ.get(k)]:
+        for pat in [od] + [os.environ[k] for k in ('KDL_EXPORT_WORK', 'KDL_PRERENDER') if os.environ.get(k)]:
             r = subprocess.run(['pgrep', '-f', pat], capture_output=True, text=True)
             out |= {int(x) for x in r.stdout.split() if int(x) != app.pid}
         return sorted(out)
     t0 = time.time()
-    while time.time() - t0 < 60 and not (os.path.exists(osp) and len(pids()) >= 2):
+    running = []
+    # the snapshot is the one that satisfied the wait: the export's children are short-lived (one segment run, one join
+    # after another), and a second pgrep a moment later could find only export.py between two of them
+    while time.time() - t0 < 60:
+        running = pids()
+        if os.path.exists(osp) and len(running) >= 2:
+            break
         time.sleep(0.3)
-    running = pids()
     os.kill(app.pid, signal.SIGKILL)
     app.wait()
     t0 = time.time()

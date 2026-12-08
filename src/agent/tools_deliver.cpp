@@ -195,7 +195,9 @@ QStringList shotsOf(const QJsonObject &args, const ToolContext &ctx, QString *er
 void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
 {
     QString err;
-    const QStringList shots = shotsOf(args, ctx, &err);
+    // [cutexport] the whole cut as one deliverable: its job is the cut's (each shot with its look, crop, in / out)
+    const bool wholeCut = args.value(QLatin1String("cut")).toBool();
+    const QStringList shots = wholeCut ? QStringList{QStringLiteral("the cut")} : shotsOf(args, ctx, &err);
     if (shots.isEmpty()) {
         reply.fail(err.isEmpty() ? QStringLiteral("there is no shot to measure") : err);
         return;
@@ -204,7 +206,18 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
     const QString lib = str(args, "library");
     QStringList a{QStringLiteral("sizes")};
     QString job = work + QStringLiteral("/job.json");
-    if (!lib.isEmpty()) {
+    if (wholeCut) {
+        QJsonObject ja{{QStringLiteral("what"), QStringLiteral("cut")}};
+        if (args.contains(QLatin1String("sequence"))) {
+            ja.insert(QStringLiteral("sequence"), args.value(QLatin1String("sequence")));
+        }
+        err = exportSnapshotJob(ja, ctx, work);
+        if (!err.isEmpty()) {
+            reply.fail(err);
+            return;
+        }
+        a << job;
+    } else if (!lib.isEmpty()) {
         a << QStringLiteral("--library") << lib << QStringLiteral("--clip") << shots.join(QLatin1Char(',')) << QStringLiteral("--work") << work;
     } else {
         QJsonArray ids;
@@ -226,14 +239,16 @@ void sizes(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
         a << QStringLiteral("--frames") << f.join(QLatin1Char(','));
     }
     QVariantMap p{{QStringLiteral("title"), QStringLiteral("Sizes")},
-                  {QStringLiteral("subtitle"), shots.size() > 1 ? QStringLiteral("%1 shots").arg(shots.size()) : QString()},
+                  {QStringLiteral("subtitle"), wholeCut ? QStringLiteral("The whole cut") : shots.size() > 1 ? QStringLiteral("%1 shots").arg(shots.size()) : QString()},
                   {QStringLiteral("phase"), QStringLiteral("measuring")},
                   {QStringLiteral("rows"), QVariantList()},
-                  {QStringLiteral("line"), QStringLiteral("Measuring sizes on short pieces of this shot…")},
+                  {QStringLiteral("line"), wholeCut ? QStringLiteral("Measuring sizes on short pieces of every shot of the cut…")
+                                                    : QStringLiteral("Measuring sizes on short pieces of this shot…")},
+                  {QStringLiteral("cut"), wholeCut},
                   {QStringLiteral("job"), job},
                   {QStringLiteral("work"), work},
                   {QStringLiteral("shot"), shots.first()},
-                  {QStringLiteral("clipIds"), lib.isEmpty() ? QVariant(shots) : QVariant()},
+                  {QStringLiteral("clipIds"), lib.isEmpty() && !wholeCut ? QVariant(shots) : QVariant()},
                   {QStringLiteral("startedMs"), double(QDateTime::currentMSecsSinceEpoch())},
                   // what the card showed, in order, with when (checks read it: "measuring" first, then rows, then ready)
                   {QStringLiteral("phaseLog"), QVariantList{QVariantList{0.0, QStringLiteral("measuring")}}}};
@@ -958,6 +973,8 @@ void registerDeliverTools()
                  QJsonObject p = shotArgs;
                  p.insert(QStringLiteral("cardId"), TR::str(QStringLiteral("measure again into this size card")));
                  p.insert(QStringLiteral("frames"), TR::array(TR::integer(), QStringLiteral("smaller frame sizes to offer as lines (default [1080])")));
+                 p.insert(QStringLiteral("cut"), TR::boolean(QStringLiteral("the whole cut as one film (each shot with its look and crop); "
+                                                                            "the card says how it will be made")));
                  return p;
              }()),
              sizes);
