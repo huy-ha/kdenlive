@@ -389,8 +389,8 @@ def hold_back_checks(root):
         check(d < 1e-9, 'hold-back: a look kept at %d %% applies at %d %% through a reference' % (100 * st, 100 * st), 'max diff %.4g' % d)
     frames = la.default_frames(root, {'for': {'clips': ['S1', 'S2']}}, wait=0)
     _, ck0, bad0 = la.check(root, dict(crushing, strength=0.0), frames)
-    check(ck0.get('crush') == ck0.get('crush_base') and ck0.get('clip') == ck0.get('clip_base') and not bad0,
-          'hold-back: a look at strength 0 changes nothing the checks measure (the base is the same pipeline)',
+    check(ck0.get('crush') <= ck0.get('crush_base') and ck0.get('clip') <= ck0.get('clip_base') and not bad0,
+          'hold-back: a look at strength 0 is never blamed for the pipeline (the base includes the same pipeline)',
           json.dumps({k: ck0.get(k) for k in ('crush', 'crush_base', 'clip', 'clip_base')}) + ' ' + str(bad0))
     cl = {}
     for st in (1.0, 0.25):

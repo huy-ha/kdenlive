@@ -224,14 +224,18 @@ def frame_checks(root, look_ref, frames):
         code = lf._small(p)
         base = f.get('base') or lf._library_base(lib, f['clip'])
         mask = lf._skin_mask(code)
-        # the reference row is the same grade pipeline with the look at strength 0: a look turns a grade into version 2,
-        # and comparing it with a version-1 base measured the pipeline change as the look's (88 % "clipped" in the base,
-        # 0.6 % "crushed" by a look at strength 0: every hold-back of looks.match_photo failed, agent probe p-deliver-03)
+        # the base row: what the shot shows now (its own grade, often version 1) AND the same version-2 pipeline a look
+        # uses, at strength 0; per measure the larger counts. A look turns a grade into version 2: compared with the
+        # version-1 base alone, the pipeline change counted as the look's (0.6 % "crushed" by a look at strength 0 on
+        # the probe footage: every hold-back of looks.match_photo failed, agent probe p-deliver-03)
         ref0 = dict(base, version=2, look=dict(look_ref, strength=0.0))
-        for g, rows, sk in ((ref0, rows0, sk0), (dict(base, version=2, look=look_ref), rows1, sk1)):
+        d0 = np.clip(lf.cs_apply(code, sv.bake_table(ref0, 17, exact=False), 17), 0, 1)
+        z0 = ((d0.max(-1) >= 0.995).mean(), (d0.min(-1) <= 0.004).mean())
+        for g, rows, sk in ((base, rows0, sk0), (dict(base, version=2, look=look_ref), rows1, sk1)):
             d = np.clip(lf.cs_apply(code, sv.bake_table(g, 17, exact=False), 17), 0, 1)
-            rows.append(((d.max(-1) >= 0.995).mean(), (d.min(-1) <= 0.004).mean()))
-            if g is ref0:
+            r = ((d.max(-1) >= 0.995).mean(), (d.min(-1) <= 0.004).mean())
+            rows.append((max(r[0], z0[0]), max(r[1], z0[1])) if g is base else r)
+            if g is base:
                 # skin that clips in the base has no measurable hue: only pixels inside the range in the base count
                 y = d @ np.array([0.2126, 0.7152, 0.0722])
                 chroma = np.hypot((d[..., 2] - y) / 1.8556, (d[..., 0] - y) / 1.5748)
