@@ -263,7 +263,10 @@ def sec_nolut(chat):
         print('     scrub engine: %s; still at %s s' % (sc, chat.card_eval(cid, 'card.frame.time')))
         card = shot_big(chat, cid, os.path.join(SCRATCH, 'nolut-card.png'))['path']
         src = chat.card_eval(cid, 'card.frame.src') or ''
-        n = int(os.path.basename(src).split('.')[0]) - 1 if src else 0
+        # the card's still is a cached frame; its time is the moment it shows (the library's times, README 32.6), and the
+        # viewer picks the cached frame nearest a time: ask it at that moment (no longer file N = N - 1 s)
+        ft = chat.card_eval(cid, 'card.frame.time')
+        n = float(ft) if ft is not None else (int(os.path.basename(src).split('.')[0]) - 1 if src else 0)
         t = (clip['position'] - clip['in']) / seq['fps'] + n
         t = max(t, clip['position'] / seq['fps'])
         # the viewer's frame at the card picture's own size (a test pattern scaled down by different amounts differs in
