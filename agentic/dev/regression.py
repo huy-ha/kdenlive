@@ -75,6 +75,7 @@ CHECKS = {
     'colorfix':       ('self', [os.path.join(CT, 'fix-color', 'colorfix.py')], {}, ()),
     'compare':        ('self', [os.path.join(CT, 'fix-compare', 'compare.py')], {}, ()),
     'export':         ('self', [os.path.join(CT, 'fix-export', 'export.py')], {}, ()),
+    'planfail':       ('self', [os.path.join(CT, 'fix-export', 'planfail.py')], {}, ()),
     'sharefix':       ('self', [os.path.join(CT, 'fix-export', 'sharefix.py')], {}, ()),
     'foundation':     ('self', [os.path.join(CT, 'fix-foundation', 'foundation.py')], {}, ()),
     'fixlayout':      ('self', [os.path.join(CT, 'fix-layout', 'fixlayout.py')], {}, ()),
