@@ -838,10 +838,12 @@ def run(job_path):
         json.dump(st, open(tmp, 'w'), indent=1)
         os.replace(tmp, sp)
         try:   # the app reads these lines; when it has gone (quit, killed) the state file is what counts, never a failure
-            print(json.dumps({k: st.get(k) for k in ('state', 'n', 'total', 'seconds_left', 'line', 'fraction', 'engine_now')}), flush=True)
+            print(json.dumps({k: st.get(k) for k in ('state', 'n', 'total', 'seconds_left', 'line', 'fraction', 'engine_now', 'current')}), flush=True)
         except (BrokenPipeError, OSError):
             pass
 
+    # [integration] the files this export makes, in order: the app's long task has a part for each (README 22.1)
+    st['parts'] = [os.path.basename(o[1]) for o in outs]
     work_s = st.get('work_s', 0.0)
     film_s = st.get('film_s', 0.0)
     clips = _clips(job) if job['mode'] == 'clips' else {}

@@ -1052,7 +1052,7 @@ QString LongTasks::answer(const QString &textIn, QString *intent)
     t.remove(QRegularExpression(QStringLiteral("[?!.]+$")));
     t.remove(QRegularExpression(QStringLiteral("^(hey|so|ok|okay|and)[, ]+")));
     t = t.trimmed();
-    if (t.isEmpty() || m_jobs.isEmpty()) return {};
+    if (t.isEmpty()) return {};
     auto is = [&](const char *re) {
         return QRegularExpression(QString::fromLatin1(re)).match(t).hasMatch();
     };
@@ -1090,6 +1090,27 @@ QString LongTasks::answer(const QString &textIn, QString *intent)
             control(QString(), QStringLiteral("restore"), m.captured(1), &sentence, &err);
             return sentence.isEmpty() ? err : sentence;
         }
+    }
+    // ---- [integration] J7: one "what's still open" line from the board, answerable in any order ----
+    if (is("^(so )?(what's|what is|whats) (still )?(open|left|waiting( for me)?|undecided)|^what do you need from me|^anything (open|waiting for me)")) {
+        QStringList needs, ready, working;
+        for (const QVariant &v : TaskBoard::self()->tasks()) {
+            const QVariantMap m = v.toMap();
+            if (!m.value(QStringLiteral("parent")).toString().isEmpty()) continue;
+            const QString st = m.value(QStringLiteral("status")).toString(), title = m.value(QStringLiteral("title")).toString();
+            if (st == QLatin1String("needs-you")) needs << title;
+            else if (st == QLatin1String("ready")) ready << title;
+            else if (st == QLatin1String("working")) working << title;
+        }
+        set(QStringLiteral("long.open"));
+        if (needs.isEmpty() && ready.isEmpty() && working.isEmpty()) return QStringLiteral("Nothing is open: everything is taken care of.");
+        QStringList bits;
+        if (!needs.isEmpty()) bits << QStringLiteral("waiting for you: %1").arg(needs.join(QStringLiteral("; ")));
+        if (!ready.isEmpty()) bits << QStringLiteral("ready to look at: %1").arg(ready.join(QStringLiteral("; ")));
+        if (!working.isEmpty()) bits << QStringLiteral("under way: %1").arg(working.join(QStringLiteral("; ")));
+        QString line = bits.join(QStringLiteral(". "));
+        line[0] = line.at(0).toUpper();
+        return line + QStringLiteral(". Answer any of them in any order.");
     }
     // ---- re-scoping and pausing (only with work under way) ----
     if (anyOpen) {

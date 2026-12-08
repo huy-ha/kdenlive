@@ -19,7 +19,8 @@ DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memo
 
 
 def _path():
-    return os.environ.get('KDL_ARTIST_MEMORY') or DEFAULT
+    # [integration] ONE store: the editor publishes KDL_ARTIST_MEMORY; artistprefs.py (KDL_ARTIST_PREFS in tests) is a view of it
+    return os.environ.get('KDL_ARTIST_MEMORY') or os.environ.get('KDL_ARTIST_PREFS') or DEFAULT
 
 
 def preferences(path=None):
@@ -46,13 +47,18 @@ def no_grain(prefs=None):
         return not v
     if isinstance(v, (int, float)):
         return v == 0
-    return str(v).lower() in ('none', 'off', 'no', '0', 'false')
+    t = str(v).lower().strip()
+    if t in ('none', 'off', 'no', '0', 'false'):
+        return True
+    # a value in words ("no film grain"): the editor stores "none" / "added", older notes may differ
+    words = set(t.replace(',', ' ').split())
+    return bool(words & {'no', 'none', 'without', 'remove', 'removed', 'off', 'never'}) and not (words & {'back', 'add', 'added', 'more', 'some'})
 
 
 def honour_spatial(spatial, prefs=None):
     """the look's spatial part without grain when the artist said no grain"""
     sp = dict(spatial or {})
-    if no_grain(prefs) and 'grain' in sp:
+    if no_grain(prefs) and 'grain' in sp and not (sp.get('grain') or {}).get('asked'):   # grain the artist asked for on this look stays
         sp.pop('grain')
     return sp
 

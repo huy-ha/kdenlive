@@ -1367,8 +1367,10 @@ void ChatController::registerTools()
         {
             const QJsonObject pl = a.value(QLatin1String("payload")).toObject();
             const QString words = QString::fromUtf8(QJsonDocument(pl).toJson(QJsonDocument::Compact)).toLower();
-            static const QRegularExpression lookAlike(QStringLiteral("photo[ _-]?edits?|read my edits|edits you made to the photos|photos_answer|photo_edits"));
-            if (pl.contains(QLatin1String("consent")) || lookAlike.match(words).hasMatch()) {
+            static const QRegularExpression answers(QStringLiteral("\"tool\":\"looks\\.photo_edits_answer\"")); // a button that answers it
+            static const QRegularExpression lookAlike(QStringLiteral("read (my|your|the) (photo )?edits|edits you made to (the|your) photos|\"consent\""));
+            const QString kind = a.value(QLatin1String("card")).toString(self->message(id).value(QLatin1String("card")).toString());
+            if (answers.match(words).hasMatch() || (kind == QLatin1String("choice") && lookAlike.match(words).hasMatch())) {
                 return TR::error(QStringLiteral("only the editor itself asks to read the artist's photo edits"));
             }
             if (op != QLatin1String("post") && !id.isEmpty() && ctx.actor != QLatin1String("user")

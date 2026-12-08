@@ -21,7 +21,7 @@ build (KDL_BUILD) and launcher. Instance: fix-layout.
   a11y2     KA-2 / KA-6 / KA-8 / KA-11 / L4: messages read as 'You: / Assistant:' static text; an arrow key on a
             clicked slider shows the focus ring; a question card is announced; grade cells are selectable table cells;
             an empty chat over an open library has its own empty state
-  colorfit  (also at 1100 and 900 px windows: the stacked card with its Light / White balance / Colour groups fits)
+  colorfit  (also at 780 and 700 px windows: the stacked card with its Light / White balance / Colour groups fits)
   strip     L2: the trim card's filmstrip frames the 1.6x clip as the sequence does (de-squeezed, bars unless filled)
   numfield  KA-4: Return on the Temperature slider opens the field in kelvin; typing 7000 gives 7000 K
   keyburst  KA-5: a burst of arrow keys on a slider is one grade.set and one undo step
@@ -163,7 +163,7 @@ def sec_colorfit(chat):
     # a narrower chat column (the artist can resize it, or the window): below 520 px the card stacks, and must still fit
     w = [x for x in chat.inst.call('windows', {})['windows'] if x.get('class') == 'MainWindow'][0]
     try:
-        for W in (1100, 900):
+        for W in (780, 700):   # the chat dock is 65 % of the window (README 22.6): these give a chat column under 520 px
             chat.inst.call('setprop', {'target': w['id'], 'name': 'size', 'value': [W, 945]})
             time.sleep(1.5)
             chat.clear()

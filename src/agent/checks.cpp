@@ -707,7 +707,7 @@ void FootageChecks::publish(const QStringList &newIds)
                             {QStringLiteral("cardId"), id}});
         b->say(tid, QStringLiteral("card"), QString(), id);
         if (!oldCard.isEmpty()) {
-            b->post(QJsonObject{{QStringLiteral("id"), QStringLiteral("chk-") + oldCard}, {QStringLiteral("status"), QStringLiteral("done")},
+            b->post(QJsonObject{{QStringLiteral("id"), QString(QStringLiteral("chk-") + oldCard)}, {QStringLiteral("status"), QStringLiteral("done")},
                                 {QStringLiteral("detail"), QStringLiteral("In the newer list")}}); // the older batch is folded into this one
         }
         m_state.insert(QStringLiteral("taskId"), tid);

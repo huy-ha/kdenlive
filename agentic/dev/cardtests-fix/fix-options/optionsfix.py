@@ -521,7 +521,8 @@ def sec_large(chat):
     ok = wait_for(lambda: chat.card_eval(cid, 'card.largeRow') == 1, 3)
     check('large: the eye button of row B opens it large', ok)
     time.sleep(0.5)
-    big = [i for i in chat.card_items(cid) if i['type'] == 'GradeCell' and i['h'] > 80]
+    # the largest cells are the large view's (with the wider default chat, the grid's own cells are taller than 80 px too)
+    big = sorted([i for i in chat.card_items(cid) if i['type'] == 'GradeCell' and i['h'] > 80], key=lambda i: -i['h'])
     gh = chat.card_eval(cid, 'card.gridH')
     check('large: the frames fill the area (at least half its height) (G6-12)', big and big[0]['h'] >= 0.5 * gh,
           ([(b['w'], b['h']) for b in big[:2]], gh))
