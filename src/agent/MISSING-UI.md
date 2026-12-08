@@ -7,7 +7,7 @@ artist feels the need for it.
 | Was there | How it could come back |
 |---|---|
 | Watching the whole cut with sound, scrubbing anywhere | a player card for the cut (the coming scrub player), opened by "play the cut" |
-| Watching one shot of the footage before using it | the same player card for one shot, from the footage line or "show me the jetty shot" |
+| Watching one shot of the footage before using it | DONE (README 27): the shot card, `shot.show`, the take in the scrub player through its look; from a click on a shot of the arrival card or "show me the jetty shot" |
 | Seeing the cut's order and lengths at a glance | a strip card of the cut (one picture per shot, lengths in seconds), from "show me the cut" |
 | Dragging shots into a new order, trimming by hand | the strip card with drag to reorder and the existing trim card for one edge |
 | Browsing all footage by shoot with pictures | the existing library card, opened from the sidebar's film (its shoots) |

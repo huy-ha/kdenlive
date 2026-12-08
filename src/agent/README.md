@@ -2373,9 +2373,10 @@ C++ for the live card, checked equal to the Python), `src/agent/tools_steady.cpp
 3. **Try** (`steady.try {take, budgets?}`): passages chosen by kind (many small shakes, larger shakes, a deliberate
    move), 5 s each, at budgets 1 / 2 / 4 / 6 % side by side with the original, each tile labelled IN the picture with the
    crop used and the shake left; an MP4 and a still per passage, in the steady cache.
-4. **Use** (`steady.use {take | scope "default", maxCrop | off, words}`): only the artist's word sets it: actor user (the
-   card's "Use this crop" / "Don't steady this"), or the agent relaying words that are in the artist's latest message
-   (the number is read from the words, never chosen by the agent). Per take in the film's data
+4. **Use** (`steady.use {take | scope "default", maxCrop | off, words}`): the artist's own click only: actor user (the
+   card's "Use this crop" / "Don't steady this"); hidden from agents and refused for them, as `sound.use` (the agent
+   shows the card with `steady.plan maxCrop=<the number the artist said>`). Roles (`agentroles.cpp`): the chat agent is
+   offered `steady.survey / plan / try / state`, `scrub.proxy` and `shot.show`. Per take in the film's data
    (`<film>/steady/choices.json`), the default in the artist's preferences (`steady_crop`). Writes the take's transform
    track. `steady.state` reads them back.
 5. **The crop card** (`steady-crop`): the take through the ScrubPlayer, the kept frame as an outline with the lost margin
@@ -2399,3 +2400,29 @@ reference stabiliser has them); a brief eased zoom where the artist allows it in
 Tests: `agentic/dev/tooltests/steadycrop.py --out DIR [--long]` (synthetic shaky take with a scripted camera: classes,
 the pan, budgets 1-6 %: within budget, no border, gives way at the jolt and locally, shake reduced, the pan kept, solve
 time, the track file, trial grids, survey speed), `agentic/dev/cardtests-fix/fix-steady/cropcard.py [--shots DIR]`.
+
+## 27. Watching one shot in the conversation (`tools_shot.cpp`, `cards/ShotCard.qml`, [shot])
+
+The chat window has no monitor on screen (section 23), so a shot is watched in the conversation: `shot.show {shot, at?}`
+(chat agent and the artist; `shot` is the shot's caption, or its footage id) posts the shot card: the take in the
+ScrubPlayer (section 25) through the shot's current look (`currentLookOfShot`: its first clip's grade in the open cut,
+else the bin clip's; "As shot" when it has none), at the take's pixel aspect. Drag the strip, Left / Right a frame
+(Shift a second), Space or the card's Play plays. A double click on a shot of the footage (library) card, or a click on a
+shot of the arrival card while it arrives, opens it the same way (the old viewer paths, `library.open_clip` /
+`monitor.open`, stay only for a build without `shot.show`). The chat prompt's rule 11 routes "show me the
+porch shot" to it.
+
+Scrub proxies are made in the background after footage arrives (exit 0 or 4); when takes are still being made after
+15 s (quiet when quick: no lines in the conversation for a few seconds of work) they become ONE long task, "Preparing
+takes for scrubbing", whose parts are the takes not ready yet (`ingestmanager.cpp`, LongTasks section 22.1): "how long" and
+"stop" answer for it (stop keeps the takes made; the rest are made when a viewer asks). `shot.show` asks for its take
+first (urgent). The other long work of the merged features is a long task the same way (`watchSlow`, 8 s): the sound
+steps (matching, lining up, cleaning the voice, the handover, the mix, the samples to compare) and the steadying's
+survey, plan and trial passages. The look-compare card scrubs on the same engine (section 25, item 4).
+
+Not yet: the crop card's picture is in log (steady.plan's payload carries no grade); the colour card's picture is a
+still frame, not the scrub player.
+
+Checks: `agentic/dev/cardtests-fix/fix-shot/shotcard.py` (synthetic media: the card through the tool and through a
+double click on the footage card, the look applied, a real drag on the strip moves the picture, the long task after arrival).
+

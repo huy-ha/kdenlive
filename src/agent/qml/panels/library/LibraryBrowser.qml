@@ -223,12 +223,13 @@ FocusScope {
         }
         clipRev++
     }
-    // show in the clip viewer: library.open_clip when the application has it, else monitor.seek on the bin clip.
+    // show the shot: shot.show (the chat window), else in the clip viewer: library.open_clip when the application has it, else monitor.seek on the bin clip.
     // A missing tool, or a clip that is not in the bin yet, is silent: a click must never flash an error.
     function openClip(c, play) {
         if (!c) return
         clipOpened(c)
-        var alt = [{ tool: "library.open_clip", args: { clipId: c.id, binId: c.binId } }]
+        // [shot] the chat window has no viewer on screen: the shot opens in the conversation, in the scrub player (README 27)
+        var alt = [{ tool: "shot.show", args: { shot: c.id } }, { tool: "library.open_clip", args: { clipId: c.id, binId: c.binId } }]
         if (c.binId) alt.push({ tool: "monitor.seek", args: { monitor: "clip", binId: c.binId, position: 0 } })
         tryCall(alt).then(function () {
             if (play) tryCall([{ tool: "monitor.play", args: { monitor: "clip" } }]).then(function () {}, function () {})

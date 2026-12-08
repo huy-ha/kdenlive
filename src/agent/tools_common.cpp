@@ -75,6 +75,7 @@ void registerAll()
     registerLookWordTools();
     registerRecipeTools(); // [recipe] looks.from_photos / variant / prefer (tools_recipe.cpp)
     registerSteadyTools(); // [steady] README 26 (tools_steady.cpp)
+    registerShotTools(); // [shot] README 27 (tools_shot.cpp)
     registerKeepAndGuardTools();
     registerCheckTools(); // [checks] README 18
     registerSoundTools(); // [sound] tools_sound.cpp

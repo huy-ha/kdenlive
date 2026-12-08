@@ -45,6 +45,7 @@ set(kdenlive_SRCS
   agent/scrub/scrubsource.cpp
   agent/scrub/steadyplan.cpp
   agent/tools_steady.cpp
+  agent/tools_shot.cpp
   )
 if(APPLE)
   # [longtasks] native notifications and the Dock count

@@ -46,6 +46,8 @@ public:
     /** Make (or find) the proxy; urgent requests go first. Emits ready / failed. */
     void request(const QString &source, bool urgent = true);
     QString state(const QString &source) const; // none | queued | making | ready | error
+    /** Take queued requests back (a stopped long task); the one being made finishes. */
+    void drop(const QStringList &sources);
     QString cacheDir() const;
 
 Q_SIGNALS:

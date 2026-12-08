@@ -123,6 +123,13 @@ CardFrame {
     // open a clip in the viewer; without monitor.open, show it in a library card (which can open it)
     function openClip(id, name) {
         if (!id) return
+        // [shot] the chat window: the shot opens in the conversation, in the scrub player (README 27)
+        if (toolOk("shot.show")) {
+            card.call("shot.show", { shot: id }).then(function () { card.emitEvent("open_clip", { clip: id }) },
+                                                      function (e) { if (noteMissing("shot.show", e)) openClip(id, name)
+                                                                     else actionError.text = "That shot didn't open; nothing changed. Try again" })
+            return
+        }
         var viaMonitor = toolOk("monitor.open")
         var p = viaMonitor ? card.call("monitor.open", { clip: id })
                            : card.call("ui.card", { op: "post", card: "library", payload: { title: name || id, clips: [id] } })
@@ -255,6 +262,7 @@ CardFrame {
                 }
                 MouseArea {
                     id: skimArea
+                    objectName: "arrivalShot"
                     anchors.fill: parent
                     enabled: !!cell.c
                     hoverEnabled: true

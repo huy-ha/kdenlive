@@ -59,6 +59,10 @@ bool anExportRuns();
 void registerRecipeTools();
 /** [steady] steady.survey / plan / try / use / state, scrub.proxy (tools_steady.cpp) */
 void registerSteadyTools();
+/** [shot] shot.show: watching one shot in the conversation (tools_shot.cpp) */
+void registerShotTools();
+/** [shot] the look a shot (bin clip) has now: its first clip's grade in the open cut, else the bin clip's; {} = as shot */
+void currentLookOfShot(const QString &binId, const ToolContext &ctx, const std::function<void(const QJsonObject &grade)> &done);
 QJsonArray filmLookOptions(const QString &root, const QStringList &wanted);
 void noteFilmLookChosen(const QJsonObject &look);
 /** [lookwords] {"look:slug@v": {feel, technical}} of film looks, from each version's entry (authored lines) */

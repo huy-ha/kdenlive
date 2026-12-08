@@ -644,13 +644,95 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         }
         p->deleteLater();
         m_proc = nullptr;
-        if (status == QProcess::NormalExit && code == 0 && qEnvironmentVariable("KDL_SCRUB_AT_ARRIVAL") != QLatin1String("0")) {
-            // [scrub] a scrub proxy per take, made in the background after arrival (README "Scrubbing"), one at a time
+        if (status == QProcess::NormalExit && (code == 0 || code == 4) && qEnvironmentVariable("KDL_SCRUB_AT_ARRIVAL") != QLatin1String("0")) {
+            // [scrub] a scrub proxy per take, made in the background after arrival (README "Scrubbing"), one at a time, as ONE
+            // long task whose parts are the takes not yet ready (README 22.1): "how long", "stop" answer for it
             QFile lf(chat->library().value(QStringLiteral("root")).toString() + QStringLiteral("/library.json"));
             if (lf.open(QIODevice::ReadOnly)) {
+                auto left = std::make_shared<QHash<QString, QString>>();   // path -> the take's words
+                QJsonArray parts;
+                QStringList paths;
                 for (const QJsonValue &v : QJsonDocument::fromJson(lf.readAll()).object().value(QLatin1String("clips")).toArray()) {
-                    const QString path = v.toObject().value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString();
-                    if (!path.isEmpty()) {
+                    const QJsonObject c = v.toObject();
+                    const QString path = c.value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString();
+                    if (path.isEmpty() || !ScrubProxies::instance()->proxyFor(path).isEmpty() || left->contains(path)) {
+                        continue;
+                    }
+                    QString name = c.value(QLatin1String("caption")).toString();
+                    if (name.isEmpty()) {
+                        name = QStringLiteral("shot %1").arg(parts.size() + 1);   // captions come later; never a file name
+                    }
+                    for (const QString &taken : std::as_const(*left)) {
+                        if (taken == name) {
+                            name += QStringLiteral(" (%1)").arg(parts.size() + 1);
+                            break;
+                        }
+                    }
+                    left->insert(path, name);
+                    paths << path;
+                    parts.append(QJsonObject{{QStringLiteral("name"), name}});
+                }
+                if (!paths.isEmpty()) {
+                    // quiet when quick: it becomes a long task only when takes are still being made after 15 s (as
+                    // watchSlow; KDL_LONGTASK_AFTER_MS overrides), with the takes still to make as its parts
+                    auto job = std::make_shared<QString>();
+                    auto conns = std::make_shared<QList<QMetaObject::Connection>>();
+                    auto finish = [job, left, conns](const QString &src, bool ok) {
+                        if (!left->contains(src)) {
+                            return;
+                        }
+                        if (!job->isEmpty()) {
+                            LongTasks::self()->report(*job, left->value(src), 1.0, ok ? QStringLiteral("done") : QStringLiteral("failed"));
+                        }
+                        left->remove(src);
+                        if (left->isEmpty()) {
+                            if (!job->isEmpty() && LongTasks::self()->isOpen(*job)) {
+                                LongTasks::self()->endExternal(*job, false);
+                            }
+                            for (const auto &c : std::as_const(*conns)) {
+                                QObject::disconnect(c);
+                            }
+                        }
+                    };
+                    *conns << connect(ScrubProxies::instance(), &ScrubProxies::ready, this, [finish](const QString &src, const QString &) { finish(src, true); });
+                    *conns << connect(ScrubProxies::instance(), &ScrubProxies::failed, this, [finish](const QString &src, const QString &) { finish(src, false); });
+                    *conns << connect(LongTasks::self(), &LongTasks::controlRequested, this, [job, left, conns](const QString &id, const QString &action, const QStringList &) {
+                        if (job->isEmpty() || id != *job || (action != QLatin1String("stop") && action != QLatin1String("cancel"))) {
+                            return;
+                        }
+                        // the takes already made are kept; the rest are made later when a viewer asks for them
+                        ScrubProxies::instance()->drop(left->keys());
+                        left->clear();
+                        if (LongTasks::self()->isOpen(*job)) {
+                            LongTasks::self()->endExternal(*job, false);
+                        }
+                        for (const auto &c : std::as_const(*conns)) {
+                            QObject::disconnect(c);
+                        }
+                    });
+                    const int after = qEnvironmentVariableIntValue("KDL_LONGTASK_AFTER_MS");
+                    QTimer::singleShot(after > 0 ? after : 15000, this, [job, left]() {
+                        if (left->isEmpty()) {
+                            return;
+                        }
+                        QJsonArray rest;
+                        for (const QString &n : left->values()) {
+                            rest.append(QJsonObject{{QStringLiteral("name"), n}});
+                        }
+                        *job = LongTasks::self()->startExternal(QJsonObject{{QStringLiteral("kind"), QStringLiteral("scrub")},
+                                                                            {QStringLiteral("title"), QStringLiteral("Preparing takes for scrubbing")},
+                                                                            {QStringLiteral("what"), QStringLiteral("make every take quick to scrub through")},
+                                                                            {QStringLiteral("unit"), QStringLiteral("take")},
+                                                                            {QStringLiteral("review"), QStringLiteral("Ready to scrub")},
+                                                                            {QStringLiteral("seconds"), 20 * rest.size()},
+                                                                            {QStringLiteral("parts"), rest}})
+                                   .value(QLatin1String("id")).toString();
+                        for (const QString &n : left->values()) {
+                            LongTasks::self()->report(*job, n, 0, QStringLiteral("running"));
+                            break; // one take at a time: the first is under way
+                        }
+                    });
+                    for (const QString &path : std::as_const(paths)) {
                         ScrubProxies::instance()->request(path, false);
                     }
                 }

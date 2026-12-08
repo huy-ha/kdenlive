@@ -93,6 +93,15 @@ QString ScrubProxies::proxyFor(const QString &source)
     return p;
 }
 
+void ScrubProxies::drop(const QStringList &sources)
+{
+    for (const QString &s : sources) {
+        if (m_queue.removeAll(s) > 0) {
+            m_state.insert(s, QStringLiteral("none"));
+        }
+    }
+}
+
 QString ScrubProxies::state(const QString &source) const
 {
     return m_state.value(source, QStringLiteral("none"));
