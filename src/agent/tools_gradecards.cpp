@@ -25,6 +25,7 @@
 #include "profiles/profilemodel.hpp"
 
 #include <QDateTime>
+#include <cmath>
 #include <QDir>
 #include <QFile>
 #include <QElapsedTimer>
@@ -96,12 +97,27 @@ QString logFrame(const QString &clip, double seconds)
     return d.absoluteFilePath(files.at(i));
 }
 
-/** The source time (s) of the cached log frame logFrame() picks for @p seconds. */
+/** The source time (s) of the cached log frame logFrame() picks for @p seconds: the moment that picture really shows.
+    Ingest writes file N (from 1) with ffmpeg's fps=1/step:round=down, which keeps the LAST frame before N x step (measured
+    on synthetic takes: file 3 of a 23.976 fps take is frame 71, 2.961 s), not the frame at (N - 1) x step that the
+    library's "times" say. The colour card's scrub picture and the steady white balance use this time: with
+    (N - 1) x step the scrub engine showed a moment one step earlier than the still and the monitor. */
 double logFrameTime(const QString &clip, double seconds)
 {
     const QJsonObject c = libraryClips().value(clip).toObject();
     const double step = qMax(0.1, c.value(QLatin1String("frames")).toObject().value(QLatin1String("step_s")).toDouble(1.0));
-    return double(qMax(0, int(seconds / step))) * step;
+    const int i = qMax(0, int(seconds / step));
+    const QJsonObject v = c.value(QLatin1String("facts")).toObject().value(QLatin1String("video")).toObject();
+    double fps = v.value(QLatin1String("fps")).toDouble(0);
+    const QStringList fr = v.value(QLatin1String("fps_rational")).toString().split(QLatin1Char('/'));
+    if (fr.size() == 2 && fr.at(1).toDouble() > 0) {
+        fps = fr.at(0).toDouble() / fr.at(1).toDouble();
+    }
+    if (fps <= 0) {
+        return double(i) * step;
+    }
+    const int frame = qMax(0, int(std::ceil((i + 1) * step * fps - 1e-6)) - 1);
+    return frame / fps;
 }
 
 /** The pixel aspect of the clip's cached log frames: the picture's display aspect over the stored frames' aspect. A file
@@ -305,6 +321,15 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
 {
     QJsonArray out;
     const QString clip = stem(binName);
+    // [scrub] the camera file, so the card's picture can be scrubbed through the take (the still stays the fallback)
+    QString take;
+    if (pCore && pCore->window() && pCore->currentDoc()) {
+        if (auto tl = pCore->currentDoc()->getTimeline(pCore->currentTimelineId(), true); tl && tl->isClip(clipId)) {
+            if (auto bc = AgentTools::binClip(tl->getClipBinId(clipId))) {
+                take = bc->url();
+            }
+        }
+    }
     const double times[3] = {inSec + (outSec - inSec) * 0.5, inSec + 0.5, qMax(inSec, outSec - 0.5)};
     const QString where[3] = {QStringLiteral("middle"), QStringLiteral("start"), QStringLiteral("end")}; // color-14
     for (int k = 0; k < 3; ++k) {
@@ -321,7 +346,8 @@ QJsonArray agenticColorFrames(const QString &binName, double inSec, double outSe
             out.append(QJsonObject{{QStringLiteral("src"), QUrl::fromLocalFile(f).toString()}, {QStringLiteral("clipId"), clipId},
                                    {QStringLiteral("label"), label.isEmpty() ? binName : label}, {QStringLiteral("where"), where[k]}, {QStringLiteral("pixelAspect"), squeezeOf(clip)},
                                    {QStringLiteral("anamorphic"), squeezeOf(clip) > 1.01},
-                                   {QStringLiteral("time"), logFrameTime(clip, t)}}); // the cached frame's source time (steady white balance)
+                                   {QStringLiteral("time"), logFrameTime(clip, t)}, // the cached frame's source time (steady white balance)
+                                   {QStringLiteral("path"), take}});
         }
     }
     return out;

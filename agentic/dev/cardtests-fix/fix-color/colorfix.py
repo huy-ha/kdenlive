@@ -87,6 +87,12 @@ def v1_clips(chat):
     return sorted([c for c in chat.tool('sequence.get', {'track': 'V1', 'effects': False}).get('clips', [])], key=lambda c: c['position'])
 
 
+SCRUB_STATE = ('(function(){ function f(o){ if (!o) return null; if (o.objectName === "colorScrub") return o;'
+               ' for (var i = 0; i < o.children.length; ++i) { var r = f(o.children[i]); if (r) return r } return null }'
+               ' var s = f(card); return s ? {source: s.source, seconds: s.seconds, position: s.position, shown: s.shownFrame, exact: s.exact,'
+               ' ready: s.ready, status: s.status} : null })()')
+
+
 def big_frame(chat, cid):
     fr = chat.controls(cid, type='GradedFrame')
     return max(fr, key=lambda e: e['w'] * e['h'])
@@ -252,6 +258,9 @@ def sec_nolut(chat):
         texts = chat.texts(chat.card_items(cid))
         check('nolut: the note is shown in the card', any('grade is back' in t for t in texts))
         big = big_frame(chat, cid)
+        # [scrub] the card's picture comes from the scrub engine once it has the exact frame of the still's moment
+        sc = wait_for(lambda: (lambda v: v if v and v.get('exact') else None)(chat.card_eval(cid, SCRUB_STATE)), 20)
+        print('     scrub engine: %s; still at %s s' % (sc, chat.card_eval(cid, 'card.frame.time')))
         card = shot_big(chat, cid, os.path.join(SCRATCH, 'nolut-card.png'))['path']
         src = chat.card_eval(cid, 'card.frame.src') or ''
         n = int(os.path.basename(src).split('.')[0]) - 1 if src else 0

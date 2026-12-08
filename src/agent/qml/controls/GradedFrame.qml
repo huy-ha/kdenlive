@@ -66,6 +66,11 @@ Item {
     onWantedWidthChanged: if (wantedWidth > decodeWidth) decodeTimer.restart()
     Timer { id: decodeTimer; interval: 50; onTriggered: root.decodeWidth = Math.max(root.decodeWidth, root.wantedWidth) }
     property bool everReady: false
+    // [scrub] a picture made after its (shared) ScrubSource already shows a frame gets no shownChanged until the next
+    // frame: it must count as ready now, or it stays hidden (the colour card's Before, opened on a source the graded
+    // picture had already filled, showed nothing)
+    onFrameSourceChanged: if (frameSource && frameSource.ready) everReady = true
+    Component.onCompleted: if (frameSource && frameSource.ready) everReady = true
     Connections {
         target: root.frameSource
         ignoreUnknownSignals: true

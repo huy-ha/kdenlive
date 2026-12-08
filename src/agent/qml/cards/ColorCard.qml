@@ -684,6 +684,7 @@ CardFrame {
                     Layout.preferredHeight: implicitHeight
                     source: card.frame ? card.resolve(card.frame.src) : ""
                     time: card.frame && card.frame.time !== undefined ? card.frame.time : -1
+                    take: card.frame ? (card.frame.path || "") : ""
                     grade: card.perClip ? card.frameGrade(card.frame) : card.grade
                     beforeGrade: card.beforeOf(card.frame)
                     boxAspect: card.payload.frameAspect || 0
@@ -705,6 +706,19 @@ CardFrame {
                     Timer { id: splitSave; interval: 220; onTriggered: card.saveUi({ split: card.split }) }
                 }
 
+                // [scrub] the take under the picture: a drag scrubs Before and Graded together through the grade
+                ScrubStrip {
+                    objectName: "colorScrubStrip"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    visible: viewer.take.length > 0 && viewer.scrub.duration > 0
+                    source: viewer.take
+                    duration: viewer.scrub.duration
+                    fps: viewer.scrub.fps > 0 ? viewer.scrub.fps : 24
+                    seconds: viewer.scrub.seconds
+                    marks: card.frame && card.frame.time !== undefined ? [{ t: card.frame.time, color: Theme.accent }] : []
+                    onSeek: function (s) { viewer.scrub.seconds = s }
+                }
                 FramePicker {
                     Layout.fillWidth: true
                     model: card.frames

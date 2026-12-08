@@ -144,14 +144,73 @@ def app_drag(take, out):
         inst.stop()
 
 
+STILL_LIMIT = 1.0   # mean absolute error, 8-bit levels: the scrub engine's frame against the still (the colour card's limit)
+
+
+def exact_vs_still(out, exe):
+    """The frame the scrub engine shows for a moment equals the still of that moment (lookframes._decode, which the
+    colour card and the monitor use): the exact frame after rest within STILL_LIMIT, and the proxy frame shows the
+    same moment and colour (proxy frame n is original frame n). A Rec.709-tagged long-GOP take with B-frames and a start
+    offset (as camera files have), colourful; moments on and between frame times."""
+    import lookframes as lf
+    from PIL import Image
+    take = os.path.join(out, 'still-709-bframes.mp4')
+    if not os.path.exists(take):
+        vf = 'testsrc2=s=1280x720:r=24000/1001:d=12,hue=s=1.6,format=yuv420p10le'
+        r = subprocess.run([scrubproxy.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', vf,
+                            '-c:v', 'libx265', '-x265-params', 'bframes=3:keyint=48:log-level=error', '-color_primaries', 'bt709',
+                            '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv', '-output_ts_offset', '0.5', '-tag:v', 'hvc1', take],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            check('exact frame = still: the test take was made', False, r.stderr[-300:])
+            return
+    cache = os.path.join(out, 'stillproxy')
+    j = scrubproxy.info(take, cache) or scrubproxy.make(take, cache)
+    proxy = os.path.join(cache, j['file'])
+    fps = j['map']['fps'] if isinstance(j['map'].get('fps'), (int, float)) else 24000 / 1001
+    worst = {'exact': 0.0, 'proxy': 0.0}
+    for t in (1.0, 3.3, 7.77, 10.01):
+        n = int(np.ceil(t * fps - 1e-3))
+        d = os.path.join(out, 'still-%d' % n)
+        os.makedirs(d, exist_ok=True)
+        st = os.path.join(d, 'still.png')
+        lf._decode(take, t, st)                     # the still of the moment, as the colour card asks for it
+        r = subprocess.run([exe, proxy, '--dump', str(n), d, '--orig', take], capture_output=True, text=True)
+        if r.returncode != 0:
+            check('exact frame = still: the engine decoded frame %d' % n, False, r.stderr[-200:])
+            return
+        ref = Image.open(st)
+        ref = (np.asarray(ref, np.float32) / 257.0) if np.asarray(ref).dtype != np.uint8 else np.asarray(ref, np.float32)
+        ref = np.clip(ref + 0.5, 0, 255).astype(np.uint8)[..., :3].astype(np.float32)
+        for k in ('exact', 'proxy'):
+            im = np.asarray(Image.open(os.path.join(d, k + '.png')).convert('RGB'), np.float32)
+            rk = ref if im.shape == ref.shape else np.asarray(Image.fromarray(ref.astype(np.uint8)).resize(im.shape[1::-1], Image.BOX), np.float32)
+            worst[k] = max(worst[k], float(np.abs(im - rk).mean()))
+            NUM_STILL.setdefault(k, []).append([round(float(np.abs(im[..., c] - rk[..., c]).mean()), 2) for c in range(3)])
+    check('exact frame after rest = the still (same moment, colour matrix and range), mean error <= %.1f' % STILL_LIMIT,
+          worst['exact'] <= STILL_LIMIT, 'worst %.2f; per moment R/G/B %s' % (worst['exact'], NUM_STILL.get('exact')))
+    check('proxy frame while moving = the same moment and colour as the still (mean error <= 3, the proxy is 10-bit ProRes 960 px)',
+          worst['proxy'] <= 3.0, 'worst %.2f; per moment R/G/B %s' % (worst['proxy'], NUM_STILL.get('proxy')))
+    print('     exact vs still: worst mean error %.2f (exact), %.2f (proxy)' % (worst['exact'], worst['proxy']))
+
+
+NUM_STILL = {}
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--still-only', action='store_true', help='only the check of the engine\'s frame against the still')
     ap.add_argument('--out', required=True)
     ap.add_argument('--take')
     ap.add_argument('--app', action='store_true')
     ap.add_argument('--keep-proxy', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.still_only:
+        exact_vs_still(a.out, bench_binary(a.out))
+        fails = [r for r in ROWS if not r['ok']]
+        print('\n%d checks, %d failed' % (len(ROWS), len(fails)))
+        return 1 if fails else 0
     take = a.take
     if not take:
         take = os.path.join(a.out, 'long-4k-10bit-422.mp4')
@@ -181,6 +240,7 @@ def main():
     check('proxy frame-exact at the joins', not bad, 'mismatch %s' % bad if bad else '%d joins, 3 frames each' % (j.get('segments', 1) - 1))
 
     exe = bench_binary(a.out)
+    exact_vs_still(a.out, exe)
     for sw in (True, False):
         l0 = load()
         r = subprocess.run([exe, proxy] + (['--sw'] if sw else []), capture_output=True, text=True)

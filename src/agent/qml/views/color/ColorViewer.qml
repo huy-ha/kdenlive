@@ -3,6 +3,7 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 import QtQuick
+import org.kde.kdenlive.scrub 1.0
 import "../.."
 import "../../controls"
 
@@ -22,6 +23,13 @@ FocusScope {
     property string gradeId: "color"
     property real pixelAspect: 1.0
     property real time: -1                  // the frame's source time (s), for the grade's steady white balance
+    // [scrub] the camera file of the frame: ONE ScrubSource feeds Before and Graded (the same decoded frame under two
+    // LUTs). It lives here, outside the pictures: a texture provider inside a hidden picture (the graded one while
+    // "Before" shows) is never drawn, so it never makes its texture and the other picture sampled nothing (black).
+    // Until it has a frame, and without a take, the still is shown.
+    property string take: ""
+    readonly property alias scrub: scrubSrc
+    readonly property bool scrubbing: take.length > 0 && scrubSrc.ready
     property real boxAspect: 0
     property bool fill: true
     property string compare: "graded"
@@ -65,6 +73,15 @@ FocusScope {
     function push(g) { preview.push(g) }
 
     Rectangle { anchors.fill: parent; color: Theme.well; radius: Theme.radiusFrame }
+    ScrubSource {
+        id: scrubSrc
+        objectName: "colorScrub"
+        source: v.take
+        width: 1; height: 1             // drawn (so its texture is made) whatever picture is showing
+        exactWidth: Math.max(640, Math.ceil(pic.width * (Screen.devicePixelRatio || 1) / v.pixelAspect))
+        Component.onCompleted: if (v.time >= 0) seconds = v.time
+    }
+    onTimeChanged: if (time >= 0) scrubSrc.seconds = time
     // the picture's rectangle inside the viewer (fit at the box aspect), for the pictures, the wipe and the eyedropper
     Item {
         id: pic
@@ -79,6 +96,7 @@ FocusScope {
             active: v.compare === "split" || v.compare === "before"
             sourceComponent: GradePreview {
                 source: v.source
+                frameSource: v.take.length ? scrubSrc : null
                 grade: v.beforeGrade
                 gradeId: v.gradeId + ":before"
                 pixelAspect: v.pixelAspect
@@ -96,6 +114,7 @@ FocusScope {
                 id: preview
                 width: pic.width; height: pic.height
                 source: v.source
+                frameSource: v.take.length ? scrubSrc : null
                 grade: v.grade
                 gradeId: v.gradeId
                 pixelAspect: v.pixelAspect

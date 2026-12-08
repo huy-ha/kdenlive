@@ -26,6 +26,9 @@ Item {
     property real pixelAspect: 1.0
     property int fillMode: Image.PreserveAspectFit
     property real time: -1                   // the frame's source time (s): the grade's steady white balance there
+    // [scrub] a ScrubSource (shared by every picture of one viewer) whose frame replaces the still while it has one
+    property Item frameSource: null
+    readonly property bool _scrubbing: frameSource !== null && frameSource.ready === true && frameSource.frameWidth > 0
     readonly property bool live: _lut !== null      // the real LUT preview is running
     readonly property bool ready: live ? frameLoader.item && frameLoader.item.ready : approxImg.status === Image.Ready
     readonly property real frameAspect: live ? (frameLoader.item ? frameLoader.item.frameAspect : 0)
@@ -60,13 +63,15 @@ Item {
         id: gradedComponent
         GradedFrame {
             source: gp.source
+            frameSource: gp._scrubbing ? gp.frameSource : null
+            frameSize: gp._scrubbing ? Qt.size(gp.frameSource.frameWidth, gp.frameSource.frameHeight) : Qt.size(0, 0)
             lut: gp._lut
             wipe: gp.wipe
             pixelAspect: gp.pixelAspect
             fillMode: gp.fillMode
             matte: Theme.well
             steadyTrack: gp.grade ? gp.grade.wb_track || null : null
-            steadyTime: gp.time
+            steadyTime: gp._scrubbing ? gp.frameSource.seconds : gp.time
         }
     }
 

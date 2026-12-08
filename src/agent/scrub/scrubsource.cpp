@@ -3,6 +3,8 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 #include "scrubsource.h"
+
+#include <cmath>
 #include "scrubdecoder.h"
 #include "steadyplan.h"
 
@@ -504,7 +506,7 @@ void ScrubSource::openProxy(const QString &proxy)
                 m_oh = oh;
                 m_status = QStringLiteral("ready");
                 if (m_pendingSeconds >= 0 && m_fps > 0) {
-                    m_position = qBound(0, int(qRound64(m_pendingSeconds * m_fps)), qMax(0, m_frames - 1));
+                    m_position = qBound(0, int(std::ceil(m_pendingSeconds * m_fps - 1e-3)), qMax(0, m_frames - 1));
                     m_pendingSeconds = -1;
                     Q_EMIT positionChanged();
                 }
@@ -554,7 +556,8 @@ void ScrubSource::setSeconds(double s)
     if (m_fps <= 0) {
         m_pendingSeconds = s; // the frame number needs the take's own rate: kept until it opens
     }
-    setPosition(int(qRound64(s * (m_fps > 0 ? m_fps : 25.0))));
+    // the frame shown at that time, as ffmpeg's accurate -ss picks it for the still: the first frame at or after it
+    setPosition(int(std::ceil(s * (m_fps > 0 ? m_fps : 25.0) - 1e-3)));
 }
 
 void ScrubSource::request()

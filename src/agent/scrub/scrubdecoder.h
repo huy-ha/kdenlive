@@ -70,6 +70,9 @@ private:
     AVPacket *m_pkt = nullptr;
     SwsContext *m_sws = nullptr;
     int m_swsSrcFmt = -1, m_swsW = 0, m_swsH = 0, m_swsOutW = 0;
+    int m_swsSpace = -1, m_swsRange = -1;   // the colour matrix and range the conversion was set up for (the frame's own)
+    qint64 m_startPts = 0;                  // presentation time of frame 0 (stream start, edit list applied)
+    double m_frameTb = 0;                   // one frame in stream time-base units
     int m_stream = -1;
     int m_fd = -1;
     QVector<Entry> m_index; // display order

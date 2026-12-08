@@ -66,6 +66,7 @@ void ScrubDecoder::close()
     }
     m_index.clear();
     m_swsSrcFmt = -1;
+    m_swsSpace = m_swsRange = -1;
     m_lastDecoded = -2;
 }
 
@@ -114,6 +115,11 @@ bool ScrubDecoder::open(const QString &path, bool hw)
     m_h = st->codecpar->height;
     const AVRational fr = st->avg_frame_rate.num ? st->avg_frame_rate : st->r_frame_rate;
     m_fps = fr.den ? av_q2d(fr) : 25.0;
+    // frame n of the take is shown at start + n frame durations (as ffmpeg's accurate -ss, which made the still): the
+    // sample table's timestamps are DECODE times (shifted by the B-frame delay of a long-GOP camera file), so seeking to
+    // the n-th of them in sorted order landed on another moment than the still and the proxy showed
+    m_startPts = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
+    m_frameTb = (fr.num && st->time_base.num) ? double(fr.den) * st->time_base.den / (double(fr.num) * st->time_base.num) : 0;
 
     // the sample table: byte range of every packet (mov demuxer keeps the full index)
     const int n = avformat_index_get_entries_count(st);
@@ -204,6 +210,7 @@ QImage ScrubDecoder::convert(AVFrame *f, int maxWidth)
         if (av_hwframe_transfer_data(m_sw, f, 0) < 0) {
             return {};
         }
+        av_frame_copy_props(m_sw, f); // the colour matrix and range travel with the picture (a transfer drops them)
         src = m_sw;
     }
     int ow = src->width, oh = src->height;
@@ -211,12 +218,28 @@ QImage ScrubDecoder::convert(AVFrame *f, int maxWidth)
         oh = qMax(2, int(qRound64(double(oh) * maxWidth / ow)) & ~1);
         ow = maxWidth;
     }
-    if (!m_sws || m_swsSrcFmt != src->format || m_swsW != src->width || m_swsH != src->height || m_swsOutW != ow) {
+    // YUV -> RGB with the frame's OWN matrix and range, as ffmpeg's scale does for the stills every card is graded on
+    // (ingest's log frames, lookframes' exact frames); an untagged frame: BT.601, ffmpeg's default too. Without this
+    // swscale used BT.601 limited range for every frame: a Rec.709 take scrubbed about 17 levels off in red and blue
+    // against the still and the monitor.
+    const bool untagged = src->colorspace == AVCOL_SPC_UNSPECIFIED || src->colorspace == AVCOL_SPC_RESERVED;
+    const int space = untagged ? int(AVCOL_SPC_BT470BG) : int(src->colorspace);
+    const int range = src->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+    if (!m_sws || m_swsSrcFmt != src->format || m_swsW != src->width || m_swsH != src->height || m_swsOutW != ow || m_swsSpace != space
+        || m_swsRange != range) {
         if (m_sws) {
             sws_freeContext(m_sws);
         }
         m_sws = sws_getContext(src->width, src->height, AVPixelFormat(src->format), ow, oh, AV_PIX_FMT_RGBA,
                                ow == src->width ? SWS_POINT : SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (m_sws) {
+            const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(src->format));
+            if (d && !(d->flags & AV_PIX_FMT_FLAG_RGB)) {
+                sws_setColorspaceDetails(m_sws, sws_getCoefficients(space), range, sws_getCoefficients(AVCOL_SPC_BT709), 1, 0, 1 << 16, 1 << 16);
+            }
+        }
+        m_swsSpace = space;
+        m_swsRange = range;
         m_swsSrcFmt = src->format;
         m_swsW = src->width;
         m_swsH = src->height;
@@ -252,7 +275,7 @@ QImage ScrubDecoder::decodeSeek(int n, int maxWidth)
     if (m_allIntra) {
         return decode(n, maxWidth);
     }
-    const qint64 target = m_index[n].pts;
+    const qint64 target = m_frameTb > 0 ? m_startPts + qint64(n * m_frameTb + 0.5) : m_index[n].pts;
     avcodec_flush_buffers(m_dec);
     if (av_seek_frame(m_fmt, m_stream, target, AVSEEK_FLAG_BACKWARD) < 0) {
         return {};
@@ -280,7 +303,8 @@ QImage ScrubDecoder::decodeSeek(int n, int maxWidth)
                 break;
             }
             const qint64 pts = m_frame->best_effort_timestamp != AV_NOPTS_VALUE ? m_frame->best_effort_timestamp : m_frame->pts;
-            if (pts >= target) {
+            // the first frame at or after the target (half a frame of slack for rounded time stamps)
+            if (pts != AV_NOPTS_VALUE && pts >= target - qint64(m_frameTb / 2)) {
                 out = convert(m_frame, maxWidth);
                 break;
             }

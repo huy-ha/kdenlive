@@ -42,6 +42,25 @@ int main(int argc, char **argv)
         if (a[i] == QLatin1String("--width")) width = a[i + 1].toInt();
         if (a[i] == QLatin1String("--drag")) dragS = a[i + 1].toDouble();
     }
+    // --dump N DIR [--orig ORIGINAL] [--width W]: frame N as the scrub engine shows it, proxy.png (while moving) and
+    // exact.png (from the original at rest, decodeSeek), for scrubspeed.py to compare with the still (lookframes)
+    const int di = a.indexOf(QStringLiteral("--dump"));
+    if (di > 0 && di + 2 < a.size()) {
+        const int n = a[di + 1].toInt();
+        const QString dir = a[di + 2];
+        ScrubDecoder p;
+        if (!p.open(a[1], false)) return 1;
+        const QImage pi = p.decode(n, width);
+        pi.save(dir + QStringLiteral("/proxy.png"));
+        const int oi = a.indexOf(QStringLiteral("--orig"));
+        if (oi > 0 && oi + 1 < a.size()) {
+            ScrubDecoder o;
+            if (!o.open(a[oi + 1], hw)) return 1;
+            o.decodeSeek(n, width).save(dir + QStringLiteral("/exact.png"));
+        }
+        printf("{\"frames\": %d, \"fps\": %.6f}\n", p.frameCount(), p.fps());
+        return 0;
+    }
     QElapsedTimer t;
     t.start();
     ScrubDecoder d;
