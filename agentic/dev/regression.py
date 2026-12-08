@@ -192,6 +192,7 @@ def main():
         'steadyrender': ('self', [os.path.join(TT, 'steadyrender.py'), '--out', '{out}', '--skip-speed'], {}, ('ALONE',)),
         'steadyapp':  ('self', [os.path.join(CT, 'fix-steady', 'steadyapp.py')], {}, ()),
         'cutexport':  ('self', [os.path.join(TT, 'cutexport.py'), '--out', '{out}'], {}, ('ALONE',)),
+        'rollingsizes': ('self', [os.path.join(TT, 'rollingsizes.py'), '--out', '{out}'], {}, ()),
         'sizewords':  ('self', [os.path.join(TT, 'sizewords.py'), '--out', '{out}'], {}, ()),
         'logtimes':   ('self', [os.path.join(TT, 'logtimes.py'), '--out', '{out}'], {}, ()),
     }

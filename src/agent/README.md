@@ -2677,3 +2677,13 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    the list's clear height (its height less `bottomMargin`, the band's height whether it shows or not, so cards never
    resize as the band comes and goes) and the shot card fits from it. Check: `shotcard.py` "band" at 1512x945 and
    1000x620 (before the fix: the row's top at the band's top, 811 / 486; after: 26 px above it).
+5. **Rolling shutter at small frame sizes.** The read-out of the synthetic rolling take (scripted 0.6 frame) measured
+   0.36 at 960x540, 0.40 at 1024x576, 0.50 at 1280x720 and 0.58 at 1920x1080. Not the analysis size (256 or 512 wide,
+   128 to 512: the same), not the motion's size (half or double the tremor: the same): the synthetic scene's flat ramp
+   covers the top 43 % of a 540-row frame against 21 % of a 1080-row one, so the top blocks' shift is that of their few
+   textured rows near the middle and the lean (bottom minus top) is under-read. The fit now uses the speed of the four
+   blocks that measure the lean (their own under-reading of large shifts cancels): 0.36 / 0.40 / 0.52 / 0.60. A
+   texture-weighted row distance was tried and over-read at full size (0.67), so it is not used. Bound: an under-read
+   read-out corrects less, never the wrong way: the lean left after steadying, corrected against not, is 0.124 % against
+   0.329 % at 1024x576, 0.073 % against 0.311 % at 1280x720, 0.056 % against 0.258 % at 1920x1080 (960x540 is not
+   steadied by the native exporter: its height is not a multiple of 8). Check: `tooltests/rollingsizes.py`.

@@ -196,7 +196,7 @@ def _measure_batch(frames, prev, win, bwin, w, h, start):
     g = np.einsum('nhwc,c->nhw', frames, lum, dtype=np.float32)
     if prev is not None:
         g = np.concatenate([np.einsum('hwc,c->hw', prev, lum, dtype=np.float32)[None], g])
-    out = np.zeros((0, 4))
+    out = np.zeros((0, 5))
     if len(g) >= 2:
         gm = g - g.mean(axis=(1, 2), keepdims=True)
         a, b = gm[:-1], gm[1:]
@@ -217,7 +217,12 @@ def _measure_batch(frames, prev, win, bwin, w, h, start):
         # [steadyrender] rolling shutter: the bottom half's horizontal shift minus the top half's, without the part a
         # roll explains (r1, from the vertical shifts of the left / right halves): part of the width
         skew = ((dbl + dbr) - (dtl + dtr)) / 2.0 + r1 * (h / 2.0)
-        out = np.stack([np.where(bad, 0, mx / w), np.where(bad, 0, my / h), np.where(bad, 0, roll), np.where(bad, 0, skew / w)], axis=1)
+        # the same four blocks' mean sideways shift: the read-out is fitted against the speed measured by the blocks
+        # that measure the lean, so what the windowed blocks under-read is under-read in both and cancels in the ratio
+        # (README 32.5: 0.58 -> 0.60 at full size; a flat top half still under-reads the lean)
+        bmx = (dtl + dtr + dbl + dbr) / 4.0
+        out = np.stack([np.where(bad, 0, mx / w), np.where(bad, 0, my / h), np.where(bad, 0, roll), np.where(bad, 0, skew / w),
+                        np.where(bad, 0, bmx / w)], axis=1)
     sel = [i for i in range(len(frames)) if (start + i) % PROFILE_STEP == 0]
     gp = g[-len(frames):][sel]
     e = np.abs(np.diff(gp, axis=2, append=gp[:, :, -1:])) + np.abs(np.diff(gp, axis=1, append=gp[:, -1:, :]))
@@ -243,11 +248,12 @@ def measure(path, fps, w=ANALYSIS_W, h=None, hw=True, batch=96, workers=4):
             prev = fr[-1].copy()
             start += len(fr)
         res = [f.result() for f in futs]
-    mot = np.concatenate([r[0] for r in res]) if res else np.zeros((0, 4))
+    mot = np.concatenate([r[0] for r in res]) if res else np.zeros((0, 5))
     path_ = np.concatenate([np.zeros((1, 3)), np.cumsum(mot[:, :3], axis=0)])
     prof_skew = np.concatenate([[0.0], mot[:, 3]]) if len(mot) else np.zeros(1)
+    prof_bx = np.concatenate([[0.0], np.cumsum(mot[:, 4])]) if len(mot) else np.zeros(1)
     cat = lambda i, c: np.concatenate([r[1][i] for r in res]).astype(np.float16) if res else np.zeros((0, c), np.float16)
-    prof = {'cols': cat(0, w), 'rows': cat(1, h), 'skinCols': cat(2, w), 'skinRows': cat(3, h), 'skew': prof_skew}
+    prof = {'cols': cat(0, w), 'rows': cat(1, h), 'skinCols': cat(2, w), 'skinRows': cat(3, h), 'skew': prof_skew, 'blockX': prof_bx}
     return path_.astype(np.float64), prof, (w, h)
 
 
@@ -315,12 +321,15 @@ def velocity(x):
     return np.fft.irfft(1j * w * np.fft.rfft(r), N)[:n] + lin[0]
 
 
-def readout(P, skew):
+def readout(P, skew, block_x=None):
+    """The read-out time T (part of a frame) from the lean (SKEW) against the sideways acceleration: of BLOCK_X (the
+    path of the four blocks that measure the lean, the same under-reading in both) when given, else of the camera path."""
     skew = np.asarray(skew, np.float64)
-    n = min(len(P), len(skew))
+    x = np.asarray(block_x if block_x is not None and len(block_x) >= len(P) else P[:, 0], np.float64)
+    n = min(len(P), len(skew), len(x))
     if n < 12:
         return {'readout': 0.0, 'r': 0.0, 'used': False, 'why': 'too short'}
-    v = velocity(P[:n, 0])
+    v = velocity(x[:n])
     a = np.diff(v, prepend=v[0])[3:n - 3]
     q = skew[3:n - 3]
     m = np.isfinite(q) & np.isfinite(a)
@@ -540,7 +549,7 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     ah = int(round(aw * (pr['height'] or 9) / (pr['width'] or 16) / 2)) * 2
     P, prof, (w, h) = measure(path_in, fps, aw, ah, hw=hw)
     t2 = time.time()
-    rsh = readout(P, prof['skew'])
+    rsh = readout(P, prof['skew'], prof.get('blockX'))
     if rsh['used']:
         # the roll was measured as the mean of two estimates, one of which (the bottom half's sideways shift) also sees
         # the rolling-shutter lean: take that share out, or the plan would turn half the lean into a roll correction
