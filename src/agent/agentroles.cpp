@@ -58,7 +58,9 @@ const QStringList &AgentRoles::chatTools()
         // [deliver] the size card (the choice itself, deliver.choose, is the artist's click), a look like a reference
         // picture (offered; looks.use_matched is the artist's click), the background preparation of a chosen look
         QStringLiteral("deliver.sizes"), QStringLiteral("deliver.compare"), QStringLiteral("deliver.listen"), QStringLiteral("looks.match_photo"),
-        QStringLiteral("prerender.state"), QStringLiteral("prerender.pause"), QStringLiteral("prerender.stop")};
+        QStringLiteral("prerender.state"), QStringLiteral("prerender.pause"), QStringLiteral("prerender.stop"),
+        // [J4] what the app keeps of its own work and how much room it takes; clearing it now
+        QStringLiteral("scratch.state"), QStringLiteral("scratch.clean")};
     return t;
 }
 

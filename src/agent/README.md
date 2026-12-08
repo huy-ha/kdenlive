@@ -2533,3 +2533,26 @@ player (`ScrubSource::setPosition` marks the same "moving a viewer" time as the 
 as `viewerMovedMsAgo`). Checks: `tooltests/deliver.py`, `cardtests-fix/fix-deliver/sizecard.py` (the window and the
 one card click from `cardtests-fix/chatwin.py`), `fix-shot/shotcard.py` (a strip drag holds the preparation); both
 deliver checks are in the regression list.
+
+## 29. Review fixes: cards that fit, graded crops, safe titles, the app's own scratch (integration)
+
+- **The shot card fits.** `CardFrame.viewHeight` / `frameChrome` give a card the conversation's visible height; the
+  shot card sizes its picture so picture, strip and controls stay inside it with the "Latest" band clear, at any window
+  size (`fix-shot/shotcard.py`: 1512 x 945 and 1000 x 620).
+- **The crop card is graded.** `steady.plan` adds the shot's current look (`currentLookOfTake`, tools_shot.cpp) to the
+  card; its scrub player and frames show the take through it (`shotcard.py`, crop section).
+- **A time asked before a take opens.** `ScrubSource::setSeconds` keeps the time until the take's own rate is known
+  (it used 25 fps before, so a card opened at a time landed on the wrong frame for other rates).
+- **Titles with , ; [ ] ' :** never reach a filter string: every file named inside one (LUTs, sendcmd scripts) goes
+  through `agentic/autoedit/filterpath.py` (a plain-named copy in a neutral cache when the path is not plain), in
+  render.py (the older ffmpeg path) and fastexport.py. Check: `tooltests/filtertitles.py` (a film titled
+  "Picnic, day 1; [lake] 'swim': two", every engine).
+- **The app's own scratch (J4).** `agentic/autoedit/scratch.py`: comparisons and size trials, sound versions to listen
+  to, the exporter's work files, pieces prepared in the background, the exporter's small copies; cleaned by itself every
+  30 minutes when idle (not during an export or while a viewer moves) down to a budget (KDL_SCRATCH_BUDGET_GB, 15),
+  the oldest first, and anything past 14 days; never an export, never an entry with `.keep` or named in
+  `<jobs>/keep.json`, never one touched in the last 10 minutes. `scratch.state` says it in one sentence;
+  `scratch.clean` clears now. Check: `tooltests/scratchclean.py` (offline and in the app).
+- **The agent suite's fixture** writes `clips.json` (the export, sizes and photo match read it), a warm reference
+  picture into KDL_PICTURES and two exports into KDL_EXPORT_ROOT, all made on the fly; the regression runner starts the
+  suite's instance with those folders (and KDL_EXPORT_JOBS) inside the check's own folder.

@@ -319,6 +319,10 @@ Rectangle {
     // inView: some of the card is inside the conversation's viewport (a delegate in the list's cache buffer is visible
     // but off screen). Cards gate their periodic animations on it (perf-3). Pinned cards and previews count as in view.
     property Item _cfView: null
+    // the conversation's visible height and what the card's frame takes around its body: a card whose body must be seen
+    // whole (a picture with its controls) sizes itself from these (0 = not in a conversation)
+    readonly property real viewHeight: _cfView ? _cfView.height : 0
+    readonly property real frameChrome: (showHeader ? bar.height : 0) + 2 * bodyPadding
     readonly property bool inView: {
         if (!visible) return false
         var v = _cfView

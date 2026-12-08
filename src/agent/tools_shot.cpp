@@ -119,6 +119,17 @@ void currentLookOfShot(const QString &binId, const ToolContext &ctx, const std::
     });
 }
 
+/** [steady] the current look of a take named by its camera file (its shot in the open document), or {} */
+void currentLookOfTake(const QString &path, const ToolContext &ctx, const std::function<void(const QJsonObject &grade)> &done)
+{
+    const Shot s = findShot(path);
+    if (s.binId.isEmpty()) {
+        done(QJsonObject());
+        return;
+    }
+    currentLookOfShot(s.binId, ctx, done);
+}
+
 void registerShotTools()
 {
     addAsync(QStringLiteral("shot.show"), ToolSpec::View,

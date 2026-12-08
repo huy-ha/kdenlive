@@ -84,6 +84,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorsci as cs  # noqa: E402
 import render as R  # noqa: E402
+from filterpath import fpath  # noqa: E402  (no artist-named folder inside a filter string)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_QUALITY = R.HEVC_Q
@@ -345,7 +346,7 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         cmd = os.path.join(cmdd, 'steady_%s.cmd' % hashlib.sha1(script.encode()).hexdigest()[:12])
         with open(cmd, 'w') as f:
             f.write(script)
-        steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, ss))
+        steady = 'sendcmd=f=%s,%s' % (fpath(cmd).replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, ss))
     p.steady = bool(steady)
     p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, bool(dn),
                               'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
@@ -406,7 +407,7 @@ def _bake(p, work, cache):
 def _ffmpeg_graph(p, luts, work):
     """The full ffmpeg graph render.py would run for this clip (sendcmd file for a varying white balance)."""
     if len(luts) == 1:
-        lp = 'lut3d=file=%s:interp=tetrahedral' % luts[0]
+        lp = 'lut3d=file=%s:interp=tetrahedral' % fpath(luts[0])
     else:
         cmds = os.path.join(work, 'wb_%s.cmd' % hashlib.sha1(json.dumps(p.weights).encode()).hexdigest()[:10])
         with open(cmds, 'w') as f:
@@ -415,7 +416,7 @@ def _ffmpeg_graph(p, luts, work):
         nn = len(luts)
         lp = 'split=%d%s;' % (nn, ''.join('[w%d]' % k for k in range(nn)))
         for k in range(nn):
-            lp += '[w%d]%slut3d=file=%s:interp=tetrahedral[x%d];' % (k, ('sendcmd=f=%s,' % cmds) if k == 0 else '', luts[k], k)
+            lp += '[w%d]%slut3d=file=%s:interp=tetrahedral[x%d];' % (k, ('sendcmd=f=%s,' % fpath(cmds)) if k == 0 else '', fpath(luts[k]), k)
         lp += ''.join('[x%d]' % k for k in range(nn)) + "mix@wb=inputs=%d:weights='%s'" % (nn, ' '.join(['1'] + ['0'] * (nn - 1)))
     chain = p.chain.replace('lut3d=file=LUTPLACEHOLDER:interp=tetrahedral', lp)
     if getattr(p, 'out_size', None) and tuple(p.out_size) != tuple(p.canvas):

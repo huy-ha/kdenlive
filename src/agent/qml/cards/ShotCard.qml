@@ -31,9 +31,15 @@ CardFrame {
             id: player
             objectName: "shotPlayer"
             Layout.fillWidth: true
-            // the picture as wide as the card allows, never taller than a laptop's conversation leaves room for
+            // the picture as wide as the card allows, and the whole card (picture, strip, controls) inside the visible
+            // conversation at any window size: the "Latest" band over the list's foot and a breath of margin kept clear
             readonly property real picW: Math.min(width, 640 * 16 / 9)
-            Layout.preferredHeight: Math.round(picW * 9 / 16) + stripHeight + 6
+            readonly property real room: card.viewHeight > 0
+                ? card.viewHeight - card.frameChrome - shCtl.implicitHeight - parent.spacing
+                  - (Theme.controlHeight + 2 * Theme.space2) - Theme.space4 - stripHeight - 6
+                : 1e6
+            readonly property real picH: Math.max(Theme.controlHeight * 2, Math.min(Math.round(picW * 9 / 16), Math.floor(room)))
+            Layout.preferredHeight: picH + stripHeight + 6
             source: card.payload.source || ""
             lut: card.shLut
             pixelAspect: card.payload.pixelAspect || 1
@@ -42,6 +48,7 @@ CardFrame {
         }
 
         RowLayout {
+            id: shCtl
             Layout.fillWidth: true
             spacing: Theme.space3
             UiText {

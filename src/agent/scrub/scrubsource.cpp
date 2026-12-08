@@ -503,6 +503,11 @@ void ScrubSource::openProxy(const QString &proxy)
                 m_ow = ow;
                 m_oh = oh;
                 m_status = QStringLiteral("ready");
+                if (m_pendingSeconds >= 0 && m_fps > 0) {
+                    m_position = qBound(0, int(qRound64(m_pendingSeconds * m_fps)), qMax(0, m_frames - 1));
+                    m_pendingSeconds = -1;
+                    Q_EMIT positionChanged();
+                }
                 Q_EMIT openedChanged();
                 Q_EMIT statusChanged();
                 if (m_position >= m_frames) {
@@ -546,6 +551,9 @@ void ScrubSource::setPosition(int f)
 
 void ScrubSource::setSeconds(double s)
 {
+    if (m_fps <= 0) {
+        m_pendingSeconds = s; // the frame number needs the take's own rate: kept until it opens
+    }
     setPosition(int(qRound64(s * (m_fps > 0 ? m_fps : 25.0))));
 }
 

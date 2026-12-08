@@ -194,6 +194,7 @@ private:
     QString m_source, m_proxy, m_status = QStringLiteral("none");
     int m_position = 0, m_shown = -1, m_frames = 0, m_w = 0, m_h = 0, m_ow = 0, m_oh = 0;
     double m_fps = 0;
+    double m_pendingSeconds = -1; // a time asked before the take was open (its rate unknown): applied when it opens
     bool m_exactShown = false;
     int m_exactWidth = 1920;
     int m_restMs = 180;

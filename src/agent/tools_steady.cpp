@@ -28,6 +28,8 @@
 
 namespace AgentTools {
 
+void currentLookOfTake(const QString &path, const ToolContext &ctx, const std::function<void(const QJsonObject &grade)> &done); // tools_shot.cpp
+
 namespace {
 QString s_lastArtistText; // the artist's latest message (steady.use takes the artist's word only)
 
@@ -234,16 +236,16 @@ void registerSteadyTools()
                        "rendered. Returns the card id and the plan's numbers."),
         TR::obj({{QStringLiteral("take"), TR::str(QStringLiteral("file path or footage clip id"))}, {QStringLiteral("maxCrop"), TR::num()}},
                 {QStringLiteral("take")}),
-        [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+        [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
             const QString take = resolveTake(args);
             if (take.isEmpty()) {
                 reply.fail(QStringLiteral("that take was not found"));
                 return;
             }
             const double asked = args.value(QLatin1String("maxCrop")).toDouble(-1);
-            allowedCrop(take, [reply, take, asked](double allowed, bool off, const QString &from) {
+            allowedCrop(take, [reply, take, asked, ctx](double allowed, bool off, const QString &from) {
                 const double X = asked >= 0 ? asked : allowed;
-                runSteady({QStringLiteral("plan"), take, QStringLiteral("--max-crop"), QString::number(X)}, [reply, take, X, off, from](const QJsonObject &r, const QString &e) {
+                runSteady({QStringLiteral("plan"), take, QStringLiteral("--max-crop"), QString::number(X)}, [reply, take, X, off, from, ctx](const QJsonObject &r, const QString &e) {
                     if (!e.isEmpty()) {
                         reply.fail(e);
                         return;
@@ -290,6 +292,12 @@ void registerSteadyTools()
                                         {QStringLiteral("surveyText"), surveySentence(sv)},
                                         {QStringLiteral("plan"), r.toVariantMap()}};
                     const QString cardId = ChatController::self()->postCard(QStringLiteral("steady-crop"), payload);
+                    // the take through the shot's current look (as the shot card shows it), not ungraded
+                    currentLookOfTake(take, ctx, [cardId](const QJsonObject &grade) {
+                        if (!grade.isEmpty() && ChatController::self()) {
+                            ChatController::self()->updateCard(cardId, QVariantMap{{QStringLiteral("grade"), grade.toVariantMap()}});
+                        }
+                    });
                     QJsonObject out = r;
                     out.remove(QStringLiteral("marks"));
                     out.insert(QStringLiteral("marks"), r.value(QLatin1String("marks")).toArray().size());

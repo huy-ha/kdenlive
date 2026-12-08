@@ -93,13 +93,74 @@ def ensure_library(out):
             os.makedirs(d, exist_ok=True)
             subprocess.run([ff, "-y", "-loglevel", "error", "-i", path, "-vf", "fps=1,scale=480:270", "-start_number", "0", "-q:v", "5",
                             os.path.join(d, "%05d.jpg")], check=True)
-        clips.append({"id": cid, "name": os.path.basename(path), "path": path, "shoot": SHOOTS[i][0], "frames": {"step_s": 1.0},
+        clips.append({"id": cid, "name": os.path.basename(path), "path": path, "shoot": SHOOTS[i][0],
+                      "frames": {"step_s": 1.0, "dir": os.path.join("frames_log", cid), "count": len(os.listdir(d))},
                       "display": {"squeeze_applied": 1.0}})
     lib = os.path.join(out, "library.json")
     if not os.path.exists(lib):
         with open(lib, "w") as f:
             json.dump({"name": LIBRARY, "synthetic": True, "clips": clips}, f, indent=1)
+    write_clips_json(out, clips)
+    ensure_deliver_material(out)
     return out
+
+
+def _probe(path):
+    ffp = os.path.join(os.path.dirname(ffmpeg()), "ffprobe")
+    r = subprocess.run([ffp if os.path.exists(ffp) else "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=width,height,r_frame_rate:format=duration", "-of", "json", path], capture_output=True, text=True)
+    j = json.loads(r.stdout or "{}")
+    st = (j.get("streams") or [{}])[0]
+    num, den = (st.get("r_frame_rate") or "24000/1001").split("/")
+    return float((j.get("format") or {}).get("duration") or 0), float(num) / float(den or 1), st.get("width") or 640, st.get("height") or 360
+
+
+def write_clips_json(out, clips):
+    """The footage analysis the export, the size ladder and the reference-picture match read (clips.json, as the ingest
+    writes it): without it they answer "your footage is not ready yet". Facts from the synthetic files themselves."""
+    path = os.path.join(out, "clips.json")
+    if os.path.exists(path):
+        return
+    rows = []
+    for c in clips:
+        dur, fps, w, h = _probe(c["path"])
+        d = os.path.join(out, "frames_log", c["id"])
+        rows.append({"clip": c["id"], "file": os.path.basename(c["path"]), "source_path": c["path"], "frames_log_dir": d,
+                     "n_cached_frames": len(os.listdir(d)) if os.path.isdir(d) else 0, "duration_s": round(dur, 3), "fps": round(fps, 3),
+                     "width": w, "height": h, "creation_time_utc_container": None, "camera_local_time": None, "camera_model": None,
+                     "camera_settings_at_start": {"gamma": "unknown", "awb_mode": None}, "camera_settings_changed_during_clip": [],
+                     "lens_reports_aperture": False})
+    with open(path, "w") as f:
+        json.dump(rows, f, indent=1)
+
+
+def ensure_deliver_material(out):
+    """[deliver] what the deliver probes need, made on the fly into the folders the instance was started with: a warm
+    reference picture in KDL_PICTURES ("my warm reference photo") and two exports of one shot at different sizes in
+    KDL_EXPORT_ROOT ("remove the bigger export" names the candidates). Nothing when those are not set."""
+    ff = ffmpeg()
+    pics = os.environ.get("KDL_PICTURES")
+    if pics:
+        os.makedirs(pics, exist_ok=True)
+        ref = os.path.join(pics, "warm reference.jpg")
+        if not os.path.exists(ref):
+            # a moment of the first picnic shot with a known warm, slightly contrasty change (a look can be fitted to it)
+            first = sorted(x for x in os.listdir(out) if x.startswith(SHOOTS[0][0] + " 01") and x.endswith(".mp4"))[0]
+            subprocess.run([ff, "-y", "-loglevel", "error", "-ss", "2", "-i", os.path.join(out, first), "-frames:v", "1",
+                            "-vf", "colorbalance=rm=0.06:gm=0.02:bm=-0.06:bh=-0.04", "-q:v", "3", ref], check=True)
+    root = os.environ.get("KDL_EXPORT_ROOT")
+    if root:
+        # <root>/<film>/<For keeping|For sending>/.export/state.json, as export.py leaves them
+        for place, name, size, rate in (("For keeping", "Picnic first shot.mp4", "1280x720", "6M"),
+                                        ("For sending", "Picnic first shot.mp4", "640x360", "1M")):
+            d = os.path.join(root, SHOOTS[0][0], place)
+            os.makedirs(os.path.join(d, ".export"), exist_ok=True)
+            p = os.path.join(d, name)
+            if not os.path.exists(p):
+                subprocess.run([ff, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=%s:rate=24" % size, "-t", "3",
+                                "-c:v", "libx264", "-preset", "ultrafast", "-b:v", rate, "-pix_fmt", "yuv420p", p], check=True)
+            with open(os.path.join(d, ".export", "state.json"), "w") as f:
+                json.dump({"state": "done", "done": {"shot1": {"path": p, "ok": True, "sound": "the camera's sound"}}}, f)
 
 
 def caption(ed):

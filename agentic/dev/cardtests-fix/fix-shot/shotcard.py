@@ -36,6 +36,7 @@ from chatwin import size_window  # noqa: E402
 
 kit_instance.RUN_DEV = os.path.join(TREE, 'agentic', 'run-dev.sh')
 FAILS = []
+NUM = {}
 COUNT = [0]
 FILEWORDS = re.compile(r'\.(mov|mp4|mxf|wav|m4a)\b|/|\bA00\d_', re.I)
 
@@ -90,7 +91,8 @@ def main():
     work = scratch_dir('fix-shot')
     shutil.rmtree(os.path.join(work, 'scrub'), ignore_errors=True)
     # KDL_LONGTASK_AFTER_MS: the proxies of short synthetic takes are made in seconds; the task shows after 1 s here
-    env = {'KDL_SCRUB_CACHE': os.path.join(work, 'scrub'), 'KDL_LONGTASK_AFTER_MS': '1000'}
+    env = {'KDL_SCRUB_CACHE': os.path.join(work, 'scrub'), 'KDL_LONGTASK_AFTER_MS': '1000',
+           'KDL_STEADY_CACHE': os.path.join(work, 'steady'), 'KDL_ARTIST_PREFS': os.path.join(work, 'prefs.json')}
     os.environ.update(env)
     inst = Instance('fix-shot')
     try:
@@ -108,6 +110,7 @@ def main():
     finally:
         if not a.keep:
             inst.stop()
+    print('numbers: ' + json.dumps(NUM))
     print('\n%d checks, %d failed%s' % (COUNT[0], len(FAILS), (': ' + ', '.join(FAILS)) if FAILS else ''))
     return 1 if FAILS else 0
 
@@ -143,6 +146,23 @@ def run(chat, shots):
         os.makedirs(shots, exist_ok=True)
         chat.shot_card(cid, os.path.join(shots, 'shot-card.png'))
 
+    # ---------------------------------------------------------------- fit: the whole card inside the conversation
+    for (w, h) in ((1512, 945), (1000, 620)):
+        size_window(chat.inst, w, h)
+        chat.ensure_visible(cid)
+        time.sleep(0.8)
+        root = (chat.card_items(cid) or [None])[0]
+        vp = chat.viewport()
+        bands = [x for x in chat.find(name='jumpBand') if x.get('visible', True)]
+        foot = bands[0]['y'] if bands else vp['y'] + vp['h']
+        strip = items(chat, cid, 'scrubStrip')
+        ok = bool(root and strip) and root['h'] <= foot - vp['y'] and strip[0]['y'] >= vp['y'] and strip[0]['y'] + strip[0]['h'] <= foot
+        check('fit: at %d x %d the whole shot card (picture, strip, controls) fits the visible conversation, the strip in view' % (w, h),
+              ok, (root and root['h'], foot - vp['y'], strip and (strip[0]['y'], strip[0]['h']), vp))
+        NUM['card_h_%dx%d' % (w, h)] = root and root['h']
+        NUM['room_h_%dx%d' % (w, h)] = foot - vp['y']
+    size_window(chat.inst, 1512, 945)
+
     # ---------------------------------------------------------------- look
     chat.tool('grade.set', {'clipId': clip['id'], 'grade': {'exposure': 0.5, 'saturation': 1.2}}, actor='user')
     time.sleep(1.0)
@@ -154,6 +174,22 @@ def run(chat, shots):
     chat.ensure_visible(c2)
     lut = wait_for(lambda: chat.card_eval(c2, 'card.shLut !== null'), 20)
     check('look: the player grades the picture through the look\'s LUT', bool(lut))
+
+    # ---------------------------------------------------------------- crop card: the take through the shot's look
+    take = p2.get('source') or ''
+    rc = chat.tool('steady.plan', {'take': take, 'maxCrop': 3}, actor='user', timeout=300) if take else {}
+    cc = rc.get('cardId')
+    gc = wait_for(lambda: (payload(chat, cc).get('grade') or None) if cc else None, 20)
+    check('crop: the crop card carries the shot\'s current look', bool(gc) and abs((gc or {}).get('exposure', 0) - 0.5) < 1e-6, gc)
+    if cc:
+        chat.ensure_visible(cc)
+        lc = wait_for(lambda: chat.card_eval(cc, 'card.scLut !== null'), 20)
+        check('crop: the crop card\'s picture is graded through that look (not the take as shot)', bool(lc))
+        if shots:
+            wait_for(lambda: chat.card_eval(cc, 'card.scPlayer.engine.ready'), 30)
+            time.sleep(1.0)
+            chat.shot_card(cc, os.path.join(shots, 'crop-card-graded.png'))
+    chat.ensure_visible(c2)
 
     # ---------------------------------------------------------------- drag
     wait_for(lambda: chat.card_eval(c2, 'card.shPlayer.engine.ready'), 60, 0.5)

@@ -55,12 +55,16 @@ CHECKS = {
     'scenario':       ('sock', [os.path.join(TT, 'scenario.py')], {}, ()),
     'steadycolour':   ('sock', [os.path.join(TT, 'steadycolour.py')], {}, ()),
     'words':          ('sock', [os.path.join(TT, 'words.py')], {}, ()),
+    'scratchclean':   ('sock', [os.path.join(TT, 'scratchclean.py')],
+                       {'KDL_EXPORT_JOBS': '{out}/jobs', 'KDL_EXPORT_ROOT': '{out}/movies', 'KDL_EXPORT_WORK': '{out}/work',
+                        'KDL_PRERENDER': '{out}/pre', 'KDL_FILTER_CACHE': '{out}/fc', 'KDL_SCRATCH_BUDGET_GB': '0.15'}, ()),
     'crashkeep':      ('self', [os.path.join(TT, 'crashkeep.py'), '--instance', 'rg-crashkeep', '--out', '{out}'], {}, ()),
     # ---- tool checks without the application
     'duettheme':      ('self', [os.path.join(TT, 'duettheme.py'), '--out', '{out}'], {}, ()),
     'exportclips':    ('self', [os.path.join(TT, 'exportclips.py'), '--out', '{out}'], {}, ()),
     'recipe':         ('self', [os.path.join(TT, 'recipe.py'), '--out', '{out}'], {}, ()),
     'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
+    'filtertitles':   ('self', [os.path.join(TT, 'filtertitles.py'), '--out', '{out}'], {}, ()),
     # ---- card checks (real input on synthetic media; each starts its own instance through the kit)
     'audiofix':       ('self', [os.path.join(CT, 'fix-audio', 'audiofix.py')], {}, ()),
     'checksfix':      ('self', [os.path.join(CT, 'fix-checks', 'checksfix.py')], {}, ()),
@@ -83,7 +87,10 @@ CHECKS = {
     'restored_ids':   ('self', [os.path.join(CT, 'fix-versions', 'restored_ids.py')], {}, ('SERIAL',)),
 }
 # the agent suite's dev split (real chat agent, scripted editor): only with --agent
-AGENT = ('sock', [os.path.join(HERE, 'agenttests', 'run.py'), '--split', 'dev'], {}, ('STANDIN',))
+AGENT = ('sock', [os.path.join(HERE, 'agenttests', 'run.py'), '--split', 'dev'],
+         # the deliver probes: a reference picture, exports to name, the background preparation, all in the check's folder
+         {'KDL_PICTURES': '{out}/pictures', 'KDL_EXPORT_ROOT': '{out}/movies', 'KDL_PRERENDER': '{out}/pre',
+          'KDL_TRASH_DIR': '{out}/trash', 'KDL_EXPORT_JOBS': '{out}/exportjobs'}, ('STANDIN',))
 
 
 def instance_env(name, extra, flags, out):

@@ -883,6 +883,64 @@ void prerenderLookChosen()
     }
 }
 
+
+// ---- J4: the app's own scratch, cleaned by itself under a budget (agentic/autoedit/scratch.py)
+
+QStringList scratchArgs(const QString &cmd)
+{
+    QStringList a{QStringLiteral("-u"), AgenticPaths::autoeditDir() + QStringLiteral("/scratch.py"), cmd, QStringLiteral("--jobs"), exportJobsDir(),
+                  QStringLiteral("--movies"), exportMoviesDir()};
+    const QString lib = agenticLibraryRoot();
+    if (!lib.isEmpty()) {
+        a << QStringLiteral("--library") << lib;
+    }
+    return a;
+}
+
+QJsonObject runScratchNow(const QString &cmd)
+{
+    QProcess p;
+    p.setProcessEnvironment(environment());
+    p.start(AgenticPaths::python(), scratchArgs(cmd));
+    if (!p.waitForFinished(60000)) {
+        p.kill();
+        return QJsonObject{{QStringLiteral("line"), QStringLiteral("I could not look at my own work files just now.")}};
+    }
+    const QList<QByteArray> lines = p.readAllStandardOutput().trimmed().split('\n');
+    return QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+}
+
+/** the cleaning by itself: every 30 minutes (KDL_SCRATCH_EVERY_MS), never while an export runs or the artist moves a viewer */
+void startScratchTimer()
+{
+    static QTimer *t = nullptr;
+    if (t) {
+        return;
+    }
+    t = new QTimer(qApp);
+    const int every = qEnvironmentVariableIntValue("KDL_SCRATCH_EVERY_MS");
+    t->setInterval(every > 0 ? every : 30 * 60 * 1000);
+    QObject::connect(t, &QTimer::timeout, qApp, []() {
+        if (anExportRuns() || QDateTime::currentMSecsSinceEpoch() - agenticLastSeekMs() < 10000) {
+            return;
+        }
+        auto *proc = new QProcess(qApp);
+        proc->setProcessEnvironment(environment());
+        QObject::connect(proc, &QProcess::finished, qApp, [proc]() {
+            const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
+            const QJsonObject r = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+            proc->deleteLater();
+            if (!r.value(QLatin1String("removed")).toArray().isEmpty()) {
+                TraceRecorder::self()->record(QStringLiteral("scratch.cleaned"),
+                                              QJsonObject{{QStringLiteral("items"), r.value(QLatin1String("removed")).toArray().size()},
+                                                          {QStringLiteral("freed"), r.value(QLatin1String("freed_bytes"))}});
+            }
+        });
+        proc->start(AgenticPaths::python(), scratchArgs(QStringLiteral("clean")));
+    });
+    t->start();
+}
+
 void registerDeliverTools()
 {
     const QJsonObject shotArgs{{QStringLiteral("clipIds"), TR::array(TR::str(), QStringLiteral("the shot(s): bin ids or library clip ids"))},
@@ -945,6 +1003,18 @@ void registerDeliverTools()
              QStringLiteral("The artist's click on the reference-picture card: keep the fitted look in the film's looks and give it to those "
                             "shots (one undo step)."),
              TR::obj({{QStringLiteral("cardId"), TR::str()}}, {QStringLiteral("cardId")}), useMatched, {}, false);
+
+    startScratchTimer();
+    add(QStringLiteral("scratch.state"), ToolSpec::Read,
+        QStringLiteral("What the app keeps of its own work to be fast (comparisons and size trials, sound versions to listen to, the "
+                       "exporter's work files, pieces prepared in the background) and how much room it takes, in one sentence for the "
+                       "artist. Use for 'how much space are you using', 'what are you keeping'. Exports and what the artist chose to "
+                       "keep are never part of it."),
+        TR::obj(QJsonObject()), [](const QJsonObject &, const ToolContext &) -> QJsonObject { return runScratchNow(QStringLiteral("report")); });
+    add(QStringLiteral("scratch.clean"), ToolSpec::Read,
+        QStringLiteral("Clear the app's own work files now, the oldest first, down to its budget (it also does this by itself). Never "
+                       "an export or anything the artist chose to keep."),
+        TR::obj(QJsonObject()), [](const QJsonObject &, const ToolContext &) -> QJsonObject { return runScratchNow(QStringLiteral("clean")); });
 
     add(QStringLiteral("prerender.state"), ToolSpec::Read,
         QStringLiteral("What the background preparation of the chosen look is doing: running, paused (and why: the artist working, an "

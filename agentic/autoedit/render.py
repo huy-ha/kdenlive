@@ -40,6 +40,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorsci as cs  # noqa: E402
 import wbsteady  # noqa: E402
+from filterpath import fpath  # noqa: E402  (no artist-named folder inside a filter string)
 
 FFMPEG = '/opt/homebrew/bin/ffmpeg'
 FPS = '24000/1001'
@@ -268,7 +269,7 @@ def picture_chain(dn, crop, cw, ch, deband, lut, snippet, grain, head=True, stea
         parts.append(DEBAND)
     if steady:
         parts.append(steady)
-    chain_head = ','.join(parts) + ',' + (pre or '') + 'lut3d=file=%s:interp=tetrahedral' % lut
+    chain_head = ','.join(parts) + ',' + (pre or '') + 'lut3d=file=%s:interp=tetrahedral' % (fpath(lut) if lut and os.path.exists(lut) else lut)
     tail = 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p10le'
     if grain:
         tail += ',noise=c0s=%d:allf=t' % grain
@@ -398,7 +399,7 @@ def main():
             os.makedirs(os.path.dirname(cmd), exist_ok=True)
             with open(cmd, 'w') as fh:
                 fh.write(wbsteady.sendcmd_script(track, s['in_s'], s['out_s'] + 0.25))
-            steady = 'sendcmd=f=%s,%s' % (cmd.replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, s['in_s']))
+            steady = 'sendcmd=f=%s,%s' % (fpath(cmd).replace('\\', '/').replace(':', '\\:'), wbsteady.levels_filter(track, s['in_s']))
         chain = picture_chain(dn, crop_filter(*shown_size(c.get('source_path'), c['width'], c['height']), sq, canvas_aspect), cw, ch, deband, lut, snippet, a.grain,
                               a.headroom == 'on', steady, pre=pre)
         still_chain = (lambda t, dn=dn, sq=sq, c=c, lut=lut, snippet=snippet, deband=deband, track=track, pre=pre: picture_chain(
