@@ -5,6 +5,7 @@
 
 #include "ingestmanager.h"
 #include "agent/longtasks.h"
+#include "scrub/scrubsource.h"
 #include "tools_common.h"
 #include "agentruntime.h"
 #include "automationserver.h"
@@ -643,6 +644,18 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
         }
         p->deleteLater();
         m_proc = nullptr;
+        if (status == QProcess::NormalExit && code == 0 && qEnvironmentVariable("KDL_SCRUB_AT_ARRIVAL") != QLatin1String("0")) {
+            // [scrub] a scrub proxy per take, made in the background after arrival (README "Scrubbing"), one at a time
+            QFile lf(chat->library().value(QStringLiteral("root")).toString() + QStringLiteral("/library.json"));
+            if (lf.open(QIODevice::ReadOnly)) {
+                for (const QJsonValue &v : QJsonDocument::fromJson(lf.readAll()).object().value(QLatin1String("clips")).toArray()) {
+                    const QString path = v.toObject().value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString();
+                    if (!path.isEmpty()) {
+                        ScrubProxies::instance()->request(path, false);
+                    }
+                }
+            }
+        }
         if (status == QProcess::NormalExit && code == 0) {
             // the per-shoot contact sheets the agent finds footage with: made once now (cheap: the ingest's thumbnails)
             ToolContext sys;

@@ -327,6 +327,8 @@ void registerLookFrameTools()
                         f.insert(QStringLiteral("small"), QUrl::fromLocalFile(f.value(QLatin1String("small")).toString()).toString());
                         f.insert(QStringLiteral("pixelAspect"), squeezeOfClip(c));
                         f.insert(QStringLiteral("name"), c.value(QLatin1String("caption")).toString());
+                        // [scrub] the take itself, for the card's scrub strip (its scrub proxy is made in the background)
+                        f.insert(QStringLiteral("path"), c.value(QLatin1String("source")).toObject().value(QLatin1String("path")).toString());
                         frames.append(f);
                         frameBase.insert(clip, libraryBase(c));
                     }

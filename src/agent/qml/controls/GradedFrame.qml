@@ -12,6 +12,8 @@
 //   fillMode     Image.PreserveAspectFit (default, letterboxed on `matte`), Image.PreserveAspectCrop or Image.Stretch
 //   highlights   [recipe] null, or the photo recipe's local Highlights before the LUT: {k, const, radius (part of the
 //                long edge), eps} (recipe.hl_params; LookPicture builds it from the look's spatial.local_highlights)
+//   frameSource  [scrub] instead of `source`: a texture provider item (ScrubSource) whose frame is graded the same way;
+//                frameSize is its frame's size in pixels (ScrubSource.frameWidth / frameHeight)
 // Cheap enough for 30 on screen: one texture per frame at display size, one shared LUT texture per grade.
 import QtQuick
 import ".."
@@ -19,6 +21,10 @@ import ".."
 Item {
     id: root
     property url source
+    property Item frameSource: null
+    property size frameSize: Qt.size(0, 0)
+    readonly property real _fw: frameSource ? frameSize.width : img.implicitWidth
+    readonly property real _fh: frameSource ? frameSize.height : img.implicitHeight
     property Item lut: null
     property real wipe: 1.0
     property int overlay: 0
@@ -27,13 +33,13 @@ Item {
     property alias status: img.status
     property alias sourceSize: img.sourceSize
     readonly property bool graded: lut !== null && lut.size > 1
-    readonly property bool ready: img.status === Image.Ready
+    readonly property bool ready: frameSource ? frameSource.ready === true : img.status === Image.Ready
     property real devicePixelRatio: Screen.devicePixelRatio
     property real pixelAspect: 1.0
     property int fillMode: Image.PreserveAspectFit
     property color matte: "black"
     // display aspect of the picture (after de-squeeze); 0 until the frame is decoded
-    readonly property real frameAspect: img.implicitHeight > 0 ? img.implicitWidth * pixelAspect / img.implicitHeight : 0
+    readonly property real frameAspect: _fh > 0 ? _fw * pixelAspect / _fh : 0
     // the steady white balance of the grade (its wb_track, wbsteady.py) at this frame's source time (s); -1: none
     property var steadyTrack: null
     property real steadyTime: -1
@@ -60,13 +66,18 @@ Item {
     onWantedWidthChanged: if (wantedWidth > decodeWidth) decodeTimer.restart()
     Timer { id: decodeTimer; interval: 50; onTriggered: root.decodeWidth = Math.max(root.decodeWidth, root.wantedWidth) }
     property bool everReady: false
+    Connections {
+        target: root.frameSource
+        ignoreUnknownSignals: true
+        function onShownChanged() { if (root.frameSource.ready) root.everReady = true }
+    }
 
     implicitWidth: 320
     implicitHeight: 180
 
     Image {
         id: img
-        source: root.decodeAtShownSize && root.decodeWidth === 0 ? "" : root.source
+        source: root.frameSource || (root.decodeAtShownSize && root.decodeWidth === 0) ? "" : root.source
         asynchronous: true
         cache: true
         visible: false
@@ -97,8 +108,8 @@ Item {
         x: (root.width - width) / 2
         y: (root.height - height) / 2
         visible: root.everReady
-        property variant source: img
-        property variant lut: root.lut !== null ? root.lut : img
+        property variant source: root.frameSource ? root.frameSource : img
+        property variant lut: root.lut !== null ? root.lut : (root.frameSource ? root.frameSource : img)
         property real lutSize: root.graded ? root.lut.size : 0
         property real wipe: root.wipe
         property real overlay: root.overlay
@@ -108,13 +119,13 @@ Item {
         property real steadyR: root.steadyOffset[0]
         property real steadyB: root.steadyOffset[1]
         // [recipe] local Highlights: the radius is a part of the picture's long edge, in texture coordinates per axis
-        readonly property real khLong: Math.max(img.implicitWidth * root.pixelAspect, img.implicitHeight, 1)
+        readonly property real khLong: Math.max(root._fw * root.pixelAspect, root._fh, 1)
         property real khK: root.hasHighlights ? root.highlights.k : 0
         property real khConst: root.hasHighlights ? root.highlights["const"] : 0
-        property real khRadiusX: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, img.implicitWidth * root.pixelAspect) : 0
-        property real khRadiusY: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, img.implicitHeight) : 0
+        property real khRadiusX: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, root._fw * root.pixelAspect) : 0
+        property real khRadiusY: root.hasHighlights ? root.highlights.radius * khLong / Math.max(1, root._fh) : 0
         property real khEps: root.hasHighlights ? (root.highlights.eps || 0.003) : 0.003
-        property real khLod: root.hasHighlights ? Math.max(0, Math.log(Math.max(1, root.highlights.radius * Math.max(img.implicitWidth, img.implicitHeight) / 2)) / Math.LN2) : 0
+        property real khLod: root.hasHighlights ? Math.max(0, Math.log(Math.max(1, root.highlights.radius * Math.max(root._fw, root._fh) / 2)) / Math.LN2) : 0
         fragmentShader: "qrc:/agent/shaders/lut3d.frag.qsb"
     }
 

@@ -21,6 +21,9 @@ Instance: fix-compare (hidden). --agent also sends "show me a few looks for the 
   use      Return uses the shown look on every shot of the cut in ONE undo step; the row says In use; Edit > Undo takes
            it away and the card stops saying In use
   slash    /compare in the composer opens the card on the open cut (the instant layer, no model)
+  scrub    [scrub] the moment's take scrubs under the picture (README "Scrubbing"): its scrub proxy made in the background,
+           a real drag on the strip shows the take through the same look (the LUT), every look of the side by side view
+           scrubs with it, comma / period step a frame, M goes back to the picked moment (the full-quality frame)
   agent    (--agent) the chat agent answers "show me a few looks for the <shoot> shoot" with the card
 """
 import argparse
@@ -269,6 +272,45 @@ def sec_slash(chat, st):
     check('slash: /compare opens the card on the open cut', bool(new))
 
 
+def sec_scrub(chat, st):
+    cid = st['cid']
+    ok = wait_for(lambda: ev(chat, cid, 'card.lcScrub.status') == 'ready', 240, 0.5)
+    check('scrub: the take of the moment is ready to scrub (its proxy made in the background)', ok, ev(chat, cid, 'card.lcScrub.status'))
+    strip = [i for i in chat.card_items(cid) if i.get('name') == 'lookScrubStrip']
+    strip = [visible(chat, cid, strip[0], 56)] if strip else strip
+    strip = [i for i in chat.card_items(cid) if i.get('name') == 'lookScrubStrip']
+    if not strip:
+        check('scrub: the strip is shown', False)
+        return
+    s0 = stage_png(chat, cid, 'scrub-before.png')
+    sx, sy = strip[0]['x'], strip[0]['y'] + strip[0]['h'] / 2
+    chat.drag(sx + strip[0]['w'] * 0.05, sy, sx + strip[0]['w'] * 0.6, sy, steps=16, step_ms=16)
+    ok = wait_for(lambda: ev(chat, cid, 'card.lcScrubbing'), 5)
+    t = ev(chat, cid, 'card.lcScrubT')
+    dur = ev(chat, cid, 'card.lcScrub.duration')
+    check('scrub: a drag on the strip moves through the take', ok and abs(t - 0.6 * dur) < 0.1 * dur + 0.2, '%.2f s of %.2f' % (t or -1, dur or -1))
+    time.sleep(0.5)
+    s1 = stage_png(chat, cid, 'scrub-after.png')
+    shown = [i for i in chat.card_items(cid) if i.get('name') == 'lookScrubFrame']
+    eng = ev(chat, cid, '({shown: card.lcScrub.shownFrame, pos: card.lcScrub.position, lut: card.lcLut(card.lcShown, card.lcFrame.clip) !== null})')
+    # (the first moment's synthetic take is a still pattern: the picture itself may not change; the engine shows the frame)
+    check('scrub: the picture is the scrubbed take, through the look', shown and eng['shown'] == eng['pos'] and eng['lut'],
+          '%s; mean difference to the moment %.1f' % (eng, mean_diff(s0, s1)))
+    focus_keys(chat, cid)
+    f0 = ev(chat, cid, 'card.lcScrub.position')
+    chat.key('.')
+    f1 = ev(chat, cid, 'card.lcScrub.position')
+    chat.key(',')
+    f2 = ev(chat, cid, 'card.lcScrub.position')
+    check('scrub: period / comma step a frame', f1 == f0 + 1 and f2 == f0, '%s -> %s -> %s' % (f0, f1, f2))
+    chat.key('G')
+    grid = [i for i in chat.card_items(cid) if i.get('name') == 'lookScrubFrame']
+    check('scrub: side by side, every look scrubs together', len(grid) >= len(payload(chat, cid)['options']), '%d scrubbed pictures' % len(grid))
+    chat.key('G')
+    chat.key('M')
+    check('scrub: M goes back to the picked moment', not ev(chat, cid, 'card.lcScrubbing'))
+
+
 def sec_agent(chat, st, inst):
     lib = chat.tool('library.get', {})
     shoots = ((lib.get('groups') or {}).get('shoots') or [{}])
@@ -282,7 +324,7 @@ def sec_agent(chat, st, inst):
 def main():
     global OUT
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only', default='open,cut,lines,keys,spatial,use,slash')
+    ap.add_argument('--only', default='open,cut,lines,keys,spatial,use,slash,scrub')
     ap.add_argument('--keep', action='store_true')
     ap.add_argument('--reuse', action='store_true')
     ap.add_argument('--agent', action='store_true')
@@ -312,10 +354,10 @@ def main():
     st = {}
     try:
         for name, fn in (('open', sec_open), ('cut', sec_cut), ('lines', sec_lines), ('keys', sec_keys), ('spatial', sec_spatial), ('use', sec_use),
-                         ('slash', sec_slash), ('agent', None)):
+                         ('slash', sec_slash), ('scrub', sec_scrub), ('agent', None)):
             if name not in only:
                 continue
-            if name != 'open' and name not in ('slash', 'agent') and 'cid' not in st:
+            if name != 'open' and name not in ('slash', 'agent') and ('cid' not in st or name == 'scrub'):
                 sec_open(chat, st)
             try:
                 if name == 'agent':

@@ -21,10 +21,11 @@ from datetime import datetime
 DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memory.json')
 LEGACY = os.path.expanduser('~/Library/Application Support/kdenlive/agentic/preferences.json')
 SCHEMA = 'dailies.artist-memory'
-KNOWN = {'no_added_grain', 'photo_edits'}
-KEY = {'no_added_grain': 'grain', 'photo_edits': 'photo_edits'}
+KNOWN = {'no_added_grain', 'photo_edits', 'steady_crop'}   # steady_crop: {on, max_crop, said} (steady.py use)
+KEY = {'no_added_grain': 'grain', 'photo_edits': 'photo_edits', 'steady_crop': 'steady_crop'}
 TEXT = {('no_added_grain', True): 'No added film grain', ('no_added_grain', False): 'Film grain is welcome',
-        ('photo_edits', True): 'Looks may follow your own photo edits', ('photo_edits', False): 'Your photo edits are not read'}
+        ('photo_edits', True): 'Looks may follow your own photo edits', ('photo_edits', False): 'Your photo edits are not read',
+        ('steady_crop', True): 'Shaky shots are steadied within the crop you allow', ('steady_crop', False): 'Shots are not steadied'}
 
 
 def path():

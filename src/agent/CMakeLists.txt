@@ -41,6 +41,10 @@ set(kdenlive_SRCS
   agent/longtasks.cpp
   agent/notifier.cpp
   agent/chatwindow.cpp
+  agent/scrub/scrubdecoder.cpp
+  agent/scrub/scrubsource.cpp
+  agent/scrub/steadyplan.cpp
+  agent/tools_steady.cpp
   )
 if(APPLE)
   # [longtasks] native notifications and the Dock count

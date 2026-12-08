@@ -19,6 +19,10 @@ Item {
     property real panX: 0.5
     property real panY: 0.5
     property bool active: true
+    // [scrub] the take through the scrub engine (README "Scrubbing"): a ScrubSource shared by the card's pictures, shown
+    // instead of the cached / full frames while scrubSeconds >= 0 (the same LUT: scrubbing shows the look)
+    property Item scrubEngine: null
+    property bool scrubbing: false
     // [recipe] the clip's exposure (its grade) for the photo recipe's local Highlights; NaN: from option.grades
     property real exposure: NaN
     readonly property var highlights: {
@@ -61,7 +65,7 @@ Item {
             pixelAspect: pic.pixelAspect
             highlights: pic.highlights
             fillMode: Image.Stretch
-            visible: !full.ready
+            visible: !full.ready && !pic.scrubbing
         }
         GradedFrame {
             id: full
@@ -75,7 +79,19 @@ Item {
             // decoded (off the interface's thread) at the size shown, shared by every look through the image cache; at
             // 100 % the whole frame (the small one covers the moment until it is there)
             decodeAtShownSize: !pic.zoom
-            opacity: ready ? 1 : 0
+            opacity: ready && !pic.scrubbing ? 1 : 0
+        }
+        GradedFrame {
+            id: scrubbed
+            objectName: "lookScrubFrame"
+            anchors.fill: parent
+            visible: pic.scrubbing && pic.scrubEngine !== null
+            frameSource: visible ? pic.scrubEngine : null
+            frameSize: pic.scrubEngine ? Qt.size(pic.scrubEngine.frameWidth, pic.scrubEngine.frameHeight) : Qt.size(0, 0)
+            lut: pic.lut
+            pixelAspect: pic.pixelAspect
+            highlights: pic.highlights
+            fillMode: Image.Stretch
         }
     }
 
