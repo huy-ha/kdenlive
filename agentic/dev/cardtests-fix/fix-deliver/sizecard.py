@@ -118,6 +118,7 @@ def main():
                fresh_settings=True)
     try:
         chat = Chat(inst)
+        size_window(inst, 1512, 945)   # the laptop window the artist uses (the chat window)
         lib = library.synthetic(inst, out_dir=os.path.join(work, 'media'))
         check('footage arrived (synthetic)', bool(lib), lib)
         clips = json.load(open(os.path.join(lib, 'clips.json')))
