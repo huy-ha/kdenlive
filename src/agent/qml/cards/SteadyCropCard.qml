@@ -17,7 +17,9 @@ import "../views/grade"
 //   - the strip marks where this crop cuts into something (detail or skin-coloured pixels in the margin: marksBasis)
 //     and shades where the steadying had to give way; "Next place it cuts something" jumps between them
 //   - the worst moment and a typical one as frames to judge on; percentage and pixels lost at the delivery size
-//   - "Use this crop" / "Don't steady this" (steady.use: the artist's act). Nothing is rendered.
+//   - the crop fixed throughout, or easing out where it is calm (the same maximum; [steadyrender]): the outline's size
+//     follows it frame by frame
+//   - "Use this crop" / "Don't steady this" (steady.use: the artist's act); the export then makes the shot steadied.
 // payload (steady.plan): source, surveyDir, maxCrop, allowedFrom, off, width, height, deliveryWidth, deliveryHeight,
 //   verdict, surveyText, plan {cropUsed, gaveWay, marks, worst, typical, shakeBefore, shakeAfter}, used? {maxCrop | off}
 // Keys: Left / Right a frame (Shift: a second), Space play, Up / Down the crop by 0.5 %, N the next place it cuts
@@ -32,6 +34,7 @@ CardFrame {
     readonly property string scSource: payload.source || ""
     property real scCrop: ui && ui.crop !== undefined ? ui.crop : (payload.maxCrop !== undefined ? payload.maxCrop : 3)
     property int scView: ui && ui.view !== undefined ? ui.view : 0          // 0 kept frame, 1 audience, 2 only what is lost
+    property string scZoom: ui && ui.zoom !== undefined ? ui.zoom : (payload.zoom || "fixed")   // "fixed" | "eased"
     readonly property int scDeliveryW: payload.deliveryWidth || payload.width || 3840
     readonly property int scDeliveryH: payload.deliveryHeight || payload.height || 2160
     property string scMessage: ""
@@ -58,11 +61,12 @@ CardFrame {
         scUsing = off ? "off" : "crop"
         scMessage = ""
         var args = off ? { take: scSource, off: true, words: "Don't steady this" }
-                       : { take: scSource, maxCrop: scCrop, words: "Use this crop (" + scFmt(scCrop) + " %)" }
+                       : { take: scSource, maxCrop: scCrop, zoom: scZoom,
+                           words: "Use this crop (" + scFmt(scCrop) + " %" + (scZoom === "eased" ? ", easing out where it is calm" : "") + ")" }
         call("steady.use", args).then(function (r) {
             scUsing = ""
             scMessage = r && r.text ? r.text : ""
-            chat.updateCard(cardId, { used: off ? { off: true } : { maxCrop: scCrop } })
+            chat.updateCard(cardId, { used: off ? { off: true } : { maxCrop: scCrop, zoom: scZoom } })
             emitEvent(off ? "steady-off" : "steady-crop", { crop: scCrop })
         }, function (e) { scUsing = ""; scMessage = artistError(e, "Could not keep this choice") })
     }
@@ -78,6 +82,7 @@ CardFrame {
         id: plan
         surveyDir: payload.surveyDir || ""
         maxCrop: card.scCrop
+        zoom: card.scZoom
     }
 
     ColumnLayout {
@@ -224,7 +229,10 @@ CardFrame {
                      + " of " + card.scDeliveryH + " down (" + Math.round(card.scDeliveryH * card.scCrop / 100) + " lost). Uses "
                      + card.scFmt(plan.cropUsed) + " %"
                      + (plan.gaveWay.length ? ", gives way in " + plan.gaveWay.length + (plan.gaveWay.length === 1 ? " place" : " places") : "")
-                     + ". Shake " + plan.shakeBefore.toFixed(2) + " → " + plan.shakeAfter.toFixed(2) + " % of the frame.")
+                     + ". Shake " + plan.shakeBefore.toFixed(2) + " → " + plan.shakeAfter.toFixed(2) + " % of the frame."
+                     + (card.scZoom === "eased" && plan.keptMore > 0.05
+                        ? " Easing out, it crops " + card.scFmt(plan.cropMin) + " % where it is calmest and keeps "
+                          + card.scFmt(plan.keptMore) + " % more of the frame on average." : ""))
                   : "Measuring the take…"
             color: Theme.textPrimary
         }
@@ -235,6 +243,13 @@ CardFrame {
             color: Theme.text3
             text: "Marks: where this crop cuts into " + (plan.marksBasis.indexOf("skin") >= 0 ? "detail or skin-coloured pixels at the edge" : "detail at the edge")
                   + " (measured, no subject tracking); red: where the steadying gives way."
+        }
+
+        Segmented {
+            objectName: "steadyZoom"
+            model: ["The same crop throughout", "Ease out where it is calm"]
+            currentIndex: card.scZoom === "eased" ? 1 : 0
+            onActivated: function (i) { card.scZoom = i === 1 ? "eased" : "fixed"; card.saveUi({ zoom: card.scZoom }) }
         }
 
         Segmented {

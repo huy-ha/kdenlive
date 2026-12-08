@@ -213,7 +213,7 @@ def parse_graph(graph):
     return cfg
 
 
-KIND_WORDS = {'plain', 'glow', 'glow(full)', 'grain', 'wb', 'denoise', 'steady'}
+KIND_WORDS = {'plain', 'glow', 'glow(full)', 'grain', 'wb', 'denoise', 'steady', 'steadied'}
 
 
 def _is_kind(s):
@@ -261,6 +261,62 @@ def _lut(work, gid, g, look, head, cache):
     if out != path:
         raise ExportError('LUT naming differs from render.lut_for')
     return out
+
+
+# ------------------------------------------------------------------------------------------------- steadied [steadyrender]
+# A take with a chosen crop (steady.py's transform track, '<film>/steady/<key>.kdsteady.json') is rendered steadied by the
+# native exporter: the warp runs on the camera's 10-bit code before the grade, in the same GPU pass (Kernels.metal
+# k_warp). options['stab'] = the track's path (or the loaded dict). 'steadied' is its own kind in the speed book.
+
+STAB_FIELDS = ('cx', 'cy', 'angle', 'k', 'rs')
+
+
+def load_stab(track):
+    """The transform track as an (n, 5) array [cx, cy, angle, k, rs] (rs = 0 when the track has no rolling-shutter
+    field) plus the file's header."""
+    if isinstance(track, str):
+        with open(track) as f:
+            track = json.load(f)
+    if not isinstance(track, dict) or track.get('format') != 'kdenlive-steady-track' or int(track.get('version', 0)) != 1:
+        raise ExportError('the steadying track is not a kdenlive-steady-track version 1')
+    fields = list(track.get('fields') or STAB_FIELDS[:4])
+    fr = np.asarray(track.get('frames') or [], np.float64)
+    if fr.ndim != 2 or fr.shape[1] != len(fields) or not set(STAB_FIELDS[:4]) <= set(fields):
+        raise ExportError('the steadying track has no usable frames')
+    out = np.zeros((len(fr), 5))
+    for i, f in enumerate(STAB_FIELDS):
+        if f in fields:
+            out[:, i] = fr[:, fields.index(f)]
+    return out, track
+
+
+def stab_excess(fr, W, H):
+    """Per frame, how far (source pixels) the kept frame's corners reach outside the source picture (<= 0: inside).
+    The same mapping as k_warp: corner (u, v) -> (cx W, cy H) + R(angle) ((u - .5) k W, (v - .5) k H), then the
+    rolling-shutter term rs (v_src - .5) W on x."""
+    fr = np.asarray(fr, np.float64)
+    worst = np.full(len(fr), -np.inf)
+    for u in (0.0, 1.0):
+        for v in (0.0, 1.0):
+            dx, dy = (u - 0.5) * fr[:, 3] * W, (v - 0.5) * fr[:, 3] * H
+            c, s = np.cos(fr[:, 2]), np.sin(fr[:, 2])
+            sx = fr[:, 0] * W + c * dx - s * dy
+            sy = fr[:, 1] * H + s * dx + c * dy
+            sx = sx + fr[:, 4] * (sy / H - 0.5) * W
+            e = np.max(np.stack([-sx, sx - W, -sy, sy - H]), axis=0)
+            worst = np.maximum(worst, e)
+    return worst
+
+
+def stab_words(p):
+    """What the cards say about a steadied shot (film words)."""
+    st = getattr(p, 'stab', None)
+    if not st:
+        return ''
+    w = 'steadied, %.1f %% crop' % st['cropUsed'] if st.get('cropUsed') is not None else 'steadied'
+    if st.get('eased'):
+        w += ', easing out where it is calm'
+    return w
 
 
 class Plan:
@@ -351,6 +407,24 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, bool(dn),
                               'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
     p.canvas = (cw, ch)
+    # [steadyrender] the steadying track of this take (the artist's chosen crop)
+    p.stab = None
+    if o.get('stab'):
+        fr, hdr = load_stab(o['stab'])
+        srcd = hdr.get('source') or {}
+        if srcd.get('size') and int(srcd['size']) != os.path.getsize(source):
+            raise ExportError('the steadying was planned on another version of this camera file: plan the crop again')
+        if abs(len(fr) - info['frames']) > 1:
+            raise ExportError('the steadying track has %d frames, the take %d: plan the crop again' % (len(fr), info['frames']))
+        ex = stab_excess(fr, info['width'], info['height'])
+        if float(np.max(ex)) > 0.01:
+            raise ExportError('the steadying would show outside the picture at %.2f s: plan the crop again' % (int(np.argmax(ex)) / fps))
+        if len(fr) < info['frames']:
+            fr = np.concatenate([fr, np.repeat(fr[-1:], info['frames'] - len(fr), axis=0)])
+        p.stab = {'frames': [[round(float(x), 7) for x in r] for r in fr], 'first': 0,
+                  'cropUsed': hdr.get('cropUsed'), 'maxCrop': hdr.get('maxCrop'), 'gaveWay': hdr.get('gaveWay') or [],
+                  'eased': hdr.get('zoom') == 'eased', 'rollingShutter': bool(np.any(fr[:, 4] != 0)),
+                  'track': o['stab'] if isinstance(o['stab'], str) else None}
     # [exportspeed2] a smaller deliverable made directly from the camera file in the same GPU pass (no second pass):
     # size (w, h) scaled on the GPU (lanczos3), bitrate (bits/s; None = the quality setting), audio 'copy' | 'aac'
     sz = o.get('size')
@@ -365,6 +439,8 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         p.kind += '+denoise'
     if steady:
         p.kind += '+steady'
+    if p.stab:
+        p.kind += '+steadied'
     # which engine: metal only where it is exact (notebook E2, E10); the reasons are kept for the record
     reasons = []
     tool = native_tool()
@@ -384,6 +460,8 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         reasons.append('the chain uses a step the native path does not have')
     p.reasons = reasons
     p.engine = 'metal' if not reasons else 'ffmpeg'
+    if p.stab and p.engine != 'metal':
+        raise ExportError('this shot is steadied, and only the native exporter renders steadying: ' + '; '.join(reasons))
     if want == 'metal' and p.engine != 'metal':
         raise ExportError('the native exporter cannot run this clip: ' + '; '.join(reasons))
     p.tool = tool
@@ -451,6 +529,8 @@ def metal_config(p, luts):
         cfg['luts'] = list(luts)
     cfg.update({'src': p.source, 'ss': p.ss, 't': p.t, 'quality': p.quality / 100.0, 'weights': p.weights, 'fps': float(p.fps),
                 'glow_scale': glow_scale(p, cfg)})
+    if getattr(p, 'stab', None):
+        cfg['stab'] = {'first': p.stab['first'], 'frames': p.stab['frames']}
     if p.fast_encode:
         cfg['vt_props'] = {'PrioritizeEncodingSpeedOverQuality': True}
     if p.out_size != p.canvas:
@@ -801,10 +881,13 @@ def segments(p):
 
 def _seg_key(p, base, a, b):
     tool_dir = os.path.dirname(p.tool)
-    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't')}
+    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't', 'stab')}
     rec = {'tool': _file_sha(p.tool), 'kernels': _file_sha(os.path.join(tool_dir, 'Kernels.metal')),
            'luts': [_file_sha(x) for x in base['luts']], 'cfg': fixed, 'range': [a, b],
            'weights': base['weights'][a:b] if base.get('weights') else None, 'v': 1}
+    if base.get('stab'):     # [steadyrender] only this segment's frames of the track: a changed passage re-renders alone
+        st = base['stab']
+        rec['stab'] = st['frames'][a - st['first']:b - st['first']]
     return hashlib.sha1(json.dumps(rec, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
@@ -1288,6 +1371,9 @@ def _overhead(engine):
     return 1.0 if engine == 'metal' else 1.5
 
 
+STEADIED_SLOWER = 1.15       # [steadyrender] measured 1.05 .. 1.30 (full size .. 4K to 1080p direct)
+
+
 def estimate(duration_s, look=None, fmt=None, engine=None, fast_encode=True, quality=DEFAULT_QUALITY, wb_nodes=1, book=None):
     """How long and how big, before the export starts. Returns seconds / bytes with an honest low..high range and the
     basis ('measured' on this machine for this kind of export, 'measured, other format' scaled by pixel count, or 'lab'
@@ -1340,6 +1426,11 @@ def estimate(duration_s, look=None, fmt=None, engine=None, fast_encode=True, qua
         basis = 'lab'
         if mach != SEED_MACHINE:
             lo, hi = lo * 0.5, hi * 1.5           # another machine: the range says we do not really know
+    if 'steadied' in kind and basis != 'measured':
+        # [steadyrender] the warp costs GPU time that measurements of un-steadied exports do not hold (tooltests/
+        # steadyrender.py on the M3 Max: 4K full size 125 -> 117 fps, 4K -> 1080p direct 173 -> 133, 1080p 214 -> 203)
+        mid, lo, hi = mid / STEADIED_SLOWER, lo / (STEADIED_SLOWER * 1.1), hi / 1.02
+        basis += ', steadied'
     secs = ovh + duration_s / mid
     s_lo, s_hi = o_lo + duration_s / hi, o_hi + duration_s / lo
     # size: measured bit rate at a similar quality (scaled by pixels), else the lab's by quality

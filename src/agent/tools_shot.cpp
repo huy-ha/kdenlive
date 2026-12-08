@@ -21,6 +21,8 @@
 
 namespace AgentTools {
 
+QJsonObject steadyChoiceOfTake(const QString &path); // tools_steady.cpp
+
 namespace {
 
 struct Shot
@@ -159,11 +161,18 @@ void registerShotTools()
                      if (!grade.isEmpty()) {
                          payload.insert(QStringLiteral("grade"), grade.toVariantMap());
                      }
+                     // [steadyrender] a take with a chosen crop is watched steadied, as it will be exported
+                     const QJsonObject steady = steadyChoiceOfTake(s.path);
+                     if (!steady.isEmpty()) {
+                         payload.insert(QStringLiteral("steady"), steady.toVariantMap());
+                     }
                      const QString cardId = ChatController::self()->postCard(QStringLiteral("shot"), payload);
                      reply.ok(QJsonObject{{QStringLiteral("cardId"), cardId},
                                           {QStringLiteral("shot"), s.words},
                                           {QStringLiteral("look"), payload.value(QStringLiteral("look")).toString()},
-                                          {QStringLiteral("text"), QStringLiteral("Here is %1.").arg(s.words)}});
+                                          {QStringLiteral("steadied"), !steady.isEmpty()},
+                                          {QStringLiteral("text"), steady.isEmpty() ? QStringLiteral("Here is %1.").arg(s.words)
+                                                                                    : QStringLiteral("Here is %1, steadied as it will be exported.").arg(s.words)}});
                  });
              });
 }

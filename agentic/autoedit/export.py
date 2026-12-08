@@ -285,6 +285,10 @@ def make_picture(source, grade, out, options, progress=None, cancel=None):
         raise ExportError('picture', 'unknown export engine %r' % ENGINE)
     if _fast_ok(source, options):
         return _picture_fast(source, grade, out, options, progress, cancel)
+    if options.get('stab'):
+        # [steadyrender] the steadying is rendered by the fast exporter only (10-bit, in the same pass as the grade):
+        # better to stop than to make a shot the artist steadied without its steadying
+        raise ExportError('picture', 'this shot is steadied, and steadying is made only by the fast exporter (HEVC deliverables)')
     LAST['engine'] = 'render'
     return _picture_ffmpeg(source, grade, out, options, (lambda f: progress(f, None, 'render')) if progress else None, cancel)
 
@@ -318,6 +322,8 @@ def fast_plan(source, grade, options):
         o['size'] = tuple(int(v) for v in options['size'])
     if options.get('cache_dir'):
         o['cache_dir'] = options['cache_dir']
+    if options.get('stab'):
+        o['stab'] = options['stab']           # [steadyrender] the artist's chosen crop: rendered steadied
     o.update(options.get('fx') or {})       # [deliver] trials and probes: fastexport options as they are
     return fx.plan_clip(source['path'], grades[gid], look=grade.get('look'), look_strength=grade.get('look_strength'), options=o)
 
@@ -443,7 +449,8 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
                       'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
-                      'fast_work': fast_work(job), 'size': out_size, 'fx': job.get('fx')}, progress, cancel)
+                      'fast_work': fast_work(job), 'size': out_size, 'fx': job.get('fx'),
+                      'stab': (steady_track(job, src) or {}).get('track')}, progress, cancel)
         if out_size and LAST.get('engine') not in ('metal', 'ffmpeg'):
             raise ExportError('picture', 'a smaller deliverable needs the fast exporter')
         LAST['size'] = out_size
@@ -693,12 +700,30 @@ def _speeds_path(job):
 
 
 def _speed_key(job, clip, preset):
-    """Shots that cost the same per second of film: engine, preset, ISO class (denoise), size of the frame (megapixels)."""
+    """Shots that cost the same per second of film: engine, preset, ISO class (denoise), size of the frame (megapixels),
+    steadied or not ([steadyrender])."""
     c = clip or {}
     mp = int(round((c.get('width') or 3840) * (c.get('height') or 2160) / 1e6))
     if job['mode'] == 'cut':
         return '%s|%s|iso%d|cut' % (ENGINE, preset, _iso_class(c))
-    return '%s|%s|iso%d|%dMP' % (ENGINE, preset, _iso_class(c), mp)
+    st = '|steadied' if c.get('source_path') and steady_track(job, c['source_path']) else ''
+    return '%s|%s|iso%d|%dMP%s' % (ENGINE, preset, _iso_class(c), mp, st)
+
+
+def steady_track(job, src):
+    """[steadyrender] The take's steadying when the artist chose a crop for it on the crop card (steady.use writes
+    <film>/steady/choices.json and the transform track): {'track', 'cropUsed', 'maxCrop', 'zoom'}, else None. Whole shots
+    only ("clips"; a cut keeps render.py's programme picture)."""
+    if job.get('mode') != 'clips' or not job.get('cache'):
+        return None
+    try:
+        with open(os.path.join(job['cache'], 'steady', 'choices.json')) as f:
+            t = (json.load(f).get('takes') or {}).get(os.path.abspath(src))
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not t or t.get('off') or not t.get('track') or not os.path.exists(t['track']):
+        return None
+    return {'track': t['track'], 'cropUsed': t.get('cropUsed'), 'maxCrop': t.get('maxCrop'), 'zoom': t.get('zoom', 'fixed')}
 
 
 def load_speeds(job):
@@ -745,7 +770,7 @@ def _book_estimate(job, item, c):
     source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
               'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)}
     options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
-               'speed_book': speed_book(job), 'fast_work': fast_work(job)}
+               'speed_book': speed_book(job), 'fast_work': fast_work(job), 'stab': (steady_track(job, src) or {}).get('track')}
     if not _fast_ok(source, options):
         return None
     try:
@@ -829,9 +854,36 @@ def plan(job_path, sample=True):
            'mbps': None if not est_bytes or not total else round(est_bytes * 8 / total / 1e6, 1)}
     what = ('%d %s' % (len(outs), 'shot' if len(outs) == 1 else 'shots')) if job['mode'] == 'clips' else 'the cut'
     res['line'] = 'Will make %s, about %s, in about %s, into %s.' % (what, _size(est_bytes), _dur(est_secs), job.get('where') or _where(job['dest']))
+    # [steadyrender] shots the artist chose a crop for are made steadied: said in film words, the time above includes it
+    st = steadied_shots(job)
+    if st:
+        res['steadied'] = st
+        res['line'] += ' ' + steadied_words(st)
     if not fits:
         res['warning'] = 'Not enough room on the disk: it needs about %s and %s is free.' % (_size(est_bytes), _size(free))
     return res
+
+
+def steadied_shots(job):
+    """[steadyrender] [{name, crop, zoom}] of the job's shots that will be made steadied."""
+    if job.get('mode') != 'clips':
+        return []
+    clips = _clips(job)
+    out = []
+    for it in job.get('items') or []:
+        c = clips.get(it['clip']) or {}
+        st = steady_track(job, c['source_path']) if c.get('source_path') else None
+        if st:
+            out.append({'name': it.get('name') or it['clip'], 'crop': st.get('cropUsed'), 'zoom': st.get('zoom')})
+    return out
+
+
+def steadied_words(st):
+    if len(st) == 1:
+        s = st[0]
+        return '%s is steadied (%s crop%s).' % (s['name'], ('%.1f %%' % s['crop']) if s.get('crop') is not None else 'its',
+                                               ', easing out where it is calm' if s.get('zoom') == 'eased' else '')
+    return '%d shots are steadied with the crops you chose.' % len(st)
 
 
 def _size(b):

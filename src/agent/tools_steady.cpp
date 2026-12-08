@@ -96,11 +96,11 @@ void runSteady(const QStringList &args, const Done &done)
     proc->start(py, QStringList{QStringLiteral("-I"), dir + QStringLiteral("/steady.py")} + args);
     // [integration] measuring a long take, or making trial passages, is a long task on the board
     const QString verb = args.value(0);
-    if (verb == QLatin1String("survey") || verb == QLatin1String("try") || verb == QLatin1String("plan")) {
-        const bool trial = verb == QLatin1String("try");
+    if (verb == QLatin1String("survey") || verb == QLatin1String("trial") || verb == QLatin1String("plan")) {
+        const bool trial = verb == QLatin1String("trial");
         LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("steady")},
                                                {QStringLiteral("title"), trial ? QStringLiteral("Trying crops on passages") : QStringLiteral("Measuring the shake")},
-                                               {QStringLiteral("what"), trial ? QStringLiteral("show a few passages steadied at several crops")
+                                               {QStringLiteral("what"), trial ? QStringLiteral("make the worst and a typical passage steadied, next to the original")
                                                                               : QStringLiteral("measure how shaky the take is")},
                                                {QStringLiteral("unit"), QStringLiteral("take")},
                                                {QStringLiteral("review"), trial ? QStringLiteral("Ready to compare") : QStringLiteral("Ready to choose a crop")},
@@ -187,6 +187,28 @@ void allowedCrop(const QString &take, const std::function<void(double, bool, con
     });
 }
 
+} // namespace
+
+/** [steadyrender] the artist's steadying of a take (steady.use, "<film>/steady/choices.json"): {track, cropUsed, maxCrop,
+    zoom} when a crop is in use and its transform track exists, else {} (not steadied, or "Don't steady this") */
+QJsonObject steadyChoiceOfTake(const QString &path)
+{
+    QFile f(filmRoot() + QStringLiteral("/steady/choices.json"));
+    if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonObject t = QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("takes")).toObject().value(QFileInfo(path).absoluteFilePath()).toObject();
+    const QString tr = t.value(QLatin1String("track")).toString();
+    if (t.isEmpty() || t.value(QLatin1String("off")).toBool() || tr.isEmpty() || !QFileInfo::exists(tr)) {
+        return {};
+    }
+    return QJsonObject{{QStringLiteral("track"), tr},
+                       {QStringLiteral("cropUsed"), t.value(QLatin1String("cropUsed"))},
+                       {QStringLiteral("maxCrop"), t.value(QLatin1String("maxCrop"))},
+                       {QStringLiteral("zoom"), t.value(QLatin1String("zoom")).toString(QStringLiteral("fixed"))}};
+}
+
+namespace {
 [[maybe_unused]] QString normalised(QString s)
 {
     return s.toLower().replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral(" ")).trimmed();
@@ -269,7 +291,7 @@ void registerSteadyTools()
                     QString dir;
                     {
                         const QFileInfo fi(take);
-                        const QString k = QStringLiteral("%1|%2|%3|steady1").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toSecsSinceEpoch());
+                        const QString k = QStringLiteral("%1|%2|%3|steady2").arg(fi.absoluteFilePath()).arg(fi.size()).arg(fi.lastModified().toSecsSinceEpoch()); // steady.py VERSION
                         dir = steadyCache() + QLatin1Char('/') + QString::fromLatin1(QCryptographicHash::hash(k.toUtf8(), QCryptographicHash::Sha1).toHex().left(20));
                         QFile f(dir + QStringLiteral("/survey.json"));
                         if (f.open(QIODevice::ReadOnly)) {
@@ -315,13 +337,16 @@ void registerSteadyTools()
         });
 
     addAsync(QStringLiteral("steady.try"), ToolSpec::View,
-             QStringLiteral("Try the steadying on short passages chosen by kind of shake (many small shakes, larger shakes, a deliberate move) "
-                            "at several crop budgets side by side, each tile labelled in the picture with the crop used and the shake left. "
-                            "budgets: crops in % (default 1, 2, 4, 6). Before anything is done to the whole take. Returns the passages "
-                            "(video and still per passage)."),
-             TR::obj({{QStringLiteral("take"), TR::str(QStringLiteral("file path or footage clip id"))}, {QStringLiteral("budgets"), TR::array(TR::num())}},
+             QStringLiteral("Try the steadying at full quality before the whole take is exported: the worst moment and a typical one (5 s "
+                            "each), made through the export itself (10-bit, the shot's look), the original next to the steadied picture at "
+                            "each crop, labelled in the picture with the crop used and the shake left. budgets: crops in % (default: the "
+                            "crop the artist allows for this take, else 3). zoom: \"eased\" lets the crop ease out where it is calm. Returns "
+                            "the passages (side-by-side video and still, and the exporter's own files)."),
+             TR::obj({{QStringLiteral("take"), TR::str(QStringLiteral("file path or footage clip id"))},
+                      {QStringLiteral("budgets"), TR::array(TR::num())},
+                      {QStringLiteral("zoom"), enumOf({QStringLiteral("fixed"), QStringLiteral("eased")})}},
                      {QStringLiteral("take")}),
-             [](const QJsonObject &args, const ToolContext &, ToolReply reply) {
+             [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
                  const QString take = resolveTake(args);
                  if (take.isEmpty()) {
                      reply.fail(QStringLiteral("that take was not found"));
@@ -331,22 +356,35 @@ void registerSteadyTools()
                  for (const QJsonValue &v : args.value(QLatin1String("budgets")).toArray()) {
                      b << QString::number(v.toDouble());
                  }
-                 if (b.isEmpty()) {
-                     b = {QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("4"), QStringLiteral("6")};
-                 }
-                 const QString out = steadyCache() + QStringLiteral("/trials/") + QFileInfo(take).completeBaseName();
-                 runSteady({QStringLiteral("trial"), take, QStringLiteral("--out"), out, QStringLiteral("--budgets"), b.join(QLatin1Char(','))},
-                           [reply](const QJsonObject &r, const QString &e) {
-                               if (!e.isEmpty()) {
-                                   reply.fail(e);
-                                   return;
-                               }
-                               QJsonObject o = r;
-                               o.insert(QStringLiteral("text"), QStringLiteral("%1 passages tried at %2 crop budgets, labelled in the picture.")
-                                                                    .arg(r.value(QLatin1String("passages")).toArray().size())
-                                                                    .arg(r.value(QLatin1String("budgets")).toArray().size()));
-                               reply.ok(o);
-                           });
+                 const QString zoom = str(args, "zoom") == QLatin1String("eased") ? QStringLiteral("eased") : QStringLiteral("fixed");
+                 allowedCrop(take, [reply, take, b, zoom, ctx](double allowed, bool, const QString &) {
+                     const QStringList budgets = b.isEmpty() ? QStringList{QString::number(allowed)} : b;
+                     // [steadyrender] the trial goes through the export path itself, with the shot's look
+                     currentLookOfTake(take, ctx, [reply, take, budgets, zoom](const QJsonObject &grade) {
+                         const QString out = steadyCache() + QStringLiteral("/trials/") + QFileInfo(take).completeBaseName();
+                         QDir().mkpath(out);
+                         QStringList a{QStringLiteral("trial"), take, QStringLiteral("--out"), out, QStringLiteral("--budgets"), budgets.join(QLatin1Char(',')),
+                                       QStringLiteral("--zoom"), zoom};
+                         if (!grade.isEmpty()) {
+                             QFile gf(out + QStringLiteral("/grade.json"));
+                             if (gf.open(QIODevice::WriteOnly)) {
+                                 gf.write(QJsonDocument(grade).toJson(QJsonDocument::Compact));
+                                 gf.close();
+                                 a << QStringLiteral("--grade") << gf.fileName();
+                             }
+                         }
+                         runSteady(a, [reply](const QJsonObject &r, const QString &e) {
+                             if (!e.isEmpty()) {
+                                 reply.fail(e);
+                                 return;
+                             }
+                             QJsonObject o = r;
+                             o.insert(QStringLiteral("text"), QStringLiteral("The worst and a typical passage, made through the export at full quality: the "
+                                                                             "original next to the steadied picture, labelled in the picture."));
+                             reply.ok(o);
+                         });
+                     });
+                 });
              });
 
     addAsync(
@@ -358,6 +396,7 @@ void registerSteadyTools()
                  {QStringLiteral("maxCrop"), TR::num()},
                  {QStringLiteral("off"), TR::boolean()},
                  {QStringLiteral("scope"), enumOf({QStringLiteral("take"), QStringLiteral("default")})},
+                 {QStringLiteral("zoom"), enumOf({QStringLiteral("fixed"), QStringLiteral("eased")})},
                  {QStringLiteral("words"), TR::str(QStringLiteral("the artist's words, verbatim"))}},
                 {}),
         [](const QJsonObject &args, const ToolContext &ctx, ToolReply reply) {
@@ -390,6 +429,9 @@ void registerSteadyTools()
                 a << QStringLiteral("--off");
             } else {
                 a << QStringLiteral("--max-crop") << QString::number(X);
+                if (str(args, "zoom") == QLatin1String("eased")) {
+                    a << QStringLiteral("--zoom") << QStringLiteral("eased"); // [steadyrender]
+                }
             }
             runSteady(a, [reply, off, X, def](const QJsonObject &r, const QString &e) {
                 if (!e.isEmpty()) {
@@ -399,7 +441,7 @@ void registerSteadyTools()
                 QJsonObject o = r;
                 o.insert(QStringLiteral("text"), off ? QStringLiteral("This take will not be steadied.")
                                                  : def ? QStringLiteral("From now on steadying may crop up to %1.").arg(pct(X))
-                                                       : QStringLiteral("This take will be steadied within %1 of crop (it uses %2).")
+                                                       : QStringLiteral("This take will be steadied within %1 of crop (it uses %2); the export makes it steadied.")
                                                              .arg(pct(X), pct(r.value(QLatin1String("cropUsed")).toDouble())));
                 reply.ok(o);
             });

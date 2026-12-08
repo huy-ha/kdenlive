@@ -19,6 +19,11 @@ Instance: fix-steady (hidden), stopped at the end unless --keep.
   views    'What the audience sees' fills the picture with the kept frame; 'Only what is lost' blacks the kept frame out
   use      'Use this crop' records the artist's crop for the take (steady.use as the artist), writes the transform track;
            the agent cannot set a crop without the artist's words
+  eased    [steadyrender] 'Ease out where it is calm': the C++ solver's per-frame k = steady.py's eased track, never above
+           the maximum, smaller crop in the calm opening; the outline's size follows it; 'Use this crop' then writes an
+           eased track
+  steadied [steadyrender] the scrub player shows the chosen track steadied through the display shader (showsSteadied,
+           a different picture from the one as shot)
   shots    dark screenshots at two crops and of 'only what is lost' (--shots)
 """
 import argparse
@@ -178,13 +183,15 @@ def run(chat, take, work, shots):
     chat.card_eval(cid, 'card.scSetCrop(1)')
     m1 = len(items(chat, cid, 'scrubMark'))
     n1 = chat.card_eval(cid, 'card.scPlan.marks.length')
+    s1 = chat.card_eval(cid, 'JSON.stringify(card.scPlan.marks)')
     t = time.time()
     chat.card_eval(cid, 'card.scSetCrop(6)')
     m2 = len(items(chat, cid, 'scrubMark'))
     took = time.time() - t
     n2 = chat.card_eval(cid, 'card.scPlan.marks.length')
+    s2 = chat.card_eval(cid, 'JSON.stringify(card.scPlan.marks)')
     check('marks on the strip, one per mark', m1 == n1 and m2 == n2, '1 %%: %d ticks / %d marks; 6 %%: %d / %d' % (m1, n1, m2, n2))
-    check('changing the crop re-marks at once', n1 != n2 and took < 1.0, '%d -> %d marks in %.0f ms (round trip of the test socket included)' % (n1, n2, took * 1e3))
+    check('changing the crop re-marks at once', s1 != s2 and took < 1.0, '%d -> %d marks in %.0f ms (round trip of the test socket included)' % (n1, n2, took * 1e3))
     basis = chat.card_eval(cid, 'card.scPlan.marksBasis')
     check('marks say what they are based on', 'no subject tracking' in (basis or ''), basis)
 
@@ -278,6 +285,68 @@ def run(chat, take, work, shots):
         okt = j['format'] == 'kdenlive-steady-track' and abs(j['maxCrop'] - 2.5) < 1e-6 and len(j['frames']) == sv['frames']
     check('Use this crop: recorded for the take, track written', used and used.get('maxCrop') == 2.5 and okt,
           'payload.used %s; state %s' % (used, {k: entry.get(k) for k in ('maxCrop', 'cropUsed', 'said')}))
+
+    # ---------------------------------------------------------------- [steadyrender] eased zoom
+    chat.card_eval(cid, 'card.scSetCrop(3)')
+    zs = items(chat, cid, 'steadyZoom')
+    if zs:
+        chat.ensure_visible(cid, item=zs[0])
+        zs = items(chat, cid, 'steadyZoom')
+        z = zs[0]
+        chat.click(z['x'] + z['w'] * 0.75, z['y'] + z['h'] / 2)      # the second choice: ease out where it is calm
+        time.sleep(0.3)
+    zoom = chat.card_eval(cid, 'card.scZoom + "/" + card.scPlan.zoom')
+    res = pl.solve(3)
+    tre = pl.track(res, 'eased')
+    frames = (30, 100, 300, 600, 900)
+    ks = chat.card_eval(cid, '[%s].map(function(f){return card.scPlan.rectAt(f).k})' % ','.join(str(f) for f in frames))
+    err = max(abs(ks[i] - tre[f][3]) for i, f in enumerate(frames)) if ks else 1
+    check('eased: the click chooses it; C++ k per frame = Python', zoom == 'eased/eased' and err < 1e-4,
+          '%s; k %s vs %s' % (zoom, [round(k, 4) for k in ks or []], [round(float(tre[f][3]), 4) for f in frames]))
+    kmin = min(ks) if ks else 0
+    check('eased: never above the maximum, more kept where calm', kmin >= 0.97 - 1e-9 and tre[30][3] > tre[600][3] - 1e-9 and tre[30][3] > 0.97 + 1e-3,
+          'k at 1.25 s %.4f (calm), at 25 s %.4f; kept more on average %.2f %%' % (tre[30][3], tre[600][3], chat.card_eval(cid, 'card.scPlan.keptMore')))
+    chat.card_eval(cid, 'card.scPlayer.frame = 30')
+    time.sleep(0.3)
+    kx, _ = k_measured()
+    check('eased: the outline follows the eased crop', kx and abs(kx - tre[30][3]) < 0.01, 'outline %.4f, k %.4f' % (kx or -1, tre[30][3]))
+    btn = items(chat, cid, 'steadyUse')
+    if btn:
+        chat.ensure_visible(cid, item=btn[0])
+        btn = items(chat, cid, 'steadyUse')
+        chat.click(btn[0]['x'] + btn[0]['w'] / 2, btn[0]['y'] + btn[0]['h'] / 2)
+    wait_for(lambda: ((chat.message(cid) or {}).get('payload', {}).get('used') or {}).get('zoom') == 'eased', 30)
+    st = chat.tool('steady.state', {'take': take})
+    entry = next(iter((st.get('takes') or {}).values()), {})
+    jt = json.load(open(entry['track'])) if entry.get('track') and os.path.exists(entry['track']) else {}
+    check('eased: Use this crop writes an eased track', jt.get('zoom') == 'eased' and entry.get('zoom') == 'eased'
+          and min(f[3] for f in jt['frames']) >= 0.97 - 1e-6, 'state zoom %s, track zoom %s' % (entry.get('zoom'), jt.get('zoom')))
+
+    # ---------------------------------------------------------------- [steadyrender] the player shows it steadied
+    chat.card_eval(cid, 'card.scSetView(0)')
+    chat.card_eval(cid, 'card.scSeek(card.scPlan.worst.t)')
+    wait_for(lambda: chat.card_eval(cid, 'card.scPlayer.exact'), 3)
+    pic = os.path.join(work, 'as-shot.png')
+    chat.shot_card(cid, pic)
+    chat.card_eval(cid, 'card.scPlayer.steadyFile = %s' % json.dumps(entry.get('track', '')))
+    shown = wait_for(lambda: chat.card_eval(cid, 'card.scPlayer.showsSteadied'), 5)
+    time.sleep(0.4)
+    pic2 = os.path.join(work, 'steadied.png')
+    chat.shot_card(cid, pic2)
+    diff = -1
+    try:
+        from PIL import Image
+        a_ = np.asarray(Image.open(pic).convert('L'), np.float32)
+        b_ = np.asarray(Image.open(pic2).convert('L'), np.float32)
+        if a_.shape == b_.shape:
+            diff = float(np.mean(np.abs(a_ - b_)))
+    except Exception as e:  # noqa: BLE001
+        diff = -1
+        print('screenshot compare: %r' % e)
+    check('steadied: the player shows the track through the display shader', shown and diff > 0.5,
+          'showsSteadied %s; mean picture change %.2f levels' % (shown, diff))
+    if shots:
+        shutil.copy(pic2, os.path.join(shots, 'steadied-picture.png'))
 
 
 if __name__ == '__main__':

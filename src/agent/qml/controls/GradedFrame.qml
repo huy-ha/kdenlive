@@ -43,6 +43,8 @@ Item {
     // the steady white balance of the grade (its wb_track, wbsteady.py) at this frame's source time (s); -1: none
     property var steadyTrack: null
     property real steadyTime: -1
+    // [steadyrender] the steadied picture: {cx, cy, angle, k, rs} of this frame (SteadyTrack.at), null: as shot
+    property var stab: null
     readonly property var steadyOffset: {
         var tr = steadyTrack, t = steadyTime
         if (!tr || tr.on === false || t < 0 || !tr.t || !tr.t.length) return [0, 0]
@@ -123,6 +125,13 @@ Item {
         property real lineWidth: 1.5 / Math.max(1, width)
         property real steadyR: root.steadyOffset[0]
         property real steadyB: root.steadyOffset[1]
+        property real stabOn: root.stab && root.stab.k !== undefined ? 1 : 0
+        property real stabCx: stabOn ? root.stab.cx : 0.5
+        property real stabCy: stabOn ? root.stab.cy : 0.5
+        property real stabAngle: stabOn ? root.stab.angle : 0
+        property real stabK: stabOn ? root.stab.k : 1
+        property real stabRs: stabOn ? (root.stab.rs || 0) : 0
+        property real stabAspect: root._fh > 0 ? root._fw / root._fh : 1.7778
         // [recipe] local Highlights: the radius is a part of the picture's long edge, in texture coordinates per axis
         readonly property real khLong: Math.max(root._fw * root.pixelAspect, root._fh, 1)
         property real khK: root.hasHighlights ? root.highlights.k : 0

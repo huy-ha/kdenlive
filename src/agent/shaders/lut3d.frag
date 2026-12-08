@@ -32,6 +32,16 @@ layout(std140, binding = 0) uniform buf {
     float khRadiusY;
     float khEps;
     float khLod;     // mip level whose texel is about half the tap spacing
+    // [steadyrender] the steadied picture (steady.py TRANSFORM TRACK, the export's own mapping, gradeexport k_warp):
+    // output (u, v) shows the source at (cx, cy) + R(angle) ((u - .5) k, (v - .5) k) in pixel-true units, plus the
+    // rolling-shutter shear rs (v_src - .5) on x. stabOn 0: the picture as shot.
+    float stabOn;
+    float stabCx;
+    float stabCy;
+    float stabAngle;
+    float stabK;
+    float stabRs;
+    float stabAspect; // source width / height in pixels (the rotation is in pixels, not texture units)
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -124,11 +134,20 @@ vec3 localHighlights(vec2 uv, vec3 src)
     return clamp(src + vec3(off), 0.0, 1.0);
 }
 
+vec2 steadied(vec2 uv)
+{
+    float dx = (uv.x - 0.5) * stabK * stabAspect, dy = (uv.y - 0.5) * stabK;
+    float c = cos(stabAngle), s = sin(stabAngle);
+    float sy = stabCy + s * dx + c * dy;
+    float sx = stabCx * stabAspect + c * dx - s * dy + stabRs * (sy - 0.5) * stabAspect;
+    return vec2(sx / stabAspect, sy);
+}
+
 void main()
 {
-    vec2 uv = qt_TexCoord0;
+    vec2 uv = stabOn > 0.5 ? steadied(qt_TexCoord0) : qt_TexCoord0;
     vec3 src = texture(source, uv).rgb;
-    bool graded = lutSize > 1.5 && uv.x <= wipe;
+    bool graded = lutSize > 1.5 && qt_TexCoord0.x <= wipe;
     if (graded)
         src = clamp(src + vec3(steadyR, 0.0, steadyB), 0.0, 1.0);   // the steady white balance first (as the export chain)
     if (graded && khK != 0.0)
@@ -155,7 +174,7 @@ void main()
             col = falseColour(y);
         }
     }
-    if (wipe < 1.0 && abs(uv.x - wipe) < lineWidth * 0.5)
+    if (wipe < 1.0 && abs(qt_TexCoord0.x - wipe) < lineWidth * 0.5)
         col = vec3(0.92);
     fragColor = vec4(col, 1.0) * qt_Opacity;
 }

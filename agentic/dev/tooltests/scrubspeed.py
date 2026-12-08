@@ -10,7 +10,9 @@
      gap)
   4. --app: the same drag in the running editor, through the real ScrubSource + GradedFrame (texture upload, LUT shader)
      in a steady-crop card (steady.plan on the take): frames shown per second, worst time the picture lags the pointer,
-     time to the exact original frame after the pointer stops. Instance "scrub" (hidden), stopped at the end.
+     time to the exact original frame after the pointer stops; then once more with the picture shown steadied (the
+     crop chosen as the artist, the transform track through the display shader). Instance "scrub" (hidden), stopped at
+     the end.
 
 Thresholds (budget N1: a new frame within about one display refresh for cached positions, under 50 ms for any position,
 the last good frame held): random p95 <= 16.7 ms; drag >= 50 frames shown per second; worst gap <= 50 ms; exact frame
@@ -120,25 +122,39 @@ def app_drag(take, out):
         while time.time() - t1 < 30 and chat.card_eval(cid, 'card.scPlayer.engine.status') != 'ready':
             time.sleep(0.2)
         res = {'planSeconds': round(plan_s, 1)}
-        for rep in range(2):
-            chat.card_eval(cid, 'card.scPlayer.benchDrag(0, card.scPlayer.duration - 0.1, 4000)')
-            t2 = time.time()
-            br = None
-            while time.time() - t2 < 20:
-                br = chat.card_eval(cid, 'card.scPlayer.benchResult')
-                if br:
-                    break
+
+        def drags(prefix, reps):
+            for rep in range(reps):
+                chat.card_eval(cid, 'card.scPlayer.benchDrag(0, card.scPlayer.duration - 0.1, 4000)')
+                t2 = time.time()
+                br = None
+                while time.time() - t2 < 20:
+                    br = chat.card_eval(cid, 'card.scPlayer.benchResult')
+                    if br:
+                        break
+                    time.sleep(0.2)
+                res['%sdrag%d' % (prefix, rep + 1)] = br
+                chat.card_eval(cid, 'card.scPlayer.benchDrag(card.scPlayer.duration - 0.1, 0, 4000)')
+                t2 = time.time()
+                while time.time() - t2 < 20:
+                    bb = chat.card_eval(cid, 'card.scPlayer.benchResult')
+                    if bb:
+                        res['%sback%d' % (prefix, rep + 1)] = bb
+                        break
+                    time.sleep(0.2)
+        drags('', 2)
+        # [steadyrender] the same drags with the picture shown steadied through the display shader (the crop chosen
+        # as the artist: steady.use writes the transform track; the player shows it as the shot card does)
+        u = chat.as_user('steady.use', {'take': take, 'maxCrop': 3, 'words': 'Use this crop (3 %)'}, timeout=600)
+        if u.get('track'):
+            chat.card_eval(cid, 'card.scPlayer.steadyFile = %s' % json.dumps(u['track']))
+            t1 = time.time()
+            while time.time() - t1 < 10 and not chat.card_eval(cid, 'card.scPlayer.showsSteadied'):
                 time.sleep(0.2)
-            res['drag%d' % (rep + 1)] = br
-            # and back (the other direction)
-            chat.card_eval(cid, 'card.scPlayer.benchDrag(card.scPlayer.duration - 0.1, 0, 4000)')
-            t2 = time.time()
-            while time.time() - t2 < 20:
-                bb = chat.card_eval(cid, 'card.scPlayer.benchResult')
-                if bb:
-                    res['back%d' % (rep + 1)] = bb
-                    break
-                time.sleep(0.2)
+            res['steadiedShown'] = bool(chat.card_eval(cid, 'card.scPlayer.showsSteadied'))
+            drags('steadied-', 1)
+        else:
+            res['steadiedShown'] = False
         return res
     finally:
         inst.stop()
@@ -259,7 +275,8 @@ def main():
         res = app_drag(take, a.out)
         res['load'] = [l0, load()]
         report['app'] = res
-        for k in sorted(x for x in res if x.startswith(('drag', 'back'))):
+        check('in the editor: the steadied picture is shown (display shader)', res.get('steadiedShown'))
+        for k in sorted(x for x in res if x.startswith(('drag', 'back', 'steadied-'))):
             br = res[k] or {}
             # a hidden test instance's timers may be throttled by the system (the scripted pointer then moves ~30 times a
             # second instead of 60): the measure is every pointer move answered by its frame, and the lag

@@ -115,7 +115,8 @@ def plan_for(job, it, c, height, quality, ss=None, t=None, fx=None):
     if ss is not None:
         src.update(in_s=ss, out_s=ss + t, whole=False)
     opts = {'canvas': canvas, 'quality': quality, 'fast': True, 'grades': job['grades'], 'size': size,
-            'fast_work': EX.fast_work(job), 'speed_book': EX.speed_book(job), 'fx': dict(fx or {})}
+            'fast_work': EX.fast_work(job), 'speed_book': EX.speed_book(job), 'fx': dict(fx or {}),
+            'stab': (EX.steady_track(job, source['path']) or {}).get('track')}   # [steadyrender] timed and sized steadied
     return FX_plan(src, grade, opts), (size or canvas)
 
 
@@ -369,6 +370,10 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
            'took_s': took, 'seconds_of_film': round(total, 2), 'shot': it0.get('name') or it0['clip'], 'clip': it0['clip'],
            'shots': len(shots), 'measured': names, 'measured_on': which,
            'line': ladder_line(rows, cond, all_warm, which)}
+    st = [x for x in EX.steadied_shots(job) if x['name'] in {it.get('name') or it['clip'] for it, _ in shots}]
+    if st:                                     # [steadyrender] the times above are of the steadied render
+        lad['steadied'] = st
+        lad['line'] += ' ' + EX.steadied_words(st) + ' The times include the steadying.'
     json.dump(lad, open(os.path.join(job['_work'], 'ladder.json'), 'w'))
     emit({'ladder': lad})
     return lad

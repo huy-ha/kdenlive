@@ -8,7 +8,7 @@ tremor, shaky, heavy, one jolt, a deliberate pan; 10-bit HEVC), then checks:
            way at the jolt and only near it (never the whole take), shake after < shake before, the pan kept
   solve    a new budget solved in well under a second (median and worst of 20 budgets, on a 17-minute-long path too)
   track    the transform track file (format kdenlive-steady-track v1) round trip, every kept rectangle inside the frame
-  trial    passages chosen by kind and labelled grids written (mp4 + still)
+  trial    the worst and a typical passage, before / after through the exporter (10-bit), labelled side by side
   survey speed on a 10-minute take (projected to 17 minutes; target under a minute)
 
 usage: steadycrop.py --out DIR [--long] [--keep]
@@ -71,11 +71,12 @@ def make_take(out, long_minutes=0):
     ex, ey = path_expr()
     dur = DUR if not long_minutes else long_minutes * 60
     tex = texture(os.path.join(os.path.dirname(out), 'texture.png'))
-    vf = ("[0:v]format=yuv420p[t];[t]crop=%d:%d:x='280+(%s)':y='180+(%s)',format=p010le[v]"
+    vf = ("[0:v]format=yuv444p[t];[t]crop=%d:%d:x='280+(%s)':y='180+(%s)',format=p210le[v]"
           % (W, H, ex if not long_minutes else '6*sin(2*PI*4*t)', ey if not long_minutes else '4*sin(2*PI*3.3*t)'))
     r = subprocess.run([scrubproxy.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-framerate', str(FPS),
-                        '-t', str(dur), '-i', tex, '-filter_complex', vf, '-map', '[v]', '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-b:v', '20M',
-                        '-g', '48', '-tag:v', 'hvc1', out], capture_output=True, text=True)
+                        '-t', str(dur), '-i', tex, '-filter_complex', vf, '-map', '[v]', '-c:v', 'hevc_videotoolbox', '-profile:v', 'main42210', '-b:v', '20M',
+                        '-g', '48', '-color_range', 'pc', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+                        '-tag:v', 'hvc1', out], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit('could not make the synthetic take: ' + r.stderr[-300:])
     return out
@@ -176,11 +177,11 @@ def main():
     check('worst and typical moment offered', res['worst'] and res['typical'], 'worst %s typical %s' % (res['worst'], res['typical']))
 
     t1 = time.time()
-    tri = steady.trial(take, os.path.join(a.out, 'trial'), (1, 2, 4, 6), cache)
+    tri = steady.trial(take, os.path.join(a.out, 'trial'), (2, 4), cache)
     kinds = [p['kind'] for p in tri['passages']]
-    files = all(os.path.exists(p['video']) and os.path.exists(p['still']) for p in tri['passages'])
-    check('trial: passages by kind, labelled grids', files and 'larger shakes' in kinds and len(kinds) >= 2,
-          '%s in %.1f s' % (kinds, time.time() - t1))
+    files = all(os.path.exists(p['video']) and os.path.exists(p['still']) and len(p['after']) == 2 for p in tri['passages'])
+    check('trial: worst and typical passage, before / after through the exporter', files and kinds == ['the worst moment', 'a typical moment'],
+          '%s in %.1f s (%s)' % (kinds, time.time() - t1, tri.get('engine')))
 
     if a.long:
         lt = os.path.join(a.out, 'long10.mp4')

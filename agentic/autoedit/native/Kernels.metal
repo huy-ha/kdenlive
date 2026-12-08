@@ -349,3 +349,44 @@ kernel void k_resizeV(device const float2 *tmp [[buffer(1)]], texture2d<ushort, 
     if (q.planes == 1) dst.write(ushort4(ushort(o.x) << 6, 0, 0, 0), gid);
     else dst.write(ushort4(ushort(o.x) << 6, ushort(o.y) << 6, 0, 0), gid);
 }
+
+// [steadyrender] the steadying transform track (steady.py, ".kdsteady.json") applied to the camera's own 10-bit 4:2:2
+// code BEFORE the grade, in the same command buffer as the grade (no extra decode or encode). Output sample (u, v) in
+// [0, 1]^2 takes the source at (cx W, cy H) + R(angle) ((u - 0.5) k W, (v - 0.5) k H) (pixel units, y down),
+// plus rs (y_src / H - 0.5) W on x (rolling-shutter shear, an optional fifth track field).
+// Resampler: lanczos3 (6 x 6 taps) with an anti-ringing clamp to the 2 x 2 source neighbours, in the camera's log code
+// (S-Log3 is close to perceptually even, so no gamma-space darkening of fine detail). Chosen by measurement
+// (tooltests/steadyrender.py "resampler", against an analytic band-limited scene with a hard edge, 0.95 zoom + sub-pixel
+// shift + roll): bilinear 4.96 codes rms, -0.57 % mean light; Catmull-Rom 2.49, 7.3 % overshoot on a step; lanczos3
+// 1.08 but 11.7 % overshoot (ringing); lanczos3 + clamp 1.52 codes rms, 0 overshoot, -0.05 % mean light.
+// Chroma (W/2 x H, centre sited between its two luma pixels) is resampled at its own resolution with the same mapping.
+// The result keeps 16-bit precision (the 10-bit code << 6 plus fraction), so no extra quantisation step.
+struct WarpP { uint W, H; float cx, cy, ca, sa, k, rs; uint plane; };
+kernel void k_warp(texture2d<ushort, access::read> src [[texture(0)]], texture2d<ushort, access::write> dst [[texture(1)]],
+                   constant WarpP &q [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    int pw = q.plane ? int(q.W / 2) : int(q.W), ph = int(q.H);
+    if (int(gid.x) >= pw || int(gid.y) >= ph) return;
+    float X = q.plane ? (2.0f * gid.x + 1.0f) : (gid.x + 0.5f), Y = gid.y + 0.5f;
+    float dx = (X / q.W - 0.5f) * q.k * q.W, dy = (Y / q.H - 0.5f) * q.k * q.H;
+    float sx = q.cx * q.W + q.ca * dx - q.sa * dy, sy = q.cy * q.H + q.sa * dx + q.ca * dy;
+    sx += q.rs * (sy / q.H - 0.5f) * q.W;    // rolling shutter: later rows saw the camera later (0 when not corrected)
+    float fx = q.plane ? (sx * 0.5f - 0.5f) : (sx - 0.5f), fy = sy - 0.5f;
+    int x0 = int(floor(fx)), y0 = int(floor(fy));
+    float tx = fx - x0, ty = fy - y0;
+    float wx[6], wy[6], swx = 0, swy = 0;
+    for (int i = 0; i < 6; i++) { wx[i] = lz3(tx - (i - 2)); swx += wx[i]; wy[i] = lz3(ty - (i - 2)); swy += wy[i]; }
+    float2 acc = 0, lo = 65535.0f, hi = 0.0f;
+    for (int j = 0; j < 6; j++) {
+        int yy = clamp(y0 - 2 + j, 0, ph - 1);
+        float2 row = 0;
+        for (int i = 0; i < 6; i++) {
+            float2 v = float2(src.read(uint2(clamp(x0 - 2 + i, 0, pw - 1), yy)).rg);
+            row += wx[i] * v;
+            if ((i == 2 || i == 3) && (j == 2 || j == 3)) { lo = min(lo, v); hi = max(hi, v); }
+        }
+        acc += wy[j] * row;
+    }
+    float2 o = clamp(acc / (swx * swy), lo, hi);
+    o = clamp(rint(o), 0.0f, 65535.0f);
+    dst.write(ushort4(ushort(o.x), ushort(o.y), 0, 0), gid);
+}
