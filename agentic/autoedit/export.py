@@ -1051,7 +1051,7 @@ def _plan_cut_fast(job, outs, total, shots, sample=True):
     probe at the delivery size), the path in film words."""
     fx = _fx()
     o = cut_options(job, shots)
-    e = fx.estimate_cut(shots, o, size_pieces=2) if sample else None
+    e = fx.estimate_cut(shots, o, size_pieces=2, trial=True) if sample else None     # [polish] time from a trial at this size
     free = shutil.disk_usage(job['dest']).free
     b = e['bytes'] if e else None
     secs = e['seconds'] if e else None

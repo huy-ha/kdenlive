@@ -194,6 +194,7 @@ def main():
         'steadyapp':  ('self', [os.path.join(CT, 'fix-steady', 'steadyapp.py')], {}, ()),
         'cutexport':  ('self', [os.path.join(TT, 'cutexport.py'), '--out', '{out}'], {}, ('ALONE',)),
         'rollingsizes': ('self', [os.path.join(TT, 'rollingsizes.py'), '--out', '{out}'], {}, ()),
+        'cuttime':    ('self', [os.path.join(TT, 'cuttime.py'), '--out', '{out}'], {}, ('ALONE',)),
         'sizewords':  ('self', [os.path.join(TT, 'sizewords.py'), '--out', '{out}'], {}, ()),
         'logtimes':   ('self', [os.path.join(TT, 'logtimes.py'), '--out', '{out}'], {}, ()),
     }

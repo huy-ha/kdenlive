@@ -2697,3 +2697,11 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    `tooltests/logtimes.py` (shotmatch and frame_path, with and without times, 23.976 and 25 fps) and
    `cardtests-fix/fix-shot/monitorframes.py` (monitor.frame fast in the app: the picture matched against the cached
    files).
+4. **The one-pass cut's time from trials at the delivery size.** `fastexport.cut_trial_time`: pieces from the middle of
+   the (at most 3) longest shots made as one small cut exactly as the export makes it, in a throw-away cache: a
+   warm-up, then 0.5 s and 2 s per shot; their difference is the work per second of film, the rest the fixed cost
+   (per shot and the join); recorded in `<pre-render cache>/cut-timebook.json` per shots, size and quality (a second
+   plan reads it, about 1 s). The export plan (`_plan_cut_fast`) and the size card (once per frame size) use it; before,
+   the time came from the speed book and ignored the size. A first plan costs about 9 s more. Check:
+   `tooltests/cuttime.py` (three synthetic takes, 720p and 1080p, nothing reused): estimate against the export's wall
+   time within 25 % (measured +11 % and +14 %; 4.0 s against 3.6 s, 4.2 s against 3.7 s).

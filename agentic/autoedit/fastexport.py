@@ -1610,7 +1610,7 @@ def run_cut(shots, out, opts, progress=None, cancel=None):
             'pieces_reused': ru, 'pieces_total': pr_, 'engine': 'metal'}
 
 
-def estimate_cut(shots, opts, size_pieces=2):
+def estimate_cut(shots, opts, size_pieces=2, trial=False):
     """Time and size of the cut before it starts: each shot's own estimate (speed book, size probe of its frames at the
     delivery size), summed, plus the join. {'seconds', 'seconds_low', 'seconds_high', 'bytes', 'bytes_low', 'bytes_high',
     'basis': sorted bases}."""
@@ -1646,9 +1646,95 @@ def estimate_cut(shots, opts, size_pieces=2):
     dur = sum(float(sh['out_s']) - float(sh['in_s']) for sh in shots)
     ab = int((opts.get('audio_bitrate') or 96000) * dur / 8) if opts.get('audio', 'aac') == 'aac' else int(48000 * 2 * 3 * dur)
     join = 1.0 + 0.02 * dur
+    if trial:
+        # [polish] the time from a short real trial at the delivery size (the speed book's time ignored the size)
+        tt = cut_trial_time(shots, opts)
+        basis = {b for b in basis if not b.startswith('time ')} | {'time ' + tt['basis']}   # 'time trial at this size'
+        secs, lo, hi, join = tt['seconds'], tt['seconds_low'], tt['seconds_high'], 0.0
     return {'seconds': round(secs + join, 1), 'seconds_low': round(lo + join, 1), 'seconds_high': round(hi + join, 1),
             'bytes': int(b + ab), 'bytes_low': int(bl + ab), 'bytes_high': int(bh + ab), 'audio_bytes': ab, 'basis': sorted(basis),
             'frames': sum(_shot_frames(sh, fps)[1] - _shot_frames(sh, fps)[0] for sh in shots)}
+
+
+CUT_TRIAL_S = (0.5, 0.5, 2.0)   # [polish] seconds of each sampled shot in the cut's trials: a warm-up (the GPU's
+                                # pipelines, the LUTs: an export pays it once, not per second), then a short and a longer one
+CUT_TRIAL_SHOTS = 3        # shots sampled (the longest), each a piece from its middle
+CUT_JOIN_S = 0.8           # of a cut's fixed cost, what is not per shot (the join, the sound): the rest is per shot
+CUT_JOB_S = 0.8            # the export job around the cut (Python starting, reading the film, checking the file)
+
+
+def _cut_trial_key(shots, opts):
+    parts = []
+    for sh in shots:
+        try:
+            st = os.stat(sh['source'])
+            parts.append([os.path.realpath(sh['source']), st.st_size, int(st.st_mtime), bool(sh.get('stab')),
+                          json.dumps(sh.get('grade'), sort_keys=True, default=str), str(sh.get('look'))])
+        except OSError:
+            parts.append([sh.get('source')])
+    return hashlib.sha1(json.dumps([sorted(parts), list(opts.get('size') or []), int(opts.get('quality') or DEFAULT_QUALITY),
+                                    bool(opts.get('fast_encode', True)), opts.get('audio', 'aac')], default=str).encode()).hexdigest()[:16]
+
+
+def _cut_book_path(opts):
+    return os.path.join(os.path.abspath(opts.get('cache_dir') or default_cache()), 'cut-timebook.json')
+
+
+def cut_trial_time(shots, opts, cond_widen=1.0):
+    """[polish] The cut's time from short real trials at the delivery size: pieces from the middle of the (at most
+    CUT_TRIAL_SHOTS) longest shots, CUT_TRIAL_S long, each set made as one small cut exactly as the export makes it
+    (native exporter, delivery size and quality, the sound joined) in a throw-away cache so nothing is reused. The two
+    trials separate the work per second of film from the fixed cost (per shot and the join): recorded in this Mac's cut
+    time book (per shots, size, quality) and scaled to the whole cut, plus the export job around it. A second estimate of
+    the same cut at that setting reads the book (warm). Returns {'seconds', 'seconds_low', 'seconds_high', 'basis',
+    'warm', 'per_s'}."""
+    import shutil
+    import tempfile
+    fps = Fraction(opts['fps'])
+    dur = sum(float(sh['out_s']) - float(sh['in_s']) for sh in shots)
+    key = _cut_trial_key(shots, opts)
+    bookp = _cut_book_path(opts)
+    try:
+        book = json.load(open(bookp))
+    except (OSError, ValueError):
+        book = {}
+    e = book.get(key)
+    warm = bool(e)
+    if not e:
+        pick = sorted(shots, key=lambda sh: -(float(sh['out_s']) - float(sh['in_s'])))[:CUT_TRIAL_SHOTS]
+        walls, films = [], []
+        tmp = tempfile.mkdtemp(prefix='cuttrial_', dir=opts.get('work') or default_work())
+        try:
+            for k, length in enumerate(CUT_TRIAL_S):
+                mini = []
+                for sh in pick:
+                    f0, f1 = _shot_frames(sh, fps)
+                    n = min(f1 - f0, max(1, int(round(length * float(fps)))))
+                    a = f0 + (f1 - f0 - n) // 2
+                    mini.append(dict(sh, in_s=float(Fraction(a) / fps), out_s=float(Fraction(a + n) / fps)))
+                # each trial in its own throw-away cache: nothing reused, as a first export of the cut
+                o = dict(opts, cache_dir=os.path.join(tmp, 'cache%d' % k), work=os.path.join(tmp, 'work'), record=False)
+                t0 = time.time()
+                run_cut(mini, os.path.join(tmp, 'trial%d.mp4' % k), o)
+                walls.append(time.time() - t0)
+                films.append(sum(float(sh['out_s']) - float(sh['in_s']) for sh in mini))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        # the work per second of film from the difference of the short and the long; what is left of the short one is the
+        # fixed cost
+        per = max((walls[2] - walls[1]) / max(films[2] - films[1], 1e-3), 0.002)
+        fixed = max(walls[1] - per * films[1], 0.0) + max(walls[0] - walls[1], 0.0) / 2   # half the warm-up: often paid
+        walls, films = walls[1:], films[1:]
+        e = {'per_s': per, 'shot_s': max(fixed - CUT_JOIN_S, 0.0) / len(pick), 'join_s': min(fixed, CUT_JOIN_S),
+             'trial_s': [round(f, 2) for f in films], 'wall_s': [round(w, 2) for w in walls], 'when': time.time(),
+             'size': list(opts.get('size') or [])}
+        book[key] = e
+        os.makedirs(os.path.dirname(bookp), exist_ok=True)
+        json.dump(book, open(bookp + '.tmp', 'w'))
+        os.replace(bookp + '.tmp', bookp)
+    secs = CUT_JOB_S + e['join_s'] + e['shot_s'] * len(shots) + e['per_s'] * dur
+    return {'seconds': round(secs, 1), 'seconds_low': round(secs * 0.85, 1), 'seconds_high': round(secs * 1.2 * cond_widen, 1),
+            'basis': 'trial at this size' + (' (remembered)' if warm else ''), 'warm': warm, 'per_s': e['per_s']}
 
 
 def export_clip(source, grade, out, look=None, look_strength=None, wb=None, options=None, progress=None, cancel=None):

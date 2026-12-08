@@ -436,6 +436,13 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
         size = EX.deliver_size(canvas, h) if h else canvas
         kept = None
         step = 0
+        tt = None
+        if with_time and path == 'one pass':
+            # [polish] the time of the one pass from a short real trial at this size (once per size, the top quality)
+            try:
+                tt = FX.cut_trial_time(shots, dict(o0, size=None if size == canvas else size, quality=(qualities or QUALITIES)[0]), cond['widen'])
+            except FX.ExportError as ex:
+                print('deliver: the cut\'s trial failed: %s' % str(ex)[-400:], file=sys.stderr, flush=True)
         for q in (qualities or QUALITIES):
             o = dict(o0, size=None if size == canvas else size, quality=q)
             try:
@@ -458,12 +465,16 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
                    'basis': ', '.join(e['basis']), 'probe_s': 0.0, 'path': path}
             row.update(size=size_words(vb, lo, hi, row['error_pct']), rough=row['error_pct'] > ROUGH_PCT)
             if with_time:
-                secs = e['seconds'] if path == 'one pass' else slow_secs
+                te = tt or e
+                secs = te['seconds'] if path == 'one pass' else slow_secs
                 if secs is not None:
                     w = cond['widen']
-                    row.update(seconds=round(secs, 1), seconds_low=round(e['seconds_low'] if path == 'one pass' else secs * 0.8, 1),
-                               seconds_high=round((e['seconds_high'] if path == 'one pass' else secs * 1.25) * w, 1), time=human_time(secs),
-                               time_warm=False)
+                    row.update(seconds=round(secs, 1), seconds_low=round(te['seconds_low'] if path == 'one pass' else secs * 0.8, 1),
+                               seconds_high=round((te['seconds_high'] if path == 'one pass' and tt else
+                                                   (e['seconds_high'] * w if path == 'one pass' else secs * 1.25 * w)), 1), time=human_time(secs),
+                               time_warm=bool(tt and tt['warm']))
+                    if tt:
+                        row['basis'] = ', '.join([b for b in row['basis'].split(', ') if not b.startswith('time ')] + ['time ' + tt['basis']])
                 else:
                     row.update(time='no time')     # the measurement ended without one: never "measuring" after it
             rows.append(row)
@@ -474,7 +485,8 @@ def sizes_cut(job, frames=None, qualities=None, emit=out, with_time=True, t0=Non
     line = ladder_line(rows, cond, all_warm, which) + ' ' + path_line
     if path == 'one pass':
         tb = {b for r in rows for b in r['basis'].split(', ') if b.startswith('time ')}
-        line += (' Times are of that one pass, from what this Mac has measured before.' if tb and all('measured' in b for b in tb)
+        line += (' Times are of that one pass, from a short trial of it at each size on this Mac.' if tb and all('trial' in b for b in tb)
+                 else ' Times are of that one pass, from what this Mac has measured before.' if tb and all('measured' in b for b in tb)
                  else ' Times are of that one pass, from the exporter\'s usual speeds: this Mac has not timed such a cut yet.')
         if st:
             line += ' ' + EX.steadied_words(st) + ' The times include the steadying.'
