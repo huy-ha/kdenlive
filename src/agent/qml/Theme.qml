@@ -97,6 +97,8 @@ QtObject {
     readonly property color pictureEdge: "#000000"   // 1 px edge around pictures
     readonly property color scrim: "#b0000000"       // drop overlay, busy overlay
     readonly property color scrimLight: "#80000000"  // timecode plates on pictures
+    readonly property color matte: "#000000"         // a picture blacked out on purpose (the steady card's "only what is lost")
+    readonly property color scrimCrop: "#a0000000"   // the margin a crop removes, dimmed over the picture
     readonly property color gridLine: "#24ffffff"    // graticules and crosshairs on scopes and pads
 
     // ---- text
@@ -227,7 +229,7 @@ QtObject {
     // 760 px left half of it empty. Their own layouts decide what grows (bigger frames, more tiles, picture beside the
     // controls); prose keeps its reading measure (bubbleMaxWidth).
     readonly property int pictureCardMaxWidth: 1600
-    readonly property var pictureCards: ["grade-options", "color", "library", "trim", "ingest"]
+    readonly property var pictureCards: ["grade-options", "color", "library", "trim", "ingest", "shot", "steady-crop"]
     function cardMaxWidthFor(kind) { return pictureCards.indexOf(kind) >= 0 ? pictureCardMaxWidth : cardMaxWidth }
     readonly property int narrowWidth: 480           // below this width cards use their narrow layout
     readonly property int thumbWidth: 160            // 16:9 thumbnail in library grids

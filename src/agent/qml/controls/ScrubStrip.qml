@@ -26,7 +26,7 @@ Item {
 
     function _x(t) { return duration > 0 ? Math.max(0, Math.min(1, t / duration)) * width : 0 }
 
-    Rectangle { anchors.fill: parent; color: "#111113"; radius: 3 }
+    Rectangle { anchors.fill: parent; color: Theme.well; radius: Theme.radiusSmall }
     Row {
         id: film
         anchors.fill: parent
@@ -52,7 +52,7 @@ Item {
         Rectangle {
             x: strip._x(modelData.from); width: Math.max(2, strip._x(modelData.to) - x)
             y: 6; height: strip.height - 6
-            color: modelData.color || "#66ff9f0a"
+            color: modelData.color || Qt.rgba(Theme.warn.r, Theme.warn.g, Theme.warn.b, 0.4)
         }
     }
     Repeater {
@@ -68,7 +68,7 @@ Item {
         objectName: "scrubHead"
         x: strip._x(strip.seconds) - 1
         width: 2; height: strip.height
-        color: "white"
+        color: Theme.skimmer
     }
     MouseArea {
         id: mouse

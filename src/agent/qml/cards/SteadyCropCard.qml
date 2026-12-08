@@ -100,8 +100,8 @@ CardFrame {
             source: card.scSource
             lut: card.scLut
             focus: true
-            marks: plan.marks.map(function (m) { return { t: m.t, color: m.why.indexOf("skin") >= 0 ? "#ff9f0a" : "#ffd60a" } })
-            ranges: plan.gaveWay.map(function (g) { return { from: g[0], to: g[1], color: "#55ff453a" } })
+            marks: plan.marks.map(function (m) { return { t: m.t, color: m.why.indexOf("skin") >= 0 ? Theme.warn : Theme.select } })
+            ranges: plan.gaveWay.map(function (g) { return { from: g[0], to: g[1], color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.33) } })
             Keys.priority: Keys.BeforeItem
             Keys.onPressed: function (e) {
                 if (e.key === Qt.Key_Up) { card.scSetCrop(card.scCrop + 0.5); e.accepted = true }
@@ -129,17 +129,17 @@ CardFrame {
                     y: keep.height * keep.r.cy - height / 2
                     rotation: keep.r.angle * 180 / Math.PI
                     // the lost margin, dimmed (or shown alone): four bands around the kept frame, larger than the picture
-                    readonly property color dim: card.scView === 2 ? "transparent" : "#a0000000"
+                    readonly property color dim: card.scView === 2 ? "transparent" : Theme.scrimCrop
                     Rectangle { x: -keep.width * 2; y: -keep.height * 2; width: keep.width * 4 + keptBox.width; height: keep.height * 2; color: keptBox.dim; visible: card.scView !== 1 }
                     Rectangle { x: -keep.width * 2; y: keptBox.height; width: keep.width * 4 + keptBox.width; height: keep.height * 2; color: keptBox.dim; visible: card.scView !== 1 }
                     Rectangle { x: -keep.width * 2; y: 0; width: keep.width * 2; height: keptBox.height; color: keptBox.dim; visible: card.scView !== 1 }
                     Rectangle { x: keptBox.width; y: 0; width: keep.width * 2; height: keptBox.height; color: keptBox.dim; visible: card.scView !== 1 }
                     // "only what is lost": the kept frame blacked out, the margin left as it is
-                    Rectangle { anchors.fill: parent; color: "black"; visible: card.scView === 2 }
+                    Rectangle { anchors.fill: parent; color: Theme.matte; visible: card.scView === 2 }
                     Rectangle {
                         anchors.fill: parent
                         color: "transparent"
-                        border.color: card.scView === 2 ? "#ff9f0a" : "white"
+                        border.color: card.scView === 2 ? Theme.warn : Theme.textOnPicture
                         border.width: 1.5
                         visible: card.scView !== 1
                     }

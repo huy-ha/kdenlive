@@ -9,9 +9,10 @@
    "card": "sound",
    "state": "live",
    "payload": {
-    "take": "C0024",
+    "take": "A001",
+    "takeWords": "Your footage \u00b7 shot 1 \u00b7 0:06",
     "title": "Sound",
-    "subtitle": "C0024 \u00b7 Phone recording.m4a",
+    "subtitle": "Your footage \u00b7 shot 1 \u00b7 0:06 \u00b7 with the separate recording",
     "versions": [
      {
       "key": "camera",

@@ -50,7 +50,11 @@ const QStringList &AgentRoles::chatTools()
         // [sound] a better recording for a take: arrival, alignment, cleaning, the handover, the mix, the card to listen
         // (the choice itself, sound.use, is the artist's click); removing an export names the candidates first
         QStringLiteral("sound.arrived"), QStringLiteral("sound.align"), QStringLiteral("sound.clean_voice"), QStringLiteral("sound.handover"),
-        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove")};
+        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove"),
+        // [steady] how shaky a take is, the crop card, trial passages, what is set (the crop itself, steady.use, is the
+        // artist's click on the card); [scrub] whether a take is ready to scrub; [shot] watching one shot in the chat
+        QStringLiteral("steady.survey"), QStringLiteral("steady.plan"), QStringLiteral("steady.try"), QStringLiteral("steady.state"),
+        QStringLiteral("scrub.proxy"), QStringLiteral("shot.show")};
     return t;
 }
 

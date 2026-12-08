@@ -84,17 +84,18 @@ FocusScope {
             width: frameItem.fxW
             height: frameItem.fxH
         }
-        Text {
+        UiText {
             anchors.centerIn: parent
             visible: src.status === "making" && !src.ready
             text: "Preparing this take for scrubbing…"
-            color: Theme.text2
-            font.pixelSize: 12
+            role: "meta"
+            color: Theme.textOnPicture
         }
     }
 
     ScrubStrip {
         id: strip
+        objectName: "scrubStrip"
         visible: sp.showStrip
         anchors.left: parent.left
         anchors.right: parent.right

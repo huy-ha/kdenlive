@@ -11,6 +11,7 @@
 #include "chatcontroller.h"
 #include "scrub/scrubsource.h"
 #include "tools_common.h"
+#include "longtasks.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -91,6 +92,19 @@ void runSteady(const QStringList &args, const Done &done)
         }
     });
     proc->start(py, QStringList{QStringLiteral("-I"), dir + QStringLiteral("/steady.py")} + args);
+    // [integration] measuring a long take, or making trial passages, is a long task on the board
+    const QString verb = args.value(0);
+    if (verb == QLatin1String("survey") || verb == QLatin1String("try") || verb == QLatin1String("plan")) {
+        const bool trial = verb == QLatin1String("try");
+        LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("steady")},
+                                               {QStringLiteral("title"), trial ? QStringLiteral("Trying crops on passages") : QStringLiteral("Measuring the shake")},
+                                               {QStringLiteral("what"), trial ? QStringLiteral("show a few passages steadied at several crops")
+                                                                              : QStringLiteral("measure how shaky the take is")},
+                                               {QStringLiteral("unit"), QStringLiteral("take")},
+                                               {QStringLiteral("review"), trial ? QStringLiteral("Ready to compare") : QStringLiteral("Ready to choose a crop")},
+                                               {QStringLiteral("seconds"), 30},
+                                               {QStringLiteral("part"), QStringLiteral("the take")}});
+    }
 }
 
 /** take = a file path or a library clip id / name; "" when unknown */
@@ -171,7 +185,7 @@ void allowedCrop(const QString &take, const std::function<void(double, bool, con
     });
 }
 
-QString normalised(QString s)
+[[maybe_unused]] QString normalised(QString s)
 {
     return s.toLower().replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral(" ")).trimmed();
 }
@@ -329,10 +343,9 @@ void registerSteadyTools()
 
     addAsync(
         QStringLiteral("steady.use"), ToolSpec::View,
-        QStringLiteral("Record the crop the ARTIST allows for steadying: for one take (take) or as their default (scope \"default\"), or that a "
-                       "take is not to be steadied (off). Only the artist's word sets it: pass their words verbatim (\"no more than 3 %\", "
-                       "\"barely any\"); a number you chose yourself is refused. Writes the take's transform track for the export; "
-                       "renders nothing."),
+        QStringLiteral("The artist's own click on the crop card: the crop they allow for steadying, for one take (take) or as their default "
+                       "(scope \"default\"), or that a take is not to be steadied (off). Refused for agents. Writes the take's transform "
+                       "track for the export; renders nothing."),
         TR::obj({{QStringLiteral("take"), TR::str(QStringLiteral("file path or footage clip id"))},
                  {QStringLiteral("maxCrop"), TR::num()},
                  {QStringLiteral("off"), TR::boolean()},
@@ -345,25 +358,10 @@ void registerSteadyTools()
             const QString words = str(args, "words");
             double X = args.value(QLatin1String("maxCrop")).toDouble(-1);
             if (ctx.actor != QLatin1String("user")) {
-                // the agent relays the artist: the words must be the artist's own, from their latest message
-                if (words.isEmpty() || !normalised(s_lastArtistText).contains(normalised(words))) {
-                    reply.fail(QStringLiteral("only the artist sets the crop: pass their words verbatim from their latest message"));
-                    return;
-                }
-                if (!off) {
-                    // the number comes from the words, not from the agent
-                    static const QRegularExpression num(QStringLiteral("(\\d+(?:[.,]\\d+)?)"));
-                    const auto m = num.match(words);
-                    if (m.hasMatch()) {
-                        X = m.captured(1).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
-                    } else {
-                        const QString w = words.toLower();
-                        X = w.contains(QLatin1String("barely")) || w.contains(QLatin1String("hardly")) ? 1.0
-                            : w.contains(QLatin1String("a little")) || w.contains(QLatin1String("not much")) ? 2.0
-                            : w.contains(QLatin1String("as much as")) || w.contains(QLatin1String("whatever it needs")) ? 10.0
-                                                                                                             : -1;
-                    }
-                }
+                // [roles] the crop is the artist's own click on the crop card (as sound.use): no agent sets it, not even
+                // relaying their words; the agent shows the card (steady.plan) with the number they said
+                reply.fail(QStringLiteral("only the artist sets the crop, on the crop card: show it with steady.plan (maxCrop = the number they said)"));
+                return;
             }
             if (!off && (X < 0 || X > 30)) {
                 reply.fail(QStringLiteral("say how much may be cropped (a percentage)"));
@@ -397,7 +395,8 @@ void registerSteadyTools()
                                                              .arg(pct(X), pct(r.value(QLatin1String("cropUsed")).toDouble())));
                 reply.ok(o);
             });
-        });
+        },
+        {}, false); // [roles] hidden from agents: the artist's click on the crop card
 
     addAsync(QStringLiteral("steady.state"), ToolSpec::Read,
              QStringLiteral("What the artist chose about steadying: their default crop, and per take the crop allowed (or not steadied), what "

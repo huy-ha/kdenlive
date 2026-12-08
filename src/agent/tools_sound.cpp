@@ -13,6 +13,10 @@
 
 #include "chatcontroller.h"
 #include "tools_common.h"
+#include "longtasks.h"
+#include "bin/projectclip.h"
+#include "bin/projectitemmodel.h"
+#include "core.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -33,6 +37,22 @@ QString agenticLibraryRoot();
 namespace AgentTools {
 
 namespace {
+
+/** The take as the artist knows it (VOCABULARY.md: no file names in the interface): the shot's caption when the open
+    document has the take (matched by its camera file's stem), else "this take". */
+QString takeWords(const QString &take)
+{
+    if (pCore && pCore->projectItemModel()) {
+        const auto ids = pCore->projectItemModel()->getAllClipIds();
+        for (const QString &id : ids) {
+            auto c = binClip(id);
+            if (c && (shotStem(c) == take || shotFile(c) == take || c->clipName() == take)) {
+                return shotLabel(c);
+            }
+        }
+    }
+    return QStringLiteral("this take");
+}
 
 QString autoeditDir()
 {
@@ -104,6 +124,24 @@ void runSound(const QString &root, const QString &step, const QStringList &args,
         }
     });
     proc->start(python(), QStringList{QStringLiteral("-I"), dir + QStringLiteral("/soundtake.py"), step, root} + args);
+    // [integration] sound work that takes long (lining up a long recording, cleaning a voice) is a long task on the board
+    static const QHash<QString, QStringList> words{
+        {QStringLiteral("arrived"), {QStringLiteral("Matching the recording to your takes"), QStringLiteral("match the separate recording to its takes")}},
+        {QStringLiteral("align"), {QStringLiteral("Lining up the recording"), QStringLiteral("line up the separate recording with the take")}},
+        {QStringLiteral("clean"), {QStringLiteral("Cleaning the voice"), QStringLiteral("clean the voice of the separate recording")}},
+        {QStringLiteral("handover"), {QStringLiteral("Finding the handover"), QStringLiteral("find where the recording takes over")}},
+        {QStringLiteral("mix"), {QStringLiteral("Mixing the sound"), QStringLiteral("mix the recording with the camera's sound")}},
+        {QStringLiteral("samples"), {QStringLiteral("Preparing the sound to compare"), QStringLiteral("prepare the versions to listen to")}}};
+    if (words.contains(step)) {
+        const QStringList w = words.value(step);
+        LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("sound")},
+                                               {QStringLiteral("title"), w.at(0)},
+                                               {QStringLiteral("what"), w.at(1)},
+                                               {QStringLiteral("unit"), QStringLiteral("take")},
+                                               {QStringLiteral("review"), QStringLiteral("Ready to listen")},
+                                               {QStringLiteral("seconds"), 60},
+                                               {QStringLiteral("part"), QStringLiteral("the sound")}});
+    }
 }
 
 /** A recording named in words ("the party one"), else a file: a sound file in Downloads whose name holds them */
@@ -180,7 +218,8 @@ QVariantMap cardPayload(const QJsonObject &st, const QString &root)
     const QString take = st.value(QLatin1String("take")).toString();
     QVariantMap p{{QStringLiteral("take"), take},
                   {QStringLiteral("title"), QStringLiteral("Sound")},
-                  {QStringLiteral("subtitle"), QStringLiteral("%1 · %2").arg(take, st.value(QLatin1String("recording")).toObject().value(QLatin1String("name")).toString())},
+                  {QStringLiteral("takeWords"), takeWords(take)},
+                  {QStringLiteral("subtitle"), QStringLiteral("%1 · with the separate recording").arg(takeWords(take))},
                   {QStringLiteral("versions"), versions},
                   {QStringLiteral("passage"), sm.value(QLatin1String("from_s")).toDouble()},
                   {QStringLiteral("handoverAt"), hv.value(QLatin1String("at")).toVariant()},

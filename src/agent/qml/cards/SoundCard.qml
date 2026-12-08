@@ -12,7 +12,7 @@ import "../controls"
 // in words and a nudge (earlier / later by a second), the room amount, and the choice: "Use this" / "Keep the camera's
 // sound". The numbers beside it: offset, drift, how sure, background lowered by. Every row keeps its height.
 // payload:
-//   take, subtitle, versions [{key, words, file, seconds, from_s?}], passage (s), handoverAt, handoverBack, handoverLine,
+//   take (the tools' key, never shown), takeWords (the shot's caption), subtitle, versions [{key, words, file, seconds, from_s?}], passage (s), handoverAt, handoverBack, handoverLine,
 //   room (0..100), numbers {offset, drift, sure, background, loudness}, choice ("" | camera | mix | clean), line
 // (members are named sd… : CardFrame's own names must not be shadowed, README 2.9)
 CardFrame {
@@ -28,11 +28,11 @@ CardFrame {
 
     title: "Sound"
     icon: "audio"
-    subtitle: sdP.subtitle || sdP.take || ""
+    subtitle: sdP.subtitle || sdP.takeWords || ""
     pinnable: true
     requiredFields: ({ "take": "string" })
     summary: sdChoice === "mix" ? "Uses the mix" : sdChoice === "clean" ? "Uses the cleaned voice"
-           : sdChoice === "camera" ? "Keeps the camera's sound" : "A better recording for " + (sdP.take || "the take")
+           : sdChoice === "camera" ? "Keeps the camera's sound" : "A better recording for " + (sdP.takeWords || "the take")
     busyOverlay: sdRemaking
     busyText: "Making the mix again…"
 
