@@ -255,7 +255,7 @@ def _lut(work, gid, g, look, head, cache):
         tag += '__nohr'
     tag += '__' + hashlib.sha1(key.encode()).hexdigest()[:8]
     path = os.path.join(work, 'luts', re.sub(r'[^A-Za-z0-9_.@-]', '_', tag) + '.cube')
-    if os.path.exists(path):
+    if os.path.exists(path) and R.cs.cube_complete(path):
         cache[path] = key
     out = R.lut_for(work, gid, g, look, 65, head, cache)
     if out != path:

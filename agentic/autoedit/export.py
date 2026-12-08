@@ -860,6 +860,20 @@ FAIL_WORDS = {
 }
 
 
+PLAN_WORDS = {
+    'disk': 'The disk is full, so the export could not be tried and nothing was started. Free some room, then choose again.',
+    'source': 'A camera file of these shots is not where it was, so nothing was started. Put the footage back, then choose again.',
+    'picture': 'A short trial of the picture failed, so nothing was started. Choose again; if it happens again, tell me here.',
+    'sound': 'A short trial of the sound failed, so nothing was started. Choose again; if it happens again, tell me here.',
+}
+
+
+def plan_failure_words(e):
+    """The one film sentence for a plan that failed (no file path, no ffmpeg text: those stay in the details)."""
+    kind = getattr(e, 'kind', None) or _kind_of(str(e), 'picture')
+    return PLAN_WORDS.get(kind, PLAN_WORDS['picture'])
+
+
 def _control(job):
     """The artist's changes while it runs (export.change): {"job", "only": [clip], "first": [clip], "stop_after": true}."""
     try:
@@ -1076,7 +1090,16 @@ def main():
         sys.exit(__doc__)
     cmd = sys.argv[1]
     if cmd == 'plan':
-        print(json.dumps(plan(sys.argv[2], sample='--no-sample' not in sys.argv)))
+        try:
+            res = plan(sys.argv[2], sample='--no-sample' not in sys.argv)
+        except Exception as e:  # noqa: BLE001  (told in a film sentence; the raw cause goes to the details and stderr)
+            import traceback
+            traceback.print_exc()
+            details = getattr(e, 'details', None) or str(e)
+            print(json.dumps({'failed': True, 'reason': getattr(e, 'kind', None) or _kind_of(details, 'picture'),
+                              'line': plan_failure_words(e), 'details': details[-1200:]}))
+            sys.exit(1)
+        print(json.dumps(res))
     elif cmd == 'run':
         sys.exit(run(sys.argv[2]))
     elif cmd == 'verify':

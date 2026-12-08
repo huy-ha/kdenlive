@@ -706,14 +706,20 @@ void startPlan(const QString &jobId)
         }
         const QByteArray out = proc->readAllStandardOutput();
         const QJsonObject r = QJsonDocument::fromJson(out.trimmed().split('\n').last()).object();
-        if (status != QProcess::NormalExit || code != 0 || r.isEmpty()) {
-            const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed().section(QLatin1Char('\n'), -2);
+        if (status != QProcess::NormalExit || code != 0 || r.isEmpty() || r.value(QLatin1String("failed")).toBool()) {
+            // export.py plan tells a failure in one film sentence ("line"); the raw cause (ffmpeg's text) stays in the
+            // details, the trace and the log. The artist reads the sentence on the export card AND in the conversation.
+            const QString raw = QString::fromUtf8(proc->readAllStandardError()).trimmed().section(QLatin1Char('\n'), -2);
+            const QString err = r.value(QLatin1String("details")).toString().isEmpty() ? raw : r.value(QLatin1String("details")).toString();
+            const QString line = r.value(QLatin1String("line")).toString().isEmpty()
+                ? QStringLiteral("A short trial of the export failed, so nothing was started. Choose again; if it happens again, tell me here.")
+                : r.value(QLatin1String("line")).toString();
             qWarning() << "export plan failed:" << err;
             TraceRecorder::self()->record(QStringLiteral("export.failed"), QJsonObject{{QStringLiteral("job"), jobId}, {QStringLiteral("phase"), QStringLiteral("plan")},
+                                                                                      {QStringLiteral("reason"), r.value(QLatin1String("reason")).toString()},
                                                                                       {QStringLiteral("details"), err}});
-            update(jobId, {{QStringLiteral("phase"), QStringLiteral("failed")},
-                           {QStringLiteral("line"), QStringLiteral("It could not be measured, so nothing was started. Choose again, or tell me here.")},
-                           {QStringLiteral("details"), err.left(400)}});
+            update(jobId, {{QStringLiteral("phase"), QStringLiteral("failed")}, {QStringLiteral("line"), line}, {QStringLiteral("details"), err.left(400)}});
+            ChatController::self()->postMessage(QStringLiteral("agent"), line);
             return;
         }
         QVariantMap patch{{QStringLiteral("phase"), QStringLiteral("ready")},

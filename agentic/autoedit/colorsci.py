@@ -968,13 +968,44 @@ def bake_lut(grade, size=33):
 
 
 def write_cube(path, table, size, title='grade', comments=()):
-    """Write a .cube file (Resolve / ffmpeg lut3d). `comments` are extra '#' lines, e.g. describe_grade(grade)."""
-    with open(path, 'w') as f:
-        f.write('TITLE "%s"\n' % title.replace('"', "'").replace('\n', ' '))
-        for c in comments:
-            f.write('# %s\n' % str(c).replace('\n', ' '))
-        f.write('LUT_3D_SIZE %d\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n' % size)
-        np.savetxt(f, table, fmt='%.6f')
+    """Write a .cube file (Resolve / ffmpeg lut3d). `comments` are extra '#' lines, e.g. describe_grade(grade).
+    Atomic: written beside it and renamed, so a reader (an export reusing the LUT, a plan run at the same time) never
+    sees half a table. A half-written LUT made ffmpeg's lut3d fail with "Error initializing filters / Invalid data
+    found when processing input" when a plan was replaced (killed) while baking, or two jobs baked the same grade."""
+    import threading
+    part = '%s.%d-%d.part' % (path, os.getpid(), threading.get_ident())
+    try:
+        with open(part, 'w') as f:
+            f.write('TITLE "%s"\n' % title.replace('"', "'").replace('\n', ' '))
+            for c in comments:
+                f.write('# %s\n' % str(c).replace('\n', ' '))
+            f.write('LUT_3D_SIZE %d\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n' % size)
+            np.savetxt(f, table, fmt='%.6f')
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def cube_complete(path):
+    """True when a .cube file holds its whole table (LUT_3D_SIZE^3 rows of three numbers): a file left half-written by
+    an older writer or a killed process is never reused."""
+    try:
+        size, rows = None, 0
+        with open(path) as f:
+            for line in f:
+                t = line.split()
+                if not t or t[0].startswith('#'):
+                    continue
+                if t[0] == 'LUT_3D_SIZE':
+                    size = int(t[1])
+                elif t[0][0] in '-.0123456789':
+                    if len(t) != 3:
+                        return False
+                    rows += 1
+        return size is not None and rows == size ** 3
+    except (OSError, ValueError, IndexError):
+        return False
 
 
 def apply_lut(code, table, size):
