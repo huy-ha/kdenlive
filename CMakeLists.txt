@@ -155,6 +155,7 @@ find_package(FFmpeg REQUIRED COMPONENTS
     AVCODEC
     SWRESAMPLE
     AVUTIL
+    SWSCALE
 )
 
 # OpenTimelineIO

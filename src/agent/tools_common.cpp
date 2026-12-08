@@ -74,6 +74,7 @@ void registerAll()
     registerLookFrameTools();
     registerLookWordTools();
     registerRecipeTools(); // [recipe] looks.from_photos / variant / prefer (tools_recipe.cpp)
+    registerSteadyTools(); // [steady] README 21 (tools_steady.cpp)
     registerKeepAndGuardTools();
     registerCheckTools(); // [checks] README 18
     installDocumentSwitching();

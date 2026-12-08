@@ -15,7 +15,7 @@ import os
 import time
 
 DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/agentic/preferences.json')
-KNOWN = {'no_added_grain', 'photo_edits'}
+KNOWN = {'no_added_grain', 'photo_edits', 'steady_crop'}   # steady_crop: {on, max_crop, said} (steady.py use)
 
 
 def path():

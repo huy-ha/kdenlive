@@ -1926,3 +1926,122 @@ numpy guided filter: mean 0.7, p99 7.5 ten-bit codes (edges of a hard window); M
 0.02, p99.9 1. The view's local mean vs the export's: mean 1.0, p99 17 codes of offset at hard edges. A 65-point LUT of
 the recipe vs direct: mean 1.2, p99 10 codes (the recipe's own kinks: black anchor, hard display white, display gamma
 near black; the colourist's exports were made the same way).
+
+## 21. Scrubbing: every picture follows the pointer (scrub)
+
+"btw fast scrubbing is super super important" (SESSION-2026-12-07-ASKS N). The budget (N1): the picture follows the
+pointer; a new frame within about one display refresh for cached positions and under 50 ms for any position; never a
+spinner while dragging; the last good frame stays until the next is ready. Code: `agentic/autoedit/scrubproxy.py` (the
+proxy), `src/agent/scrub/scrubdecoder.*` (random access), `src/agent/scrub/scrubsource.*` (`ScrubSource`, the proxy
+book-keeping `ScrubProxies`, `image://scrub` thumbnails), `qml/controls/ScrubPlayer.qml` + `ScrubStrip.qml` (the one
+interface cards embed), `GradedFrame.frameSource` (the LUT shader grades the scrubbed frame). Benchmark:
+`agentic/dev/tooltests/scrubspeed.py`.
+
+1. **The scrub proxy** (`scrubproxy.py make | ensure | info | evict`). One per take, content-addressed by (path, size,
+   mtime) in the application's own scratch, `<CacheLocation>/agentic/scrub` (`KDL_SCRUB_CACHE`), bounded to 40 GB
+   (least recently used out, remade when missing; a half-made one is never used). Made in the background after footage
+   arrival (IngestManager queues every take of the library, one at a time; `KDL_SCRUB_AT_ARRIVAL=0` turns it off) and on
+   demand by any viewer (urgent requests first).
+   * Format: **ProRes 422 Proxy, 960 px wide, all-intra, 10-bit 4:2:2**, made by VideoToolbox: hardware decode, GPU
+     scale (`scale_vt`, no 4K frame reaches the CPU), hardware ProRes encode. Why (measured on a 10.5-minute synthetic
+     4K 10-bit 4:2:2 HEVC take, M3 Max, machine shared with other jobs, see the table): every candidate is all-intra (any
+     frame decodes alone: no GOP walk when the pointer jumps); ProRes Proxy had the flattest random-access latency
+     (p95 1.3-1.8 ms against 11 ms for intra HEVC) and keeps 10 bits; MJPEG decodes faster (0.7 ms) and is half the size
+     but 8-bit; intra H.264 is 8-bit and larger. 960 px: the pictures in the chat are at most about 700 points wide.
+   * Build speed: one 4K 4:2:2 HEVC decode session runs at about 130-140 fps here; the take is cut in 4 parts made at
+     once and joined without re-encoding (1 part 5.6x realtime, 2 parts 10x, 4 parts 12-13x). Each part starts at an
+     exact frame; proxy frame n IS original frame n (same count, checked; frame-exact at the joins, checked).
+   * Side-car `<key>.json`: format, size, MB per minute, build time, `map {fps, sourceFrames, proxyFrames,
+     startTimecode, rule}`.
+   * Disk: about 65 MB per minute of 4K footage (17 minutes: about 1.1 GB).
+2. **ScrubSource** (`org.kde.kdenlive.scrub`): `source` (the take), `position` (frame of the original) / `seconds`,
+   `shownFrame`, `exact`, `ready`, `status` (none / making / ready / error), `frameCount`, `fps`, `duration`, `playing`,
+   `stats`. A decoder thread always decodes the NEWEST wanted frame (requests in between are dropped, never queued),
+   reading exactly that frame's bytes from the container's sample table (no demuxer seek), then decodes ahead 12 frames
+   in the drag direction while idle; a ring cache (160 MB) answers repeats at once. Software ProRes decode (faster than
+   VideoToolbox + the copy back at this size: 1.1-1.3 ms against 1.5-1.7 ms). The frame is an 8-bit texture in the
+   camera's log encoding (as the cached frames of every other card), graded by `lut3d.frag`. When the pointer rests
+   (180 ms) the EXACT frame is decoded from the camera original (VideoToolbox, seek to the keyframe before and decode
+   forward) at the size shown and replaces the proxy frame. (In-process rather than through `grade.frames_full`: no
+   process start, no 16-bit PNG written; the same decode.)
+3. **ScrubPlayer** (one QML interface for any card): `source`, `frame` / `seconds`, `lut`, `pixelAspect`, `marks
+   [{t, color}]`, `ranges [{from, to, color}]`, `showStrip`; children are OVERLAYS laid over the picture (0,0 = its
+   top-left corner, its width and height): geometry drawn on top, free while scrubbing. Keys: Left / Right a frame,
+   Shift a second, Space play, Home / End. The strip: small frames of the whole take (`image://scrub/<frame>/<take>`),
+   the position, marks, shaded ranges; a drag anywhere on it scrubs. Test hook: `benchDrag(from, to, ms)` ->
+   `benchResult`.
+4. **Where it is used**: the crop card (section 22) and the look-compare card: under the picture a strip of the moment's
+   take; a drag scrubs it through the SAME look (and every look of the side by side view scrubs together, one shared
+   ScrubSource); comma / period step a frame (Shift: a second), M goes back to the picked moment (its full-quality frame).
+   `frames[i].path` carries the take.
+
+**Measured** (`scrubspeed.py`; the load average is in its JSON with every number):
+
+| | 10.5 min synthetic 4K 10-bit 4:2:2 HEVC (GOP 48), load 17-21 | 17.4 min camera take, 4K 10-bit 4:2:2 HEVC, load 3-5 |
+|---|---|---|
+| proxy build (4 parts) | 49-54 s, 11.6-12.9x realtime | 80 s, 13.0x realtime |
+| proxy size | 65 MB / min (687 MB) | 100 MB / min (1.75 GB) |
+| random access (decoder, software ProRes) | p50 1.1 / p95 1.3 / max 1.4 ms | p50 1.2 / p95 1.3 / max 1.4 ms |
+| decode fps forwards / backwards | 900 / 800 | 811 / 801 |
+| 4 s drag across the whole take, decoder + 60 Hz pointer | 60 frames / s, worst gap 25 ms (tick-bound) | 60 frames / s, worst gap 25 ms |
+| the same drag in the editor (ScrubSource, texture, LUT shader) | 62 frames shown / s, worst lag 8-19 ms | every pointer move answered (113 of 116), worst lag 3-6 ms; the hidden test instance's timer ran at 29 Hz |
+| exact original frame after the pointer stops | 170-250 ms (180 ms is the rest delay) | 270-330 ms |
+| survey for the steadying (section 22) | 13.8 s for 10 min | 20 s standalone; 63 s when started from the hidden test instance |
+
+Thresholds (fail the test): random p95 <= 16.7 ms, >= 50 frames shown / s while dragging, worst lag <= 50 ms, exact
+frame <= 1 s after rest, proxy >= 4x realtime, frame-exact.
+
+## 22. Steadying set by the crop the artist allows (steady)
+
+"i feel like stabilization should be set by max allowed crop level" / "the GUI should show what the crops look like" /
+"make it easy to scrub through what an X% crop would miss" (ASKS M). The artist says how much may be cropped; the app
+picks the strongest smoothing that fits. Code: `agentic/autoedit/steady.py` (survey, plan, trial, use, state; why here
+and not under agentic/stabilizer: it is the chat's fast planning layer, numpy only, on the scrub proxy; the reference
+mesh-warp stabiliser stays the full-quality renderer), `src/agent/scrub/steadyplan.*` (`SteadyPlan`: the same solve in
+C++ for the live card, checked equal to the Python), `src/agent/tools_steady.cpp`, `qml/cards/SteadyCropCard.qml`.
+
+1. **Survey** (`steady.survey {take}`): the whole take on its scrub proxy at 256 px: per frame the camera's shift (median
+   of phase correlation over the whole frame and four blocks, sub-pixel by the closed form for sinc peaks) and roll (from
+   the blocks); per second tremor (path minus its 0.25 s smoothing, % of the width) and deliberate movement (the 1 s
+   smoothed path faster than 1 % of the width per second); classes steady < 0.08 (checks' SHAKE_STEADY) <= mild < 0.25
+   <= shaky < 0.6 <= heavy; verdict good candidate (heavy <= 5 %, shaky + heavy <= 20 %) / marginal / too shaky (heavy >
+   25 % or shaky + heavy > 50 %); the crop each kind needs; edge-detail and skin-colour profiles of every second frame
+   for the marks. Cached: `<CacheLocation>/agentic/steady/<key>/` (survey.json, path.f64, profiles.f16).
+2. **Plan** (`steady.plan {take, maxCrop?}`, posts the crop card): crop X % = the kept frame is (100 - X) % of the width
+   and of the height. A ladder of smoothings (Gaussian, 0.04-1.33 s) is computed once; for X the strongest allowed level
+   at which at most 20 % of the frames would break the budget is taken, and where a moment breaks it the correction
+   GIVES WAY there: the excess is removed with an eased (0.25 s) correction, repeatedly, never past zero, then clamped:
+   never a border, never more crop for the whole take for one jolt. Floatiness guard: never longer than 1 s (0.5 s in
+   takes where deliberate moves are frequent) and never a level that drifts more than 1.5 % of the width from the 1 s
+   trend (a slow pan would swim). Returns the crop used, where it gave way, shake before / after, the worst and a typical
+   moment, and the marks: moments where the margin this crop removes holds detail (edge density over 1.6x the take's
+   median) or skin-coloured pixels (by colour only; never who). No subject tracking: the card says so.
+3. **Try** (`steady.try {take, budgets?}`): passages chosen by kind (many small shakes, larger shakes, a deliberate
+   move), 5 s each, at budgets 1 / 2 / 4 / 6 % side by side with the original, each tile labelled IN the picture with the
+   crop used and the shake left; an MP4 and a still per passage, in the steady cache.
+4. **Use** (`steady.use {take | scope "default", maxCrop | off, words}`): only the artist's word sets it: actor user (the
+   card's "Use this crop" / "Don't steady this"), or the agent relaying words that are in the artist's latest message
+   (the number is read from the words, never chosen by the agent). Per take in the film's data
+   (`<film>/steady/choices.json`), the default in the artist's preferences (`steady_crop`). Writes the take's transform
+   track. `steady.state` reads them back.
+5. **The crop card** (`steady-crop`): the take through the ScrubPlayer, the kept frame as an outline with the lost margin
+   dimmed, following the steadied path frame by frame; the slider, the number field, Up / Down and a drag on the outline
+   set the crop (SteadyPlan solves it in under 1 ms for 46 s, a few ms for 17 minutes); "What the audience sees" (the
+   kept frame filled to the picture, the same texture), "Only what is lost" (the kept frame blacked out); the strip marks
+   where this crop cuts into something (yellow: detail, orange: skin-coloured) and shades where it gives way (red),
+   re-marked at once; N the next of them, W the worst moment, T a typical one; pixels kept and lost at the delivery size;
+   nothing rendered.
+
+**Transform track** (`<film>/steady/<key>.kdsteady.json`, the exporter's input; format in steady.py's docstring):
+`{"format": "kdenlive-steady-track", "version": 1, "source": {path, size, mtime, frames, fps, width, height}, "maxCrop",
+"cropUsed", "sigma", "fields": ["cx", "cy", "angle", "k"], "gaveWay", "frames": [[cx, cy, angle, k], ...]}`, one entry per
+original frame; output pixel (u, v) in [0, 1]^2 samples the source at `(cx W, cy H) + R(angle) ((u - 0.5) k W,
+(v - 0.5) k H)`; every kept rectangle lies inside the source.
+
+**Not yet** (next stream): the 10-bit full-quality stabilised render inside the export path (a Metal warp of the
+transform track in the fast exporter, `fastexport.py` / the Metal exporter); rolling-shutter and mesh correction (the
+reference stabiliser has them); a brief eased zoom where the artist allows it instead of giving way.
+
+Tests: `agentic/dev/tooltests/steadycrop.py --out DIR [--long]` (synthetic shaky take with a scripted camera: classes,
+the pan, budgets 1-6 %: within budget, no border, gives way at the jolt and locally, shake reduced, the pan kept, solve
+time, the track file, trial grids, survey speed), `agentic/dev/cardtests-fix/fix-steady/cropcard.py [--shots DIR]`.

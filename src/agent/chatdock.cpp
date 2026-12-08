@@ -40,6 +40,7 @@
 #include <QTabWidget>
 #include <QToolBar>
 #include <QQuickWidget>
+#include "scrub/scrubsource.h"
 #include <QQmlContext>
 #include <QVBoxLayout>
 
@@ -140,7 +141,9 @@ ChatViewWidget::ChatViewWidget(QWidget *parent)
     if (!typesRegistered) {
         typesRegistered = true;
         GradeService::registerQmlTypes();
+        ScrubRegistry::registerQmlTypes();
     }
+    ScrubRegistry::addProviders(engine());
     load();
 }
 

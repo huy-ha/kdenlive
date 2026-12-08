@@ -35,4 +35,8 @@ set(kdenlive_SRCS
   agent/tools_lookwords.cpp
   agent/checks.cpp
   agent/tools_recipe.cpp
+  agent/scrub/scrubdecoder.cpp
+  agent/scrub/scrubsource.cpp
+  agent/scrub/steadyplan.cpp
+  agent/tools_steady.cpp
   PARENT_SCOPE)

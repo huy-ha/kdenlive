@@ -111,3 +111,14 @@ differences below that size on d2 as noise.
 Demo videos in `demo/` (`<clip>_3up.mp4`) are made by `demo/make_demo.sh`. Each shows original | vid.stab
 (Kdenlive default) | reference, labelled, through the S-Log3 preview LUT, with anamorphic clips
 de-squeezed. There is one per DEV and HELD-OUT clip.
+
+## Next: the exporter consumes the chat's transform track
+
+The chat's steadying (`agentic/autoedit/steady.py`, src/agent/README.md section 22) plans a global camera correction
+(shift and roll) for the crop the artist allows and writes `<film>/steady/<key>.kdsteady.json` (format
+`kdenlive-steady-track` v1: per original frame `[cx, cy, angle, k]`; output pixel (u, v) in [0, 1]^2 samples the source
+at `(cx W, cy H) + R(angle) ((u - 0.5) k W, (v - 0.5) k H)`; every rectangle inside the source). Still to do (next
+stream): apply it in the fast exporter at full quality, 10-bit, as one resample per frame on the GPU (the Metal
+renderer here already warps Y / U / V planes with Lanczos-3; a single quad per frame is enough for this track), keyed by
+the source's size and mtime, and refuse a track whose source no longer matches. The mesh warp of this reference (local
+residual, rolling shutter) can later be planned under the same crop budget.

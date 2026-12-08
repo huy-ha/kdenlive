@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import ".."
 import "../controls"
 import "../views/grade"
+import org.kde.kdenlive.scrub 1.0
 
 // The look compare view (README 16): a few looks at exactly the same informative frames, at full quality.
 //   1-9 (or a click on a row) show a look; Left / Right change the moment; Up / Down the look; hold B for the
@@ -51,6 +52,23 @@ CardFrame {
     property real lcPanY: 0.5
     readonly property int lcBaseIndex: Math.max(0, lcIndexOfKind("technical"))
     readonly property var lcFrame: lcFrames[lcShot] || ({})
+    // [scrub] the take of the shown moment, scrubbable (README "Scrubbing"): -1 = at the picked moment (cached / full frame)
+    property real lcScrubT: -1
+    readonly property bool lcScrubbing: lcScrubT >= 0 && lcScrubEngine.ready && lcScrubEngine.frameCount > 0
+    onLcShotChanged: lcScrubT = -1
+    function lcScrubTo(t) {
+        if (!(lcFrame.path || "").length) return
+        lcScrubT = Math.max(0, t)
+        lcScrubEngine.seconds = lcScrubT
+    }
+    function lcScrubStep(frames) { lcScrubTo((lcScrubT >= 0 ? lcScrubT : (lcFrame.time_s || 0)) + frames / Math.max(1, lcScrubEngine.fps || 24)) }
+    readonly property Item lcScrub: lcScrubEngine   // checks
+    ScrubSource {
+        id: lcScrubEngine
+        objectName: "lookScrubEngine"
+        source: card.lcFrame.path || ""
+        exactWidth: 1920
+    }
 
     // ---------------------------------------------------------------- timings (tests and the report)
     property double lcOpenedAt: 0
@@ -215,6 +233,9 @@ CardFrame {
             if (e.key >= Qt.Key_1 && e.key <= Qt.Key_9 && !(e.modifiers & ~Qt.KeypadModifier)) card.lcShow(e.key - Qt.Key_1)
             else if (e.key === Qt.Key_Left) card.lcGoShot(-1)
             else if (e.key === Qt.Key_Right) card.lcGoShot(1)
+            else if (e.key === Qt.Key_Comma) card.lcScrubStep((e.modifiers & Qt.ShiftModifier) ? -24 : -1)   // [scrub] a frame / a second
+            else if (e.key === Qt.Key_Period) card.lcScrubStep((e.modifiers & Qt.ShiftModifier) ? 24 : 1)
+            else if (e.key === Qt.Key_M) card.lcScrubT = -1                                                    // back to the moment
             else if (e.key === Qt.Key_Up) card.lcShow(Math.max(0, card.lcShown - 1))
             else if (e.key === Qt.Key_Down) card.lcShow(Math.min(card.lcOpts.length - 1, card.lcShown + 1))
             else if (e.key === Qt.Key_B && !e.modifiers) { if (!e.isAutoRepeat) card.lcBefore = true }
@@ -259,6 +280,8 @@ CardFrame {
                     panX: card.lcPanX
                     panY: card.lcPanY
                     active: card.inView
+                    scrubEngine: lcScrubEngine
+                    scrubbing: card.lcScrubbing
                     onReadyChanged: if (ready && card.lcFirstPictureMs < 0 && card.lcOpenedAt > 0) card.lcFirstPictureMs = Date.now() - card.lcOpenedAt
                     onFullReadyChanged: if (fullReady && card.lcFullMs < 0 && card.lcOpenedAt > 0) card.lcFullMs = Date.now() - card.lcOpenedAt
                 }
@@ -287,6 +310,8 @@ CardFrame {
                                 panX: card.lcPanX
                                 panY: card.lcPanY
                                 active: card.inView
+                                scrubEngine: lcScrubEngine
+                                scrubbing: card.lcScrubbing
                             }
                             Rectangle {
                                 anchors.fill: parent
@@ -371,6 +396,22 @@ CardFrame {
                               + (card.lcZoom ? " · 100 %" : "") + (lcMain.fullReady || card.lcGrid ? "" : " · full quality coming")
                     }
                 }
+            }
+
+            // -------------------------------------------------------- [scrub] the take of this moment, to scrub
+            ScrubStrip {
+                id: lcScrubStrip
+                objectName: "lookScrubStrip"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
+                visible: (card.lcFrame.path || "").length > 0
+                source: card.lcFrame.path || ""
+                duration: lcScrubEngine.duration
+                fps: lcScrubEngine.fps > 0 ? lcScrubEngine.fps : 24
+                seconds: card.lcScrubT >= 0 ? card.lcScrubT : (card.lcFrame.time_s || 0)
+                // the picked moments of this take
+                marks: card.lcFrames.filter(function (f) { return f.clip === card.lcFrame.clip }).map(function (f) { return { t: f.time_s } })
+                onSeek: function (t) { lcKeys.forceActiveFocus(); card.lcScrubTo(t) }
             }
 
             // -------------------------------------------------------- the moments
