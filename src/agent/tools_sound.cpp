@@ -625,9 +625,10 @@ void registerSoundTools()
     // [G11] removing one of several exports: name the candidates in the artist's terms when the words fit more than one
     add(QStringLiteral("export.remove"), ToolSpec::Read,
         QStringLiteral("Remove an export the artist names (to the Trash; it can be made again). sound: which sound the one to remove carries "
-                       "(camera | mix | clean); name: words of its name; which: 'bigger' | 'smaller' | 'older' | 'newer'. When the words fit "
-                       "more than one, or the exports differ only in sound and the artist said bigger/smaller, nothing is removed: the "
-                       "reply names the candidates ('the one with the camera's sound, 2.6 GB') for you to ask which."),
+                       "(camera | mix | clean); name: words of its name or of its size choice ('1080p'); which: 'bigger' | 'smaller' | 'older' | 'newer'. "
+                       "When the words fit more than one (and 'the bigger one' always does when there are several), nothing is removed: "
+                       "the reply names the candidates with their sizes ('the one with the camera's sound, 2.6 GB') for you to ask which. "
+                       "Never guess."),
         TR::obj({{QStringLiteral("sound"), enumOf({QStringLiteral("camera"), QStringLiteral("mix"), QStringLiteral("clean")})},
                  {QStringLiteral("name"), TR::str()},
                  {QStringLiteral("which"), enumOf({QStringLiteral("bigger"), QStringLiteral("smaller"), QStringLiteral("older"), QStringLiteral("newer")})}}),
@@ -637,7 +638,7 @@ void registerSoundTools()
             const QString sound = str(args, "sound");
             QList<Made> c;
             for (const Made &m : all) {
-                if (!name.isEmpty() && !m.name.toLower().contains(name)) {
+                if (!name.isEmpty() && !m.name.toLower().contains(name) && !m.place.toLower().contains(name)) {
                     continue;
                 }
                 if (!sound.isEmpty() && soundKey(m.sound) != sound) {
@@ -647,21 +648,15 @@ void registerSoundTools()
             }
             const QString which = str(args, "which");
             if (c.size() > 1 && !which.isEmpty()) {
-                // bigger / smaller between exports of the same shot that differ only in sound is exactly the ambiguity
-                // that once removed the wrong one: ask, naming them
-                QSet<QString> sounds;
-                for (const Made &m : c) {
-                    sounds.insert(soundKey(m.sound));
-                }
-                if (sounds.size() < 2) {
-                    std::sort(c.begin(), c.end(), [which](const Made &a, const Made &b) {
-                        return which == QLatin1String("smaller") ? a.bytes < b.bytes
-                             : which == QLatin1String("bigger")  ? a.bytes > b.bytes
-                             : which == QLatin1String("older")   ? QFileInfo(a.path).lastModified() < QFileInfo(b.path).lastModified()
-                                                                 : QFileInfo(a.path).lastModified() > QFileInfo(b.path).lastModified();
-                    });
-                    c = {c.first()};
-                }
+                // [deliver] "the bigger one" between several exports is never decided here (it once removed the wrong
+                // one: the artist meant the one with the camera's sound): the candidates are named, in the order the
+                // words suggest, with their sizes, and the artist says which
+                std::sort(c.begin(), c.end(), [which](const Made &a, const Made &b) {
+                    return which == QLatin1String("smaller") ? a.bytes < b.bytes
+                         : which == QLatin1String("bigger")  ? a.bytes > b.bytes
+                         : which == QLatin1String("older")   ? QFileInfo(a.path).lastModified() < QFileInfo(b.path).lastModified()
+                                                             : QFileInfo(a.path).lastModified() > QFileInfo(b.path).lastModified();
+                });
             }
             if (c.isEmpty()) {
                 return TR::error(QStringLiteral("no export fits those words"));
@@ -679,7 +674,13 @@ void registerSoundTools()
             }
             const Made m = c.first();
             QString trashed;
-            if (!QFile::moveToTrash(m.path, &trashed)) {
+            const QString testTrash = qEnvironmentVariable("KDL_TRASH_DIR"); // tests: a folder of their own, never the real Trash
+            if (!testTrash.isEmpty()) {
+                QDir().mkpath(testTrash);
+                if (!QFile::rename(m.path, testTrash + QLatin1Char('/') + QFileInfo(m.path).fileName())) {
+                    return TR::error(QStringLiteral("it could not be moved to the Trash"));
+                }
+            } else if (!QFile::moveToTrash(m.path, &trashed)) {
                 return TR::error(QStringLiteral("it could not be moved to the Trash"));
             }
             return {{QStringLiteral("removed"), true}, {QStringLiteral("line"), QStringLiteral("Moved %1 to the Trash.").arg(candidateWords(m))}};

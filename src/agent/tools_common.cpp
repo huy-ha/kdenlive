@@ -79,6 +79,7 @@ void registerAll()
     registerKeepAndGuardTools();
     registerCheckTools(); // [checks] README 18
     registerSoundTools(); // [sound] tools_sound.cpp
+    registerDeliverTools(); // [deliver] tools_deliver.cpp
     installDocumentSwitching();
 }
 

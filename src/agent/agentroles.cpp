@@ -54,7 +54,11 @@ const QStringList &AgentRoles::chatTools()
         // [steady] how shaky a take is, the crop card, trial passages, what is set (the crop itself, steady.use, is the
         // artist's click on the card); [scrub] whether a take is ready to scrub; [shot] watching one shot in the chat
         QStringLiteral("steady.survey"), QStringLiteral("steady.plan"), QStringLiteral("steady.try"), QStringLiteral("steady.state"),
-        QStringLiteral("scrub.proxy"), QStringLiteral("shot.show")};
+        QStringLiteral("scrub.proxy"), QStringLiteral("shot.show"),
+        // [deliver] the size card (the choice itself, deliver.choose, is the artist's click), a look like a reference
+        // picture (offered; looks.use_matched is the artist's click), the background preparation of a chosen look
+        QStringLiteral("deliver.sizes"), QStringLiteral("deliver.compare"), QStringLiteral("deliver.listen"), QStringLiteral("looks.match_photo"),
+        QStringLiteral("prerender.state"), QStringLiteral("prerender.pause"), QStringLiteral("prerender.stop")};
     return t;
 }
 

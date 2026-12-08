@@ -378,8 +378,6 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         reasons.append('the source is video range')
     if (cw, ch) != (info['width'], info['height']) or cw % 8 or ch % 8:
         reasons.append('the canvas differs from the source size')
-    if p.out_size != (cw, ch) and (want == 'ffmpeg' or tool is None):
-        reasons.append('a smaller deliverable needs the native exporter')
     cfg = parse_graph(p.chain.replace('LUTPLACEHOLDER', '/x.cube'))
     if cfg is None:
         reasons.append('the chain uses a step the native path does not have')
@@ -420,6 +418,9 @@ def _ffmpeg_graph(p, luts, work):
             lp += '[w%d]%slut3d=file=%s:interp=tetrahedral[x%d];' % (k, ('sendcmd=f=%s,' % cmds) if k == 0 else '', luts[k], k)
         lp += ''.join('[x%d]' % k for k in range(nn)) + "mix@wb=inputs=%d:weights='%s'" % (nn, ' '.join(['1'] + ['0'] * (nn - 1)))
     chain = p.chain.replace('lut3d=file=LUTPLACEHOLDER:interp=tetrahedral', lp)
+    if getattr(p, 'out_size', None) and tuple(p.out_size) != tuple(p.canvas):
+        # [deliver] a smaller deliverable on this chain too: scaled in the same pass (no full-size file in between)
+        chain += ',scale=%d:%d:flags=lanczos' % tuple(p.out_size)
     return '[0:v]%s,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' % chain
 
 
@@ -588,6 +589,7 @@ def run(p, out, progress=None, cancel=None):
            'realtime': round(p.duration_s / el, 3), 'bytes': size, 'mbps': round(size * 8 / max(p.duration_s, 1e-3) / 1e6, 1),
            'checks': checks, 'estimate': p.estimate, 'reasons': p.reasons, 'kind': p.kind, 'quality': p.quality, 'fast_encode': p.fast_encode}
     res['segments_reused'] = getattr(p, 'reused_segments', 0)
+    res['segments_total'] = res['segments_reused'] + getattr(p, 'rendered_segments', 0)
     if p.engine == 'metal' and p.options.get('size_book', True):
         record_size(p, out)
     # an export made (partly) of pre-rendered segments says nothing about the speed of rendering

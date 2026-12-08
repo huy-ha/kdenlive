@@ -41,6 +41,7 @@ void registerLibraryTools();
 void registerSequenceTools();
 void registerGradeTools();
 void registerSoundTools();
+void registerDeliverTools();
 void registerProposalTools();
 void registerMonitorTools();
 void registerShootTools();
@@ -55,6 +56,14 @@ void registerLookFrameTools();
 void registerLookWordTools();
 /** [integration] an export is making its files right now (tools_export.cpp): the footage checks hold their idle passes */
 bool anExportRuns();
+// [deliver] tools_export.cpp helpers for tools_deliver.cpp
+QString exportJobsDir();
+QString exportFilm();
+QString exportMoviesDir();
+QStringList exportShotStems(const QJsonObject &args, const ToolContext &ctx, QString *error);
+QString exportSnapshotJob(const QJsonObject &args, const ToolContext &ctx, const QString &dir, const QJsonObject &deliver = QJsonObject());
+QJsonObject exportLastDeliverable();
+void exportRememberDeliverable(const QString &key, const QJsonValue &v);
 /** [recipe] looks.from_photos, looks.variant, looks.prefer (tools_recipe.cpp) */
 void registerRecipeTools();
 /** [steady] steady.survey / plan / try / use / state, scrub.proxy (tools_steady.cpp) */

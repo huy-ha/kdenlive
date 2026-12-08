@@ -2426,3 +2426,101 @@ still frame, not the scrub player.
 Checks: `agentic/dev/cardtests-fix/fix-shot/shotcard.py` (synthetic media: the card through the tool and through a
 double click on the footage card, the look applied, a real drag on the strip moves the picture, the long task after arrival).
 
+## 28. Deliverables: size first, then time, then how it looks and sounds (deliver)
+
+The artist's words (2026-12-07, G10-G13,
+L): "what's the size of the export? it's too large right now"; "show me comparison of current vs three steps down 4k";
+"oh wow it's bad. show me one two steps down"; "also let me listen to audio compression"; "compressed 96k is fine";
+"how long does it take to export the 1080p high quality version with the 96k audio"; "yep remove the bigger export"
+(ambiguous); "can you try to regrade the video so it matches [a photo]? show me current, new, and the reference";
+"re-export 1080p high quality 96k phone mix"; "a big part of judging which different export options is disk space".
+Code: `agentic/autoedit/deliver.py`, `export.py` (the deliverable), `fastexport.py` (a smaller size on either engine),
+`src/agent/tools_deliver.cpp`, `tools_export.cpp` (export.plan's deliverable, the card's sizes), `tools_sound.cpp`
+(export.remove), `cards/SizeCard.qml`, `cards/MatchPhotoCard.qml`, `cards/ExportCard.qml`.
+
+**Design.**
+- Everything shown is measured on THIS shot with its chosen look and sound. Size: `fastexport.estimate_size` encodes short
+  pieces spread over the shot at the row's setting through the real exporter; the per-film size book (next to the
+  pre-render store) makes the same question instant ("warm") and learns the exact size of every export ("measured
+  export"). Time: a 12 s trial of the shot made exactly as the export makes it (picture, sound joined, the file checked;
+  both encoder sessions when the whole export would use them), scaled to its length, remembered per shot / look / frame
+  size. The state of the Mac is read every time (power from `pmset`, load against the cores): on battery the upper end
+  of the time widens threefold, busy by the load, and the line says so ("The Mac is on mains, busy, so the times may run
+  longer; the ranges say how much.").
+- The ladder (`deliver.py sizes`): the shot's own frame size ("4K") and 1080p (720p on request), each in picture steps
+  (VideoToolbox quality 82, 76, 70, 64, 58, 52, named "high", "one step down", "two steps down" ...); a step whose
+  estimate is not at least 15 % below the step kept above it is left out (same size class), so "one step down" always
+  means visibly smaller. Sound is counted apart (as recorded, 192k, 128k, 96k). The steps measured for the film are kept
+  (`<jobs>/deliverables.json` "ladder") so words name the same quality later.
+- Actual pixels (`deliver.py compare`): the moment and the 640x360 region with the most fine detail among regions that
+  hold no skin-coloured pixels (measured colour only: `lookframes._skin_mask`; never who) are picked on the camera file;
+  each row encodes a 1.2 s piece around it at its setting; the same frame is cropped at the row's own pixels (a 1080p row
+  shows the same region at 320x180, and enlarged "as on a full-size screen"). The card draws one picture at a time at one
+  picture pixel per device pixel; A / B / Space flip in place; the labels are in the picture.
+- Sound levels (`deliver.py listen`): the loudest 10 s of the shot's chosen sound (export.py `chosen_sound`, else the
+  camera's) as recorded and at each AAC level; played in place with `sound.listen`.
+- One pass (`export.py` preset `deliver`, job `deliver` = {frame, height, quality, aac, label}): the picture is graded
+  and scaled to the deliverable's frame on the GPU in the same pass (`fastexport` option `size`; the ffmpeg chain scales
+  in its own pass too), the chosen sound (the mix / the cleaned voice / the camera's) is joined at the chosen level in
+  the same job, and the file is checked at its own frame size. No full-size picture file exists in between. The state
+  file records `deliverable` with each made file: "re-export" / "same as last time" (`export.plan same=true`) reads the
+  newest finished one from the film's export records, else the last one chosen on a size card.
+- Size and time on every export option: `export.plan` starts `deliver.py presets` for the card's three choices (keeping
+  and sending through estimate_size, master by encoding one second of ProRes 422 HQ); the card shows "measuring", then
+  "For keeping · 302 MB" (the time in the tooltip).
+- A look like a reference picture (`deliver.py match`): the picture and the shots' informative frames (graded through
+  their technical base) are measured in Oklab: lightness percentiles, the mean colour of shadows / middle / highlights,
+  colourfulness, a 3x3 grid of regions (relative to the frame's mean). A look of the existing kind (tone, tint by
+  lightness, saturation) is fitted by Powell's method and validated. Whole-frame and region statistics only; no face or
+  person analysis of any kind. The three-up is made on the frame closest to the picture under the new look; the
+  residuals become plain sentences ("The brightest parts of the picture are brighter than anything in these shots.").
+  "Use this look" (the artist's click) stores it through lookauthor (the same checks as every new look) and gives it
+  to those shots of the open cut with `grade.set` (one undo step).
+- Background preparation (`deliver.py prerender`, `fastexport.prerender`): when the artist chooses a look
+  (`grade.apply_option`) the shots of the open cut are queued at the last deliverable's settings (else "for keeping");
+  one encoder session at background priority; waits while the Mac is on battery, busy (load over 0.6 of the cores), the
+  disk would go under 20 GB free, or the app's pause file exists (the artist moved a viewer in the last 3 s, an export
+  runs, or `prerender.pause`); the store is kept within 20 GB (least recently used out). A later export of the same shot
+  and settings joins the prepared pieces and says "partly made in the background before you asked".
+- A recording arrives (`sound.arrived` existed): the app watches Downloads (`KDL_DOWNLOADS`); a new sound file whose time
+  span (its own start time, else the time it was written minus its length) meets a shot's (capture time, else the camera
+  file's time) within 3 min posts a choice card: "Line it up with the footage" (runs `sound.arrived`) / "Not now".
+  Nothing is aligned before the click.
+- Removal (`export.remove`): "the bigger / smaller / older / newer one" never decides between several: the reply names
+  them in order with their sizes ("Which one? the one with the camera's sound, 2.6 GB (...), or ...") and nothing is
+  removed; a name also matches the export's place ("the 1080p one"). `KDL_TRASH_DIR` replaces the Trash for checks.
+
+| tool | who | what |
+|---|---|---|
+| `deliver.sizes {clipIds? \| shoot?, frames?, cardId?}` | chat agent | posts / refreshes the size card; rows arrive as measured; returns the rows in words |
+| `deliver.compare {cardId, a, b}` | chat agent, the card | two rows at actual pixels |
+| `deliver.listen {cardId}` | chat agent, the card | the sound levels from the same passage |
+| `deliver.choose {cardId, row, sound}` | the artist only (hidden from agents, refused for them) | the export card for that deliverable |
+| `export.plan {..., deliverable: {size, step, sound} \| same: true}` | chat agent | a deliverable named in words / the last one |
+| `looks.match_photo {photo \| words, clipIds? \| shoot?}` | chat agent | the reference-picture card (offered) |
+| `looks.use_matched {cardId}` | the artist only | keeps the look, gives it to the shots |
+| `prerender.state`, `prerender.pause {on}`, `prerender.stop`, `prerender.start` | anyone | the background preparation |
+
+Settings: `KDL_PRERENDER` (store), `KDL_PRERENDER_OFF`, `KDL_PRERENDER_IGNORE_LOAD` (checks), `KDL_PICTURES` (where
+pictures named in words are looked for; default Pictures and Downloads), `KDL_TRASH_DIR`, `KDL_NO_ARRIVAL_WATCH`.
+
+Tests: `agentic/dev/tooltests/deliver.py --out DIR [--socket S]` (synthetic 4K 10-bit 4:2:2 shots: the ladder cold and
+warm, a 1080p deliverable at 96k in one pass, estimates against the real exports, actual pixels, sound levels, the card's
+three sizes, the reference fit, the background preparation with pause / floor / stop and its effect on export time, a
+recording's time span; with a socket the tools); `agentic/dev/cardtests-fix/fix-deliver/sizecard.py` (the cards, real
+clicks, through the real arrival of synthetic footage).
+
+**Found while showing the clicks (section 28).** (a) A click on a control at the foot of a tall card could land on the chat's
+opaque "Latest" band (it swallows clicks there by design, ChatView `jumpBand`); the card-test kit's `ensure_visible`
+only knows the list's rectangle and reported such a control visible. The size card's check (`fix-deliver/sizecard.py
+click`) brings the control clear of the band the way the artist does ("Latest", else the wheel) and fails if it cannot;
+other card tests that click the last card's bottom row can meet the same cause. (b) A tool called from inside another
+tool's handler waits for it: `deliver.choose` and `looks.use_matched` reply first and make their follow-up call
+(`export.plan`, `grade.set`) right after. (c) A comma in an export place ("720p high, sound 96k") broke the ffmpeg chain
+(it read the comma in a LUT path as the end of a filter): fastexport's scratch now lives in its own cache folder per
+job (`export.fast_work`), and deliverable places use "·". (d) The assistant's path guard reads an argument named
+"frame" as a picture file: the words form of a deliverable is `{size, step, sound}`. (e) A fitted reference look meets
+the same checks as every new look; one that would move skin-coloured swatches too far gets the looks' skin-tone band
+and is held back in strength until it passes, and the card says so ("offered at 55 % of the full match ..."). (f) A
+ladder for several shots measures each (at most 4, the longest included, then scaled by length) and says which; an
+export card's choices for films up to 20 s are made whole and measured exactly, longer ones say their spread.

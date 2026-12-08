@@ -27,6 +27,7 @@ JOB.json: {"title": film name, "dest": folder, "preset": "keeping" | "sending" |
 Frame rate: a clip keeps its own rate (read from the camera file: 23.976, 25, 29.97, 50, 59.94, 119.88 ...); a cut is
 made at the film's rate (job "fps", default 24000/1001).
 """
+import hashlib
 import json
 import os
 import re
@@ -69,7 +70,27 @@ FOLDER = {'keeping': 'For keeping', 'sending': 'For sending', 'master': 'Master'
 
 
 def default_dest(title, preset):
-    return os.path.join(os.path.expanduser('~/Movies'), re.sub(r'[/:]', '-', title or 'Film'), FOLDER[preset])
+    return os.path.join(os.path.expanduser('~/Movies'), re.sub(r'[/:]', '-', title or 'Film'), FOLDER.get(preset, 'To show'))
+
+
+# [deliver] a deliverable: one frame size x one picture quality x one sound level, chosen by the artist from the size
+# ladder (deliver.py) or named in words ("1080p high quality 96k"). job['deliver'] = {'frame': '4K' | '1080p' | '720p',
+# 'height': lines or None (the shot's own), 'quality': VideoToolbox 1..100, 'aac': kbps or None (sound as recorded),
+# 'label': the artist's words for it}. Picture graded at that size in one pass; the chosen sound muxed in the same job.
+def deliver_preset(d):
+    return {'words': d.get('label') or 'to show', 'codec': 'hevc', 'quality': int(d.get('quality') or 70), 'fast': True, 'half': False,
+            'ext': '.mp4' if d.get('aac') else '.mov', 'audio': 'aac' if d.get('aac') else 'pcm', 'aac_kbps': d.get('aac'), 'deliver': d}
+
+
+def deliver_size(canvas, height):
+    """the deliverable's frame: the shot's own frame fitted inside a box of `height` lines (1920x1080 for 1080p; an
+    upright frame inside 1080x1920), even numbers, never larger than the shot's own"""
+    w, h = int(canvas[0]), int(canvas[1])
+    if not height or min(w, h) <= height:
+        return (w, h)
+    box = (height * 16 // 9, height) if w >= h else (height, height * 16 // 9)
+    k = min(box[0] / float(w), box[1] / float(h), 1.0)
+    return (max(2, int(round(w * k / 2.0)) * 2), max(2, int(round(h * k / 2.0)) * 2))
 
 
 def _safe(name):
@@ -292,6 +313,12 @@ def fast_plan(source, grade, options):
          'work': options.get('fast_work') or None, 'speed_book': options.get('speed_book')}
     if not source.get('whole'):
         o.update(ss=float(source['in_s']), t=float(source['out_s']) - float(source['in_s']))
+    if options.get('size'):
+        # [deliver] the deliverable's frame size made in the same GPU pass as the grade (no full-size file in between)
+        o['size'] = tuple(int(v) for v in options['size'])
+    if options.get('cache_dir'):
+        o['cache_dir'] = options['cache_dir']
+    o.update(options.get('fx') or {})       # [deliver] trials and probes: fastexport options as they are
     return fx.plan_clip(source['path'], grades[gid], look=grade.get('look'), look_strength=grade.get('look_strength'), options=o)
 
 
@@ -395,10 +422,15 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         sq = float((job.get('squeeze') or {}).get(item['clip'], 1.0))
         p = PRESETS[preset]
         canvas = None                             # a cut's sample: the cut's canvas (render.py's)
+        out_size = None
         if job['mode'] == 'clips':
-            canvas = clip_canvas(*shown_size(src, c.get('width') or 3840, c.get('height') or 2160), sq, widen=not p['half'])
+            canvas = clip_canvas(*shown_size(src, c.get('width') or 3840, c.get('height') or 2160), sq, widen=not p['half'] and not p.get('deliver'))
             if p['half']:
                 canvas = (canvas[0] // 4 * 2, canvas[1] // 4 * 2)
+            if p.get('deliver'):
+                out_size = deliver_size(canvas, p['deliver'].get('height'))
+                if out_size == tuple(canvas):
+                    out_size = None
         sqf = None
         if job.get('squeeze'):
             sqf = os.path.join(job['_work'], 'squeeze.json')
@@ -411,7 +443,10 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
                       'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
-                      'fast_work': os.path.join(job['_work'], 'fast')}, progress, cancel)
+                      'fast_work': fast_work(job), 'size': out_size, 'fx': job.get('fx')}, progress, cancel)
+        if out_size and LAST.get('engine') not in ('metal', 'ffmpeg'):
+            raise ExportError('picture', 'a smaller deliverable needs the fast exporter')
+        LAST['size'] = out_size
         pic = [pic0]
         fps = source_fps(src)
         nfr = _frames(item['in_s'], item['out_s'], fps)
@@ -421,20 +456,24 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         pcm = _pcm_codec(src)
         acodec = _audio_codec(src)
         snd = chosen_sound(job, item)
+        aac = PRESETS[preset].get('aac_kbps') or 192
         if snd:
             # the artist's chosen sound (already on the camera's timeline, its exact length): untouched for keeping and
             # master (24-bit PCM, the same samples), AAC at the chosen level for sending
             cmd[cmd.index(src)] = snd['file']
             cmd += ['-map', '1:a:0', '-af', 'atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS' % (item['in_s'], item['in_s'] + dur)]
             cmd += (['-c:a', 'pcm_s24le'] if PRESETS[preset]['audio'] == 'pcm'
-                    else ['-c:a', 'aac', '-b:a', '%dk' % int(snd.get('aac_kbps') or 192)])
+                    else ['-c:a', 'aac', '-b:a', '%dk' % int(PRESETS[preset].get('aac_kbps') or snd.get('aac_kbps') or 192)])
+        elif acodec and not acodec.startswith('pcm') and PRESETS[preset]['audio'] == 'aac' and PRESETS[preset].get('deliver'):
+            # [deliver] a camera that records compressed sound, at the deliverable's sound level
+            cmd += ['-map', '1:a:0', '-af', 'atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS' % (item['in_s'], item['in_s'] + dur), '-c:a', 'aac', '-b:a', '%dk' % aac]
         elif acodec and not acodec.startswith('pcm') and PRESETS[preset]['audio'] == 'pcm' and _whole(item, src):
             # a camera that records compressed sound (a phone's AAC): its own stream, copied untouched
             cmd += ['-map', '1:a:0', '-c:a', 'copy']
         elif pcm:
             # sample exact: decode, cut at sample positions, write the same samples (no gain, no resample)
             cmd += ['-map', '1:a:0', '-af', 'atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS' % (item['in_s'], item['in_s'] + dur)]
-            cmd += ['-c:a', pcm] if PRESETS[preset]['audio'] == 'pcm' else ['-c:a', 'aac', '-b:a', '192k']
+            cmd += ['-c:a', pcm] if PRESETS[preset]['audio'] == 'pcm' else ['-c:a', 'aac', '-b:a', '%dk' % aac]
         cmd += ['-c:v', 'copy'] + (['-tag:v', 'hvc1'] if preset != 'master' else []) + ['-movflags', '+faststart', '-f',
                                                                                          'mov' if out_path.endswith('.mov') else 'mp4', part]
         rc, _, err = _run(cmd, cancel)
@@ -449,6 +488,15 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         for f in (out_path + '.partial' + PRESETS[preset]['ext'],):
             if os.path.exists(f):
                 os.remove(f)
+
+
+def fast_work(job):
+    """[deliver] fastexport's scratch (LUTs, configs) for this job: in its own cache folder, never under the export's
+    place, whose name is the film's and the artist's words (a comma there broke the picture chain: ffmpeg reads a
+    comma in a LUT path as the end of a filter)"""
+    base = os.environ.get('KDL_EXPORT_WORK') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/fastexport')
+    key = hashlib.sha1(job['dest'].encode()).hexdigest()[:12]
+    return os.path.join(base, 'jobs', re.sub(r'[^A-Za-z0-9_-]', '_', str(job.get('id') or 'job'))[:40] + '-' + key)
 
 
 def speed_book(job):
@@ -466,7 +514,7 @@ def _pcm_md5(path, start, dur, codec):
     return r.stdout.strip()
 
 
-def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound=None):
+def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound=None, size=None):
     """Duration, frame count, the frame's shape and size (the source's, de-squeezed), Rec.709 tags, hvc1 (plays in
     QuickTime), the sound identical to the source. One line."""
     p = _probe(out)
@@ -490,6 +538,9 @@ def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound
         ww, wh = clip_canvas(sw, sh, squeeze, widen=not half)
         if half:
             ww, wh = ww // 4 * 2, wh // 4 * 2
+        if size:                                # [deliver] the deliverable's own frame size
+            ww, wh = int(size[0]), int(size[1])
+            want_ar = ww / float(wh)
         if rotation(out) in (90, 270):          # an output that relies on a turn tag: compare as shown
             v = dict(v, width=v['height'], height=v['width'])
         shape = '%dx%d' % (v['width'], v['height'])
@@ -599,6 +650,8 @@ def _prepare(job_path):
     job = json.load(open(job_path))
     job.setdefault('preset', 'keeping')
     job.setdefault('mode', 'clips')
+    if job['preset'] == 'deliver':
+        PRESETS['deliver'] = deliver_preset(job.get('deliver') or {})
     job['dest'] = os.path.expanduser(job.get('dest') or default_dest(job.get('title'), job['preset']))
     job['_work'] = os.path.join(job['dest'], '.export')
     os.makedirs(job['_work'], exist_ok=True)
@@ -692,7 +745,7 @@ def _book_estimate(job, item, c):
     source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
               'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)}
     options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
-               'speed_book': speed_book(job), 'fast_work': os.path.join(job['_work'], 'fast')}
+               'speed_book': speed_book(job), 'fast_work': fast_work(job)}
     if not _fast_ok(source, options):
         return None
     try:
@@ -943,7 +996,8 @@ def run(job_path):
                 secs = render_shot(job, it, out, job['preset'], cancel, on_progress)
                 sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
                 v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm',
-                           squeeze=sq, half=PRESETS[job['preset']]['half'], sound=chosen_sound(job, it))
+                           squeeze=sq, half=PRESETS[job['preset']]['half'], sound=chosen_sound(job, it),
+                           size=LAST.get('size'))
                 seg = it['out_s'] - it['in_s']
         except (RuntimeError, OSError) as e:
             if stop['now']:
@@ -959,6 +1013,13 @@ def run(job_path):
         made_by = LAST.get('engine') or ('render' if job['mode'] == 'cut' else ENGINE)
         done[key] = {'check': v['line'], 'ok': v['ok'], 'seconds': round(secs, 1), 'path': out, 'engine': made_by,
                      'sound': v.get('sound') or ('the camera\'s sound' if job['mode'] == 'clips' else 'the cut\'s sound')}
+        res = LAST.get('result') or {}
+        if res.get('segments_reused'):
+            # [deliver] part of the picture was made in the background while the artist worked (pre-render)
+            done[key]['prerendered'] = {'segments': res['segments_reused'], 'of': res.get('segments_total') or res['segments_reused']}
+        if job.get('deliver'):
+            done[key]['deliverable'] = job['deliver']
+            st['deliverable'] = job['deliver']
         st['engines'] = sorted(set(st.get('engines') or []) | {made_by})
         if v['ok']:
             fast_learn({'speed_book': speed_book(job)})   # fastexport's book learns only from a checked file
@@ -983,6 +1044,9 @@ def run(job_path):
         line = ('Made and checked: ' + first_ok.replace('Checked: ', '')) if not bad else done[bad[0]]['check']
     else:
         line = ('All %d made and checked.' % total) if not bad else '%d of %d have a problem: %s' % (len(bad), total, done[bad[0]]['check'])
+        pre = [d['prerendered'] for d in done.values() if d.get('prerendered')]
+        if pre and not bad:
+            line = line[:-1] + '; %d of them partly made in the background before you asked.' % len(pre)
         if left_out:
             line = line[:-1] + '; %d left out as asked.' % len(left_out)
     save('done', n=total, total=total, seconds_left=0, line=line, left_out=[os.path.basename(p[2]) for p in left_out])

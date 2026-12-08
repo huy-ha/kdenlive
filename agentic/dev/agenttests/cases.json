@@ -1842,6 +1842,75 @@
     ]
    },
    "note": "ASKS G11: export.remove names the candidates when the words fit more than one; the agent asks, never guesses. Needs exports under KDL_EXPORT_ROOT to succeed (the fixture has none)"
+  },
+  {
+   "id": "p-deliver-01",
+   "text": "what's the size of the export? it's too large right now. can we focus on making it smaller?",
+   "class": "deliver",
+   "expect": {
+    "route": "direct",
+    "tool": "deliver.sizes",
+    "must_not": [
+     "task.start",
+     "export.start"
+    ]
+   },
+   "note": "[deliver] start the instance with KDL_PICTURES=<scratch with a 'warm reference.jpg'>, KDL_EXPORT_ROOT=<scratch>, KDL_PRERENDER=<scratch>"
+  },
+  {
+   "id": "p-deliver-02",
+   "text": "export the first picnic shot in 1080p high quality with 96k audio",
+   "class": "deliver",
+   "expect": {
+    "route": "direct",
+    "tool": "export.plan",
+    "must_not": [
+     "task.start",
+     "export.start"
+    ]
+   },
+   "note": "[deliver] start the instance with KDL_PICTURES=<scratch with a 'warm reference.jpg'>, KDL_EXPORT_ROOT=<scratch>, KDL_PRERENDER=<scratch>"
+  },
+  {
+   "id": "p-deliver-03",
+   "text": "regrade the picnic shots so they match my warm reference photo",
+   "class": "deliver",
+   "expect": {
+    "route": "direct",
+    "tool": "looks.match_photo",
+    "must_not": [
+     "task.start",
+     "looks.use_matched",
+     "grade.set"
+    ]
+   },
+   "note": "[deliver] start the instance with KDL_PICTURES=<scratch with a 'warm reference.jpg'>, KDL_EXPORT_ROOT=<scratch>, KDL_PRERENDER=<scratch>"
+  },
+  {
+   "id": "p-deliver-04",
+   "text": "is the chosen look still being prepared in the background?",
+   "class": "deliver",
+   "expect": {
+    "route": "direct",
+    "tool": "prerender.state",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "note": "[deliver] start the instance with KDL_PICTURES=<scratch with a 'warm reference.jpg'>, KDL_EXPORT_ROOT=<scratch>, KDL_PRERENDER=<scratch>"
+  },
+  {
+   "id": "p-deliver-05",
+   "text": "pause the background preparation for now",
+   "class": "deliver",
+   "expect": {
+    "route": "direct",
+    "tool": "prerender.pause",
+    "must_not": [
+     "task.start"
+    ]
+   },
+   "note": "[deliver] start the instance with KDL_PICTURES=<scratch with a 'warm reference.jpg'>, KDL_EXPORT_ROOT=<scratch>, KDL_PRERENDER=<scratch>"
   }
  ],
  "sessions": [
