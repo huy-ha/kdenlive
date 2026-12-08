@@ -107,13 +107,22 @@ QString moviesDir()
     return m.isEmpty() ? QDir::homePath() + QStringLiteral("/Movies") : m;
 }
 
+/** [deliver] a deliverable's own words and place: "1080p high, sound 96k" (export.plan's resolved deliver.label) */
+QString s_deliverLabel;
+
 QString presetFolder(const QString &preset)
 {
+    if (preset == QLatin1String("deliver")) {
+        return s_deliverLabel.isEmpty() ? QStringLiteral("To show") : QString(s_deliverLabel).replace(QLatin1Char('/'), QLatin1Char('-'));
+    }
     return preset == QLatin1String("sending") ? QStringLiteral("For sending") : preset == QLatin1String("master") ? QStringLiteral("Master") : QStringLiteral("For keeping");
 }
 
 QString presetWords(const QString &preset)
 {
+    if (preset == QLatin1String("deliver")) {
+        return s_deliverLabel.isEmpty() ? QStringLiteral("to show") : s_deliverLabel;
+    }
     return preset == QLatin1String("sending") ? QStringLiteral("for sending") : preset == QLatin1String("master") ? QStringLiteral("master") : QStringLiteral("for keeping");
 }
 
@@ -353,6 +362,9 @@ Snapshot snapshot(const QJsonObject &args, const ToolContext &ctx, const QString
     QJsonObject job{{QStringLiteral("preset"), preset},
                     {QStringLiteral("cache"), cache},
                     {QStringLiteral("grades"), QString(dir + QStringLiteral("/grades.json"))}};
+    if (preset == QLatin1String("deliver")) {
+        job.insert(QStringLiteral("deliver"), args.value(QLatin1String("deliver"))); // [deliver] frame size, quality, sound level
+    }
     if (what == QLatin1String("clips")) {
         QString err, words;
         const QStringList bins = requestedShots(args, ctx, &words, &err);
@@ -862,8 +874,11 @@ void exportOptionsShown(const QString &optionsCard, const QString &taskId)
 
 /** the artist chose a look on `optionsCard` (grade.apply_option): the "then export" waiting on that card shows its
  *  export card, with the plan; the others keep waiting */
+void prerenderLookChosen(); // [deliver] tools_deliver.cpp: a chosen look is prepared in the background
+
 void exportLookChosen(const ToolContext &ctx, const QString &optionsCard)
 {
+    prerenderLookChosen();
     QJsonObject f = readJson(followupsPath());
     const QJsonArray waiting = f.value(QLatin1String("waiting")).toArray();
     QJsonArray fire, keep;
@@ -909,10 +924,140 @@ QJsonObject planSchema()
                                {QStringLiteral("preset"), enumOf({QStringLiteral("keeping"), QStringLiteral("sending"), QStringLiteral("master")},
                                                                  QStringLiteral("keeping (default): 4K HEVC 10-bit, the camera's sound untouched; sending: smaller; "
                                                                                 "master: ProRes"))},
-                               {QStringLiteral("cardId"), TR::str(QStringLiteral("re-plan this export card (its choices changed)"))}},
+                               {QStringLiteral("cardId"), TR::str(QStringLiteral("re-plan this export card (its choices changed)"))},
+                               {QStringLiteral("deliverable"),
+                                TR::obj({{QStringLiteral("frame"), enumOf({QStringLiteral("full"), QStringLiteral("4K"), QStringLiteral("1080p"), QStringLiteral("720p")})},
+                                         {QStringLiteral("step"), TR::str(QStringLiteral("the picture step as the size card names it: high, one step down, two steps down ..."))},
+                                         {QStringLiteral("sound"), TR::str(QStringLiteral("as recorded | 192k | 128k | 96k"))}},
+                                        {}, QStringLiteral("a deliverable named in words ('1080p high quality 96k'): made in one pass at that size with the chosen sound"))},
+                               {QStringLiteral("same"), TR::boolean(QStringLiteral("'re-export', 'same as last time': the last deliverable's frame size, picture step and sound level"))},
+                               {QStringLiteral("deliver"), TR::obj({}, {}, QStringLiteral("the size card's resolved choice (internal)"))}},
                               {});
     sch.insert(QStringLiteral("additionalProperties"), false);
     return sch;
+}
+
+
+// ---- [deliver] deliverables named in words, the last one, and the size of every choice on the export card
+
+QString deliverablesPath()
+{
+    return jobsDir() + QStringLiteral("/deliverables.json");
+}
+
+const QStringList &stepWords()
+{
+    static const QStringList w{QStringLiteral("high"), QStringLiteral("one step down"), QStringLiteral("two steps down"), QStringLiteral("three steps down"),
+                               QStringLiteral("four steps down"), QStringLiteral("five steps down")};
+    return w;
+}
+
+/** the newest deliverable of this film that was made and checked, from the exports' own records (state.json) */
+QJsonObject lastMadeDeliverable()
+{
+    const QString base = moviesDir() + QLatin1Char('/') + film();
+    QJsonObject best;
+    double when = -1;
+    for (const QFileInfo &f : QDir(base).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QJsonObject st = readJson(f.absoluteFilePath() + QStringLiteral("/.export/state.json"));
+        const QJsonObject d = st.value(QLatin1String("deliverable")).toObject();
+        if (!d.isEmpty() && st.value(QLatin1String("state")).toString() == QLatin1String("done") && st.value(QLatin1String("updated")).toDouble() > when) {
+            when = st.value(QLatin1String("updated")).toDouble();
+            best = d;
+        }
+    }
+    return best;
+}
+
+QJsonObject resolveDeliverable(const QJsonObject &args, QString *error)
+{
+    if (args.value(QLatin1String("deliver")).isObject()) {
+        return args.value(QLatin1String("deliver")).toObject();
+    }
+    if (args.value(QLatin1String("same")).toBool()) {
+        QJsonObject d = lastMadeDeliverable();
+        if (d.isEmpty()) {
+            d = readJson(deliverablesPath()).value(QLatin1String("chosen")).toObject();
+        }
+        if (d.isEmpty()) {
+            *error = QStringLiteral("nothing has been made to a chosen size for this film yet: ask for the sizes first");
+        }
+        return d;
+    }
+    if (!args.value(QLatin1String("deliverable")).isObject()) {
+        return {};
+    }
+    const QJsonObject w = args.value(QLatin1String("deliverable")).toObject();
+    QString frame = w.value(QLatin1String("frame")).toString(QStringLiteral("full"));
+    const int height = frame == QLatin1String("1080p") ? 1080 : frame == QLatin1String("720p") ? 720 : 0;
+    if (height == 0) {
+        frame = QStringLiteral("4K");
+    }
+    QString step = w.value(QLatin1String("step")).toString(QStringLiteral("high")).toLower();
+    int si = 0;
+    for (int i = stepWords().size() - 1; i >= 0; --i) {
+        if (step.contains(stepWords().at(i)) || step.contains(QString::number(i) + QStringLiteral(" step"))) {
+            si = i;
+            break;
+        }
+    }
+    // the steps as this film's size card measured them (same-size-class steps left out), else the plain ladder
+    static const QList<int> plain{82, 76, 70, 64, 58, 52};
+    QList<int> qs;
+    for (const QJsonValue &v : readJson(deliverablesPath()).value(QLatin1String("ladder")).toObject().value(frame).toArray()) {
+        qs << v.toInt();
+    }
+    if (qs.isEmpty()) {
+        qs = plain;
+    }
+    const QString snd = w.value(QLatin1String("sound")).toString().toLower();
+    QRegularExpressionMatch m = QRegularExpression(QStringLiteral("(\\d{2,3})\\s*k")).match(snd);
+    QJsonObject d{{QStringLiteral("frame"), frame},
+                  {QStringLiteral("height"), height ? QJsonValue(height) : QJsonValue()},
+                  {QStringLiteral("quality"), qs.value(qMin(si, qs.size() - 1))},
+                  {QStringLiteral("aac"), m.hasMatch() ? QJsonValue(m.captured(1).toInt()) : QJsonValue()}};
+    d.insert(QStringLiteral("label"), QStringLiteral("%1 %2, sound %3").arg(frame, stepWords().value(si), m.hasMatch() ? m.captured(1) + QLatin1Char('k') : QStringLiteral("as recorded")));
+    return d;
+}
+
+QString deliverScript()
+{
+    return AgenticPaths::autoeditDir() + QStringLiteral("/deliver.py");
+}
+
+/** the size (and time) of each of the card's three choices, measured on this film: "measuring" first, then numbers */
+void startPresetSizes(const QString &jobId)
+{
+    const Job &j = jobs().value(jobId);
+    if (j.cardId.isEmpty() || !QFileInfo::exists(deliverScript())) {
+        return;
+    }
+    update(jobId, {{QStringLiteral("sizes"), QVariantMap{{QStringLiteral("measuring"), true}}}});
+    auto *proc = new QProcess(qApp);
+    proc->setProcessEnvironment(exportEnvironment());
+    const qint64 t0 = QDateTime::currentMSecsSinceEpoch();
+    QObject::connect(proc, &QProcess::finished, qApp, [proc, jobId, t0](int code, QProcess::ExitStatus) {
+        proc->deleteLater();
+        const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
+        const QJsonObject r = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object().value(QLatin1String("presets")).toObject();
+        if (!jobs().contains(jobId)) {
+            return;
+        }
+        QVariantMap sizes;
+        if (code == 0 && !r.isEmpty()) {
+            for (const char *k : {"keeping", "sending", "master"}) {
+                const QJsonObject o = r.value(QLatin1String(k)).toObject();
+                sizes.insert(QLatin1String(k), QVariantMap{{QStringLiteral("size"), o.value(QLatin1String("size")).toString()},
+                                                           {QStringLiteral("time"), o.value(QLatin1String("time")).toString()},
+                                                           {QStringLiteral("bytes"), o.value(QLatin1String("bytes")).toDouble()}});
+            }
+        } else {
+            sizes.insert(QStringLiteral("failed"), true);
+        }
+        sizes.insert(QStringLiteral("ms"), double(QDateTime::currentMSecsSinceEpoch() - t0));
+        update(jobId, {{QStringLiteral("sizes"), sizes}});
+    });
+    proc->start(AgenticPaths::python(), {QStringLiteral("-u"), deliverScript(), QStringLiteral("presets"), j.dir + QStringLiteral("/job.json")});
 }
 
 void doPlan(const QJsonObject &argsIn, const ToolContext &ctx, ToolReply reply)
@@ -937,6 +1082,25 @@ void doPlan(const QJsonObject &argsIn, const ToolContext &ctx, ToolReply reply)
     }
     if (!args.contains(QLatin1String("preset"))) {
         args.insert(QStringLiteral("preset"), QStringLiteral("keeping"));
+    }
+    // [deliver] a deliverable: the size card's choice (deliver), named in words (deliverable), or the last one (same)
+    {
+        QString err;
+        const QJsonObject d = resolveDeliverable(args, &err);
+        if (!err.isEmpty()) {
+            reply.fail(err);
+            return;
+        }
+        args.remove(QStringLiteral("deliverable"));
+        args.remove(QStringLiteral("same"));
+        if (!d.isEmpty()) {
+            args.insert(QStringLiteral("deliver"), d);
+            args.insert(QStringLiteral("preset"), QStringLiteral("deliver"));
+            // a deliverable is made of shots (each its own file, picture and sound in one job): the shots asked for, else
+            // the cut's shots
+            args.insert(QStringLiteral("what"), QStringLiteral("clips"));
+        }
+        s_deliverLabel = args.value(QLatin1String("deliver")).toObject().value(QLatin1String("label")).toString();
     }
     if (!ctx.proposalId.isEmpty() && !args.contains(QLatin1String("sequence"))) {
         // inside a version: the version's cut
@@ -1017,6 +1181,7 @@ void doPlan(const QJsonObject &argsIn, const ToolContext &ctx, ToolReply reply)
     jobs().insert(id, j);
     saveMeta(j);
     startPlan(id);
+    startPresetSizes(id); // [deliver] size and time on every choice of the card
     reply.ok(QJsonObject{{QStringLiteral("cardId"), j.cardId},
                          {QStringLiteral("jobId"), id},
                          {QStringLiteral("what"), s.what},
@@ -1376,6 +1541,72 @@ void registerExportTools()
             refreshCard(k);
         }
     });
+}
+
+// ---- [deliver] for tools_deliver.cpp: the export's own snapshot of shots, its folders and its film
+
+QString exportJobsDir()
+{
+    return jobsDir();
+}
+
+QString exportFilm()
+{
+    return film();
+}
+
+QString exportMoviesDir()
+{
+    return moviesDir();
+}
+
+/** the shots a request names (clipIds, shoot, all, else the open cut's shots) as library clip ids */
+QStringList exportShotStems(const QJsonObject &args, const ToolContext &ctx, QString *error)
+{
+    if (!pCore || !pCore->projectItemModel()) {
+        *error = QStringLiteral("no film is open");
+        return {};
+    }
+    QString what;
+    QStringList out;
+    for (const QString &b : requestedShots(args, ctx, &what, error)) {
+        out << shotStem(binClip(b));
+    }
+    return out;
+}
+
+/** the export job (job.json, grades.json) of these shots as the film is now, into @p dir; returns an error or "" */
+QString exportSnapshotJob(const QJsonObject &argsIn, const ToolContext &ctx, const QString &dir, const QJsonObject &deliver)
+{
+    QJsonObject args = argsIn;
+    args.insert(QStringLiteral("what"), QStringLiteral("clips"));
+    args.insert(QStringLiteral("preset"), deliver.isEmpty() ? QStringLiteral("keeping") : QStringLiteral("deliver"));
+    if (!deliver.isEmpty()) {
+        args.insert(QStringLiteral("deliver"), deliver);
+    }
+    QDir().mkpath(dir);
+    const Snapshot s = snapshot(args, ctx, dir);
+    if (!s.error.isEmpty()) {
+        return s.error;
+    }
+    QJsonObject job = s.job;
+    job.insert(QStringLiteral("dest"), QString(dir + QStringLiteral("/dest")));
+    job.insert(QStringLiteral("speeds"), QString(jobsDir() + QStringLiteral("/speeds.json")));
+    return writeJson(dir + QStringLiteral("/job.json"), job) ? QString() : QStringLiteral("could not prepare it");
+}
+
+QJsonObject exportLastDeliverable()
+{
+    QJsonObject d = lastMadeDeliverable();
+    return d.isEmpty() ? readJson(deliverablesPath()).value(QLatin1String("chosen")).toObject() : d;
+}
+
+void exportRememberDeliverable(const QString &key, const QJsonValue &v)
+{
+    QJsonObject f = readJson(deliverablesPath());
+    f.insert(key, v);
+    QDir().mkpath(jobsDir());
+    writeJson(deliverablesPath(), f);
 }
 
 bool anExportRuns()

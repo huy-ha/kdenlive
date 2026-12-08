@@ -744,8 +744,17 @@ void TraceRecorder::flushSelection()
     recordAs(QStringLiteral("timeline.select"), QJsonObject{{QStringLiteral("items"), items}, {QStringLiteral("count"), int(selection.size())}}, m_selectionActor);
 }
 
+static qint64 s_lastSeekMs = 0;
+
+/** [deliver] when the artist last moved a viewer: the background preparation of a look pauses while they scrub */
+qint64 agenticLastSeekMs()
+{
+    return s_lastSeekMs;
+}
+
 void TraceRecorder::onSeek(const QString &monitor, int pos)
 {
+    s_lastSeekMs = QDateTime::currentMSecsSinceEpoch();
     if (m_seekSteps > 0 && monitor != m_seekMonitor) {
         flushSeek();
     }

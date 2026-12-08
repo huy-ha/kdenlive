@@ -29,6 +29,7 @@ set(kdenlive_SRCS
   agent/tools_feedback.cpp
   agent/tools_export.cpp
   agent/tools_sound.cpp
+  agent/tools_deliver.cpp
   agent/agentmodels.cpp
   agent/dialogguard.cpp
   agent/keepsafe.cpp

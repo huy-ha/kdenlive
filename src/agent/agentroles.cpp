@@ -41,7 +41,11 @@ const QStringList &AgentRoles::chatTools()
         // [sound] a better recording for a take: arrival, alignment, cleaning, the handover, the mix, the card to listen
         // (the choice itself, sound.use, is the artist's click); removing an export names the candidates first
         QStringLiteral("sound.arrived"), QStringLiteral("sound.align"), QStringLiteral("sound.clean_voice"), QStringLiteral("sound.handover"),
-        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove")};
+        QStringLiteral("sound.mix"), QStringLiteral("sound.samples"), QStringLiteral("sound.state"), QStringLiteral("export.remove"),
+        // [deliver] the size card (the choice itself, deliver.choose, is the artist's click), a look like a reference
+        // picture (offered; looks.use_matched is the artist's click), the background preparation of a chosen look
+        QStringLiteral("deliver.sizes"), QStringLiteral("deliver.compare"), QStringLiteral("deliver.listen"), QStringLiteral("looks.match_photo"),
+        QStringLiteral("prerender.state"), QStringLiteral("prerender.pause"), QStringLiteral("prerender.stop")};
     return t;
 }
 
