@@ -207,6 +207,7 @@ def main():
         'firstrun':   ('self', [os.path.join(TT, 'firstrun.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'filmcycle':  ('self', [os.path.join(TT, 'filmcycle.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'scrubroom':  ('self', [os.path.join(TT, 'scrubroom.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'windows':    ('self', [os.path.join(TT, 'windows.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'startquit':  ('self', [os.path.join(TT, 'startquit.py'), '--out', '{out}'], {}, ('REALUSE', 'LONG', 'ALONE')),
     }
     for k, v in extra.items():

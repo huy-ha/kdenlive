@@ -52,7 +52,7 @@ def main():
         p = os.path.join(out, 'room%d.mov' % i)
         if not os.path.exists(p):
             subprocess.run(['/opt/homebrew/bin/ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=25', '-t', '20',
-                            '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', p], check=True)
+                            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '40', '-pix_fmt', 'yuv420p', p], check=True)
         clips.append(p)
     cache = os.path.join(out, 'cache')
     shutil.rmtree(cache, ignore_errors=True)

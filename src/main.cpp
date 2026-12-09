@@ -8,6 +8,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "agent/automationserver.h"
 #include "agent/chatdock.h"
 #include "agent/chatwindow.h"
+#include <memory>
+#include <QStandardPaths>
+#include <QLockFile>
 #include "mainwindow.h"
 #include "agent/chatcontroller.h"
 #include <QSocketNotifier>
@@ -687,6 +690,27 @@ int main(int argc, char *argv[])
 #endif
     KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtWidgets);
 
+    // agentic fork: one editor per profile. A second launch (open -n, the binary started twice) would write the same
+    // conversations, films and task board as the running one; it ends at once instead (windows.py)
+    std::unique_ptr<QLockFile> instanceLock;
+    if (ChatWindow::chatOnly()) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        QDir().mkpath(dir);
+        instanceLock = std::make_unique<QLockFile>(dir + QStringLiteral("/editor-running.lock"));
+        instanceLock->setStaleLockTime(0);
+        if (!instanceLock->tryLock(0)) {
+            qint64 pid = 0;
+            QString host, appName;
+            const bool alive = instanceLock->getLockInfo(&pid, &host, &appName) && pid > 0 && ::kill(pid_t(pid), 0) == 0;
+            if (alive) {
+                qWarning() << "the editor is already running on this profile (pid" << pid << "); this launch ends";
+                return EXIT_SUCCESS;
+            }
+            instanceLock->removeStaleLockFile();
+            instanceLock->tryLock(0);
+        }
+    }
+
     if (!Core::build(packageType, false, parser.isSet(debugOption), app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome))) {
         // App is crashing, delete config files and restart
         result = EXIT_CLEAN_RESTART;
@@ -730,6 +754,7 @@ int main(int argc, char *argv[])
     // deletes as its child. Take the window (and its QML) down first: the other order crashed at every quit
     // (QQmlDelegateModelItem::destroyObjectLater under ~ChatController).
     delete ChatWindow::self();
+    instanceLock.reset(); // before a restart starts the next editor
     if (result == EXIT_RESTART || result == EXIT_CLEAN_RESTART) {
         qCDebug(KDENLIVE_LOG) << "restarting app";
         if (result == EXIT_CLEAN_RESTART) {

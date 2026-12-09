@@ -448,6 +448,19 @@ void AgentFrontend::init()
             ChatWindow::self()->showNormal();
             ChatWindow::self()->resize(sz.at(0).toInt(1512), sz.at(1).toInt(945));
         }
+        // window behaviours (realuse windows.py): full screen, minimised, closed and shown again
+        const QString state = a.value(QLatin1String("state")).toString();
+        if (ChatWindow *w = ChatWindow::self(); w && !state.isEmpty()) {
+            if (state == QLatin1String("fullscreen")) {
+                w->showFullScreen();
+            } else if (state == QLatin1String("minimized")) {
+                w->showMinimized();
+            } else if (state == QLatin1String("hidden")) {
+                w->hide();
+            } else {
+                w->showNormal();
+            }
+        }
         return QJsonObject::fromVariantMap(ChatWindow::describe());
     };
     r->add(cw);
