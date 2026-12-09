@@ -82,6 +82,10 @@ public:
                                                  const QString &aspectRation = QString());
     /** @brief returns a default hd profile depending on timezone*/
     static const QString getDefaultProjectFormat();
+    /** agentic fork: true while a film is being made or opened (also inside the nested event processing of that work).
+     *  Timers that read the film must not run then: it is half built. */
+    static bool opening() { return s_openingDepth > 0; }
+    static int s_openingDepth;
     void saveZone(const QStringList &info, const QDir &dir);
     /** @brief Move project data files to new url */
     void moveProjectData(ProjectStorageType storageType, const QString &src, const QString &dest);

@@ -167,6 +167,8 @@ void ProjectManager::buildNotesWidget(KDDockWidgets::QtWidgets::DockWidget *tabb
     m_notesPlugin = new NotesPlugin(tabbedDock, this);
 }
 
+int ProjectManager::s_openingDepth = 0;
+
 void ProjectManager::newFile(bool showProjectSettings)
 {
     QString profileName = KdenliveSettings::default_profile();
@@ -178,6 +180,7 @@ void ProjectManager::newFile(bool showProjectSettings)
 
 void ProjectManager::newFile(QString profileName, bool showProjectSettings)
 {
+    struct OpeningGuard { OpeningGuard() { ++ProjectManager::s_openingDepth; } ~OpeningGuard() { --ProjectManager::s_openingDepth; } } openingGuard;
     Q_EMIT pCore->GUISetupDone();
     QUrl startFile = QUrl::fromLocalFile(KdenliveSettings::defaultprojectfolder() + QStringLiteral("/_untitled.kdenlive"));
     if (m_project == nullptr) {
@@ -957,6 +960,7 @@ void ProjectManager::finalizeDocumentOpening(KdenliveDoc *document)
 
 void ProjectManager::doOpenFile(const QUrl &url, KAutoSaveFile *stale, bool isBackup)
 {
+    struct OpeningGuard { OpeningGuard() { ++ProjectManager::s_openingDepth; } ~OpeningGuard() { --ProjectManager::s_openingDepth; } } openingGuard;
     Q_ASSERT(m_project == nullptr);
     m_fileRevert->setEnabled(true);
     ThumbnailCache::get()->clearCache();
@@ -1279,6 +1283,7 @@ void ProjectManager::abortProjectLoad(const QUrl &url)
 
 void ProjectManager::doOpenFileHeadless(const QUrl &url)
 {
+    struct OpeningGuard { OpeningGuard() { ++ProjectManager::s_openingDepth; } ~OpeningGuard() { --ProjectManager::s_openingDepth; } } openingGuard;
     Q_ASSERT(m_project == nullptr);
     QUndoGroup *undoGroup = new QUndoGroup();
     std::shared_ptr<DocUndoStack> undoStack = std::make_shared<DocUndoStack>(nullptr);
