@@ -701,12 +701,17 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
                     // watchSlow; KDL_LONGTASK_AFTER_MS overrides), with the takes still to make as its parts
                     auto job = std::make_shared<QString>();
                     auto conns = std::make_shared<QList<QMetaObject::Connection>>();
-                    auto finish = [job, left, conns](const QString &src, bool ok) {
+                    // the takes already made before the task shows: still its parts (done), so the task counts every
+                    // take of the arrival ("2 of 15 ready", not "13 takes" for 15 shots)
+                    auto made = std::make_shared<QStringList>();
+                    auto finish = [job, left, conns, made](const QString &src, bool ok) {
                         if (!left->contains(src)) {
                             return;
                         }
                         if (!job->isEmpty()) {
                             LongTasks::self()->report(*job, left->value(src), 1.0, ok ? QStringLiteral("done") : QStringLiteral("failed"));
+                        } else if (ok) {
+                            made->append(left->value(src));
                         }
                         left->remove(src);
                         if (left->isEmpty()) {
@@ -735,11 +740,14 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
                         }
                     });
                     const int after = qEnvironmentVariableIntValue("KDL_LONGTASK_AFTER_MS");
-                    QTimer::singleShot(after > 0 ? after : 15000, this, [job, left]() {
+                    QTimer::singleShot(after > 0 ? after : 15000, this, [job, left, made]() {
                         if (left->isEmpty()) {
                             return;
                         }
                         QJsonArray rest;
+                        for (const QString &n : std::as_const(*made)) {
+                            rest.append(QJsonObject{{QStringLiteral("name"), n}});
+                        }
                         for (const QString &n : left->values()) {
                             rest.append(QJsonObject{{QStringLiteral("name"), n}});
                         }
@@ -748,9 +756,12 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
                                                                             {QStringLiteral("what"), QStringLiteral("make every take quick to scrub through")},
                                                                             {QStringLiteral("unit"), QStringLiteral("take")},
                                                                             {QStringLiteral("review"), QStringLiteral("Ready to scrub")},
-                                                                            {QStringLiteral("seconds"), 20 * rest.size()},
+                                                                            {QStringLiteral("seconds"), 20 * left->size()},
                                                                             {QStringLiteral("parts"), rest}})
                                    .value(QLatin1String("id")).toString();
+                        for (const QString &n : std::as_const(*made)) {
+                            LongTasks::self()->report(*job, n, 1.0, QStringLiteral("done"));
+                        }
                         for (const QString &n : left->values()) {
                             LongTasks::self()->report(*job, n, 0, QStringLiteral("running"));
                             break; // one take at a time: the first is under way

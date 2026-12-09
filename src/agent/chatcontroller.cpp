@@ -1159,7 +1159,10 @@ void ChatController::refreshContext()
                 name = t->tabText(t->currentIndex()).remove(QLatin1Char('&'));
             }
         }
-        if (!uuid.isNull()) {
+        // an empty cut is nothing a request could apply to: no chip until the cut has a shot (a new film showed
+        // "Applies to: Cut 1" before any footage)
+        const auto cutModel = pCore->projectManager()->getTimeline();
+        if (!uuid.isNull() && cutModel && cutModel->getClipsCount() > 0) {
             chips.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("sequence")},
                                      {QStringLiteral("label"), name.isEmpty() ? QStringLiteral("The cut") : AgentTools::cutLabel(name)},
                                      {QStringLiteral("id"), uuid.toString(QUuid::WithoutBraces)}});
@@ -1588,7 +1591,7 @@ void ChatController::registerTools()
     ToolSpec status;
     status.name = QStringLiteral("chat.set_status");
     status.description = QStringLiteral(
-        "Set status chips in the chat header, e.g. {format: \"3840x2160\", fps: \"23.976\", pipeline: \"S-Log3 > Rec.709\"}; a null value removes a chip.");
+        "Set status chips in the chat header, e.g. {format: \"3840x2160\", fps: \"23.976\", pipeline: \"camera log, natural look\"}; a null value removes a chip.");
     status.schema = TR::obj();
     status.effect = ToolSpec::View;
     status.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {

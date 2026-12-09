@@ -190,7 +190,14 @@ QString AgenticPaths::autoeditDir()
 
 QString AgenticPaths::libraryRoot()
 {
-    return setting("libraryRoot", "KDL_LIBRARY_ROOT", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/Kdenlive Libraries")); // words: a path, never shown
+    // words: a path, never shown. The films folder of a NEW install is named after the product (the one setting,
+    // ChatController::productName); an install that already has the old folder keeps it (never renamed or moved).
+    const QString movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    const QString old = movies + QStringLiteral("/Kdenlive Libraries"); // words: a path, never shown
+    QString name = ChatController::productName().trimmed();
+    name.replace(QLatin1Char('/'), QLatin1Char('-'));
+    const QString def = QFileInfo::exists(old) || name.isEmpty() ? old : movies + QLatin1Char('/') + name;
+    return setting("libraryRoot", "KDL_LIBRARY_ROOT", def);
 }
 
 QString AgenticPaths::bundledTool(const QString &name)
@@ -1888,6 +1895,19 @@ void AgentRuntime::finishTask(const QString &taskId, bool ok, const QString &err
     t->state = cancelled ? QStringLiteral("cancelled") : ok ? QStringLiteral("done") : QStringLiteral("failed");
     t->error = ok ? QString() : cancelled ? QStringLiteral("Stopped by the artist.") : plainFailure(error, t->model.isEmpty() ? editorModel() : t->model, false);
     t->summary = sentences(t->lastBlock, 3);
+    if (t->mode == QLatin1String("setup") && t->words.isEmpty()) {
+        // after an arrival where every shoot and shot already had its words, the wake said so after every arrival
+        // ("Nothing needed naming"): a line that tells the artist nothing; the arrival card has already said it is ready
+        static const QRegularExpression nothing(QStringLiteral("\\b(nothing|no (shoot|shot)s?)\\b[^.]*\\b(nam|titl|caption)|\\balready (had|have|named|titled|captioned)\\b"),
+                                                QRegularExpression::CaseInsensitiveOption);
+        QStringList kept;
+        for (const QString &one : t->summary.split(QRegularExpression(QStringLiteral("(?<=[.!?])\\s+")), Qt::SkipEmptyParts)) {
+            if (!nothing.match(one).hasMatch()) {
+                kept << one;
+            }
+        }
+        t->summary = kept.join(QLatin1Char(' '));
+    }
     if (!ok && !cancelled) {
         t->summary = t->error;
     }

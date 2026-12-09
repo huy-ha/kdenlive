@@ -391,17 +391,24 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
                     "presets": [{"text": "Phones and the web", "value": -16}, {"text": "Louder, for the web", "value": -14},
                                 {"text": "Television", "value": -23}]}}]})
 
-    # Details: the technical truth, in one place
+    # Details: the technical truth, in one place, still in film words (no file names, no colour-science names, no
+    # loudness units): which picture (shape) the film is, how fast, the colour, the lens, the levels
     det = []
     for d in docs:
         pr = d["profile"]
         n_lens = len(by_doc.get(d["id"], []))
         g = lv.get(d["id"], {})
-        det += ["%s" % (d.get("file") or d["id"]),
-                "  picture  %d × %d  %s fps (%d/%d)" % (pr["width"], pr["height"], pr["fps"], pr["frame_rate_num"], pr["frame_rate_den"]),
-                "  colour   %s  (base grade on %d shots)" % ((plan_docs.get(d["id"]) or {}).get("colour_pipeline") or "as recorded", look_docs.get(d["id"], 0)),
-                "  lens     %s" % ("de-squeeze %g× on %d shots" % (by_doc[d["id"]][0]["squeeze"], n_lens) if n_lens else "no de-squeeze"),
-                "  levels   target −16 LUFS; %s" % ("gain on %d shots (%+.1f to %+.1f dB)" % (len(g), min(g.values()), max(g.values())) if g else "no gain applied")]
+        n_look = look_docs.get(d["id"], 0)
+        log = _has_log((plan_docs.get(d["id"]) or {}).get("colour_pipeline"))
+        if len(docs) > 1:
+            det.append(label(d["id"], "The film"))
+        det += ["  picture  %d × %d, %s frames a second" % (pr["width"], pr["height"], ("%.3f" % pr["fps"]).rstrip("0").rstrip(".")),
+                "  colour   %s" % (("the camera's log picture, brought to a natural look on %d shot%s" % (n_look, "" if n_look == 1 else "s")) if log and n_look
+                                   else ("a natural base look on %d shot%s" % (n_look, "" if n_look == 1 else "s")) if n_look else "as the camera recorded it"),
+                "  lens     %s" % ("widescreen lens: the picture un-squeezed %g× on %d shot%s" % (by_doc[d["id"]][0]["squeeze"], n_lens, "" if n_lens == 1 else "s")
+                                   if n_lens else "no widescreen lens"),
+                "  levels   %s" % ("evened for phones and the web: %d shot%s made louder or quieter by up to %.0f dB" % (len(g), "" if len(g) == 1 else "s", max(abs(v) for v in g.values()))
+                                   if g else "as recorded")]
     for n in (notes or [])[:20]:
         det.append("note: " + _no_paths(n))
     return {"title": "Ready to cut", "kind": "took-care", "sentence": sentence, "summary": sentence, "readyLine": ready_line,

@@ -215,6 +215,7 @@ def main():
         'memory43':   ('self', [os.path.join(TT, 'memprobe.py'), '--out', '{out}', '--clips', '43', '--no-export', '--budget-settle', '3072'], {},
                        ('REALUSE', 'LONG', 'ALONE')),
         'realfilm':   ('self', [os.path.join(TT, 'realfilm.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'filmwords':  ('self', [os.path.join(TT, 'filmwords.py'), '--out', '{out}'], {}, ('REALUSE',)),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):

@@ -27,7 +27,7 @@ namespace AgenticPaths {
 QString python();
 /** agentic/autoedit folder (setting agentic/autoedit, env KDL_AUTOEDIT). */
 QString autoeditDir();
-/** Where new libraries are created (setting agentic/libraryRoot, env KDL_LIBRARY_ROOT; default ~/Movies/Kdenlive Libraries). */
+/** Where new libraries are created (setting agentic/libraryRoot, env KDL_LIBRARY_ROOT; default ~/Movies/<product name>, or ~/Movies/Kdenlive Libraries where that folder already exists). */
 QString libraryRoot();
 /** ffmpeg / ffprobe next to the application executable, if bundled. */
 QString bundledTool(const QString &name);
