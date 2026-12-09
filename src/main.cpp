@@ -8,6 +8,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "agent/automationserver.h"
 #include "agent/chatdock.h"
 #include "agent/chatwindow.h"
+#include "mainwindow.h"
+#include "agent/chatcontroller.h"
+#include <QSocketNotifier>
 #include "core.h"
 #ifdef CRASH_AUTO_TEST
 #include "logger.hpp"
@@ -222,6 +225,15 @@ protected:
 #include <csignal>
 #include <execinfo.h>
 #include <unistd.h>
+// agentic fork: SIGTERM (kill, Activity Monitor's Quit, a logout that falls back to signals) quits like Cmd-Q. Something
+// in the stack caught SIGTERM and did nothing: the app stayed up for good (startquit.py, 3 of 3).
+static int s_termPipe[2] = {-1, -1};
+static void agenticTermHandler(int)
+{
+    const char c = 1;
+    (void)!write(s_termPipe[1], &c, 1);
+}
+
 static void agenticCrashHandler(int sig)
 {
     void *frames[96];
@@ -685,6 +697,32 @@ int main(int argc, char *argv[])
         // agentic fork: the private tool socket (agent bridge, ingest; token-gated) and, when KDENLIVE_AUTOMATION_SOCKET
         // is set, the developer socket
         AutomationServer::startFromEnvironment(qApp);
+        if (pipe(s_termPipe) == 0) {
+            auto *term = new QSocketNotifier(s_termPipe[0], QSocketNotifier::Read, qApp);
+            QObject::connect(term, &QSocketNotifier::activated, qApp, [term]() {
+                char c;
+                (void)!read(s_termPipe[0], &c, 1);
+                term->setEnabled(false);
+                qWarning() << "SIGTERM: quitting as with Cmd-Q";
+                if (pCore && pCore->window()) {
+                    pCore->window()->close();
+                } else {
+                    QCoreApplication::quit();
+                }
+                // a quit that cannot finish (a question nobody answers) still ends: the conversation and the work are
+                // kept by the store and keep-safe before
+                QTimer::singleShot(20000, qApp, []() {
+                    if (ChatController *chat = ChatController::self()) {
+                        chat->flushStore();
+                    }
+                    std::_Exit(0);
+                });
+            });
+            struct sigaction sa = {};
+            sa.sa_handler = agenticTermHandler;
+            sigemptyset(&sa.sa_mask);
+            sigaction(SIGTERM, &sa, nullptr);
+        }
         result = app.exec();
     }
     Core::clean();
