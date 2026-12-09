@@ -4,6 +4,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "projectmanager.h"
+#include "agent/chatwindow.h"
+#include <QSysInfo>
+#include <csignal>
 #include "agent/chatdock.h" // agentic fork: AgentFrontend::chatInFront
 #include "agent/keepsafe.h"
 #include "bin/bin.h"
@@ -168,6 +171,15 @@ void ProjectManager::buildNotesWidget(KDDockWidgets::QtWidgets::DockWidget *tabb
 }
 
 int ProjectManager::s_openingDepth = 0;
+
+bool ProjectManager::filmReadable()
+{
+    if (s_openingDepth > 0 || !pCore || pCore->closing || !pCore->projectManager() || !pCore->window()) {
+        return false;
+    }
+    KdenliveDoc *doc = pCore->currentDoc();
+    return doc && !doc->loading && !doc->closing && pCore->projectManager()->getTimeline() != nullptr;
+}
 
 void ProjectManager::newFile(bool showProjectSettings)
 {
@@ -432,6 +444,8 @@ bool ProjectManager::testSaveFileAs(const QString &outputFileName)
 
 bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
 {
+    // agentic fork: closing is the other half of a film switch; the film is half taken down meanwhile
+    struct OpeningGuard { OpeningGuard() { ++ProjectManager::s_openingDepth; } ~OpeningGuard() { --ProjectManager::s_openingDepth; } } openingGuard;
     // Check if we have a running mask task
     bool guiConstructed = pCore->window() != nullptr;
     if (guiConstructed && pCore->window()->hasRunningTask()) {
@@ -906,10 +920,14 @@ void ProjectManager::openFile(const QUrl &url)
     if (!checkProjectLock(url, newLock)) {
         // Project is opened elsewhere and the user chose not to open it
         Q_EMIT pCore->loadingMessageHide();
-        if (freshStart) {
+        if (freshStart && !ChatWindow::chatOnly()) {
             // Nothing else to do in this session (Kdenlive was started to open this project), quit
             clearLockFile();
             pCore->closeApp();
+        } else if (freshStart) {
+            // agentic fork: the chat window starts with an empty table instead of quitting
+            clearLockFile();
+            newFile(false);
         }
         return;
     }
@@ -2728,8 +2746,27 @@ bool ProjectManager::checkProjectLock(const QUrl &url, std::unique_ptr<QLockFile
     QString hostname;
     QString appname;
     QString details;
-    if (candidate->getLockInfo(&pid, &hostname, &appname)) {
+    const bool info = candidate->getLockInfo(&pid, &hostname, &appname);
+    if (info) {
         details = i18n("<br>Lock owner: process %1 on %2.", pid, hostname);
+    }
+    if (ChatWindow::chatOnly()) {
+        // agentic fork: never a question about locks. A lock that names no living editor on this Mac (unreadable, left by
+        // a crash or a killed app, or from another machine's copy of the folder) is taken over; a film held by an editor
+        // that is still running is not opened twice, silently (the caller starts clean instead of quitting).
+        const bool ownerAlive = info && pid > 0 && hostname == QSysInfo::machineHostName() && ::kill(pid_t(pid), 0) == 0 && pid != qApp->applicationPid();
+        if (!ownerAlive) {
+            candidate->removeStaleLockFile();
+            if (!QFile::remove(projectLockFilePath(url.toLocalFile())) && QFile::exists(projectLockFilePath(url.toLocalFile()))) {
+                return true; // cannot take it over (read-only folder): open without a lock, as for a folder we cannot write
+            }
+            if (candidate->tryLock(0)) {
+                lock = std::move(candidate);
+            }
+            return true;
+        }
+        qWarning() << "film" << url.toLocalFile() << "is open in another running editor; not opening it twice";
+        return false;
     }
     Q_EMIT pCore->GUISetupDone();
     const QString message = i18n("The project <b>\"%1\"</b> seems to be already opened in another Kdenlive session.%2<br><br>"

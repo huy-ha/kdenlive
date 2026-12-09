@@ -571,6 +571,7 @@ Rectangle {
             }
 
             FirstRun {
+                objectName: "firstRun"
                 anchors.fill: parent
                 visible: root.count === 0 && !librarySection.visible
                 dropHover: drop.containsDrag

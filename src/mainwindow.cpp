@@ -1063,7 +1063,16 @@ void MainWindow::initializeOptions()
 
         // this is our first run, show Wizard
         QPointer<Wizard> w = new Wizard(true);
-        if (w->exec() == QDialog::Accepted && w->isOk()) {
+        if (ChatWindow::chatOnly()) {
+            // agentic fork: the chat window never shows the start-up check (no "Welcome to Kdenlive", no MLT / FFmpeg
+            // questions); its findings go to the log, and a film the engine cannot read is said in the chat
+            if (w->isOk()) {
+                w->adjustSettings();
+            } else {
+                qWarning() << "start-up check found problems; continuing in the chat window";
+            }
+            delete w;
+        } else if (w->exec() == QDialog::Accepted && w->isOk()) {
             w->adjustSettings();
             delete w;
         } else {
@@ -1073,7 +1082,11 @@ void MainWindow::initializeOptions()
     } else if (!KdenliveSettings::ffmpegpath().isEmpty() && !QFile::exists(KdenliveSettings::ffmpegpath())) {
         // Invalid entry for FFmpeg, check system
         QPointer<Wizard> w = new Wizard(true);
-        if (w->exec() == QDialog::Accepted && w->isOk()) {
+        if (ChatWindow::chatOnly()) {
+            if (w->isOk()) {
+                w->adjustSettings();
+            }
+        } else if (w->exec() == QDialog::Accepted && w->isOk()) {
             w->adjustSettings();
         }
         delete w;
