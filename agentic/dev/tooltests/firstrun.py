@@ -85,7 +85,9 @@ def scenario(name, env, run, out):
         check(on == ['ChatWindow'], '%s: the chat window is the only window on screen' % name, on)
         allw = (raw(sock, 'windows', {}).get('result') or {}).get('windows', [])
         json.dump(allw, open(os.path.join(out, name + '-windows.json'), 'w'), indent=1)
-        shown = [(w.get('class'), w.get('text')) for w in allw if w.get('visible') and w.get('class') not in ('ChatWindow', 'MainWindow', 'QMenu')]
+        # a dialog is listed with its own words (title, text, buttons), so a failure says what it was
+        shown = [(w.get('class'), w.get('dialogTitle') or w.get('text'), w.get('dialogText'), w.get('dialogButtons'))
+                 for w in allw if w.get('visible') and w.get('class') not in ('ChatWindow', 'MainWindow', 'QMenu')]
         check(not shown, '%s: no dialog of any kind (wizard, welcome, profile, recovery, lock, paths)' % name, shown)
         msgs = (call(sock, 'chat.messages')[0] or {}).get('messages', [])
         texts = [m.get('text', '') for m in msgs if m.get('text')]

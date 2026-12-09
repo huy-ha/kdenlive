@@ -11,6 +11,7 @@
 #include "timelinetrace.h"
 #include "tracerecorder.h"
 #include "chatcontroller.h"
+#include "dialogguard.h"
 
 #include "bin/bin.h"
 #include "bin/projectclip.h"
@@ -38,6 +39,7 @@ int orphanToolModels(); // tools_common.h
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QDialog>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -1241,6 +1243,12 @@ QJsonObject AutomationServer::cmdWindows(const QJsonObject &args)
         o.insert(QStringLiteral("activeWindow"), w == QApplication::activeWindow());
         o.insert(QStringLiteral("popup"), (w->windowFlags() & Qt::Popup) == Qt::Popup);
         o.insert(QStringLiteral("devicePixelRatio"), w->devicePixelRatioF());
+        // a dialog's own words (its labels, tags stripped) and buttons: a test that finds one can say what it was
+        if (auto *d = qobject_cast<QDialog *>(w)) {
+            o.insert(QStringLiteral("dialogText"), DialogGuard::dialogText(d));
+            o.insert(QStringLiteral("dialogTitle"), d->windowTitle());
+            o.insert(QStringLiteral("dialogButtons"), QJsonArray::fromStringList(DialogGuard::buttonTexts(d)));
+        }
         windows.append(o);
     }
     QJsonObject result{{QStringLiteral("windows"), windows}};

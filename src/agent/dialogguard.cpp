@@ -243,6 +243,13 @@ void DialogGuard::buildPolicies()
     sample(row(QStringLiteral("folder-not-writable"), QStringLiteral("kdenlivedoc.cpp:298, :301"),
                QStringLiteral("project directory .* is not writable|Document project folder: .* is invalid"), M::Drop, A::Ok, QStringLiteral("housekeeping only")),
            QStringLiteral("information"), QStringLiteral("The project directory /tmp/x, is not writable. Using default /tmp/y."));
+    // [firstrun] opening an older or changed film file makes a backup copy and says so in a window (seen on a start
+    // from a stock profile that reopened its last project; prevented at the source in seedSettings, answered here)
+    sample(row(QStringLiteral("backup-made"), QStringLiteral("kdenlivedoc.cpp:776, :781; bin.cpp:2671, :3479"),
+               QStringLiteral("(was modified by Kdenlive|was upgraded to the latest Kdenlive document version)\\..*a backup copy called .* was created"), M::Drop, A::Ok,
+               QStringLiteral("information only; the original is kept as the backup and the keeping takes its own snapshot")),
+           QStringLiteral("information"),
+           QStringLiteral("Your project file was modified by Kdenlive.\nTo make sure you do not lose data, a backup copy called /tmp/x_backup0.kdenlive was created."));
     sample(row(QStringLiteral("upgrade-no-backup"), QStringLiteral("kdenlivedoc.cpp:786"),
                QStringLiteral("upgraded to the latest Kdenlive document version, but it was not possible to create the backup copy"), M::Drop, A::Ok,
                QStringLiteral("information only; the keeping takes its own snapshot")),
@@ -439,6 +446,11 @@ void DialogGuard::seedSettings()
     if (changed) {
         group.sync();
     }
+    // [firstrun] the chat-only app reopens its own film (IngestManager / KeepSafe); a stock profile's "open the last
+    // project" would load an old project file at start, and its upgrade notice was a window over the chat
+    if (KdenliveSettings::openlastproject()) {
+        KdenliveSettings::setOpenlastproject(false);
+    }
     // GPU processing is not used on this Mac: the "crashed, disable GPU?" question has nothing to offer
     if (KdenliveSettings::gpu_accel()) {
         KdenliveSettings::setGpu_accel(false);
@@ -453,6 +465,10 @@ void DialogGuard::install()
     }
     m_installed = true;
     seedSettings();
+    // [firstrun] the start: until the editor has set up its window and opened (or made) the film, and a moment more;
+    // at most a minute
+    connect(pCore.get(), &Core::GUISetupDone, this, [this]() { QTimer::singleShot(3000, this, [this]() { m_startDone = true; }); });
+    QTimer::singleShot(60000, this, [this]() { m_startDone = true; });
     qApp->installEventFilter(this);
     // no silent waits: an artist's action that waits for more than a few seconds says what it waits for, in film words,
     // and the line goes away when it has run
@@ -505,7 +521,8 @@ bool DialogGuard::active() const
     if (qEnvironmentVariableIsSet("KDL_GUARD_OFF")) {
         return false;
     }
-    if (AgentFrontend::chatInFront()) {
+    // [firstrun] the start (until the chat window is in front, and its first minute) is never the artist's own dialog
+    if (AgentFrontend::chatInFront() || !m_startDone) {
         return true;
     }
     if (ToolRegistry::self()->busy()) {
@@ -652,6 +669,22 @@ void DialogGuard::handleShown(QDialog *dialog)
             QTimer::singleShot(0, this, [this, guarded, p, text, shownAt]() { answer(guarded, p, text, shownAt); });
             return;
         }
+    }
+    // [firstrun] an unknown information-only window (one OK / Close button) at start is answered at once and traced:
+    // there is nothing to choose, and no window may stand over the chat at start
+    const QStringList buttons = buttonTexts(dialog);
+    if (!m_startDone && buttons.size() <= 1 && dialog->findChild<QDialogButtonBox *>()) {
+        Policy p;
+        p.id = QStringLiteral("unknown-information-at-start");
+        p.mode = Mode::Drop;
+        p.answer = Answer::Ok;
+        p.why = QStringLiteral("information only, at start");
+        dialog->setWindowOpacity(0.0);
+        ++m_pendingAnswers;
+        const qint64 shownAt = m_clock.elapsed();
+        QPointer<QDialog> guarded(dialog);
+        QTimer::singleShot(0, this, [this, guarded, p, text, shownAt]() { answer(guarded, p, text, shownAt); });
+        return;
     }
     noteUnknown(dialog, text);
 }

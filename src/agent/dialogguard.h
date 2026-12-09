@@ -96,6 +96,9 @@ public:
     void askAtPause(const QString &id, const QString &question, const QJsonArray &choices);
 
     bool eventFilter(QObject *watched, QEvent *event) override;
+    /** @brief A dialog's own words (its labels, tags stripped, whitespace collapsed) and its buttons' texts. */
+    static QString dialogText(QDialog *dialog);
+    static QStringList buttonTexts(QDialog *dialog);
 
 Q_SIGNALS:
     void answered(const QJsonObject &record);
@@ -108,8 +111,6 @@ private:
     void answer(QPointer<QDialog> dialog, const Policy &p, const QString &text, qint64 shownAt);
     void noteUnknown(QDialog *dialog, const QString &text);
     void pumpQuestions();
-    static QString dialogText(QDialog *dialog);
-    static QStringList buttonTexts(QDialog *dialog);
 
     QList<Policy> m_policies;
     QList<QJsonObject> m_log;
@@ -131,4 +132,5 @@ private:
     QList<Question> m_questions;
     QHash<QString, QString> m_slowLines; // call id -> chat line
     bool m_installed{false};
+    bool m_startDone{false}; // [firstrun] the start is over (GUISetupDone + 3 s, at most a minute)
 };
