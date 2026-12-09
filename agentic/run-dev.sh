@@ -48,6 +48,17 @@ start)
                KDL_EXPORT_NO_OPEN="${KDL_EXPORT_NO_OPEN:-$TR/opened.txt}"
         mkdir -p "$KDL_EXPORT_JOBS" "$KDL_EXPORT_ROOT" "$KDL_EXPORT_WORK" "$KDL_TRASH_DIR" "$KDL_PICTURES" "$KDL_PRERENDER" \
                  "$KDL_FILTER_CACHE" "$KDL_SCRUB_CACHE" "$KDL_STEADY_CACHE" "$KDL_DOWNLOADS"
+        # The whole profile is isolated too: macOS resolves ~/Library (Application Support: conversations, films,
+        # task board, film memory, traces, backups; Preferences; Caches) and ~/Movies through CFFIXED_USER_HOME, so a
+        # test instance never reads or writes the filmmaker's stores, whichever store a future feature adds.
+        # KDL_PROFILE_HOME=DIR picks the folder (an empty one = a true first run). The settings file named by
+        # --config stays where tests seed it (~/Library/Preferences/kdenlive-fork-*rc, never the real kdenliverc).
+        export CFFIXED_USER_HOME="${KDL_PROFILE_HOME:-$TR/home}"
+        mkdir -p "$CFFIXED_USER_HOME/Library/Preferences" "$CFFIXED_USER_HOME/Library/Application Support" \
+                 "$CFFIXED_USER_HOME/Library/Caches" "$CFFIXED_USER_HOME/Movies"
+        case "$CONFIG" in /*) ;; *) CONFIG="$HOME/Library/Preferences/$CONFIG" ;; esac
+        [ "$(basename "$CONFIG")" = "kdenliverc" ] && [ "$(dirname "$CONFIG")" = "$HOME/Library/Preferences" ] \
+            && { echo "refusing: a test instance may not use the filmmaker's own settings file"; exit 1; }
     fi
     [ -n "${KDL_GRADE_PYTHON:-}" ] || { [ -x "$HERE/../../_venv/bin/python" ] && export KDL_GRADE_PYTHON="$(cd "$HERE/../../_venv/bin" && pwd)/python"; }
     # a hidden instance is never activated, so its window would keep a small default size: give it the size of a

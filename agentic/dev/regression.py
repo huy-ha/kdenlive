@@ -174,6 +174,8 @@ def main():
     ap.add_argument('--timeout', type=int, default=2400)
     ap.add_argument('--agent', action='store_true')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--skip-long', action='store_true', help='leave out checks marked LONG (realuse soak / cycles)')
+    ap.add_argument('--group', default='', help='realuse: only the real-condition checks')
     a = ap.parse_args()
     if not os.environ.get('KDL_BUILD'):
         os.environ['KDL_BUILD'] = os.path.join(os.path.dirname(TREE), '_build', os.path.basename(TREE))
@@ -199,6 +201,12 @@ def main():
         'cuttime':    ('self', [os.path.join(TT, 'cuttime.py'), '--out', '{out}'], {}, ('ALONE',)),
         'sizewords':  ('self', [os.path.join(TT, 'sizewords.py'), '--out', '{out}'], {}, ()),
         'logtimes':   ('self', [os.path.join(TT, 'logtimes.py'), '--out', '{out}'], {}, ()),
+        # ---- realuse: real conditions (an empty or stock profile, the filmmaker's stores, start / quit / kill, film
+        #      switching with every periodic job on). LONG ones are skipped with --skip-long.
+        'realstores': ('self', [os.path.join(TT, 'realstores.py'), '--out', '{out}'], {}, ('REALUSE', 'SERIAL')),
+        'firstrun':   ('self', [os.path.join(TT, 'firstrun.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'filmcycle':  ('self', [os.path.join(TT, 'filmcycle.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'startquit':  ('self', [os.path.join(TT, 'startquit.py'), '--out', '{out}'], {}, ('REALUSE', 'LONG', 'ALONE')),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):
@@ -207,8 +215,14 @@ def main():
         for k, v in checks.items():
             print('%-26s %s %s' % (k, v[0], ' '.join(v[3])))
         return 0
-    names = [n for n in checks if (not a.only or n in a.only.split(',')) and n not in a.skip.split(',')]
+    names = [n for n in checks if (not a.only or n in a.only.split(',')) and n not in a.skip.split(',')
+             and not (a.skip_long and 'LONG' in checks[n][3]) and (a.group != 'realuse' or 'REALUSE' in checks[n][3])]
     os.makedirs(a.out, exist_ok=True)
+    # the filmmaker's own stores, before: no check may leave anything of its own in them (realstores.py)
+    sys.path.insert(0, TT)
+    import realstores
+    strict = not realstores.real_app_running()
+    real_before = realstores.snapshot()
     par = [n for n in names if 'ALONE' not in checks[n][3] and 'SERIAL' not in checks[n][3]]
     serial = [n for n in names if 'SERIAL' in checks[n][3]]
     alone = [n for n in names if 'ALONE' in checks[n][3]]
@@ -228,6 +242,9 @@ def main():
             r['rerun'] = True
         print('%s %-26s %6.0f s (alone)' % ('PASS' if r['rc'] == 0 else 'FAIL', r['name'], r['seconds']), flush=True)
         results.append(r)
+    leaked = realstores.diff(real_before, realstores.snapshot(), [os.path.abspath(a.out), '/tmp/kdl-', '/private/tmp/'], strict)
+    results.append({'name': 'real-stores-untouched', 'rc': 1 if leaked else 0, 'seconds': 0, 'leaked': leaked[:50]})
+    print('%s %-26s (%s)' % ('FAIL' if leaked else 'PASS', 'real-stores-untouched', '; '.join(leaked[:5]) or 'strict' if strict else 'by content'), flush=True)
     failed = [r['name'] for r in results if r['rc'] != 0]
     json.dump({'results': results, 'failed': failed}, open(os.path.join(a.out, 'summary.json'), 'w'), indent=1)
     print('%d checks, %d failed%s' % (len(results), len(failed), (': ' + ', '.join(failed)) if failed else ''))

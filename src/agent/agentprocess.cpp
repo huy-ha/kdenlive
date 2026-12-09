@@ -293,6 +293,9 @@ bool AgentProcess::startProcess()
     for (const char *v : {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK_VERSION"}) {
         env.remove(QString::fromLatin1(v));
     }
+    // a test instance runs with its own home for its stores (CFFIXED_USER_HOME, set by agentic/run-dev.sh); the model
+    // program keeps the person's real home (its sign-in lives in the keychain and ~/.claude)
+    env.remove(QStringLiteral("CFFIXED_USER_HOME"));
     // Finder-started apps have a minimal PATH; the program (a native binary or a node script) may need its own dir
     const QString path = env.value(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin:/usr/sbin:/sbin"));
     env.insert(QStringLiteral("PATH"), QFileInfo(m_program).absolutePath() + QStringLiteral(":/opt/homebrew/bin:/usr/local/bin:") + path);
