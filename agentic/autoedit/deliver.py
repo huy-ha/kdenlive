@@ -94,7 +94,7 @@ def shot_source(job, it, c):
     sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
     canvas = EX.clip_canvas(*EX.shown_size(src, c.get('width') or 3840, c.get('height') or 2160), sq, widen=False)
     source = {'clip': it['clip'], 'path': src, 'in_s': it['in_s'], 'out_s': it['out_s'], 'fps': EX.source_fps(src), 'squeeze': sq,
-              'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': EX._whole(it, src)}
+              'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': EX._whole(it, src), 'denoise': EX.denoise_of(job, it['clip'])}
     grade = {'id': it.get('grade') or it['clip'], 'look': job.get('look'), 'look_strength': job.get('look_strength')}
     return source, grade, tuple(canvas)
 

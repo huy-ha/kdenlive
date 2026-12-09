@@ -497,6 +497,13 @@ Snapshot snapshot(const QJsonObject &args, const ToolContext &ctx, const QString
     if (!squeeze.isEmpty()) {
         job.insert(QStringLiteral("squeeze"), squeeze);
     }
+    {
+        // [denoise] "clean up the noise: a little / medium / strong" -- only when the artist chose it (never by itself)
+        const QString noise = args.value(QLatin1String("noise")).toString();
+        if (noise == QLatin1String("a little") || noise == QLatin1String("medium") || noise == QLatin1String("strong")) {
+            job.insert(QStringLiteral("denoise"), noise);
+        }
+    }
     if (!writeJson(dir + QStringLiteral("/grades.json"), QJsonObject{{QStringLiteral("version"), 2}, {QStringLiteral("grades"), grades}})) {
         s.error = QStringLiteral("could not prepare the export");
         return s;
@@ -1155,6 +1162,8 @@ QJsonObject planSchema()
                                          {QStringLiteral("step"), TR::str(QStringLiteral("the picture step as the size card names it: high, one step down, two steps down ..."))},
                                          {QStringLiteral("sound"), TR::str(QStringLiteral("as recorded | 192k | 128k | 96k"))}},
                                         {}, QStringLiteral("a deliverable named in words ('1080p high quality 96k'): made in one pass at that size with the chosen sound"))},
+                               {QStringLiteral("noise"), enumOf({QStringLiteral("off"), QStringLiteral("a little"), QStringLiteral("medium"), QStringLiteral("strong")},
+                                                                QStringLiteral("clean up the noise (night / high-gain takes), only when the artist chose it; default off"))},
                                {QStringLiteral("same"), TR::boolean(QStringLiteral("'re-export', 'same as last time': the last deliverable's frame size, picture step and sound level"))},
                                {QStringLiteral("deliver"), TR::obj({}, {}, QStringLiteral("the size card's resolved choice (internal)"))}},
                               {});

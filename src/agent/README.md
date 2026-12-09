@@ -1943,6 +1943,30 @@ Design.
   malformed book reads as empty. A batch is the sum of its clips.
 * Defaults the filmmaker chose: fast encoder mode on (compared side by side on a high-ISO clip, "very very similar";
   `fast_encode=False` is "best"); camera sound stream-copied; whole clips keep the source's file date.
+* Denoise (`options.denoise`: `'off'` default | `'auto'` | `'a little'` | `'medium'` | `'strong'` | an amount 0.25..2,
+  1 = medium; the artist only ever picks a word or a number). On the Metal engine (it no longer forces the ffmpeg chain):
+  a motion-compensated temporal + spatial denoise of the camera's 10-bit log picture before the steadying and the grade,
+  in the same GPU pass (`Kernels.metal` `k_dn_*`): a window of 5 decoded frames on the GPU, block motion coarse to fine
+  (quarter / half / full resolution), each neighbour pixel averaged with a weight from patch tests against the camera
+  noise at that level (moving or misaligned content gets none: no ghosting, fine texture kept), then an edge-preserving
+  spatial pass of what is left, luma and chroma; the result keeps 16-bit precision into the grade (no new banding).
+  Its strength comes from the clip itself: `noiseprofile.py` measures the noise per signal level from frame differences
+  of blocks that do not change (4 frame pairs, ~1.5 s per 4K clip, cached per camera file in
+  `~/Library/Caches/kdenlive/agentic/noise`, `KDL_NOISE_CACHE`); `'auto'` = medium when the clip is noisy (luma noise
+  >= 5.5 codes at mid-shadow, or iso >= 25600), else nothing. Nothing recursive: a frame depends only on its window,
+  so pre-render segments are bit-identical to a whole render (the reader's lead-in, two frames of lead-out); the
+  denoise block is part of every segment's key. Measured (research notes `_notes/denoise/RESULTS.md`): flat-shadow luma
+  noise -50 % at ISO 102400 (old hqdn3d -10 %), -28 % / -44 % (medium / strong) at ISO 51200; 4K export ~2.6x
+  realtime with denoise (old ffmpeg path 0.34x, no denoise 3.4x); files 25-45 % smaller at the same quality setting.
+  No grain is ever added. The ffmpeg engine (fallback) keeps hqdn3d by iso. Test: `agentic/dev/tooltests/denoise.py`.
+  In the product (2026-12-09): the artist's choice only. `export.plan` takes `noise: off | a little | medium | strong`
+  ("clean up the noise"), written as the job's `denoise` (one word, or `{clip: word}`); export.py / deliver.py / the
+  whole-cut path / the pre-render read it per shot (`export.denoise_of`), default off (the old ISO-triggered 'auto' in
+  export.py is gone). The speed classes key on the choice, not on ISO. The footage checks have a `noise` kind (costly
+  pass): a take whose noise profile is noisy gets an OFFER (no fix is applied) with an actual-pixels before / after of
+  a dark plain part of the same frame from a 12-frame trial export with and without (medium), and the measured size and
+  time effect. Speed book seed: until a denoised export is measured, its size is the same export without x 0.8
+  (`DENOISE_SIZE`; 4K synthetic 24.5 / 31.7 MB and 25.8 / 31.3 MB), time unchanged (1.89 s vs 1.88 s for 5 s of 4K).
 
 Expected interface for the export feature (stream B): before starting, `plan_clip(...)` per clip and the sum of
 `plan.estimate` ("about 40 s, 0.9 to 1.2 GB" in the card); to run, `run(plan, out, progress, cancel)` per clip

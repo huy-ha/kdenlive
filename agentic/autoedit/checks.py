@@ -304,7 +304,8 @@ def measure_sound(s, cache):
             'clipped_runs': runs, 'head_lufs': edge([m for m in mom[4:14] if m > -70]), 'tail_lufs': edge([m for m in mom[-10:] if m > -70])}
 
 
-MEASURES = {'picture': measure_picture, 'motion': measure_motion, 'sound': measure_sound}
+MEASURES = {'picture': measure_picture, 'motion': measure_motion, 'sound': measure_sound,
+            'noise': lambda s, cache: measure_noise(s, cache)}   # [denoise] defined below
 
 
 def measured(s, what, cache, stats):
@@ -657,6 +658,95 @@ def check_clipping(shots, M, ctx):
     return out
 
 
+# ---- [denoise] a noisy night take: offered (never applied to the picture by itself) --------------------------------
+NOISE_TRIAL_FRAMES = 12        # the trial: this many frames exported with and without the clean-up (size and time effect)
+NOISE_CROP = (480, 270)        # the before / after: this piece of the frame at actual pixels
+
+
+def measure_noise(s, cache):
+    """the camera noise of the take (noiseprofile, 10-bit codes) and the trial with / without the clean-up"""
+    import noiseprofile
+    import fastexport as FX
+    dur = max(0.2, s['out_s'] - s['in_s'])
+    info = FX.probe(s['path'])
+    prof = noiseprofile.profile(s['path'], FFMPEG, int(info['width']), int(info['height']), duration=dur, n=3)
+    out = {'luma': prof['luma'], 'noisy': bool(prof['luma'][5] >= FX.NOISY_SIGMA)}
+    if not out['noisy']:
+        return out
+    d = os.path.join(cache, 'evidence')
+    os.makedirs(d, exist_ok=True)
+    k = _sha('noise', media_key(s))
+    fps = float(s.get('srcFps') or 25.0)
+    t = NOISE_TRIAL_FRAMES / fps
+    ss = s['in_s'] + max(0.0, dur / 2 - t / 2)
+    work = os.path.join(cache, 'noise-trial')
+    o = {'work': work, 'record': False, 'verify': False, 'ss': ss, 't': t, 'speed_book': os.path.join(work, 'book.json')}
+    trial = {}
+    try:
+        for name in ('off', 'medium'):
+            pl = FX.plan_clip(s['path'], s.get('grade') or {}, options=dict(o, denoise=name))
+            f = os.path.join(work, '%s-%s.mov' % (k, name))
+            t0 = time.time()
+            FX.run(pl, f)
+            trial[name] = {'seconds': time.time() - t0, 'bytes': os.path.getsize(f), 'file': f}
+    except Exception as e:  # noqa: BLE001  (no trial: the offer stands on the measured noise alone)
+        log('noise trial failed: %r' % e)
+        return out
+    pics = []
+    for name in ('off', 'medium'):
+        fr = decode(trial[name]['file'], (NOISE_TRIAL_FRAMES // 2) / fps, 1.0 / fps, int(FX.probe(trial[name]['file'])['width']), max_frames=1)
+        os.remove(trial[name]['file'])
+        if not len(fr):
+            return out
+        a = fr[0]
+        h, w = a.shape[:2]
+        # the darkest busy part of the frame is where the noise shows: pick the crop by low brightness, centre-weighted
+        cw, ch = min(NOISE_CROP[0], w), min(NOISE_CROP[1], h)
+        pics.append((a, cw, ch))
+    a0 = pics[0][0].astype(np.float32).mean(-1)
+    cw, ch = pics[0][1], pics[0][2]
+    best, pos = None, (0, 0)
+    # where noise shows: a dark, plain part of the frame (low brightness, little structure at 8-pixel scale)
+    for y in range(0, a0.shape[0] - ch + 1, max(1, ch // 2)):
+        for x in range(0, a0.shape[1] - cw + 1, max(1, cw // 2)):
+            r = a0[y:y + ch, x:x + cw]
+            m = float(r.mean())
+            if m < 12 or m > 140:
+                continue
+            bm = r[:ch // 8 * 8, :cw // 8 * 8].reshape(ch // 8, 8, cw // 8, 8).mean((1, 3))
+            sc = float(bm.std()) + abs(m - 50) * 0.05
+            if best is None or sc < best:
+                best, pos = sc, (x, y)
+    x, y = pos
+    out['before'] = save_png(os.path.join(d, k + '-noise-before.png'), pics[0][0][y:y + ch, x:x + cw])
+    out['after'] = save_png(os.path.join(d, k + '-noise-after.png'), pics[1][0][y:y + ch, x:x + cw])
+    out['size_ratio'] = trial['medium']['bytes'] / max(1, trial['off']['bytes'])
+    out['time_ratio'] = trial['medium']['seconds'] / max(1e-3, trial['off']['seconds'])
+    return out
+
+
+def check_noise(shots, M, ctx):
+    out = []
+    for s in shots:
+        n = M[s['key']].get('noise')
+        if not n or not n.get('noisy'):
+            continue
+        ev = {'kind': 'frames'}
+        bits = []
+        if n.get('before'):
+            ev.update(before=n['before'], after=n['after'])
+            sz = n['size_ratio']
+            bits.append('the file comes out %s' % ('about %d %% smaller' % round(100 * (1 - sz)) if sz < 0.97 else
+                                                    ('about %d %% bigger' % round(100 * (sz - 1)) if sz > 1.03 else 'about the same size')))
+            bits.append('the export takes about %.1f times as long' % n['time_ratio'])
+        sentence = cap('%s is a grainy low-light take; I can clean up the noise when it is exported (a little, medium or strong)%s.'
+                       % (named(s), (': on the same frame, before and after; ' + ', '.join(bits)) if bits else ''))
+        out.append(finding('noise', [s], sentence,
+                           {'lumaNoise': round(float(n['luma'][5]), 2), 'sizeRatio': round(n.get('size_ratio', 0), 2),
+                            'timeRatio': round(n.get('time_ratio', 0), 2)}, min(1.0, n['luma'][5] / 12.0), ev, None))
+    return out
+
+
 # kind -> (needs, cost, check, default on). Cheap: picture / sound measures at 2 frames per second; costly: the motion
 # pass at the file's rate (and the stabiliser's analysis for the shots it flags).
 CHECKS = {
@@ -665,6 +755,7 @@ CHECKS = {
     'clipping': (('picture',), 'cheap', check_clipping),
     'focus': (('picture',), 'cheap', check_focus),
     'shake': (('motion',), 'costly', check_shake),
+    'noise': (('noise',), 'costly', check_noise),
 }
 
 

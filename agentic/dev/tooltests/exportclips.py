@@ -13,7 +13,7 @@
    the check catches a clip made at the wrong rate.
 7. a cut ("mode": "cut", what export.plan writes for the open cut or a version): one file at the film's rate with
    the frames of its segments, checked; a whole clip (no out_s) is as long as the camera file.
-8. the estimate is measured per ISO class (a denoised high-ISO shot costs more than a low-ISO one).
+8. the estimate is measured apart for a shot the artist chose to denoise.
 9. another export into the same place does not resume the first one's state.
 10. a camera that records compressed sound (a phone's AAC): the whole clip keeps its own sound stream, checked.
 11. a whole clip keeps its own frame (a vertical phone clip, a 4:3 one): never cropped to 16:9; the check compares
@@ -246,7 +246,7 @@ def main():
     pw = ex.plan(wj, sample=False)
     check(abs(pw['seconds_of_film'] - 2.5) < 0.01 and pw['files'] == ['C02.mp4'], 'a whole clip is as long as the camera file', json.dumps(pw))
 
-    # 8. per ISO class: a denoised high-ISO shot is measured on its own
+    # 8. per noise clean-up: a shot the artist chose to denoise is measured on its own (denoise is a choice, not by ISO)
     hd = os.path.join(d, 'iso')
     os.makedirs(os.path.join(hd, 'cache'), exist_ok=True)
     hc = [dict(clips[0], clip='LOW', camera_settings_at_start={'iso': 800}), dict(clips[1], clip='HIGH', camera_settings_at_start={'iso': 12800})]
@@ -254,13 +254,13 @@ def main():
     json.dump({'version': 2, 'grades': {'LOW': {}, 'HIGH': {}}}, open(os.path.join(hd, 'grades.json'), 'w'))
     hj = os.path.join(hd, 'job.json')
     json.dump({'title': 'Iso', 'dest': os.path.join(hd, 'out'), 'preset': 'keeping', 'mode': 'clips', 'cache': os.path.join(hd, 'cache'),
-               'grades': os.path.join(hd, 'grades.json'), 'items': [{'clip': 'LOW'}, {'clip': 'HIGH'}]}, open(hj, 'w'))
+               'grades': os.path.join(hd, 'grades.json'), 'items': [{'clip': 'LOW'}, {'clip': 'HIGH'}], 'denoise': {'HIGH': 'medium'}}, open(hj, 'w'))
     ph = ex.plan(hj)
     t0 = time.time()
     subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', hj], capture_output=True, text=True)
     took = time.time() - t0
     check((ph['classes'] == 2 or (ph['classes'] >= 1 and 'speed book' in ph['measured'])) and abs(ph['seconds'] - took) / took < 0.5,
-          'the estimate measures each ISO class (estimated %.1f s, took %.1f s)' % (ph['seconds'], took), json.dumps(ph))
+          'the estimate measures the denoised shot apart (estimated %.1f s, took %.1f s)' % (ph['seconds'], took), json.dumps(ph))
 
     # 9. a new export into a place that holds another export's state starts afresh
     jp3 = os.path.join(d, 'job_again.json')

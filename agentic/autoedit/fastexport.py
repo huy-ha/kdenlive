@@ -25,7 +25,11 @@ API (all paths absolute; nothing is written outside `out`'s folder and `options[
               fast_encode (default True: the filmmaker compared it and accepted it, 2026-12-05; False = "best");
               ss, t (seconds; default the whole clip); glow_scale ('auto': 4 for 4K looks, see glow_scale(); 1 = exact);
               parallel (encoder sessions, 2); split_min (s, 20: longer pieces are split over the sessions);
-              headroom (True); denoise 'auto' | 'off' (default 'off'; 'auto' needs iso and forces ffmpeg);
+              headroom (True); denoise 'off' (default) | 'auto' | 'a little' | 'medium' | 'strong' | a number (amount,
+              0.25 .. 2; 1 = medium): on the Metal engine a motion-compensated temporal + spatial denoise of the camera's
+              log picture before the grade (native/Kernels.metal k_dn_*), its strength set by the clip's own measured
+              noise (noise_profile(), cached per camera file); 'auto' = medium when the clip is noisy (noise_profile
+              says so, or iso >= 25600), else off. The ffmpeg chain keeps hqdn3d by iso (render.denoise_filter);
               iso; work (scratch folder, default KDL_EXPORT_WORK or ~/Library/Caches/kdenlive/agentic/fastexport); record (True: add to the speed book);
               speed_book (path, default KDL_EXPORT_SPEED or ~/Library/Application Support/kdenlive/agentic/exportspeed.json)
               steady (a wbsteady track; default the grade's own wb_track): the steady white balance in front of the
@@ -84,6 +88,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorsci as cs  # noqa: E402
 import render as R  # noqa: E402
+import noiseprofile  # noqa: E402  [denoise]
 from filterpath import fpath  # noqa: E402  (no artist-named folder inside a filter string)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -345,6 +350,68 @@ def _weights(wb, nn, ss, fps, nfr):
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------ denoise
+DENOISE_WORDS = {'a little': 0.5, 'little': 0.5, 'medium': 1.0, 'strong': 1.5}
+DENOISE_K = 1.7
+NOISY_SIGMA = 5.5          # 'auto': luma noise (10-bit codes) at code ~352 above which a clip counts as noisy (NOTEBOOK N1)
+
+
+def denoise_amount(mode):
+    """'off' / None -> None; 'auto' -> 'auto'; words or a number -> amount (float)"""
+    if mode in (None, False, 'off', 0, 0.0):
+        return None
+    if mode == 'auto' or mode is True:
+        return 'auto'
+    if isinstance(mode, str) and mode.strip().lower() in DENOISE_WORDS:
+        return DENOISE_WORDS[mode.strip().lower()]
+    try:
+        v = float(mode)
+    except (TypeError, ValueError):
+        raise ExportError('denoise must be off, auto, a little, medium, strong or an amount (0.25 .. 2)')
+    return min(max(v, 0.25), 2.0) if v > 0 else None
+
+
+def noise_cache_dir():
+    return os.environ.get('KDL_NOISE_CACHE') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/noise')
+
+
+def noise_profile(source, info, cache=True):
+    """The camera noise of this file per signal level, measured from the footage (noiseprofile.py: frame differences of
+    blocks that do not change, 4 frame pairs), cached per camera file (path, size, mtime)."""
+    st = os.stat(source)
+    key = hashlib.sha1(('%s|%d|%d|%d' % (os.path.realpath(source), st.st_size, int(st.st_mtime), noiseprofile.VERSION)).encode()).hexdigest()[:16]
+    path = os.path.join(noise_cache_dir(), key + '.json')
+    if cache and os.path.exists(path):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            pass
+    prof = noiseprofile.profile(source, FFMPEG, info['width'], info['height'], info['frames'] / float(info['fps']))
+    if cache:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w') as f:
+            json.dump(prof, f)
+        os.replace(path + '.tmp', path)
+    return prof
+
+
+def denoise_config(prof, amount, iso=None):
+    """gradeexport's 'denoise' block from a noise profile and an amount ('auto' or a number); None = no denoise."""
+    if amount == 'auto':
+        noisy = prof['luma'][5] >= NOISY_SIGMA or bool(iso and iso >= 25600)
+        if not noisy:
+            return None
+        amount = 1.0
+    a = float(amount)
+    # the profile measures frame differences of the decoded file, which miss the part of the noise the camera's codec
+    # carries from frame to frame; DENOISE_K scales it to the per-frame noise the tests see (calibrated on synthetic
+    # footage with known truth: NOTEBOOK D6)
+    k = DENOISE_K
+    return {'sigma': [round(v * k, 3) for v in prof['luma']], 'csigma': [round(v * k, 3) for v in prof['chroma']],
+            'temporal': round(0.3 + 0.7 * a, 3), 'spatial': round(a, 3), 'chroma': round(a, 3), 'radius': 2, 'amount': a}
+
+
 def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=None):
     o = dict(options or {})
     source = os.path.abspath(source)
@@ -387,7 +454,10 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.node_grades = [dict(copy.deepcopy(grade), **n) for n in nodes] if len(nodes) > 1 else [dict(copy.deepcopy(grade), **(nodes[0] if nodes else {}))]
     look_mod = cs.load_look_module()
     p.snippet = look_mod.filtergraph(lk, cw, ch) if lk is not None else ''
-    dn = R.denoise_filter(o.get('iso'), o.get('denoise', 'off'))
+    # [denoise] the Metal engine denoises in its own pass (decided below, once the engine is known); the ffmpeg chain
+    # gets hqdn3d by iso only when the clip ends up on that engine
+    damount = denoise_amount(o.get('denoise', 'off'))
+    dn = ''
     pre = look_mod.prefilter(lk, g, cw, ch) if lk is not None and hasattr(look_mod, 'prefilter') else ''   # [recipe]
     # [export] the steady white balance (wbsteady.py, the grade's wb_track) exactly as render.py applies it: colorlevels
     # on the log code in front of the LUT, driven by sendcmd from the piece's start (the Metal kernels do not have this
@@ -435,8 +505,7 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.kind = look_kind(lk, p.wb_nodes)
     # [export] what else costs time per frame on the ffmpeg chain: denoise (high ISO) and the steady white balance; the
     # speed book keeps them apart so an estimate for a denoised shot is not taken from clean ones
-    if dn:
-        p.kind += '+denoise'
+    p.denoise = None
     if steady:
         p.kind += '+steady'
     if p.stab:
@@ -478,6 +547,17 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     if want == 'metal' and p.engine != 'metal':
         raise ExportError('the native exporter cannot run this clip: ' + '; '.join(reasons))
     p.tool = tool
+    if damount is not None:
+        if p.engine == 'metal':
+            p.noise = o.get('noise_profile') or noise_profile(source, info, cache=o.get('noise_cache', True) is not False)
+            p.denoise = denoise_config(p.noise, damount, o.get('iso'))
+        else:
+            dn = R.denoise_filter(o.get('iso'), 'auto' if damount else 'off')
+            if dn:
+                p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, True,
+                                          'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
+        if p.denoise or dn:
+            p.kind += '+denoise'
     if p.engine == 'metal' and cfg.get('glow') and glow_scale(p, cfg) == 1:
         p.kind = p.kind.replace('glow', 'glow(full)')
     p.estimate = estimate(p.duration_s, p.kind, info, p.engine, p.fast_encode, p.quality, p.wb_nodes, book=o.get('speed_book'))
@@ -546,6 +626,8 @@ def metal_config(p, luts):
         cfg['stab'] = {'first': p.stab['first'], 'frames': p.stab['frames']}
     if getattr(p, 'decode', None):
         cfg.update(p.decode)              # [cutexport] converted on decode
+    if getattr(p, 'denoise', None):
+        cfg['denoise'] = {k: v for k, v in p.denoise.items() if k != 'amount'}   # [denoise] part of every segment's key
     if p.fast_encode:
         cfg['vt_props'] = {'PrioritizeEncodingSpeedOverQuality': True}
     if p.out_size != p.canvas:
@@ -1328,6 +1410,9 @@ SEED_MBPS = [  # (q0, q1), grain, mid, low, high
 # exports shorter than this are mostly start-up: they tell nothing about the rate or the bit rate (a 1-frame sample
 # once widened every later range fifty-fold), so estimate() leaves them out; they are still recorded
 MIN_SAMPLE_S = 2.0
+# [denoise] size of a medium-denoised export against the same without (4K synthetic ISO 51200 night take, q default:
+# 24.5 / 31.7 MB and 25.8 / 31.3 MB; 1080p: 2.6 / 5.1 MB): 0.8 taken, the range widened by 10 %
+DENOISE_SIZE = 0.8
 
 
 def default_book_path():
@@ -1454,6 +1539,14 @@ def estimate(duration_s, look=None, fmt=None, engine=None, fast_encode=True, qua
     sz = [s for s in SpeedBook(book).load() if abs(int(s['quality']) - int(quality)) <= 4 and s['duration_s'] >= MIN_SAMPLE_S
           and ('grain' in s['kind']) == grain]
     sz = [s for s in sz if s['format'] == fkey] or sz
+    # [denoise] seed: a denoised export is measured apart; until one is, the same exports without it at DENOISE_SIZE
+    # (time: the Metal path stays encoder bound, 4K 5 s synthetic ISO 51200: 1.89 s either way)
+    dn = '+denoise' in kind
+    dk = 1.0
+    if [x for x in sz if ('+denoise' in x['kind']) == dn]:
+        sz = [x for x in sz if ('+denoise' in x['kind']) == dn]
+    elif dn:
+        dk = DENOISE_SIZE
     audio_bps = ((fmt_d or {}).get('audio') or {}).get('bps', 1536000 if fmt_d is None else 0)
     if sz:
         mb = sorted(max(s['bytes'] * 8 / s['duration_s'] - s.get('audio_bps', 0), 1e5) / 1e6 * px / _pixels(s['format']) for s in sz[-8:])
@@ -1463,6 +1556,7 @@ def estimate(duration_s, look=None, fmt=None, engine=None, fast_encode=True, qua
                                  (25.0, 5.0, 260.0))
         k = px / (3840 * 2160)
         m_mid, m_lo, m_hi = m_mid * k, m_lo * k, m_hi * k
+    m_mid, m_lo, m_hi = m_mid * dk, m_lo * dk * 0.9, m_hi * dk * 1.1
     b = lambda mbps: int((mbps * 1e6 + audio_bps) * duration_s / 8)  # noqa: E731
     return {'seconds': round(secs, 1), 'seconds_low': round(s_lo, 1), 'seconds_high': round(s_hi, 1),
             'bytes': b(m_mid), 'bytes_low': b(m_lo), 'bytes_high': b(m_hi), 'engine': engine, 'kind': kind, 'format': fkey,
@@ -1504,6 +1598,9 @@ def cut_shot_plan(shot, opts):
         o['stab'] = shot['stab']
     if opts.get('segment_frames'):
         o['segment_frames'] = opts['segment_frames']
+    if shot.get('denoise') not in (None, 'off'):
+        o['denoise'] = shot['denoise']           # [denoise] the artist's choice for this shot
+        o['iso'] = shot.get('iso')
     return plan_clip(shot['source'], shot['grade'], look=shot.get('look'), look_strength=shot.get('look_strength'), options=o)
 
 

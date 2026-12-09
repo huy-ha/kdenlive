@@ -79,7 +79,8 @@ QString kindNoun(const QString &kind)
                                            {QStringLiteral("shake"), QStringLiteral("a little shake")},
                                            {QStringLiteral("levels"), QStringLiteral("sound levels")},
                                            {QStringLiteral("focus"), QStringLiteral("soft focus")},
-                                           {QStringLiteral("clipping"), QStringLiteral("blown highlights and crushed shadows")}};
+                                           {QStringLiteral("clipping"), QStringLiteral("blown highlights and crushed shadows")},
+                                           {QStringLiteral("noise"), QStringLiteral("noise in low light")}};
     return n.value(kind, kind);
 }
 
@@ -136,7 +137,8 @@ FootageChecks::FootageChecks(QObject *parent)
 
 QStringList FootageChecks::kinds()
 {
-    return {QStringLiteral("match"), QStringLiteral("shake"), QStringLiteral("levels"), QStringLiteral("focus"), QStringLiteral("clipping")};
+    return {QStringLiteral("match"), QStringLiteral("shake"), QStringLiteral("levels"), QStringLiteral("focus"), QStringLiteral("clipping"),
+            QStringLiteral("noise")};
 }
 
 bool FootageChecks::eventFilter(QObject *watched, QEvent *event)
@@ -791,13 +793,13 @@ void FootageChecks::registerTools()
     };
     const QJsonObject kindEnum{{QStringLiteral("type"), QStringLiteral("string")},
                                {QStringLiteral("enum"), QJsonArray{QStringLiteral("match"), QStringLiteral("shake"), QStringLiteral("levels"), QStringLiteral("focus"),
-                                                                   QStringLiteral("clipping"), QStringLiteral("all")}}};
+                                                                   QStringLiteral("clipping"), QStringLiteral("noise"), QStringLiteral("all")}}};
 
     addA(QStringLiteral("checks.run"), ToolSpec::Read, true,
          QStringLiteral("Check the footage of the open cut now (the assistant also does this by itself when the editor is idle): white balance and "
                         "exposure that sit apart within a scene (match), light hand-held shake (shake), sound levels apart from the rest, distorted "
                         "or near-silent sound, jumps at cuts (levels), soft focus (focus), blown highlights or crushed shadows the base look could "
-                        "recover (clipping). scene: part of a scene's name to check only that scene; kinds: which checks. Changes nothing; findings "
+                        "recover (clipping), a grainy low-light take (noise: offer \"clean up the noise: a little / medium / strong\" with export.plan noise; never applied by itself). scene: part of a scene's name to check only that scene; kinds: which checks. Changes nothing; findings "
                         "appear quietly in one card with their fix for the artist. Returns counts and the findings (sentence, where, status)."),
          TR::obj({{QStringLiteral("scene"), TR::str(QStringLiteral("part of the scene's name; empty = the whole cut"))},
                   {QStringLiteral("kinds"), TR::array(kindEnum)}}),

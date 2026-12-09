@@ -321,6 +321,15 @@ def _fx():
     return fastexport
 
 
+def denoise_of(job, clip):
+    """[denoise] the artist's 'clean up the noise' choice for a shot: job['denoise'] is one word / amount for every shot
+    or {clip: word}; default 'off' (never applied to the picture unless chosen)."""
+    d = job.get('denoise')
+    if isinstance(d, dict):
+        d = d.get(clip, d.get('*', 'off'))
+    return 'off' if d in (None, '', False) else d
+
+
 def fast_plan(source, grade, options):
     """fastexport's plan for one shot (engine, frames, the estimate from its speed book), from the export's own inputs."""
     fx = _fx()
@@ -330,7 +339,7 @@ def fast_plan(source, grade, options):
     if gid not in grades:
         raise ExportError('picture', 'the look of one shot could not be found')
     o = {'canvas': tuple(options['canvas']), 'squeeze': float(source.get('squeeze') or 1.0), 'quality': options.get('quality') or fx.DEFAULT_QUALITY,
-         'fast_encode': bool(options.get('fast', True)), 'iso': source.get('iso'), 'denoise': 'auto', 'record': False, 'verify': False,
+         'fast_encode': bool(options.get('fast', True)), 'iso': source.get('iso'), 'denoise': source.get('denoise') or 'off', 'record': False, 'verify': False,
          'work': options.get('fast_work') or None, 'speed_book': options.get('speed_book')}
     if not source.get('whole'):
         o.update(ss=float(source['in_s']), t=float(source['out_s']) - float(source['in_s']))
@@ -462,7 +471,7 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         pic0 = os.path.join(work, 'picture' + ext)
         make_picture({'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'fps': source_fps(src),
                       'width': c.get('width'), 'height': c.get('height'), 'squeeze': sq,
-                      'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)},
+                      'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src), 'denoise': denoise_of(job, item['clip'])},
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
                       'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
@@ -718,14 +727,16 @@ def _speeds_path(job):
 
 
 def _speed_key(job, clip, preset):
-    """Shots that cost the same per second of film: engine, preset, ISO class (denoise), size of the frame (megapixels),
-    steadied or not ([steadyrender])."""
+    """Shots that cost the same per second of film: engine, preset, the artist's noise clean-up ([denoise]: chosen, never
+    by ISO alone), size of the frame (megapixels), steadied or not ([steadyrender])."""
     c = clip or {}
+    dn = denoise_of(job, c.get('clip'))
+    dn = 'dn-' + str(dn).replace(' ', '') if dn != 'off' else 'dn0'
     mp = int(round((c.get('width') or 3840) * (c.get('height') or 2160) / 1e6))
     if job['mode'] == 'cut':
-        return '%s|%s|iso%d|cut' % (ENGINE, preset, _iso_class(c))
+        return '%s|%s|%s|cut' % (ENGINE, preset, dn)
     st = '|steadied' if c.get('source_path') and steady_track(job, c['source_path']) else ''
-    return '%s|%s|iso%d|%dMP%s' % (ENGINE, preset, _iso_class(c), mp, st)
+    return '%s|%s|%s|%dMP%s' % (ENGINE, preset, dn, mp, st)
 
 
 def steady_track(job, src):
@@ -788,7 +799,8 @@ def cut_shots(job):
             snd = None
         out.append({'clip': s['clip'], 'name': shot_words(s, c), 'source': c['source_path'], 'grade': grades[gid],
                     'look': job.get('look'), 'look_strength': job.get('look_strength'), 'stab': (st or {}).get('track'),
-                    'crop': (st or {}).get('cropUsed'), 'zoom': (st or {}).get('zoom'), 'sound': snd,
+                    'crop': (st or {}).get('cropUsed'), 'zoom': (st or {}).get('zoom'), 'sound': snd, 'denoise': denoise_of(job, s['clip']),
+                    'iso': (c.get('camera_settings_at_start') or {}).get('iso'),
                     'in_s': float(s['in_s']), 'out_s': float(s['out_s']), 'speed': float(s.get('speed', 1.0) or 1.0), 'mix': bool(s.get('mix'))})
     return out
 
@@ -938,7 +950,7 @@ def _book_estimate(job, item, c):
     if pr['half']:
         canvas = (canvas[0] // 4 * 2, canvas[1] // 4 * 2)
     source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
-              'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src)}
+              'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src), 'denoise': denoise_of(job, item['clip'])}
     options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
                'speed_book': speed_book(job), 'fast_work': fast_work(job), 'stab': (steady_track(job, src) or {}).get('track')}
     if not _fast_ok(source, options):

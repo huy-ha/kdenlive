@@ -119,7 +119,7 @@ let kpath = (cfg["kernels"] as? String) ?? (URL(fileURLWithPath: args[0]).resolv
 guard let ksrc = try? String(contentsOfFile: kpath, encoding: .utf8) else { die("cannot read \(kpath)") }
 let tStart = Date()
 let lib: MTLLibrary
-do { lib = try dev.makeLibrary(source: ksrc, options: nil) } catch { die("metal compile: \(error)") }
+do { lib = try dev.makeLibrary(source: ((cfg["kdefines"] as? String) ?? "") + ksrc, options: nil) }   // kdefines: research variants catch { die("metal compile: \(error)") }
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
 let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
 let pWarp = pso("k_warp")
@@ -470,20 +470,135 @@ if (cfg["decode_only"] as? Bool) == true {   // benchmark: VideoToolbox decode i
     print("{\"decoded\": \(n), \"seconds\": \(String(format: "%.2f", e)), \"fps\": \(String(format: "%.1f", Double(n) / e))}")
     exit(0)
 }
+// ---------------------------------------------------------------- [denoise] (Kernels.metal k_dn_*)
+// "denoise": {"sigma": [16 luma noise sigmas, 10-bit codes, at levels 32 + 64 i], "csigma": [16 chroma], "temporal": ts,
+// "spatial": ss, "chroma": cs, "radius": 2 (0: spatial only, 1: 3 frames), optional "hcorr", "lambda", "wk"; research:
+// "skip": [stage names] and the config key "kdefines" (lines prepended to Kernels.metal)}. Absent: untouched.
+// The output of frame n depends only on the decoded frames n-2..n+2 (no recursion): segment borders change nothing
+// (the reader already starts 0.5 s early; two frames past the end are read when the file has them).
+let dnC = cfg["denoise"] as? [String: Any]
+struct DnP {
+    var W: UInt32 = 0, H: UInt32 = 0, hW: UInt32 = 0, hH: UInt32 = 0, qW: UInt32 = 0, qH: UInt32 = 0
+    var bqW: UInt32 = 0, bqH: UInt32 = 0, bhW: UInt32 = 0, bhH: UInt32 = 0
+    var nmask: UInt32 = 0
+    var sig: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    var csig: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    var ts: Float = 1, ss: Float = 1, cs: Float = 1
+    var hcorr: Float = 0.8, lambda: Float = 0.02, wk: Float = 3
+    var spatial: UInt32 = 1
+}
+func tup16(_ a: [Double]) -> (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) {
+    var f: [Float] = a.map { Float($0) }
+    while f.count < 16 { f.append(f.last ?? 0) }
+    return (f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15])
+}
+let dnSkip = Set((dnC?["skip"] as? [String]) ?? [])     // research: leave stages out (profiling)
+let dnR: Int = dnC != nil ? ((dnC!["radius"] as? Int) ?? 2) : 0
+var DP = DnP()
+var dnRingY: [MTLTexture] = [], dnRingC: [MTLTexture] = [], dnRingH: [MTLTexture] = [], dnRingQ: [MTLTexture] = []
+var dnYd: MTLTexture? = nil, dnCd: MTLTexture? = nil
+var dnMvq: [MTLBuffer] = []
+var dnMvf: MTLBuffer? = nil, dnT: MTLBuffer? = nil, dnTc: MTLBuffer? = nil, dnRb: MTLBuffer? = nil
+var pDnPyr: MTLComputePipelineState? = nil, pDnMeq: MTLComputePipelineState? = nil, pDnMeh: MTLComputePipelineState? = nil
+var pDnFuse: MTLComputePipelineState? = nil, pDnSpl: MTLComputePipelineState? = nil, pDnSpc: MTLComputePipelineState? = nil
+if let d = dnC {
+    DP.W = UInt32(W); DP.H = UInt32(H); DP.hW = UInt32(W / 2); DP.hH = UInt32(H / 2); DP.qW = UInt32(W / 4); DP.qH = UInt32(H / 4)
+    DP.bqW = (DP.qW + 7) / 8; DP.bqH = (DP.qH + 7) / 8; DP.bhW = (DP.hW + 7) / 8; DP.bhH = (DP.hH + 7) / 8
+    let sg: [Double] = d["sigma"] as! [Double]
+    DP.sig = tup16(sg)
+    let csg: [Double] = (d["csigma"] as? [Double]) ?? sg.map { $0 * 0.25 }
+    DP.csig = tup16(csg)
+    DP.ts = Float((d["temporal"] as? Double) ?? 1); DP.ss = Float((d["spatial"] as? Double) ?? 1); DP.cs = Float((d["chroma"] as? Double) ?? 1)
+    DP.hcorr = Float((d["hcorr"] as? Double) ?? 0.8); DP.lambda = Float((d["lambda"] as? Double) ?? 0.02); DP.wk = Float((d["wk"] as? Double) ?? 3)
+    DP.spatial = DP.ss > 0 ? 1 : 0
+    if W % 32 != 0 || H % 8 != 0 { die("denoise: the picture size must be a multiple of 32 x 8") }
+    pDnPyr = pso("k_dn_pyr"); pDnMeq = pso("k_dn_meq"); pDnMeh = pso("k_dn_meh2"); pDnFuse = pso("k_dn_fuse"); pDnSpl = pso("k_dn_spl"); pDnSpc = pso("k_dn_spc")
+    let nr = 2 * dnR + 1
+    for _ in 0..<nr {
+        dnRingY.append(privTex(.r16Uint, W, H)); dnRingC.append(privTex(.rg16Uint, W / 2, H))
+        dnRingH.append(privTex(.r16Float, W / 2, H / 2)); dnRingQ.append(privTex(.r16Float, W / 4, H / 4))
+    }
+    dnYd = privTex(.r16Uint, W, H); dnCd = privTex(.rg16Uint, W / 2, H)
+    for _ in 0..<4 { dnMvq.append(dev.makeBuffer(length: Int(DP.bqW * DP.bqH) * 4, options: .storageModePrivate)!) }
+    dnMvf = dev.makeBuffer(length: 4 * Int(DP.bhW * DP.bhH) * 4, options: .storageModePrivate)!
+    dnT = dev.makeBuffer(length: N * 4, options: .storageModePrivate)!
+    dnTc = dev.makeBuffer(length: N * 4, options: .storageModePrivate)!
+    dnRb = dev.makeBuffer(length: N, options: .storageModePrivate)!
+}
+// dump the picture that enters the grade (denoised or not) for chosen output frames: "dump_in": {"dir", "frames": [n]}
+let dumpInC = cfg["dump_in"] as? [String: Any]
+let dumpInFrames = Set((dumpInC?["frames"] as? [Int]) ?? [])
+let dumpBuf: MTLBuffer? = dumpInC != nil ? dev.makeBuffer(length: N * 4, options: .storageModeShared) : nil
+
+// a decoded frame into the ring: copy (the decoder's buffer goes back at once) + its half / quarter luma
+func dnPush(_ ib: CVPixelBuffer, _ sb: CMSampleBuffer, _ slot: Int) {
+    let (yT, y1) = tex(ib, 0, .r16Uint)
+    let (cT, c1) = tex(ib, 1, .rg16Uint)
+    let cb = queue.makeCommandBuffer()!
+    let bl = cb.makeBlitCommandEncoder()!
+    bl.copy(from: yT, to: dnRingY[slot]); bl.copy(from: cT, to: dnRingC[slot])
+    bl.endEncoding()
+    let enc = cb.makeComputeCommandEncoder()!
+    enc.setComputePipelineState(pDnPyr!); enc.setTexture(dnRingY[slot], index: 0); enc.setTexture(dnRingH[slot], index: 1); enc.setTexture(dnRingQ[slot], index: 2)
+    enc.setBytes(&DP, length: MemoryLayout<DnP>.stride, index: 0)
+    enc.dispatchThreads(MTLSize(width: W / 4, height: H / 4, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    enc.endEncoding()
+    let keep: [Any] = [sb, y1, c1]
+    cb.addCompletedHandler { _ in _ = keep }
+    cb.commit()
+}
+// the centre frame's denoise, encoded into the frame's own command buffer; nb[k]: ring slot of neighbour -2, -1, +1, +2 (nil: none)
+func dnEncode(_ enc: MTLComputeCommandEncoder, _ centre: Int, _ nb: [Int?]) {
+    var dp = DP
+    dp.nmask = 0
+    for k in 0..<4 where nb[k] != nil { dp.nmask |= UInt32(1) << UInt32(k) }
+    let tg = MTLSize(width: 16, height: 16, depth: 1)
+    // motion: near neighbours first (searched around 0), far ones around twice the near one's vector
+    for k in [1, 2, 0, 3] where !dnSkip.contains("meq") {
+        guard let s = nb[k] else { continue }
+        let near: Int = k == 0 ? 1 : (k == 3 ? 2 : -1)
+        var use: UInt32 = (near >= 0 && nb[near] != nil) ? 1 : 0
+        enc.setComputePipelineState(pDnMeq!)
+        enc.setTexture(dnRingQ[centre], index: 0); enc.setTexture(dnRingQ[s], index: 1)
+        enc.setBytes(&dp, length: MemoryLayout<DnP>.stride, index: 0); enc.setBuffer(dnMvq[k], offset: 0, index: 1)
+        enc.setBuffer(dnMvq[near >= 0 ? near : k], offset: 0, index: 2); enc.setBytes(&use, length: 4, index: 3)
+        enc.dispatchThreadgroups(MTLSize(width: Int(dp.bqW), height: Int(dp.bqH), depth: 1), threadsPerThreadgroup: MTLSize(width: 17, height: 17, depth: 1))
+    }
+    for k in 0..<4 where !dnSkip.contains("meh") {
+        guard let s = nb[k] else { continue }
+        enc.setComputePipelineState(pDnMeh!)
+        enc.setTexture(dnRingH[centre], index: 0); enc.setTexture(dnRingH[s], index: 1); enc.setTexture(dnRingY[centre], index: 2); enc.setTexture(dnRingY[s], index: 3)
+        enc.setBytes(&dp, length: MemoryLayout<DnP>.stride, index: 0); enc.setBuffer(dnMvq[k], offset: 0, index: 1)
+        enc.setBuffer(dnMvf!, offset: k * Int(dp.bhW * dp.bhH) * 4, index: 2)
+        enc.dispatchThreadgroups(MTLSize(width: Int(dp.bhW), height: Int(dp.bhH), depth: 1), threadsPerThreadgroup: MTLSize(width: 80, height: 1, depth: 1))
+    }
+    // fusion: textures in window order -2, -1, 0, +1, +2 (a missing neighbour: the centre, masked off)
+    let order: [Int] = [nb[0] ?? centre, nb[1] ?? centre, centre, nb[2] ?? centre, nb[3] ?? centre]
+    enc.setComputePipelineState(pDnFuse!)
+    for i in 0..<5 {
+        let s = order[i]
+        enc.setTexture(dnRingY[s], index: i); enc.setTexture(dnRingC[s], index: 5 + i); enc.setTexture(dnRingH[s], index: 10 + i)
+    }
+    enc.setBytes(&dp, length: MemoryLayout<DnP>.stride, index: 0); enc.setBuffer(dnMvf!, offset: 0, index: 1)
+    enc.setBuffer(dnT!, offset: 0, index: 2); enc.setBuffer(dnTc!, offset: 0, index: 3); enc.setBuffer(dnRb!, offset: 0, index: 4)
+    if !dnSkip.contains("fuse") { enc.dispatchThreads(MTLSize(width: W / 2, height: H, depth: 1), threadsPerThreadgroup: tg) }
+    enc.setComputePipelineState(pDnSpl!)
+    enc.setTexture(dnYd!, index: 0)
+    if !dnSkip.contains("spl") { enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: tg) }
+    enc.setComputePipelineState(pDnSpc!)
+    enc.setTexture(dnCd!, index: 0)
+    if !dnSkip.contains("spc") { enc.dispatchThreads(MTLSize(width: W / 2, height: H, depth: 1), threadsPerThreadgroup: tg) }
+}
+
 let tSetup = Date().timeIntervalSince(tStart)
 var nOut = 0, firstPts: CMTime? = nil
 let t0 = Date()
 let endT = min(dur > 0 ? ss + dur : Double.infinity, seg?[1] ?? Double.infinity)
 let startT = max(ss, seg?[0] ?? ss)
 var r0 = Date()
-while let sb = rout.copyNextSampleBuffer() {
-    tRead += Date().timeIntervalSince(r0)
-    defer { r0 = Date() }
-    guard let ib = CMSampleBufferGetImageBuffer(sb) else { continue }
-    let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-    let tsec = pts.seconds
-    if tsec < startT - 1e-6 { continue }
-    if tsec >= endT - 1e-6 { break }
+
+// one output frame: (optional denoise) -> (optional steadying) -> grade -> encoder
+func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double, _ keepIn: [Any], _ ib: CVPixelBuffer?, _ dn: ((MTLComputeCommandEncoder) -> Void)?) {
     if firstPts == nil { firstPts = pts }
     if let ws = weights {   // sendcmd: the last command whose time (n/FPS - 0.004) is <= the frame's time after -ss
         let rel = tsec - ss
@@ -494,14 +609,19 @@ while let sb = rout.copyNextSampleBuffer() {
     var outPB: CVPixelBuffer?
     CVPixelBufferPoolCreatePixelBuffer(nil, pool1, &outPB)
     guard let opb = outPB else { die("pool") }
-    var (yT, y1) = tex(ib, 0, .r16Uint), (cT, c1) = tex(ib, 1, .rg16Uint)
-    let (yo, y2) = tex(opb, 0, .r16Uint), (co, c2) = tex(opb, 1, .rg16Uint)
+    var yT: MTLTexture = yIn, cT: MTLTexture = cIn
+    let (yo, y2) = tex(opb, 0, .r16Uint)
+    let (co, c2) = tex(opb, 1, .rg16Uint)
     let cb = queue.makeCommandBuffer()!
     let enc = cb.makeComputeCommandEncoder()!
     var p = P
+    if let d = dn { d(enc); yT = dnYd!; cT = dnCd! }
+    let yG: MTLTexture = yT, cG: MTLTexture = cT          // what enters the steadying / grade (dumped on request)
     if let sf = stabFrames, let wy = warpY, let wc = warpC {
         let t = sf[min(max(Int((tsec * fps).rounded()) - stabFirst, 0), sf.count - 1)]
-        for (pl, (si, di, pw)) in [(yT, wy, W), (cT, wc, W / 2)].enumerated() {
+        let planes: [(MTLTexture, MTLTexture, Int)] = [(yT, wy, W), (cT, wc, W / 2)]
+        for pl in 0..<2 {
+            let (si, di, pw) = planes[pl]
             var q = WarpP(W: UInt32(W), H: UInt32(H), cx: Float(t[0]), cy: Float(t[1]), ca: Float(cos(t[2])), sa: Float(sin(t[2])), k: Float(t[3]),
                           rs: Float(t.count > 4 ? t[4] : 0), plane: UInt32(pl))
             enc.setComputePipelineState(pWarp); enc.setTexture(si, index: 0); enc.setTexture(di, index: 1)
@@ -564,14 +684,18 @@ while let sb = rout.copyNextSampleBuffer() {
     enc.setBuffer(bufC, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1); enc.setTexture(co, index: 0)
     enc.dispatchThreads(MTLSize(width: W / 2, height: H / 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
     var opb2: CVPixelBuffer? = nil
-    var keep: [Any] = [sb, y1, c1, y2, c2]
+    var keep: [Any] = keepIn
+    keep.append(y2); keep.append(c2)
     if let p2 = pool2 {
         CVPixelBufferPoolCreatePixelBuffer(nil, p2, &opb2)
         guard let o2 = opb2 else { die("pool2") }
-        let (y2o, y3) = tex(o2, 0, .r16Uint), (c2o, c3) = tex(o2, 1, .rg16Uint)
-        keep += [y3, c3]
+        let (y2o, y3) = tex(o2, 0, .r16Uint)
+        let (c2o, c3) = tex(o2, 1, .rg16Uint)
+        keep.append(y3); keep.append(c3)
         let tg = MTLSize(width: 16, height: 16, depth: 1)
-        for (pl, (si, di, sw, sh, dw, dh)) in [(yo, y2o, W, H, W2, H2), (co, c2o, W / 2, H / 2, W2 / 2, H2 / 2)].enumerated() {
+        let planes: [(MTLTexture, MTLTexture, Int, Int, Int, Int)] = [(yo, y2o, W, H, W2, H2), (co, c2o, W / 2, H / 2, W2 / 2, H2 / 2)]
+        for pl in 0..<2 {
+            let (si, di, sw, sh, dw, dh) = planes[pl]
             var q = DownP(sw: UInt32(sw), sh: UInt32(sh), dw: UInt32(dw), dh: UInt32(dh), planes: UInt32(pl + 1), rx: Float(W) / Float(W2), ry: Float(H) / Float(H2))
             enc.setComputePipelineState(pResizeH); enc.setTexture(si, index: 0); enc.setBuffer(rsTmp, offset: 0, index: 1)
             enc.setBytes(&q, length: MemoryLayout<DownP>.stride, index: 0)
@@ -581,10 +705,24 @@ while let sb = rout.copyNextSampleBuffer() {
         }
     }
     enc.endEncoding()
+    let dumpThis = dumpInFrames.contains(nOut)
+    if dumpThis, let db = dumpBuf {
+        let bl = cb.makeBlitCommandEncoder()!
+        bl.copy(from: yG, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: W, height: H, depth: 1),
+                to: db, destinationOffset: 0, destinationBytesPerRow: W * 2, destinationBytesPerImage: W * H * 2)
+        bl.copy(from: cG, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: W / 2, height: H, depth: 1),
+                to: db, destinationOffset: W * H * 2, destinationBytesPerRow: W * 2, destinationBytesPerImage: W * H * 2)
+        bl.endEncoding()
+    }
     cb.commit()
     let f = Flight(cb: cb, out: opb, out2: opb2, pts: pts, keep: keep)
-    if nOut == dumpFrame, let _ = dumpDir {
-        cb.waitUntilCompleted(); dumpRaw(ib, "in_\(nOut).raw"); dumpRaw(opb, "out_\(nOut).raw")
+    if dumpThis, let db = dumpBuf {
+        cb.waitUntilCompleted()
+        let dir = dumpInC!["dir"] as! String
+        try! Data(bytes: db.contents(), count: N * 4).write(to: URL(fileURLWithPath: dir + "/in_\(nOut).raw"))
+    }
+    if nOut == dumpFrame, let _ = dumpDir, let ibb = ib {
+        cb.waitUntilCompleted(); dumpRaw(ibb, "in_\(nOut).raw"); dumpRaw(opb, "out_\(nOut).raw")
         try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw"))
         if kelC != nil { try! Data(bytes: kG.contents(), count: kN * 4).write(to: URL(fileURLWithPath: dumpDir! + "/K_\(nOut).raw")) }
         if glowBlur != nil { try! Data(bytes: bufGlow.contents(), count: N * 12).write(to: URL(fileURLWithPath: dumpDir! + "/G_\(nOut).raw")) }
@@ -594,6 +732,52 @@ while let sb = rout.copyNextSampleBuffer() {
     if inflight.count >= inflightMax { appendDone(inflight.removeFirst()) }
     nOut += 1
     if nOut % 12 == 0 { progress(nOut) }
+}
+
+if dnC == nil {
+    while let sb = rout.copyNextSampleBuffer() {
+        tRead += Date().timeIntervalSince(r0)
+        defer { r0 = Date() }
+        guard let ib = CMSampleBufferGetImageBuffer(sb) else { continue }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let tsec = pts.seconds
+        if tsec < startT - 1e-6 { continue }
+        if tsec >= endT - 1e-6 { break }
+        let (yT, y1) = tex(ib, 0, .r16Uint)
+        let (cT, c1) = tex(ib, 1, .rg16Uint)
+        render(yT, cT, pts, tsec, [sb, y1, c1], ib, nil)
+    }
+} else {
+    // the window: frames go into the ring as they are decoded; frame c is rendered once c + R is in (or the file ended).
+    // Lead-in: the R frames before the piece; lead-out: R frames after it.
+    struct DF { let seq: Int; let pts: CMTime; let tsec: Double }
+    let NR = 2 * dnR + 1
+    var pending: [DF] = []
+    var seqN = -1, after = 0
+    func emit(_ c: DF) {
+        let centre = c.seq % NR
+        var nb: [Int?] = [nil, nil, nil, nil]
+        let offs = [-2, -1, 1, 2]
+        for k in 0..<4 where abs(offs[k]) <= dnR {
+            let s = c.seq + offs[k]
+            if s >= 0 && s <= seqN { nb[k] = s % NR }
+        }
+        render(dnRingY[centre], dnRingC[centre], c.pts, c.tsec, [], nil) { enc in dnEncode(enc, centre, nb) }
+    }
+    while let sb = rout.copyNextSampleBuffer() {
+        tRead += Date().timeIntervalSince(r0)
+        defer { r0 = Date() }
+        guard let ib = CMSampleBufferGetImageBuffer(sb) else { continue }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let tsec = pts.seconds
+        if tsec < startT - (Double(dnR) + 0.5) / fps { continue }
+        if tsec >= endT - 1e-6 { if after >= dnR { break }; after += 1 }
+        seqN += 1
+        dnPush(ib, sb, seqN % NR)
+        if tsec >= startT - 1e-6 && tsec < endT - 1e-6 { pending.append(DF(seq: seqN, pts: pts, tsec: tsec)) }
+        while let c = pending.first, seqN - c.seq >= dnR { emit(c); pending.removeFirst() }
+    }
+    for c in pending { emit(c) }
 }
 for f in inflight { appendDone(f) }
 inflight.removeAll()

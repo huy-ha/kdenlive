@@ -390,3 +390,323 @@ kernel void k_warp(texture2d<ushort, access::read> src [[texture(0)]], texture2d
     o = clamp(rint(o), 0.0f, 65535.0f);
     dst.write(ushort4(ushort(o.x), ushort(o.y), 0, 0), gid);
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// [denoise] motion-compensated temporal + spatial denoise of the camera's 10-bit log picture, BEFORE the grade and the
+// steadying, in the same command buffer. A window of 2R+1 = 5 decoded frames is kept on the GPU (a ring of private
+// textures, filled as the frames are decoded); for the centre frame:
+//   1. pyramid: half (2x2) and quarter (4x4) resolution luma of every frame, once, when it arrives
+//   2. motion, per neighbour, coarse to fine: quarter resolution 8x8 blocks with a full search of +-8 (+-32 px; the far
+//      neighbours search around twice the near one's vector); half resolution 8x8 blocks (16x16 px) +-2 around the
+//      parent and its two nearest parent blocks; full resolution +-1 (integer pixel vectors)
+//   3'. a full-resolution 4x3 patch test on top of the half-resolution one (fine texture the block vector misses)
+//   3. fusion: each neighbour pixel enters with a weight from its 3x3 half-resolution patch distance measured against
+//      the camera noise at that level (the clip's own sigma table): misaligned or moving content gets weight 0 (no
+//      ghosting), aligned noise is averaged; a per-pixel guard keeps fine detail that the block vector misses.
+//      Chroma (4:2:2) takes the same vectors and weights.
+//   4. spatial: edge-preserving (bilateral 5x5) of what the temporal step left, the range from the remaining noise
+// Output: 16-bit code textures (10-bit << 6 plus fraction: the log picture is not re-quantised) read by the grade.
+// Nothing recursive: a frame depends only on its window, so the result is the same whatever segment it is rendered in.
+struct DnP {
+    uint W, H, hW, hH, qW, qH;      // full, half, quarter sizes
+    uint bqW, bqH, bhW, bhH;        // block grids: quarter level (8x8 quarter px = 32 px), half level (16 px)
+    uint nmask;                     // bit k: neighbour k (0..3 = -2, -1, +1, +2) present
+    float sig[16];                  // luma noise sigma (10-bit codes) at luma levels 32 + 64 i
+    float csig[16];                 // chroma noise sigma at the same luma levels
+    float ts, ss, cs;               // strengths: temporal (patch test), spatial luma, spatial chroma
+    float hcorr;                    // noise at half resolution / full resolution (the camera's noise is correlated: ~0.8)
+    float lambda;                   // motion: cost per pixel of distance from the predicted vector (SAD units)
+    float wk;                       // weight fall-off of the patch test
+    uint spatial;                   // 0: none, 1: bilateral
+};
+
+static inline float dnSigma(constant float *t, float level) {    // level: 10-bit code
+    float f = clamp(level / 64.0f - 0.5f, 0.0f, 15.0f);
+    int i = min(int(f), 14);
+    return mix(t[i], t[i + 1], f - float(i));
+}
+
+// 1. pyramid: one thread per quarter pixel (reads its 4x4 full-resolution codes); values: 10-bit code / 1024
+kernel void k_dn_pyr(texture2d<ushort, access::read> y [[texture(0)]], texture2d<half, access::write> hT [[texture(1)]],
+                     texture2d<half, access::write> qT [[texture(2)]], constant DnP &p [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    if (g.x >= p.qW || g.y >= p.qH) return;
+    float s4 = 0;
+    for (uint j = 0; j < 2; j++)
+        for (uint i = 0; i < 2; i++) {
+            uint2 b = uint2(g.x * 4 + i * 2, g.y * 4 + j * 2);
+            float s = float(y.read(b).r) + float(y.read(b + uint2(1, 0)).r) + float(y.read(b + uint2(0, 1)).r) + float(y.read(b + uint2(1, 1)).r);
+            s *= (1.0f / (4.0f * 64.0f * 1024.0f));
+            hT.write(half4(half(s)), uint2(g.x * 2 + i, g.y * 2 + j));
+            s4 += s;
+        }
+    qT.write(half4(half(s4 * 0.25f)), g);
+}
+
+// 2a. quarter level: one threadgroup per block, 17 x 17 threads = the candidates; block and window cached
+kernel void k_dn_meq(texture2d<half, access::read> qc [[texture(0)]], texture2d<half, access::read> qn [[texture(1)]],
+                     constant DnP &p [[buffer(0)]], device short2 *mv [[buffer(1)]], device const short2 *pred [[buffer(2)]],
+                     constant uint &usePred [[buffer(3)]],
+                     uint2 tg [[threadgroup_position_in_grid]], uint2 lt [[thread_position_in_threadgroup]], uint li [[thread_index_in_threadgroup]]) {
+    threadgroup float cblk[64];
+    threadgroup float win[24 * 24];
+    threadgroup float best[289];
+    uint bx = tg.x, by = tg.y;
+    int2 c0 = int2(bx * 8, by * 8);
+    int2 pv = usePred ? int2(pred[by * p.bqW + bx]) * 2 : int2(0);
+    pv = clamp(pv, int2(-48), int2(48));
+    int2 w0 = c0 + pv - 8;
+    int2 mx = int2(int(p.qW) - 1, int(p.qH) - 1);
+    for (uint i = li; i < 64; i += 289) cblk[i] = float(qc.read(uint2(clamp(c0 + int2(i % 8, i / 8), int2(0), mx))).r);
+    for (uint i = li; i < 576; i += 289) win[i] = float(qn.read(uint2(clamp(w0 + int2(i % 24, i / 24), int2(0), mx))).r);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    int dx = int(lt.x), dy = int(lt.y);
+    float s = 0;
+    for (int j = 0; j < 8; j++)
+        for (int i = 0; i < 8; i++) s += fabs(cblk[j * 8 + i] - win[(dy + j) * 24 + dx + i]);
+    s += p.lambda * float(abs(dx - 8) + abs(dy - 8));
+    best[li] = s;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (li == 0) {
+        float b = best[144]; uint bi = 144;
+        for (uint i = 0; i < 289; i++) if (best[i] < b) { b = best[i]; bi = i; }
+        mv[by * p.bqW + bx] = short2(pv + int2(int(bi % 17) - 8, int(bi / 17) - 8));
+    }
+}
+
+// 3. fusion: one thread per chroma sample (= the luma pair 2x, 2x+1 of its row); centre = slot 2
+constant sampler dnLin(coord::pixel, address::clamp_to_edge, filter::linear);
+static inline float hsamp(texture2d<half, access::sample> t, float2 c) { return float(t.sample(dnLin, c).r); }
+kernel void k_dn_fuse(array<texture2d<ushort, access::read>, 5> Y [[texture(0)]],
+                      array<texture2d<ushort, access::read>, 5> C [[texture(5)]],
+                      array<texture2d<half, access::sample>, 5> Hh [[texture(10)]],
+                      constant DnP &p [[buffer(0)]], device const short2 *mv [[buffer(1)]],
+                      device float2 *T [[buffer(2)]], device float2 *Tc [[buffer(3)]], device half *R [[buffer(4)]],
+                      uint2 g [[thread_position_in_grid]]) {
+    uint cw = p.W / 2;
+    if (g.x >= cw || g.y >= p.H) return;
+    int2 pc = int2(g.x * 2, g.y);
+    float2 hpos = float2(float(g.x) + 0.5f, float(g.y) * 0.5f + 0.25f);       // the pair's centre in the half image
+    float hc[9];
+    for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) hc[j * 3 + i] = hsamp(Hh[2], hpos + float2(i - 1, j - 1));
+    float level = hc[4] * 1024.0f;
+    float sg = dnSigma(p.sig, level);
+    float sh = sg * p.hcorr / 1024.0f;
+    float inv = 1.0f / max(2.0f * sh * sh * p.ts * p.ts * 9.0f, 1e-12f);
+    float2 ya = float2(Y[2].read(uint2(pc)).r, Y[2].read(uint2(pc + int2(1, 0))).r) * (1.0f / 64.0f);
+    float2 ca = float2(C[2].read(uint2(g)).rg) * (1.0f / 64.0f);
+    float2 ys = ya, wy = 1.0f;
+    float2 cs = ca; float wc = 1.0f, w2 = 1.0f;
+    uint bi = min(g.y / 16, p.bhH - 1) * p.bhW + min(g.x / 8, p.bhW - 1);
+    int2 fm = int2(int(p.W) - 2, int(p.H) - 1);
+    fm = int2(int(p.W) - 1, int(p.H) - 1);
+    float lim = 3.0f * sg * p.ts;
+    for (int k = 0; k < 4; k++) {
+        if (!(p.nmask & (1u << k))) continue;
+        int s = k < 2 ? k : k + 1;
+        float2 vf = float2(mv[k * p.bhW * p.bhH + bi]) * 0.5f;      // pixels (half-pixel steps)
+        float2 hq = hpos + vf * 0.5f;
+        float d = 0;
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) { float e = hsamp(Hh[s], hq + float2(i - 1, j - 1)) - hc[j * 3 + i]; d += e * e; }
+        float w = exp(-max(d * inv - 1.0f, 0.0f) * p.wk);
+        if (w < 0.02f) continue;
+#ifndef DN_NOFULLTEST
+        {   // full-resolution 4x3 patch around the pair (nearest vector): fine detail the half-resolution test cannot see
+            int2 o = int2(rint(vf));
+            float df = 0;
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 2; i++) {
+                int2 a0 = clamp(pc + int2(i, j), int2(0), fm), a1 = clamp(pc + o + int2(i, j), int2(0), fm);
+                float e = (float(Y[2].read(uint2(a0)).r) - float(Y[s].read(uint2(a1)).r)) * (1.0f / 64.0f);
+                df += e * e;
+            }
+            float zf = df / (12.0f * 2.0f * sg * sg * p.ts * p.ts);
+            w *= exp(-max(zf - 1.0f, 0.0f) * p.wk);
+            if (w < 0.02f) continue;
+        }
+#endif
+        float2 qf = float2(pc) + vf;
+        int2 q = int2(floor(qf)); float2 a = qf - float2(q);
+        int2 qa = clamp(q, int2(0), fm + int2(-2, 0)), qb = clamp(q + int2(0, 1), int2(0), fm + int2(-2, 0));
+        float r0 = Y[s].read(uint2(qa)).r, r1 = Y[s].read(uint2(qa + int2(1, 0))).r, r2 = Y[s].read(uint2(qa + int2(2, 0))).r;
+        float s0 = Y[s].read(uint2(qb)).r, s1 = Y[s].read(uint2(qb + int2(1, 0))).r, s2 = Y[s].read(uint2(qb + int2(2, 0))).r;
+        float2 yn = mix(float2(mix(r0, r1, a.x), mix(r1, r2, a.x)), float2(mix(s0, s1, a.x), mix(s1, s2, a.x)), a.y) * (1.0f / 64.0f);
+        float cxf = float(g.x) + vf.x * 0.5f;
+        int cx0 = int(floor(cxf)); float ac = cxf - cx0;
+        int cxa = clamp(cx0, 0, int(cw) - 1), cxb = clamp(cx0 + 1, 0, int(cw) - 1);
+        float2 c00 = float2(C[s].read(uint2(cxa, qa.y)).rg), c01 = float2(C[s].read(uint2(cxb, qa.y)).rg);
+        float2 c10 = float2(C[s].read(uint2(cxa, qb.y)).rg), c11 = float2(C[s].read(uint2(cxb, qb.y)).rg);
+        float2 cn = mix(mix(c00, c01, ac), mix(c10, c11, ac), a.y) * (1.0f / 64.0f);
+        // pixel guard: a pixel far outside the centre's noise is not averaged (fine detail the block vector misses)
+        float2 wp = w * clamp(2.0f - fabs(yn - ya) / lim, 0.0f, 1.0f);
+        ys += wp * yn; wy += wp;
+        float wm = min(wp.x, wp.y);
+        cs += wm * cn; wc += wm; w2 += wm * wm;
+    }
+    T[g.y * cw + g.x] = ys / wy;
+    Tc[g.y * cw + g.x] = cs / wc;
+    R[g.y * cw + g.x] = half(sqrt(w2) / wc);                // remaining noise / camera noise
+}
+
+// 4. spatial, luma: bilateral 5x5 on the temporal result; writes the 16-bit code
+kernel void k_dn_spl(device const float *T [[buffer(2)]], device const half *R [[buffer(4)]], constant DnP &p [[buffer(0)]],
+                     texture2d<ushort, access::write> yo [[texture(0)]], uint2 g [[thread_position_in_grid]]) {
+    if (g.x >= p.W || g.y >= p.H) return;
+    int W = int(p.W), H = int(p.H);
+    float c = T[g.y * p.W + g.x];
+    float o = c;
+    if (p.spatial == 1 && p.ss > 0) {
+        float r = float(R[g.y * (p.W / 2) + g.x / 2]);
+        float sr = max(p.ss * dnSigma(p.sig, c) * r, 1e-3f);
+        float ir = 1.0f / (2.0f * sr * sr);
+        float s = 0, ws = 0;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++) {
+                float v = T[clamp(int(g.y) + j, 0, H - 1) * W + clamp(int(g.x) + i, 0, W - 1)];
+                float w = exp(-float(i * i + j * j) * (1.0f / (2.0f * 1.5f * 1.5f)) - (v - c) * (v - c) * ir);
+                s += w * v; ws += w;
+            }
+        o = s / ws;
+    }
+    yo.write(ushort4(ushort(clamp(rint(o * 64.0f), 0.0f, 65535.0f))), g);
+}
+
+// 4. spatial, chroma (4:2:2 samples): bilateral 5x5 in chroma samples (10 x 5 pixels), range from the chroma noise
+kernel void k_dn_spc(device const float2 *Tc [[buffer(3)]], device const half *R [[buffer(4)]], device const float *T [[buffer(2)]],
+                     constant DnP &p [[buffer(0)]], texture2d<ushort, access::write> co [[texture(0)]], uint2 g [[thread_position_in_grid]]) {
+    uint cw = p.W / 2;
+    if (g.x >= cw || g.y >= p.H) return;
+    float2 c = Tc[g.y * cw + g.x];
+    float2 o = c;
+    if (p.cs > 0) {
+        float lv = T[g.y * p.W + g.x * 2];
+        float r = float(R[g.y * cw + g.x]);
+        float sr = max(p.cs * dnSigma(p.csig, lv) * r, 1e-3f);
+        float ir = 1.0f / (2.0f * sr * sr);
+        float2 s = 0; float ws = 0;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++) {
+                float2 v = Tc[clamp(int(g.y) + j, 0, int(p.H) - 1) * cw + clamp(int(g.x) + i, 0, int(cw) - 1)];
+                float2 e = v - c;
+                float w = exp(-float(i * i + j * j) * (1.0f / (2.0f * 1.6f * 1.6f)) - dot(e, e) * 0.5f * ir);
+                s += w * v; ws += w;
+            }
+        o = s / ws;
+    }
+    co.write(ushort4(ushort(clamp(rint(o.x * 64.0f), 0.0f, 65535.0f)), ushort(clamp(rint(o.y * 64.0f), 0.0f, 65535.0f)), 0, 0), g);
+}
+
+// 2b. half level (+-2 around the parent and its two nearest parent blocks), then full level (+-1): one threadgroup of
+// 80 threads per 16x16 pixel block, windows cached in threadgroup memory. Vectors are stored in half pixels (integer
+// pixel vectors by default; DN_HALFPEL adds a half-pixel step: +4 ms per 4K frame for little gain, NOTEBOOK D4).
+// DN_NOFULLTEST leaves out the full-resolution patch test in the fusion (more noise removed, more fine texture lost).
+kernel void k_dn_meh2(texture2d<half, access::read> hc [[texture(0)]], texture2d<half, access::read> hn [[texture(1)]],
+                      texture2d<ushort, access::read> yc [[texture(2)]], texture2d<ushort, access::read> yn [[texture(3)]],
+                      constant DnP &p [[buffer(0)]], device const short2 *mvq [[buffer(1)]], device short2 *mvf [[buffer(2)]],
+                      uint2 tg [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float cb[64];
+    threadgroup float win[3][144];
+    threadgroup float best[80];
+    threadgroup int2 cand[3];
+    threadgroup int2 hv;
+    threadgroup float fc[256];
+    threadgroup float fw[324];
+    uint gx = tg.x, gy = tg.y;
+    int2 hm = int2(int(p.hW) - 1, int(p.hH) - 1);
+    int2 c0 = int2(gx * 8, gy * 8);
+    if (t == 0) {
+        uint qx = min(gx / 2, p.bqW - 1), qy = min(gy / 2, p.bqH - 1);
+        uint qx2 = (gx & 1) ? min(qx + 1, p.bqW - 1) : (qx > 0 ? qx - 1 : 0);
+        uint qy2 = (gy & 1) ? min(qy + 1, p.bqH - 1) : (qy > 0 ? qy - 1 : 0);
+        cand[0] = int2(mvq[qy * p.bqW + qx]) * 2; cand[1] = int2(mvq[qy * p.bqW + qx2]) * 2; cand[2] = int2(mvq[qy2 * p.bqW + qx]) * 2;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint i = t; i < 64; i += 80) cb[i] = float(hc.read(uint2(clamp(c0 + int2(i % 8, i / 8), int2(0), hm))).r);
+    for (uint i = t; i < 432; i += 80) {
+        uint c = i / 144, j = i % 144;
+        win[c][j] = float(hn.read(uint2(clamp(c0 + cand[c] - 2 + int2(j % 12, j / 12), int2(0), hm))).r);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t < 75) {
+        uint c = t / 25, d = t % 25;
+        int dx = int(d % 5), dy = int(d / 5);
+        bool dup = (c == 1 && all(cand[1] == cand[0])) || (c == 2 && (all(cand[2] == cand[0]) || all(cand[2] == cand[1])));
+#ifdef DN_ONECAND
+        dup = dup || c > 0;
+#endif
+        float s = 0;
+        for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) s += fabs(cb[j * 8 + i] - win[c][(dy + j) * 12 + dx + i]);
+        best[t] = dup ? 1e30f : s + p.lambda * float(abs(dx - 2) + abs(dy - 2));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+        float b = 1e30f; uint bi = 12;
+        for (uint i = 0; i < 75; i++) if (best[i] < b) { b = best[i]; bi = i; }
+        uint c = bi / 25, d = bi % 25;
+        hv = cand[c] + int2(int(d % 5) - 2, int(d / 5) - 2);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+#ifdef DN_NOFULL
+    if (t == 0) mvf[gy * p.bhW + gx] = short2(hv * 2);
+    return;
+#endif
+    int2 fm = int2(int(p.W) - 1, int(p.H) - 1);
+    int2 f0 = int2(gx * 16, gy * 16);
+    int2 w0 = f0 + hv * 2 - 1;
+    for (uint i = t; i < 256; i += 80) fc[i] = float(yc.read(uint2(clamp(f0 + int2(i % 16, i / 16), int2(0), fm))).r);
+    for (uint i = t; i < 324; i += 80) fw[i] = float(yn.read(uint2(clamp(w0 + int2(i % 18, i / 18), int2(0), fm))).r);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t < 72) {
+        uint c = t / 8, r = t % 8;
+        int dx = int(c % 3), dy = int(c / 3);
+        float s = 0;
+        for (int j = int(r) * 2; j < int(r) * 2 + 2; j++) for (int i = 0; i < 16; i++) s += fabs(fc[j * 16 + i] - fw[(dy + j) * 18 + dx + i]);
+        best[t] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    threadgroup int2 fvi;
+    if (t == 0) {
+        float b = 1e30f; int2 fv = hv * 2;
+        for (int c = 0; c < 9; c++) {
+            float s = 0;
+            for (int r = 0; r < 8; r++) s += best[c * 8 + r];
+            int dx = c % 3 - 1, dy = c / 3 - 1;
+            s = s * (1.0f / (64.0f * 1024.0f * 4.0f)) + p.lambda * 0.5f * float(abs(dx) + abs(dy));
+            if (s < b) { b = s; fv = hv * 2 + int2(dx, dy); }
+        }
+        fvi = fv;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+#ifndef DN_HALFPEL
+    if (t == 0) mvf[gy * p.bhW + gx] = short2(fvi * 2);
+    return;
+#endif
+    // half-pixel refinement around the integer vector (bilinear), vectors stored in half pixels
+    int2 w1 = f0 + fvi - 1;
+    for (uint i = t; i < 324; i += 80) fw[i] = float(yn.read(uint2(clamp(w1 + int2(i % 18, i / 18), int2(0), fm))).r);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t < 72) {
+        uint c = t / 8, r = t % 8;
+        float ox = 0.5f * float(int(c % 3) - 1), oy = 0.5f * float(int(c / 3) - 1);
+        float s = 0;
+        for (int j = int(r) * 2; j < int(r) * 2 + 2; j++) for (int i = 0; i < 16; i++) {
+            float x = float(i) + 1.0f + ox, y = float(j) + 1.0f + oy;
+            int x0 = int(floor(x)), y0 = int(floor(y)); float ax = x - x0, ay = y - y0;
+            float v = mix(mix(fw[y0 * 18 + x0], fw[y0 * 18 + x0 + 1], ax), mix(fw[(y0 + 1) * 18 + x0], fw[(y0 + 1) * 18 + x0 + 1], ax), ay);
+            s += fabs(fc[j * 16 + i] - v);
+        }
+        best[t] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+        float b = 1e30f; int2 hv2 = fvi * 2;
+        for (int c = 0; c < 9; c++) {
+            float s = 0;
+            for (int r = 0; r < 8; r++) s += best[c * 8 + r];
+            int dx = c % 3 - 1, dy = c / 3 - 1;
+            // bilinear interpolation lowers the noise of the candidate (a bias towards half positions): compensate
+            float k = (dx != 0 ? 0.88f : 1.0f) * (dy != 0 ? 0.88f : 1.0f);
+            s = s / k;
+            if (s < b) { b = s; hv2 = fvi * 2 + int2(dx, dy); }
+        }
+        mvf[gy * p.bhW + gx] = short2(hv2);
+    }
+}
