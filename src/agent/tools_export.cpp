@@ -141,14 +141,16 @@ QString safeName(QString s)
 
 QString film()
 {
+    // the film's title, else its dated name (filmTitle); never the library folder's name, which once carried the first
+    // camera file's name ("2026-12-09 C0029.MP4")
     QString t = filmTitle();
     if (t.isEmpty() || t == QLatin1String("Untitled film")) {
         t = ChatController::self()->library().value(QStringLiteral("title")).toString();
     }
     if (t.isEmpty() || t == QLatin1String("Untitled film")) {
-        t = ChatController::self()->library().value(QStringLiteral("name")).toString();
+        t = datedFilmName(ChatController::self()->library().value(QStringLiteral("root")).toString());
     }
-    return safeName(t.isEmpty() ? QStringLiteral("Film") : t);
+    return safeName(t);
 }
 
 bool writeJson(const QString &path, const QJsonValue &v)

@@ -185,8 +185,10 @@ int applyCaptionsToOpenDocument();
 int migrateCutNames();
 /** @brief Shot numbers and placeholder captions in library.json, then applyCaptionsToOpenDocument (tools_shoots.cpp). */
 void refreshCaptions(bool bumpRevision = true);
-/** @brief The film's working title (library.json library.title), empty until the assistant or the artist named it. */
+/** @brief The film's working title (library.json library.title); until the assistant or the artist named it, its dated name (datedFilmName). */
 QString filmTitle();
+/** @brief The name of a film without a title, from what is known of its footage, never a file or folder name (tools_shoots.cpp). */
+QString datedFilmName(const QString &libraryRoot);
 void registerCaptionTools();
 /** @brief True when @p text may reach the artist as it is: no computer word of VOCABULARY.md, no path, no camera file
     name. A check, never a rewrite (DESIGN.md 14 rule 7): text that fails is replaced by a plain three-part sentence and

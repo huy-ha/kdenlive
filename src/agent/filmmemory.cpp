@@ -9,6 +9,7 @@
 
 #include "agent/chatcontroller.h"
 #include "agent/taskboard.h"
+#include "agent/tools_common.h"
 #include "agent/toolregistry.h"
 #include "core.h"
 #include "doc/kdenlivedoc.h"
@@ -103,10 +104,12 @@ QString filmTitle(const QString &film)
     const QVariantMap lib = ChatController::self() ? ChatController::self()->library() : QVariantMap();
     if (film == lib.value(QStringLiteral("id")).toString()) {
         const QString t = lib.value(QStringLiteral("title")).toString();
-        return t.isEmpty() ? lib.value(QStringLiteral("name")).toString() : t;
+        return t.isEmpty() ? AgentTools::datedFilmName(lib.value(QStringLiteral("root")).toString()) : t;
     }
+    // never the library folder's name (it once carried a camera file's name): the stored title, else the dated name
     const QJsonObject l = readJson(chatStore() + QLatin1Char('/') + safeId(film) + QStringLiteral(".json")).value(QLatin1String("library")).toObject();
-    return l.value(QLatin1String("title")).toString(l.value(QLatin1String("name")).toString());
+    const QString t = l.value(QLatin1String("title")).toString();
+    return t.isEmpty() || t == QLatin1String("Untitled film") ? AgentTools::datedFilmName(l.value(QLatin1String("root")).toString()) : t;
 }
 
 void touched()

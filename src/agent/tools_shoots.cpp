@@ -568,6 +568,40 @@ void refreshCaptions(bool bumpRevision)
     }
 }
 
+QString datedFilmName(const QString &root)
+{
+    // a film is never named after a file or a folder: without a title it is named from what is known of its footage,
+    // the words given to its first shoot (by the artist, or the assistant's naming), else the day it was filmed and the
+    // time of day ("9 December, night"), else plainly "Your film"
+    const QJsonObject lib = root.isEmpty() ? QJsonObject() : readJson(root + QStringLiteral("/library.json"));
+    QJsonArray shoots = lib.value(QLatin1String("groups")).toObject().value(QLatin1String("shoots")).toArray();
+    QJsonObject first;
+    QString firstDate;
+    for (const QJsonValue &v : std::as_const(shoots)) {
+        const QJsonObject s = v.toObject();
+        const QJsonObject f = s.value(QLatin1String("facts")).toObject();
+        const QString d = f.value(QLatin1String("local_date")).toString() + QLatin1Char(' ') + f.value(QLatin1String("local_start")).toString();
+        if (first.isEmpty() || (!f.value(QLatin1String("local_date")).toString().isEmpty() && (firstDate.trimmed().isEmpty() || d < firstDate))) {
+            first = s;
+            firstDate = d;
+        }
+    }
+    if (first.isEmpty()) {
+        return QStringLiteral("Your film");
+    }
+    if (!first.value(QLatin1String("dateTitle")).toString().isEmpty() && !first.value(QLatin1String("title")).toString().trimmed().isEmpty()) {
+        return first.value(QLatin1String("title")).toString().trimmed();
+    }
+    const QJsonObject f = first.value(QLatin1String("facts")).toObject();
+    const QDate day = QDate::fromString(f.value(QLatin1String("local_date")).toString(), Qt::ISODate);
+    if (!day.isValid()) {
+        return QStringLiteral("Your film");
+    }
+    const QString tod = f.value(QLatin1String("clock_doubt")).toBool() ? QString() : f.value(QLatin1String("time_of_day")).toString();
+    const QString name = QLocale(QLocale::English).toString(day, QStringLiteral("d MMMM"));
+    return tod.isEmpty() ? name : name + QStringLiteral(", ") + tod;
+}
+
 QString filmTitle()
 {
     const QString root = agenticLibraryRoot();
@@ -575,7 +609,8 @@ QString filmTitle()
         return QString();
     }
     const QJsonObject lib = readJson(root + QStringLiteral("/library.json"));
-    return lib.value(QLatin1String("library")).toObject().value(QLatin1String("title")).toString();
+    const QString t = lib.value(QLatin1String("library")).toObject().value(QLatin1String("title")).toString().trimmed();
+    return t.isEmpty() ? datedFilmName(root) : t;
 }
 
 void registerCaptionTools()

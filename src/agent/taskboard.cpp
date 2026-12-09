@@ -11,6 +11,7 @@
 #include "agent/toolregistry.h"
 #include "agent/notifier.h"
 #include "agent/longtasks.h"
+#include "agent/tools_common.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -317,7 +318,9 @@ QVariantList TaskBoard::films() const
         }
         QString title = lib.value(QLatin1String("title")).toString();
         if (title.isEmpty()) {
-            title = id == open ? ChatController::self()->library().value(QStringLiteral("title")).toString() : QStringLiteral("Untitled film");
+            // never the folder's name: the open film's title, else the dated name of its footage
+            title = id == open ? ChatController::self()->library().value(QStringLiteral("title")).toString()
+                               : AgentTools::datedFilmName(lib.value(QLatin1String("root")).toString());
         }
         out.append(QVariantMap{{QStringLiteral("id"), id},
                                {QStringLiteral("title"), title},

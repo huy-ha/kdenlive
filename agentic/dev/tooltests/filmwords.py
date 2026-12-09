@@ -73,6 +73,9 @@ def main():
             subprocess.run(['/opt/homebrew/bin/ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=25,hue=h=%d' % (i * 50),
                             '-f', 'lavfi', '-i', 'sine=frequency=%d:sample_rate=48000' % (400 + 60 * i), '-t', '%d' % (2 + 3 * i), '-c:v', 'libx264',
                             '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', p], check=True)
+            # the camera's own record of when it filmed (as a Sony camera embeds it): 9 December, afternoon (the time of day is left out when the pictures cast doubt on the clock)
+            with open(p, 'ab') as f:
+                f.write(b'<NonRealTimeMeta><CreationDate value="2026-12-09T15:%02d:00+01:00"/></NonRealTimeMeta>' % (10 + i))
     inst = Instance('filmwords', scratch=os.path.join(out, 'inst'))
     inst.sample = lambda *a, **k: 'not sampled'   # long measuring calls are expected here: no 'sample' of the app (it can hang on a busy app)
     try:
@@ -104,6 +107,22 @@ def main():
         v = chat.tool('chat.view', {})
         check('chip: with shots in the cut the chip names it', bool(chips),
               (v.get('context'), v.get('tabs'), len(chat.tool('sequence.get', {'effects': False}).get('clips', []))))
+        # ---- name: a film is never named after a file; without a title it is named from when it was filmed
+        files = [os.path.basename(t) for t in takes] + [os.path.splitext(os.path.basename(t))[0] for t in takes]
+        named = lambda x: [f for f in files if f in (x or '')] or (['.mov'] if '.mov' in (x or '').lower() else [])  # noqa: E731
+        title = chat.tool('chat.view', {}).get('title')
+        check('name: the film is named from when it was filmed ("%s")' % title, (title or '').startswith('9 December') and not named(title), title)
+        films = chat.tool('films.list', {}).get('films') or []
+        check('name: the sidebar names no file', films and not any(named(f.get('title')) for f in films), [f.get('title') for f in films])
+        lib = chat.tool('library.list', {})
+        bins = [c.get('bin') or c.get('id') for c in (lib.get('clips') or []) if c.get('type') in ('AV', 'V', 'video', None) and (c.get('bin') or c.get('id'))]
+        r = chat.tool('export.plan', {'what': 'clips', 'clipIds': bins[:1]}, actor='user', timeout=300)
+        pl = wait_for(lambda: (lambda q: q if q.get('phase') in ('ready', 'failed') else None)((chat.message(r.get('cardId')) or {}).get('payload') or {}), 600, 1) or {}
+        where = pl.get('where') or ''
+        check('name: the export goes into a folder named for the film, not a file ("%s")' % where, bool(title) and title in where and not named(where), pl.get('line'))
+        root = inst.library_root
+        dirs = os.listdir(root) if os.path.isdir(root) else []
+        check('name: the film\'s own folder carries no file name', dirs and not any(named(d) for d in dirs), dirs)
     finally:
         inst.stop()
     print('\n%s' % ('ALL PASS' if not M.FAILS else '%d failed: %s' % (len(M.FAILS), M.FAILS)))

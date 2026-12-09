@@ -92,11 +92,9 @@ QString IngestManager::libraryDirFor(const QStringList &paths, bool newFilm) con
     if (!newFilm && !root.isEmpty() && QFileInfo::exists(root + QStringLiteral("/library.json"))) {
         return root;
     }
-    QString name = paths.isEmpty() ? QStringLiteral("Footage") : QFileInfo(paths.first()).fileName();
-    if (paths.size() == 1 && QFileInfo(paths.first()).isFile()) {
-        name = QFileInfo(paths.first()).dir().dirName();
-    }
-    name.replace(QRegularExpression(QStringLiteral("[/:]")), QStringLiteral("-"));
+    // the folder is the app's own: never named after a camera file or the artist's folder (a film is never named
+    // after a file, and this name was once shown as the film's)
+    const QString name = QStringLiteral("Film");
     const QString base = AgenticPaths::libraryRoot() + QLatin1Char('/') + QDate::currentDate().toString(Qt::ISODate) + QLatin1Char(' ') + name;
     QString dir = base;
     for (int n = 2; QFileInfo::exists(dir + QStringLiteral("/library.json")); ++n) {

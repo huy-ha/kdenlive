@@ -24,7 +24,7 @@ it to a director in the cutting room.
 | bin folder of a shoot | **shoot** ("Saturday by the lake") | — |
 | tag, collection | (none) the assistant describes and finds by content; the artist keeps **Favourite** / **Not using** | — |
 | project, document, .kdenlive file | **the film** | Details |
-| library name, folder name | **the film's title** ("Untitled film" until the assistant names it) | Details |
+| library name, folder name | **the film's title** (until the assistant or the artist names it: the day it was filmed, "9 December, night"; never a file or folder name) | Details |
 | sequence, timeline (the one being edited) | **your cut** / **the cut**; a secondary one is **a scene** | Details; the classic workspaces |
 | string-out | **everything from <shoot>, in order** ("everything in order") | Details |
 | proposal, worktree | **version** ("a tighter Saturday"), named by intent | Details (its internal name) |
