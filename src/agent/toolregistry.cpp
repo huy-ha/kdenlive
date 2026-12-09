@@ -260,7 +260,7 @@ bool editsSequence(const ToolSpec &spec)
     }
     static const QStringList exact{QStringLiteral("grade.set"), QStringLiteral("grade.remove"), QStringLiteral("grade.apply_option"),
                                    // [wb] film-wide colour switches: an agent's only inside its version
-                                   QStringLiteral("grade.steady"), QStringLiteral("grade.apply_base"), QStringLiteral("grade.remove_base"),
+                                   QStringLiteral("grade.steady"), QStringLiteral("grade.hold"), QStringLiteral("grade.apply_base"), QStringLiteral("grade.remove_base"),
                                    QStringLiteral("audio.set_gain"), QStringLiteral("audio.mute"),
                                    // [two-tier] review: normalize changed the original when it was a task's first edit
                                    QStringLiteral("audio.normalize"), QStringLiteral("audio.normalize_document")};

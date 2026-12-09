@@ -1483,6 +1483,13 @@ a pause (`_notes/flow/design-zero.md`; the policy per dialog comes from `_notes/
   Select / Overwrite / Insert, the viewer's resolution menu is hidden, the status bar counts shots
   (`qApp` property `kdenliveChatWorkspace`, read by bin.cpp), the fork's own undo texts are "Bring in N shots" and
   "Add N shots to the cut". A task whose reply is posted as prose folds to "Done" instead of repeating the reply.
+- **Steady brightness and night scenes** (night pipeline): a take whose camera changed its exposure while filming
+  (gain / shutter / iris from the camera's own per-frame record, `exposurehold.py`) gets the line "Kept the brightness
+  steady in N shots where the camera changed its exposure while filming." (`kind: hold`, undo / redo `grade.hold {on}`,
+  state from `setup.state.hold`). Night footage is kept low-key as the camera saw it; the daylight placement
+  (`library.json clips[].grade.offers.lift`) is never applied by the set-up: it appears under Adjust set-up as the row
+  "Night scenes: as the camera saw them", a check the artist may switch on ("brighter, as the eye adapts", one
+  `setup.steps` of `grade.set {merge, exposure}` per shot; off restores the set-up's exposure).
 - Test: `agentic/dev/tooltests/footagearrival.py --socket S --out DIR` (synthetic media).
 
 ## 14. Steady white balance for auto-white-balance footage (`agentic/autoedit/wbsteady.py`)
@@ -1559,6 +1566,21 @@ a* range 0.86 -> 2.66), all frames 3.64 -> 3.26, within a take 3.44 -> 3.07. The
 surface as the driver (bright neutrals); the piano metric (a lamp-lit wall) is independent of it.
 
 Test: `agentic/dev/tooltests/steadycolour.py --socket S --out DIR` (or `--offline`), `wbsteady.py selftest`.
+
+**No metadata, light environments (night pipeline).** Without Kelvin metadata only same-surface steps count; a 4-second
+same-surface step only across a stretch the camera stayed put and when it agrees with the 1-second steps it spans.
+Lighting groups are the solver's light environments (white-balance setting, chroma of the lit surfaces); a group never
+crosses environments, and at night there is no pause rule.
+
+**Exposure hold** (`exposurehold.py`, same mechanism as the steady white balance): the grade carries `exposure_hold`
+{v, on, t[s], e[stops], reference, changes, range}; `grade.set` puts an `avfilter.colorlevels` effect tagged `hold` in
+front of the LUT, one offset of STOP_CODE x e on R, G and B per keyframe; the shot card, the fast frames
+(`tools_monitor.cpp holdAt`), the live preview (`lut3d.frag holdG`), the checks and `service.py` add the same offset.
+Exact above S-Log3 code 0.167; below that it is an offset, so the pictures are close and the export is exact (one
+table per half stop, mixed per frame). `exposure_hold` and `light_change` are not part of the table's name
+(`lutPart`), and `grade.set` keeps them unless the grade names them (`{}` removes). A light change inside a take
+(`light_change {fade, after}`) is rendered by the exporter; the pictures show the first light's grade. Switch: `grade.hold
+{on}`; an export of a shot whose `hold` effect is off gets `exposure_hold.on = false`.
 
 ## 15. Export from the chat (`agentic/autoedit/export.py`, `tools_export.cpp`, `cards/ExportCard.qml`)
 
@@ -1977,6 +1999,13 @@ and 8-bit 4:2:0 clips; build, the Metal picture before the encoder against the f
 engines' checks, split sessions frame-exact, pieces, fallbacks, progress, cancel, the estimate before and after a
 measurement, and the robustness cases: no sound, out = source, a failed check, a 1-frame sample, malformed books,
 leftovers of a killed run). Measurements and the glow trade-off: `agentic/autoedit/RENDER.md` "Fast export".
+
+Night pipeline additions. CLI parity: `fastexport.py export ... --denoise --iso --squeeze --canvas --steady --stab
+--no-headroom --no-hold --split-min --cache-gb --no-verify`. The grade's own exposure hold / light change become the
+per-frame grade track (option `hold`, default on; an explicit `wb` wins; node weights over time `wb['w']`). Glow and
+grain blurs are aspect-correct when the deliverable shows the canvas at another aspect (`aspect_blurs`: gblur
+`sigmaV`, a separate vertical sigma in the native tool). The size before a run comes from 3 short pieces of the take
+itself (`size_probe`, about 1 s, then remembered in the film's size book).
 
 ## 20. "Grade it like my photos": the photo recipe look (recipe)
 

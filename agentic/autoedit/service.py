@@ -292,12 +292,21 @@ def _steady(code, grade, path, time_s=None):
     """The grade's steady white balance (wbsteady.py: a per-clip track of two gains, applied to the log code before
     the grade, exactly as the application's colorlevels effect and render.py do) at the frame's source time."""
     tr = (grade or {}).get('wb_track')
-    if not tr:
+    hold = (grade or {}).get('exposure_hold')
+    if not tr and not hold:
         return code
     import wbsteady
     if time_s is None:
         time_s = _frame_time(path)
-    return wbsteady.apply_code(code, tr, float(time_s))
+    if tr:
+        code = wbsteady.apply_code(code, tr, float(time_s))
+    if hold:
+        # the exposure hold (exposurehold.py), as the application's "hold" colorlevels effect: one code offset on R, G, B
+        import exposurehold
+        e = exposurehold.e_at(hold, float(time_s))
+        if e:
+            code = np.clip(np.asarray(code, np.float64) + wbsteady.STOP_CODE * e, 0.0, 1.0)
+    return code
 
 
 def _patch(code, rect):

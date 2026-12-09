@@ -19,6 +19,7 @@ Item {
     Accessible.selected: cell.selected   // KA-11: VoiceOver says which option is the chosen one
     property url source
     property Item lut: null
+    property var holdTrack: null         // the shot's exposure hold (GradedFrame)
     property var steadyTrack: null       // the shot's steady white balance and the frame's source time (GradedFrame)
     property real steadyTime: -1
     property real pixelAspect: 1.0
@@ -49,6 +50,7 @@ Item {
         source: cell.source
         lut: cell.lutReady ? cell.lut : null
         steadyTrack: cell.steadyTrack
+        holdTrack: cell.holdTrack
         steadyTime: cell.steadyTime
         pixelAspect: cell.pixelAspect
         fillMode: cell.fillMode

@@ -42,6 +42,7 @@ layout(std140, binding = 0) uniform buf {
     float stabK;
     float stabRs;
     float stabAspect; // source width / height in pixels (the rotation is in pixels, not texture units)
+    float holdG;      // the exposure hold (exposurehold.py) at this frame: one code offset on log R, G and B (0 = none)
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -149,7 +150,7 @@ void main()
     vec3 src = texture(source, uv).rgb;
     bool graded = lutSize > 1.5 && qt_TexCoord0.x <= wipe;
     if (graded)
-        src = clamp(src + vec3(steadyR, 0.0, steadyB), 0.0, 1.0);   // the steady white balance first (as the export chain)
+        src = clamp(src + vec3(steadyR + holdG, holdG, steadyB + holdG), 0.0, 1.0);   // the steady white balance first (as the export chain)
     if (graded && khK != 0.0)
         src = localHighlights(uv, src);
     vec3 col = graded ? applyLut(src) : src;

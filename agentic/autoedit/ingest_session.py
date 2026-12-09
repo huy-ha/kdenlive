@@ -168,7 +168,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
     clips = {c['id']: c for c in library.get('clips', [])}
     prev_docs = _previous_documents(lib_dir)
     docs_out, notes = [], []
-    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': [], 'steady': [], 'hold': []}
+    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': [], 'steady': [], 'hold': [], 'offers': []}
     for di, d in enumerate(setup['documents']):
         _check_stop()
         pr = dict(d['profile'])
@@ -331,6 +331,12 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                     if g.get('wb_track'):
                         applied['steady'].append({'document': d['id'], 'clip': cid, 'n': len(tl),
                                                   'across': bool(g['wb_track'].get('group'))})
+                    # [nightpipe] creative offers ("lift it" for low-key night footage): never applied here, the set-up
+                    # card offers them for the artist to click
+                    lift = ((clips.get(cid, {}).get('grade') or {}).get('offers') or {}).get('lift')
+                    if lift and 'exposure' in lift and 'exposure' in grade:
+                        applied['offers'].append({'document': d['id'], 'kind': 'lift', 'sequence': seq, 'clip': cid, 'clipIds': tl,
+                                                  'from': grade['exposure'], 'to': lift['exposure']})
                     if g.get('exposure_hold') or g.get('light_change'):
                         applied['hold'].append({'document': d['id'], 'clip': cid, 'n': len(tl),
                                                 'changes': (g.get('exposure_hold') or {}).get('changes', []),

@@ -27,6 +27,7 @@ FocusScope {
     property Item lut: null
     property real pixelAspect: 1.0
     property var steadyTrack: null
+    property var holdTrack: null
     // [steadyrender] the take's steadying (the transform track the export renders): the picture is shown steadied
     // through the display shader (no extra decode); steadied: false shows it as shot
     property string steadyFile: ""
@@ -82,6 +83,7 @@ FocusScope {
             pixelAspect: sp.pixelAspect
             matte: sp.matte
             steadyTrack: sp.steadyTrack
+            holdTrack: sp.holdTrack
             steadyTime: src.seconds
             stab: sp.showsSteadied ? stabTrack.at(src.position) : null
             readonly property real fxW: frameAspect > 0 ? (width / height > frameAspect ? height * frameAspect : width) : width

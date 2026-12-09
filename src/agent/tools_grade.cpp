@@ -146,6 +146,10 @@ QByteArray bakeStamp(const QJsonObject &grade)
 QJsonObject lutPart(QJsonObject grade)
 {
     grade.remove(QStringLiteral("wb_track"));
+    // the exposure hold is applied in front of the LUT by its own effect (applyHold); the light change is the
+    // exporter's (a second grade mixed over the fade): neither makes a table of its own
+    grade.remove(QStringLiteral("exposure_hold"));
+    grade.remove(QStringLiteral("light_change"));
     return grade;
 }
 
@@ -366,11 +370,26 @@ bool steadyActive(const QJsonObject &track)
 
 /** @brief colorlevels parameters (av.rimin ... av.bomax) carrying the track as keyframes for a clip whose in point is
  *  @p inFrame and whose length is @p length frames. */
+QMap<QString, QString> levelsParams(const QJsonArray &t, const QList<std::pair<QString, QJsonArray>> &chans, int inFrame, int length, double fps);
+
 QMap<QString, QString> steadyParams(const QJsonObject &track, int inFrame, int length, double fps)
 {
-    const QJsonArray t = track.value(QLatin1String("t")).toArray();
-    const QJsonArray r = track.value(QLatin1String("r")).toArray();
-    const QJsonArray b = track.value(QLatin1String("b")).toArray();
+    return levelsParams(track.value(QLatin1String("t")).toArray(),
+                        {{QStringLiteral("r"), track.value(QLatin1String("r")).toArray()}, {QStringLiteral("b"), track.value(QLatin1String("b")).toArray()}},
+                        inFrame, length, fps);
+}
+
+/** @brief The exposure hold (exposurehold.py: exposure_hold {t, e}, stops added per frame) as colorlevels keyframes:
+ *  the same offset of the log code on R, G and B. */
+QMap<QString, QString> holdParams(const QJsonObject &track, int inFrame, int length, double fps)
+{
+    const QJsonArray e = track.value(QLatin1String("e")).toArray();
+    return levelsParams(track.value(QLatin1String("t")).toArray(), {{QStringLiteral("r"), e}, {QStringLiteral("g"), e}, {QStringLiteral("b"), e}}, inFrame,
+                        length, fps);
+}
+
+QMap<QString, QString> levelsParams(const QJsonArray &t, const QList<std::pair<QString, QJsonArray>> &chans, int inFrame, int length, double fps)
+{
     auto at = [&](const QJsonArray &v, double sec) {
         if (sec <= t.first().toDouble()) {
             return v.first().toDouble();
@@ -402,7 +421,8 @@ QMap<QString, QString> steadyParams(const QJsonObject &track, int inFrame, int l
     QMap<QString, QStringList> kf;
     for (int p : std::as_const(pos)) {
         const double sec = (inFrame + p) / fps;
-        for (const auto &ch : {std::make_pair(QStringLiteral("r"), at(r, sec)), std::make_pair(QStringLiteral("b"), at(b, sec))}) {
+        for (const auto &c : chans) {
+            const std::pair<QString, double> ch{c.first, at(c.second, sec)};
             const double d = s_stopCode * ch.second;
             const double vals[4] = {qMax(0.0, -d), 1.0 - qMax(0.0, d), qMax(0.0, d), 1.0 - qMax(0.0, -d)};
             const char *names[4] = {"imin", "imax", "omin", "omax"};
@@ -473,6 +493,64 @@ bool applySteady(const std::shared_ptr<EffectStackModel> &stack, const QJsonObje
     return true;
 }
 
+const QString s_holdTag = QStringLiteral("hold");
+
+bool holdActive(const QJsonObject &track)
+{
+    if (track.isEmpty() || !track.value(QLatin1String("on")).toBool(true)) {
+        return false;
+    }
+    const QJsonArray t = track.value(QLatin1String("t")).toArray();
+    const QJsonArray e = track.value(QLatin1String("e")).toArray();
+    if (t.isEmpty() || e.size() != t.size()) {
+        return false;
+    }
+    for (const auto &v : e) {
+        if (qAbs(v.toDouble()) > 1e-4) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Put the exposure hold of @p grade (exposure_hold) on a target in front of its LUT, or take it away. The
+ *  exporter applies the exact hold (one table per half stop, mixed per frame); this offset of the log code is exact
+ *  above about four stops under mid grey and is what the timeline and the pictures show. */
+bool applyHold(const std::shared_ptr<EffectStackModel> &stack, const QJsonObject &grade, int inFrame, int length, Fun &undo, Fun &redo, QString *error)
+{
+    const QJsonObject track = grade.value(QLatin1String("exposure_hold")).toObject();
+    auto existing = findEffect(stack, s_levels, s_holdTag);
+    if (!holdActive(track)) {
+        if (existing) {
+            removeManagedEffect(stack, s_levels, s_holdTag, undo, redo);
+        }
+        return true;
+    }
+    if (!upsertEffect(stack, s_levels, s_holdTag, holdParams(track, inFrame, qMax(1, length), fps()), undo, redo, error)) {
+        return false;
+    }
+    auto e = findEffect(stack, s_levels, s_holdTag);
+    if (!e) {
+        *error = QStringLiteral("the exposure hold could not be added");
+        return false;
+    }
+    const int filterIn = e->filter().get_int("in");
+    if (filterIn != inFrame) {
+        const QJsonArray tt = track.value(QLatin1String("t")).toArray();
+        const int span = qMax(inFrame - filterIn + length, qRound(tt.last().toDouble() * fps()) - filterIn + 2);
+        if (!upsertEffect(stack, s_levels, s_holdTag, holdParams(track, filterIn, qMax(1, span), fps()), undo, redo, error)) {
+            return false;
+        }
+    }
+    auto lut = findEffect(stack, s_lut, QStringLiteral("grade"));
+    const int lr = lut ? effectRow(stack, lut) : -1;
+    const int hr = effectRow(stack, e);
+    if (lr > -1 && hr > lr) {
+        stack->moveEffectWithUndo(lr, e, undo, redo);
+    }
+    return true;
+}
+
 QJsonObject gradeState(const Target &t)
 {
     QJsonObject o{{QStringLiteral("target"), t.label}};
@@ -493,6 +571,9 @@ QJsonObject gradeState(const Target &t)
         o.insert(QStringLiteral("steady"), QJsonObject{{QStringLiteral("on"), st->isAssetEnabled()},
                                                        {QStringLiteral("before_lut"), effectRow(t.stack, st) < effectRow(t.stack, e)},
                                                        {QStringLiteral("red"), filterProperty(st, QStringLiteral("av.romin"))}});
+    }
+    if (auto ho = findEffect(t.stack, s_levels, s_holdTag)) {
+        o.insert(QStringLiteral("hold"), QJsonObject{{QStringLiteral("on"), ho->isAssetEnabled()}, {QStringLiteral("before_lut"), effectRow(t.stack, ho) < effectRow(t.stack, e)}});
     }
     o.insert(QStringLiteral("graded"), true);
     o.insert(QStringLiteral("enabled"), e->isAssetEnabled());
@@ -920,6 +1001,18 @@ void registerGradeTools()
                      } else if (!g.value(QLatin1String("wb_track")).isObject() || g.value(QLatin1String("wb_track")).toObject().isEmpty()) {
                          g.remove(QStringLiteral("wb_track"));
                      }
+                     // the exposure hold and the light change are technical too (measured on arrival): kept the same way
+                     for (const QString &key : {QStringLiteral("exposure_hold"), QStringLiteral("light_change")}) {
+                         if (!g.contains(key)) {
+                             auto e = findEffect(list.at(i).stack, s_lut, QStringLiteral("grade"));
+                             const QJsonObject cur = e ? QJsonDocument::fromJson(filterProperty(e, s_gradeKey).toUtf8()).object() : QJsonObject();
+                             if (cur.value(key).isObject()) {
+                                 g.insert(key, cur.value(key));
+                             }
+                         } else if (!g.value(key).isObject() || g.value(key).toObject().isEmpty()) {
+                             g.remove(key);
+                         }
+                     }
                      const QString c = canonical(g);
                      bool found = false;
                      for (Job &j : *jobs) {
@@ -969,7 +1062,8 @@ void registerGradeTools()
                                      length = c->frameDuration();
                                  }
                              }
-                             if (!applySteady(x.stack, j.grade, inFrame, length, undo, redo, &error)) {
+                             if (!applySteady(x.stack, j.grade, inFrame, length, undo, redo, &error) ||
+                                 !applyHold(x.stack, j.grade, inFrame, length, undo, redo, &error)) {
                                  undo();
                                  reply.fail(QStringLiteral("%1: %2").arg(x.label, error));
                                  return;
@@ -1051,6 +1145,7 @@ void registerGradeTools()
                 } else if (removeManagedEffect(x.stack, s_lut, QStringLiteral("grade"), undo, redo)) {
                     // the steady white balance belongs to the grade
                     removeManagedEffect(x.stack, s_levels, s_steadyTag, undo, redo);
+                    removeManagedEffect(x.stack, s_levels, s_holdTag, undo, redo);
                     ++n;
                 }
             }
@@ -1099,13 +1194,16 @@ void registerGradeTools()
                         }
                         // the steady white balance is part of the technical base: switched off with it; switched back on
                         // with it only where the artist had not switched it off on its own (grade.steady)
-                        auto st = stack ? findEffect(stack, s_levels, s_steadyTag) : nullptr;
-                        if (st && !on && st->isAssetEnabled()) {
-                            setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QStringLiteral("1"), undo, redo);
-                            st->markEnabled(false, undo, redo);
-                        } else if (st && on && !st->isAssetEnabled() && filterProperty(st, QStringLiteral("kdenlive:agentic.withbase")) == QLatin1String("1")) {
-                            setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QString(), undo, redo);
-                            st->markEnabled(true, undo, redo);
+                        // (the exposure hold, grade.hold, likewise)
+                        for (const QString &tag : {s_steadyTag, s_holdTag}) {
+                            auto st = stack ? findEffect(stack, s_levels, tag) : nullptr;
+                            if (st && !on && st->isAssetEnabled()) {
+                                setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QStringLiteral("1"), undo, redo);
+                                st->markEnabled(false, undo, redo);
+                            } else if (st && on && !st->isAssetEnabled() && filterProperty(st, QStringLiteral("kdenlive:agentic.withbase")) == QLatin1String("1")) {
+                                setFilterProperty(st, QStringLiteral("kdenlive:agentic.withbase"), QString(), undo, redo);
+                                st->markEnabled(true, undo, redo);
+                            }
                         }
                     }
                 }
@@ -1182,6 +1280,71 @@ void registerGradeTools()
                 }
             }
             return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("shots"), shots}, {QStringLiteral("steady"), on}};
+        });
+
+    // the exposure hold of the technical base (exposurehold.py): on or off like grade.steady; the set-up line "Kept the
+    // brightness steady in N shots ..." undoes and redoes with it
+    add(QStringLiteral("grade.hold"), ToolSpec::Edit,
+        QStringLiteral("Switch the exposure hold (part of the technical base grade: keeps the brightness steady in shots where the camera changed "
+                       "its exposure while filming) on or off for every shot of every sequence of the open document, or for clipId / clipIds of a "
+                       "sequence. The values stay in the grade (exposure_hold) and can be switched back on. One undo step."),
+        TR::obj({{QStringLiteral("on"), TR::boolean(QStringLiteral("true: on, false: off"))},
+                 {QStringLiteral("sequence"), TR::str()},
+                 {QStringLiteral("clipIds"), TR::array(TR::integer())}},
+                {QStringLiteral("on")}),
+        [](const QJsonObject &args, const ToolContext &ctx) -> QJsonObject {
+            const QString gate = editGate();
+            if (!gate.isEmpty()) {
+                return fail(gate);
+            }
+            const bool on = args.value(QLatin1String("on")).toBool();
+            Fun undo = []() { return true; };
+            Fun redo = []() { return true; };
+            int n = 0, shots = 0;
+            QList<std::shared_ptr<EffectStackModel>> stacks;
+            if (args.contains(QLatin1String("clipIds"))) {
+                QList<Target> list;
+                std::shared_ptr<TimelineItemModel> t;
+                QString error;
+                if (!targets(args, ctx, false, &list, &t, &error)) {
+                    return fail(error);
+                }
+                for (const Target &x : std::as_const(list)) {
+                    stacks << x.stack;
+                }
+            } else {
+                QString scopeError;
+                const auto scope = filmWideScope(args, ctx, &scopeError);
+                if (scope.isEmpty() && !scopeError.isEmpty()) {
+                    return fail(scopeError);
+                }
+                for (const auto &t : scope) {
+                    for (const QJsonValue &v : listClips(t, false)) {
+                        const int id = v.toObject().value(QLatin1String("id")).toInt();
+                        if (!t->isAudioTrack(t->getClipTrackId(id))) {
+                            stacks << t->getClipEffectStackModel(id);
+                        }
+                    }
+                }
+            }
+            for (const auto &stack : std::as_const(stacks)) {
+                auto st = stack ? findEffect(stack, s_levels, s_holdTag) : nullptr;
+                if (!st) {
+                    continue;
+                }
+                ++shots;
+                if (st->isAssetEnabled() != on) {
+                    st->markEnabled(on, undo, redo);
+                    ++n;
+                }
+            }
+            if (n > 0) {
+                push(undo, redo, on ? QStringLiteral("Brightness kept steady (%1 shots)").arg(n) : QStringLiteral("Brightness left as shot (%1 shots)").arg(n));
+                if (Monitor *m = pCore->getMonitor(Kdenlive::ProjectMonitor)) {
+                    m->refreshMonitor(true);
+                }
+            }
+            return QJsonObject{{QStringLiteral("changed"), n}, {QStringLiteral("shots"), shots}, {QStringLiteral("hold"), on}};
         });
 
     // ---- audio --------------------------------------------------------------------------------------------------------

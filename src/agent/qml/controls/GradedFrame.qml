@@ -43,6 +43,17 @@ Item {
     // the steady white balance of the grade (its wb_track, wbsteady.py) at this frame's source time (s); -1: none
     property var steadyTrack: null
     property real steadyTime: -1
+    // the exposure hold of the grade (its exposure_hold, exposurehold.py) at the same source time: {t, e} in stops
+    property var holdTrack: null
+    readonly property real holdOffset: {
+        var tr = holdTrack, t = steadyTime
+        if (!tr || tr.on === false || t < 0 || !tr.t || !tr.t.length || !tr.e) return 0
+        var v = tr.e[tr.e.length - 1]
+        if (t <= tr.t[0]) v = tr.e[0]
+        else for (var i = 1; i < tr.t.length; ++i)
+            if (t <= tr.t[i]) { var f = (t - tr.t[i - 1]) / Math.max(1e-9, tr.t[i] - tr.t[i - 1]); v = tr.e[i - 1] + f * (tr.e[i] - tr.e[i - 1]); break }
+        return 261.5 / 1023 * 0.30102999566398120 * v
+    }
     // [steadyrender] the steadied picture: {cx, cy, angle, k, rs} of this frame (SteadyTrack.at), null: as shot
     property var stab: null
     readonly property var steadyOffset: {
@@ -125,6 +136,7 @@ Item {
         property real lineWidth: 1.5 / Math.max(1, width)
         property real steadyR: root.steadyOffset[0]
         property real steadyB: root.steadyOffset[1]
+        property real holdG: root.holdOffset
         property real stabOn: root.stab && root.stab.k !== undefined ? 1 : 0
         property real stabCx: stabOn ? root.stab.cx : 0.5
         property real stabCy: stabOn ? root.stab.cy : 0.5

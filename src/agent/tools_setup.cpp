@@ -231,7 +231,7 @@ void registerSetupTools()
                 }
             }
             out.insert(QStringLiteral("lens"), lens);
-            int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0, steadyOn = 0, steadyOff = 0;
+            int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0, steadyOn = 0, steadyOff = 0, holdOn = 0, holdOff = 0;
             const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
             for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
                 QString error;
@@ -262,12 +262,17 @@ void registerSetupTools()
                         if (auto st = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady"))) {
                             (st->isAssetEnabled() && e && e->isAssetEnabled() ? steadyOn : steadyOff)++;
                         }
+                        // the exposure hold (grade.hold), likewise
+                        if (auto ho = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("hold"))) {
+                            (ho->isAssetEnabled() && e && e->isAssetEnabled() ? holdOn : holdOff)++;
+                        }
                     }
                 }
             }
             out.insert(QStringLiteral("look"), QJsonObject{{QStringLiteral("on"), lookOn}, {QStringLiteral("off"), lookOff}, {QStringLiteral("shots"), video}});
             out.insert(QStringLiteral("levels"), QJsonObject{{QStringLiteral("evened"), gained}, {QStringLiteral("shots"), audio}});
             out.insert(QStringLiteral("steady"), QJsonObject{{QStringLiteral("on"), steadyOn}, {QStringLiteral("off"), steadyOff}});
+            out.insert(QStringLiteral("hold"), QJsonObject{{QStringLiteral("on"), holdOn}, {QStringLiteral("off"), holdOff}});
             return out;
         });
 

@@ -71,6 +71,7 @@ Item {
             fillMode: gp.fillMode
             matte: Theme.well
             steadyTrack: gp.grade ? gp.grade.wb_track || null : null
+            holdTrack: gp.grade ? gp.grade.exposure_hold || null : null
             steadyTime: gp._scrubbing ? gp.frameSource.seconds : gp.time
         }
     }

@@ -179,6 +179,10 @@ def measure_picture(s, cache):
         code = f.astype(np.float64) / 255.0
         if track:   # the steady white balance (grade.steady) in front of the grade, as the viewer and the export show it
             code = wbsteady.apply_code(code, track, s['in_s'] + (i + 0.5) * dur / max(1, len(frames)))
+        hold = (s.get('grade') or {}).get('exposure_hold')
+        if hold:    # the exposure hold (grade.hold), likewise: one code offset on R, G and B
+            import exposurehold
+            code = np.clip(code + wbsteady.STOP_CODE * exposurehold.e_at(hold, s['in_s'] + (i + 0.5) * dur / max(1, len(frames))), 0.0, 1.0)
         st = picture_stats(display_of(code, s.get('grade')))
         grey = (f.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32))
         st['sharp'] = sharpness(grey)

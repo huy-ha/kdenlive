@@ -192,6 +192,14 @@ QJsonObject gradeOf(const std::shared_ptr<EffectStackModel> &stack, bool *found)
             g.insert(QStringLiteral("wb_track"), w);
         }
     }
+    if (g.contains(QLatin1String("exposure_hold"))) {
+        auto h = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("hold"));
+        if (!h || !h->isAssetEnabled()) {
+            QJsonObject w = g.value(QLatin1String("exposure_hold")).toObject();
+            w.insert(QStringLiteral("on"), false);
+            g.insert(QStringLiteral("exposure_hold"), w);
+        }
+    }
     return g;
 }
 

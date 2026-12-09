@@ -376,6 +376,14 @@ QJsonObject FootageChecks::buildFilm(const QString &scene, QString *error) const
                     grade.insert(QStringLiteral("wb_track"), w);
                 }
             }
+            if (grade.contains(QLatin1String("exposure_hold"))) {
+                auto h = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("hold"));
+                if (!h || !h->isAssetEnabled()) {
+                    QJsonObject w = grade.value(QLatin1String("exposure_hold")).toObject();
+                    w.insert(QStringLiteral("on"), false);
+                    grade.insert(QStringLiteral("exposure_hold"), w);
+                }
+            }
             if (!grade.isEmpty()) {
                 o.insert(QStringLiteral("grade"), grade);
             }

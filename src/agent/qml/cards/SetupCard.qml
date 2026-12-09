@@ -15,7 +15,7 @@ import "../controls/Tools.js" as Tools
 // colour pipeline and counts. Every line follows the film itself (setup.state, re-read after every change, undo and
 // redo included: IL-7), so what the card claims stays true.
 // Payload (reference builder: src/agent/qml/dev/fixtures/ingest-setup/make_fixtures.py:setup_payload()):
-//   title, sentence, items[TookCareOf item + {kind: lens|look|levels|steady, document, bins?}], groups[...], detailsText, documents[]
+//   title, sentence, items[TookCareOf item + {kind: lens|look|levels|steady|hold, document, bins?}], groups[...], detailsText, documents[]
 //   groups[{id, title, rows[row]}], row {id, label, value, why?, document?, by, control}
 //   control (one of)
 //     {type: "menu",     tool, arg, args, current, options[{text, value}]}        -> tool(args + {arg: value})
@@ -86,6 +86,7 @@ CardFrame {
         if (it.kind === "look") return s.look && s.look.on > 0 ? "done" : (s.look && s.look.off > 0 ? "undone" : "done")
         if (it.kind === "levels") return s.levels && s.levels.evened > 0 ? "done" : "undone"
         if (it.kind === "steady") return s.steady && s.steady.on > 0 ? "done" : (s.steady && s.steady.off > 0 ? "undone" : "done")
+        if (it.kind === "hold") return s.hold && s.hold.on > 0 ? "done" : (s.hold && s.hold.off > 0 ? "undone" : "done")
         return "done"
     }
     property var busyItems: ({})
@@ -312,7 +313,7 @@ CardFrame {
             if (!c || st.state === undefined || failed) return row.value || ""
             if (c.type === "menu") return st.text || row.value
             if (c.type === "squeeze") return (st.enabled === false ? "off: shown as recorded" : (st.factor || c.factor) + "×  " + (c.mode || ""))
-            if (c.type === "check") return st.checked === false ? "removed" : row.value
+            if (c.type === "check") return st.checked === false ? (c.offValue || "removed") : st.checked === true && c.onValue ? c.onValue : row.value
             if (c.type === "loudness") { var p = c.presets || [], v = st.value !== undefined ? st.value : c.target
                                          for (var i = 0; i < p.length; ++i) if (p[i].value === v) return p[i].text.toLowerCase()
                                          return "custom" }

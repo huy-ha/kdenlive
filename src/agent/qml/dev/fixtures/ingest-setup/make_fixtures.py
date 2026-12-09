@@ -200,6 +200,12 @@ def _about(seconds):
     return "about %d minute%s" % (m, "" if m == 1 else "s") if m < 90 else "about %.1f hours" % (s / 3600.0)
 
 
+def _hold_sentence(n):
+    # the same words as exposurehold.sentence (agentic/autoedit), kept here so the card builds without it
+    return ("Kept the brightness steady in one shot where the camera changed its exposure while filming" if n == 1 else
+            "Kept the brightness steady in %d shots where the camera changed its exposure while filming" % n)
+
+
 def _no_paths(text):
     """A raw cause for Details: camera file names may stay, folders never (no paths of the artist on screen)."""
     import re
@@ -327,6 +333,13 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
         items.append({"id": "steady:" + did, "kind": "steady", "document": did,
                       "text": ("Kept the colour steady across the shots" if steady_across[did] else "Kept the colour steady within each shot") + where(did),
                       "undo": {"tool": "grade.steady", "args": {"on": False}}, "redo": {"tool": "grade.steady", "args": {"on": True}}})
+    # the exposure hold (exposurehold.py): shots where the camera changed its exposure while filming keep one brightness
+    hold_docs = {}
+    for x in applied.get("hold", []):
+        hold_docs[x["document"]] = hold_docs.get(x["document"], 0) + 1
+    for did, n in hold_docs.items():
+        items.append({"id": "hold:" + did, "kind": "hold", "document": did, "text": _hold_sentence(n) + where(did),
+                      "undo": {"tool": "grade.hold", "args": {"on": False}}, "redo": {"tool": "grade.hold", "args": {"on": True}}})
     # the cuts in order (nothing is deleted to tidy up: no undo here, rule 5)
     made = [c for c in applied.get("cuts", []) if c.get("made")]
     grown = [c for c in applied.get("cuts", []) if not c.get("made") and c.get("added")]
@@ -385,6 +398,26 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
                                  "off": {"tool": "grade.remove_base", "args": {"document": d["id"]}}}})
     if rows:
         groups.append({"id": "grade", "title": "Natural base look", "rows": rows})
+    # creative offers, never applied by the set-up: "lift it" for night footage kept low-key (grade.py night intent);
+    # the artist switches it on (and off again) here
+    offer_docs = {}
+    for x in applied.get("offers", []):
+        if x.get("kind") == "lift":
+            offer_docs.setdefault(x["document"], []).append(x)
+    rows = []
+    for did, xs in offer_docs.items():
+        def steps(key, lbl):
+            return {"tool": "setup.steps", "args": {"label": lbl, "steps": [
+                {"tool": "grade.set", "args": {"sequence": x["sequence"], "clipIds": x["clipIds"], "merge": True,
+                                               "grade": {"exposure": x[key]}}} for x in xs]}}
+        rows.append({"id": "lift:" + did, "label": label(did, "Night scenes"), "document": did, "by": "offer",
+                     "value": "as the camera saw them",
+                     "why": "Brighter, towards how the eye adapts: the night opens up and the grain rises with it (%d shot%s)"
+                            % (len(xs), "" if len(xs) == 1 else "s"),
+                     "control": {"type": "check", "checked": False, "onValue": "brighter, as the eye adapts", "offValue": "as the camera saw them",
+                                 "on": steps("to", "Night brighter"), "off": steps("from", "Night as shot")}})
+    if rows:
+        groups.append({"id": "offers", "title": "Night scenes", "rows": rows})
     groups.append({"id": "audio", "title": "Levels", "rows": [{
         "id": "loudness", "label": "Even the levels for", "value": "phones and the web", "by": "agent",
         "control": {"type": "loudness", "tool": "audio.normalize", "args": {"scope": "library"}, "target": -16,

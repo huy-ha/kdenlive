@@ -237,6 +237,7 @@ struct FastCell
     bool fill{true}; // the sequence crops the clip to the frame (its transform.fill); false: fitted inside with black bars
     double steadyR{0.}; // the grade's steady white balance at this frame: code offsets on log R and B before the LUT
     double steadyB{0.};
+    double holdG{0.};   // the grade's exposure hold at this frame: one code offset on log R, G and B before the LUT
 };
 
 /** @brief The steady white balance (the grade's wb_track, applied by the "steady" colorlevels effect) of a clip at
@@ -272,17 +273,50 @@ void steadyAt(const std::shared_ptr<EffectStackModel> &stack, double sec, double
     *b = k * at(bb);
 }
 
-void applySteadyToImage(QImage &img, double r, double b)
+/** @brief The exposure hold (the grade's exposure_hold, applied by the "hold" colorlevels effect) at source second
+ *  @p sec, as an S-Log3 code offset on all three channels; 0 when the clip has none or it is switched off. */
+double holdAt(const std::shared_ptr<EffectStackModel> &stack, double sec)
 {
-    if (qAbs(r) < 1e-6 && qAbs(b) < 1e-6) {
+    auto h = stack ? findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("hold")) : nullptr;
+    auto lut = stack ? findEffect(stack, QStringLiteral("avfilter.lut3d"), QStringLiteral("grade")) : nullptr;
+    if (!h || !h->isAssetEnabled() || !lut || !lut->isAssetEnabled()) {
+        return 0.;
+    }
+    const QJsonObject tr =
+        QJsonDocument::fromJson(filterProperty(lut, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object().value(QLatin1String("exposure_hold")).toObject();
+    const QJsonArray t = tr.value(QLatin1String("t")).toArray(), e = tr.value(QLatin1String("e")).toArray();
+    if (t.isEmpty() || e.size() != t.size() || !tr.value(QLatin1String("on")).toBool(true)) {
+        return 0.;
+    }
+    double v = e.last().toDouble();
+    if (sec <= t.first().toDouble()) {
+        v = e.first().toDouble();
+    } else {
+        for (int i = 1; i < t.size(); ++i) {
+            if (sec <= t.at(i).toDouble()) {
+                const double t0 = t.at(i - 1).toDouble(), t1 = t.at(i).toDouble();
+                const double f = t1 > t0 ? (sec - t0) / (t1 - t0) : 1.;
+                v = e.at(i - 1).toDouble() + f * (e.at(i).toDouble() - e.at(i - 1).toDouble());
+                break;
+            }
+        }
+    }
+    return 261.5 / 1023.0 * 0.30102999566398120 * v;
+}
+
+void applySteadyToImage(QImage &img, double r, double b, double g = 0.)
+{
+    if (qAbs(r) < 1e-6 && qAbs(b) < 1e-6 && qAbs(g) < 1e-6) {
         return;
     }
-    const double dr = r * 255.0, db = b * 255.0;
+    r += g;
+    b += g;
+    const double dr = r * 255.0, db = b * 255.0, dg = g * 255.0;
     for (int y = 0; y < img.height(); ++y) {
         auto *line = reinterpret_cast<QRgb *>(img.scanLine(y));
         for (int x = 0; x < img.width(); ++x) {
             const QRgb p = line[x];
-            line[x] = qRgb(qBound(0, qRound(qRed(p) + dr), 255), qGreen(p), qBound(0, qRound(qBlue(p) + db), 255));
+            line[x] = qRgb(qBound(0, qRound(qRed(p) + dr), 255), qBound(0, qRound(qGreen(p) + dg), 255), qBound(0, qRound(qBlue(p) + db), 255));
         }
     }
 }
@@ -306,7 +340,7 @@ QImage fastImage(const FastCell &c, int w, int h)
             return {};
         }
         if (!c.lut.isEmpty()) {
-            applySteadyToImage(pic, c.steadyR, c.steadyB);
+            applySteadyToImage(pic, c.steadyR, c.steadyB, c.holdG);
             if (auto lut = loadLut(c.lut)) {
                 applyLut(pic, *lut);
             }
@@ -333,7 +367,7 @@ QImage fastImage(const FastCell &c, int w, int h)
         return {};
     }
     if (!c.lut.isEmpty()) {
-        applySteadyToImage(img, c.steadyR, c.steadyB);
+        applySteadyToImage(img, c.steadyR, c.steadyB, c.holdG);
         if (auto lut = loadLut(c.lut)) {
             applyLut(img, *lut);
         }
@@ -403,10 +437,12 @@ FastCell fastCellAt(const std::shared_ptr<TimelineItemModel> &t, const QJsonArra
     cell.lut = gradeLut(t->getClipEffectStackModel(best));
     // the cached frame's own time (the moment its picture shows, from the library's times): the steady white balance there
     steadyAt(t->getClipEffectStackModel(best), frameTime, &cell.steadyR, &cell.steadyB);
+    cell.holdG = holdAt(t->getClipEffectStackModel(best), frameTime);
     if (cell.lut.isEmpty()) {
         if (auto bc = binClip(t->getClipBinId(best))) {
             cell.lut = gradeLut(bc->getEffectStack());
             steadyAt(bc->getEffectStack(), frameTime, &cell.steadyR, &cell.steadyB);
+            cell.holdG = holdAt(bc->getEffectStack(), frameTime);
         }
     }
     return cell;

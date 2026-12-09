@@ -303,6 +303,94 @@ def part5(sock, out):
     check('steady' not in st and not st.get('graded'), 'grade.remove removes it with the grade')
 
 
+def part7_offline():
+    """[nightpipe] the set-up card: the hold line (grade.hold undo / redo) and the "lift it" offer, never applied."""
+    sys.path.insert(0, FIXTURES)
+    import make_fixtures as mf
+    import exposurehold
+    p = mf.setup_payload({'documents': []}, {'clips': []}, docs=[], applied={
+        'lens': [], 'look': [], 'levels': [], 'cuts': [], 'steady': [],
+        'hold': [{'document': 'd1', 'clip': 'C1', 'n': 1}, {'document': 'd1', 'clip': 'C2', 'n': 2}],
+        'offers': [{'document': 'd1', 'kind': 'lift', 'sequence': 'S', 'clip': 'C1', 'clipIds': [3], 'from': 0.1, 'to': 1.2}]})
+    hold = [i for i in p['items'] if i.get('kind') == 'hold']
+    want = exposurehold.sentence(2).rstrip('.')
+    check(len(hold) == 1 and hold[0]['text'] == want and hold[0]['undo'] == {'tool': 'grade.hold', 'args': {'on': False}},
+          'set-up line: "Kept the brightness steady in N shots ..." with grade.hold as its undo', hold)
+    rows = [r for g in p['groups'] if g['id'] == 'offers' for r in g['rows']]
+    ok = (len(rows) == 1 and rows[0]['control']['checked'] is False and
+          rows[0]['control']['on']['args']['steps'][0]['args']['grade'] == {'exposure': 1.2} and
+          rows[0]['control']['off']['args']['steps'][0]['args']['grade'] == {'exposure': 0.1})
+    check(ok, 'the "lift it" offer is a row the artist can switch on, off by default (not applied)', rows)
+    shown = ' '.join(str(rows[0].get(k, '')) for k in ('label', 'value', 'why')) + ' ' + rows[0]['control']['onValue'] if rows else ''
+    check(rows and not any(w in shown.lower() for w in ('stop', 'iso', 'gain', 'exposure', 'log', 'lut')),
+          'the offer is said in film words', shown)
+    nofs = mf.setup_payload({'documents': []}, {'clips': []}, docs=[], applied={'lens': [], 'look': [], 'levels': [], 'cuts': []})
+    check(not any(g['id'] == 'offers' for g in nofs['groups']) and not any(i.get('kind') == 'hold' for i in nofs['items']),
+          'no hold line and no offer when nothing was held or offered')
+
+
+def part7(sock, out):
+    """[nightpipe] the exposure hold in the application: its own effect in front of the LUT, the table shared, the viewer
+    and the fast frames brighten by the hold, grade.hold off / on, setup.state, grade.remove."""
+    import colorsci as cs
+    from scenario import Editor
+    ed = Editor(sock)
+    clip = os.path.join(out, 'grey.mov')
+    if not os.path.exists(clip):
+        subprocess.run([ffmpeg_bin(), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x6b6b6b:s=640x360:rate=24000/1001:d=6',
+                        '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-color_range', 'pc', clip], check=True)
+    ed.ok('project.create', {'width': 640, 'height': 360, 'fps': '24000/1001', 'discard': True})
+    ed.ok('library.import', {'paths': [clip], 'timeoutMs': 120000})
+    items = ed.ok('library.list', {'limit': 50}).get('clips') or []
+    bin_id = [str(i['bin']) for i in items if i.get('type') != 'Timeline'][0]
+    seq = ed.ok('sequence.create', {'name': 'hold test', 'videoTracks': 1, 'audioTracks': 0})
+    sid = seq.get('uuid') or seq.get('sequence')
+    ed.ok('sequence.append', {'sequence': sid, 'items': [{'binId': bin_id, 'in': 24, 'out': 119}]})
+    got = ed.ok('sequence.get', {'sequence': sid})
+    cid = [c for c in got['clips'] if str(c.get('track', '')).upper().startswith('V')][0]['id']
+    target = {'sequence': sid, 'clipId': cid}
+    raw = frame_px(ed, sid, 10, out, 'hraw.png')
+    base = {'exposure': 0.0}
+    hold = {'v': 1, 'on': True, 't': [1.0, 2.0, 2.04, 5.0], 'e': [0.0, 0.0, 1.0, 1.0], 'changes': [], 'range': [0.0, 1.0]}
+    plain = ed.ok('grade.set', dict(target, grade=base))['graded'][0]['lut']
+    res = ed.ok('grade.set', dict(target, grade=dict(base, exposure_hold=hold, light_change={'fade': [3.0, 4.0], 'after': {'exposure': 0.2}})))
+    check(res['graded'][0]['lut'] == plain, 'hold: the table is shared with the same grade without hold / light change', os.path.basename(res['graded'][0]['lut']))
+    st = ed.ok('grade.get', target)['grades'][0]
+    check((st.get('hold') or {}).get('on') is True and st['hold'].get('before_lut') is True, 'hold: its effect is on and in front of the LUT', st.get('hold'))
+    # a later grade without them keeps them (technical, measured on arrival)
+    ed.ok('grade.set', dict(target, grade={'exposure': 0.0, 'saturation': 1.0}))
+    st = ed.ok('grade.get', target)['grades'][0]
+    check(st['grade'].get('exposure_hold', {}).get('e') == hold['e'] and 'light_change' in st['grade'],
+          'hold: a new grade keeps exposure_hold and light_change unless it names them')
+    a0 = frame_px(ed, sid, 2, out, 'h0.png')
+    a1 = frame_px(ed, sid, 72, out, 'h1.png')
+    pred1 = np.clip(cs.grade_transform(np.clip(raw[None, :] + ws.STOP_CODE * 1.0, 0, 1), {'exposure': 0.0, 'saturation': 1.0})[0], 0, 1)
+    check(np.abs(a1 - pred1).max() < 4 / 255.0 and (a1 - a0).mean() > 0.03,
+          'hold: the viewer brightens by the hold where it is +1 stop, as colorsci predicts (4/255)', '%s vs %s (at 0: %s)' % (a1.round(3), pred1.round(3), a0.round(3)))
+    p = os.path.join(out, 'hf0.png'); ed.ok('monitor.frame', {'sequence': sid, 'position': 2, 'width': 320, 'quality': 'fast', 'path': p})
+    q = os.path.join(out, 'hf1.png'); ed.ok('monitor.frame', {'sequence': sid, 'position': 72, 'width': 320, 'quality': 'fast', 'path': q})
+    from PIL import Image
+    f0 = np.asarray(Image.open(p).convert('RGB'), np.float64).mean((0, 1)) / 255
+    f1 = np.asarray(Image.open(q).convert('RGB'), np.float64).mean((0, 1)) / 255
+    check(np.abs((f1 - f0) - (a1 - a0)).max() < 5 / 255.0, 'hold: the fast frames (cards) brighten with it as the viewer does (5/255)',
+          '%s vs %s' % ((f1 - f0).round(3), (a1 - a0).round(3)))
+    check(ed.ok('setup.state').get('hold') == {'on': 1, 'off': 0}, 'hold: setup.state counts the shot', ed.ok('setup.state').get('hold'))
+    ed.ok('grade.hold', {'on': False})
+    off = frame_px(ed, sid, 72, out, 'hoff.png')
+    check(np.abs(off - a0).max() < 3 / 255.0 and ed.ok('setup.state').get('hold') == {'on': 0, 'off': 1},
+          'hold: grade.hold off shows the shot as the camera exposed it and the line reads undone')
+    ed.ok('grade.hold', {'on': True})
+    check(ed.ok('setup.state').get('hold') == {'on': 1, 'off': 0}, 'hold: grade.hold on brings it back')
+    ed.ok('grade.set', dict(target, grade={'exposure': 0.0, 'exposure_hold': {}, 'light_change': {}}))
+    st = ed.ok('grade.get', target)['grades'][0]
+    check('hold' not in st and 'exposure_hold' not in st.get('grade', {}) and 'light_change' not in st.get('grade', {}),
+          'hold: {} takes it away', st.get('hold'))
+    ed.ok('grade.set', dict(target, grade=dict(base, exposure_hold=hold)))
+    ed.ok('grade.remove', target)
+    st = ed.ok('grade.get', target)['grades'][0]
+    check('hold' not in st and not st.get('graded'), 'hold: grade.remove removes it with the grade')
+
+
 def part6(out):
     """render.py end to end (the export): a short cut of one grey shot with a track; frames before and after the move
     are what colorsci predicts through apply_code (within 4/255 after the 10-bit encode)."""
@@ -360,11 +448,13 @@ def main():
     part3(out)
     part4()
     part6(out)
+    part7_offline()
     if not a.offline:
         if not a.socket:
             check(False, '--socket is needed for the application part (or --offline)')
         else:
             part5(a.socket, out)
+            part7(a.socket, out)
     print('%d failed' % len(FAILS))
     return 1 if FAILS else 0
 

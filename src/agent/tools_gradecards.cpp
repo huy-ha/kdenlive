@@ -596,12 +596,17 @@ void registerGradeCardTools()
                     bool fill = false;
                     // the shot's steady white balance (README section 14), as the viewer shows it: only while its effect is on
                     QJsonObject steady;
+                    QJsonObject hold; // the exposure hold (exposurehold.py), likewise
                     if (tl && tl->isClip(idsOf.value(id).value(0))) {
                         auto stack = tl->getClipEffectStackModel(idsOf.value(id).value(0));
                         fill = findEffect(stack, QStringLiteral("qtblend"), QStringLiteral("fill")) != nullptr;
                         auto st = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady"));
                         if (st && st->isAssetEnabled()) {
                             steady = g.value(QLatin1String("wb_track")).toObject();
+                        }
+                        auto ho = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("hold"));
+                        if (ho && ho->isAssetEnabled()) {
+                            hold = g.value(QLatin1String("exposure_hold")).toObject();
                         }
                     }
                     clips.append(QJsonObject{{QStringLiteral("id"), id},
@@ -615,6 +620,7 @@ void registerGradeCardTools()
                                              {QStringLiteral("time"), qRound(mid * 100) / 100.0},
                                              {QStringLiteral("fill"), fill},
                                              {QStringLiteral("steady"), steady},
+                                             {QStringLiteral("hold"), hold},
                                              {QStringLiteral("steadyTime"), logFrameTime(id, mid)},
                                              {QStringLiteral("clipIds"), ids}});
                 }
