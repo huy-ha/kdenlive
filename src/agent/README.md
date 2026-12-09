@@ -2780,3 +2780,18 @@ Budgets, checked by the realuse group of `regression.py`: `memory15` (15 takes: 
 growth over 50 shot cards opened and closed, one export) and `memory43` (LONG: 43 takes, settled under 3 GB). The
 settled figure of 15 takes is near its budget (1.5-1.9 GB in four runs): the rest is the window (0.7 GB at start: Qt
 Quick, fonts, icons) and the producers still alive (three per take, their files and demuxers open; 45 for 15 takes).
+
+Real use (`tooltests/realfilm.py`, `soak.py`, `filmwords.py`; realuse group): the size card, a one-shot export, the
+noise choice, the shot card (scrub, play with sound), steadying (crop card, use, shot steadied, steadied export) and the
+look compare card chosen by a click, on camera-like takes (4K HEVC 10-bit 4:2:2 at 1.6x; `--files` reads camera files in
+place for a local run). Found on a real night film: the size card's answer took over 120 s (the tool limit) while the
+card went on measuring; `deliver.sizes`, `steady.survey/plan/try` and `grade.compare` now have the long-work limit.
+NOT fixed here (exporter code): the steadied export of an anamorphic take is refused ("the canvas differs from the
+source size"; synthetic reproduction in realfilm.py). The 30-minute soak: footprint 1.1 -> 1.4 GB, open files steady,
+no helper left working, scratch 1.3 GB.
+
+Words: the set-up card's Details speak film (no film file name, colour-science names or loudness units); no "Applies
+to" chip while the cut is empty; the scrub step counts every take of an arrival (it showed only the takes still to make
+after 15 s: "13 takes" for 15, nothing was dropped); a wake line that only says nothing needed naming is left out; a new
+install's films folder is `~/Movies/<product name>` (an existing `Kdenlive Libraries` folder is kept). The export card
+has a "Noise" choice (As shot / Clean a little / Medium / Strong; the artist's click; re-planned with size and time).
