@@ -750,7 +750,11 @@ int asyncLimitMs(const QString &name)
     static const QSet<QString> slow{QStringLiteral("library.import"), QStringLiteral("library.ingest"), QStringLiteral("sequence.append"),
                                     QStringLiteral("sequence.duplicate"), QStringLiteral("project.open"), QStringLiteral("project.create"),
                                     QStringLiteral("library.open_document"), QStringLiteral("proposal.begin"), QStringLiteral("proposal.merge"),
-                                    QStringLiteral("task.start"), QStringLiteral("audio.normalize"), QStringLiteral("setup.apply")};
+                                    QStringLiteral("task.start"), QStringLiteral("audio.normalize"), QStringLiteral("setup.apply"),
+                                    // [realuse] measured on 4K takes: the size card's ladder on a real night take took over 120 s
+                                    // (the card measures on; the answer with the rows in words came after the limit as a failure)
+                                    QStringLiteral("deliver.sizes"), QStringLiteral("steady.survey"), QStringLiteral("steady.plan"),
+                                    QStringLiteral("steady.try"), QStringLiteral("grade.compare")};
     const int v = qEnvironmentVariableIntValue("KDL_TOOL_TIMEOUT_MS");
     if (v > 0) {
         return v;

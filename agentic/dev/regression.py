@@ -216,6 +216,7 @@ def main():
                        ('REALUSE', 'LONG', 'ALONE')),
         'realfilm':   ('self', [os.path.join(TT, 'realfilm.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'filmwords':  ('self', [os.path.join(TT, 'filmwords.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'soak':       ('self', [os.path.join(TT, 'soak.py'), '--out', '{out}', '--minutes', '30'], {}, ('REALUSE', 'LONG')),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):

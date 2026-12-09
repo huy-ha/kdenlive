@@ -185,6 +185,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     folder = os.path.abspath(a.folder) if a.folder else make_takes(os.path.join(out, 'takes%d' % a.clips), a.clips)
     inst = Instance('memprobe', scratch=os.path.join(out, 'inst'))
+    inst.sample = lambda *a, **k: 'not sampled'   # long measuring calls are expected here: no 'sample' of the app (it can hang on a busy app)
     try:
         inst.stop()
     except Exception:  # noqa: BLE001

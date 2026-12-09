@@ -74,6 +74,7 @@ def main():
                             '-f', 'lavfi', '-i', 'sine=frequency=%d:sample_rate=48000' % (400 + 60 * i), '-t', '%d' % (2 + 3 * i), '-c:v', 'libx264',
                             '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', p], check=True)
     inst = Instance('filmwords', scratch=os.path.join(out, 'inst'))
+    inst.sample = lambda *a, **k: 'not sampled'   # long measuring calls are expected here: no 'sample' of the app (it can hang on a busy app)
     try:
         inst.stop()
     except Exception:  # noqa: BLE001
