@@ -84,11 +84,11 @@ void IngestManager::init()
     });
 }
 
-QString IngestManager::libraryDirFor(const QStringList &paths) const
+QString IngestManager::libraryDirFor(const QStringList &paths, bool newFilm) const
 {
-    // more footage dropped into an open library is added to it
+    // more footage dropped into an open library is added to it (unless the artist asked for a new film)
     const QString root = ChatController::self()->library().value(QStringLiteral("root")).toString();
-    if (!root.isEmpty() && QFileInfo::exists(root + QStringLiteral("/library.json"))) {
+    if (!newFilm && !root.isEmpty() && QFileInfo::exists(root + QStringLiteral("/library.json"))) {
         return root;
     }
     QString name = paths.isEmpty() ? QStringLiteral("Footage") : QFileInfo(paths.first()).fileName();
@@ -115,6 +115,7 @@ void IngestManager::registerTools()
     ingest.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("files or folders"))},
                              {QStringLiteral("library"), TR::path(QStringLiteral("library folder; default: the open library or a new one"))},
                              {QStringLiteral("resume"), TR::boolean(QStringLiteral("re-run the last ingest of the library"))},
+                             {QStringLiteral("newFilm"), TR::boolean(QStringLiteral("start a new film with this footage instead of adding it to the open one"))},
                              {QStringLiteral("setupOnly"), TR::boolean(QStringLiteral("skip the analysis and only (re)apply the set-up plan"))}});
     ingest.effect = ToolSpec::Edit;
     ingest.run = [this](const QJsonObject &args, const ToolContext &) -> QJsonObject {
@@ -124,7 +125,7 @@ void IngestManager::registerTools()
         }
         QString lib = args.value(QLatin1String("library")).toString();
         if (lib.isEmpty()) {
-            lib = (paths.isEmpty() && args.value(QLatin1String("resume")).toBool()) ? m_libraryDir : libraryDirFor(paths);
+            lib = (paths.isEmpty() && args.value(QLatin1String("resume")).toBool()) ? m_libraryDir : libraryDirFor(paths, args.value(QLatin1String("newFilm")).toBool());
         }
         if (lib.isEmpty()) {
             return TR::error(QStringLiteral("no library to ingest into"));
@@ -245,13 +246,18 @@ void IngestManager::registerTools()
         ToolContext c = ctx;
         const QString docId = args.value(QLatin1String("document")).toString();
         const QString scene = args.value(QLatin1String("scene")).toString();
-        auto open = [path, c, reply, docId, scene]() {
+        // the film this scene belongs to: when the artist switched films again before this one finished opening, the
+        // scene is NOT recorded as the open scene of the other film (that stranded a film: "That scene isn't in this film")
+        const QString filmId = ChatController::self()->library().value(QStringLiteral("id")).toString();
+        auto open = [path, c, reply, docId, scene, filmId]() {
             TR::self()->call(QStringLiteral("project.open"), QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("discard"), true}}, c,
-                             [reply, docId, scene](bool ok, const QJsonObject &r, const QString &e) {
+                             [reply, docId, scene, filmId](bool ok, const QJsonObject &r, const QString &e) {
                                  if (ok) {
                                      AgentTools::applyShootTitlesToOpenDocument();
                                      AgentTools::refreshCaptions(true);
-                                     ChatController::self()->setLibrary({{QStringLiteral("currentDocument"), docId}});
+                                     if (ChatController::self()->library().value(QStringLiteral("id")).toString() == filmId) {
+                                         ChatController::self()->setLibrary({{QStringLiteral("currentDocument"), docId}});
+                                     }
                                      if (!scene.isEmpty()) {
                                          ToolContext sys;
                                          sys.actor = QStringLiteral("system");

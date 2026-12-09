@@ -578,6 +578,9 @@ void TraceRecorder::watch()
     if (!pCore) {
         return;
     }
+    if (ProjectManager::opening() || pCore->closing) {
+        return; // a film is being made, opened or closed: look again at the next tick
+    }
     // the document's undo stack (a new one with each opened document)
     QUndoStack *stack = (pCore->projectManager() && pCore->currentDoc()) ? pCore->undoStack().get() : nullptr;
     if (stack != m_stack.data()) {

@@ -136,6 +136,8 @@ public:
     Q_INVOKABLE QString send(const QString &text, const QVariantList &attachments = QVariantList());
     /** @brief Files or folders dropped from the Finder (goes through chat.drop, which starts ingest). */
     Q_INVOKABLE void drop(const QVariantList &urls);
+    /** "New film" in the sidebar: the next footage dropped starts a film of its own instead of joining the open one. */
+    Q_INVOKABLE void startNewFilm() { m_newFilmNext = true; }
     /** @brief Call a tool as the user. Returns a request id; the result arrives with toolResult(requestId, ...). */
     Q_INVOKABLE QString call(const QString &tool, const QVariantMap &args = QVariantMap(), const QVariantMap &options = QVariantMap());
     Q_INVOKABLE QString postCard(const QString &card, const QVariantMap &payload, const QVariantMap &options = QVariantMap());
@@ -235,10 +237,11 @@ private:
     void save();
     void loadLibrary(const QString &libraryId);
     QString sendImpl(const QString &text, const QVariantList &attachments);
-    QJsonObject dropImpl(const QStringList &paths);
+    QJsonObject dropImpl(const QStringList &paths, bool newFilm = false);
 
     ChatMessageModel m_model;
     bool m_busy{false};
+    bool m_newFilmNext{false};
     QString m_busyText;
     QVariantMap m_library;
     QVariantMap m_status;

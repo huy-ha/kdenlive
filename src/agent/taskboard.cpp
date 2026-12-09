@@ -311,7 +311,7 @@ QVariantList TaskBoard::films() const
         if (state.isEmpty()) {
             const QJsonObject sum = lib.value(QLatin1String("summary")).toObject();
             const int clips = sum.value(QLatin1String("clips")).toInt();
-            state << (clips ? QStringLiteral("%1 shots").arg(clips) : QStringLiteral("No footage yet"));
+            state << (clips == 1 ? QStringLiteral("1 shot") : clips ? QStringLiteral("%1 shots").arg(clips) : QStringLiteral("No footage yet"));
         }
         QString title = lib.value(QLatin1String("title")).toString();
         if (title.isEmpty()) {
@@ -808,8 +808,15 @@ void TaskBoard::init()
                 return;
             }
             QString doc = lib.value(QLatin1String("currentDocument")).toString();
-            if (doc.isEmpty()) {
-                doc = readJson(root + QStringLiteral("/documents.json")).value(QLatin1String("documents")).toArray().first().toObject().value(QLatin1String("id")).toString();
+            const QJsonArray docs = readJson(root + QStringLiteral("/documents.json")).value(QLatin1String("documents")).toArray();
+            bool known = false;
+            for (const QJsonValue &d : docs) {
+                known = known || d.toObject().value(QLatin1String("id")).toString() == doc;
+            }
+            if (doc.isEmpty() || !known) {
+                // no open scene recorded, or one of another film (written by a switch that overtook another before
+                // 2026-12-08): the film's first scene
+                doc = docs.first().toObject().value(QLatin1String("id")).toString();
             }
             ChatController::self()->setLibrary(QVariantMap{{QStringLiteral("id"), film}});
             if (doc.isEmpty()) {

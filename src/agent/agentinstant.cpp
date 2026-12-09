@@ -1597,7 +1597,7 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
             args = QJsonObject{{QStringLiteral("op"), QStringLiteral("post")},
                                {QStringLiteral("card"), QStringLiteral("library")},
                                {QStringLiteral("payload"), QJsonObject{{QStringLiteral("title"), (name.isEmpty() || name == QLatin1String("Untitled film")) ? QStringLiteral("Your footage") : name},
-                                                                       {QStringLiteral("subtitle"), QStringLiteral("%1 shots").arg(ids.size())},
+                                                                       {QStringLiteral("subtitle"), ids.size() == 1 ? QStringLiteral("1 shot") : QStringLiteral("%1 shots").arg(ids.size())},
                                                                        {QStringLiteral("clips"), ids}}}};
         }
         // tests: a failure injected for the chat agent's tools (agent.reset failTools) applies here too, so the failure

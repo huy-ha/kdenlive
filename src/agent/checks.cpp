@@ -219,7 +219,7 @@ void FootageChecks::tick()
         m_opening = false; // a loading message that never went away does not stop the checks for good
     }
     const bool held = m_opening || ToolRegistry::self()->busy() || ToolRegistry::current() != nullptr || ToolRegistry::self()->inDeferredStep()
-        || QThread::currentThread()->loopLevel() > 1 || ProjectManager::opening() || !pCore || (pCore->currentDoc() && pCore->currentDoc()->loading);
+        || QThread::currentThread()->loopLevel() > 1 || !ProjectManager::filmReadable();
     if (held) {
         if (m_dueAtMs >= 0 && m_clock.elapsed() >= m_dueAtMs) {
             ++m_deferredForInput;   // due, but the editor is working (a drag, a tool, a film opening)

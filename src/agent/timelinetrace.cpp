@@ -140,6 +140,12 @@ void TimelineTrace::flushPending()
         m_scheduled = false;
         process();
     }
+    if (!ProjectManager::filmReadable()) {
+        if (ProjectManager::opening() && !(pCore && pCore->closing)) {
+            QTimer::singleShot(200, this, &TimelineTrace::onCoalesceTimeout); // a film is opening: look once it is in
+        }
+        return;
+    }
     if (m_pendingStale && ToolRegistry::self()->busy()) {
         return; // the gesture's end state is read when the held operation lets go (coalescing timer)
     }

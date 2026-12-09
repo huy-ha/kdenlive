@@ -159,7 +159,7 @@ Rectangle {
                         }
                         Repeater {
                             model: f.shoots || []
-                            Row_ { depth: 2; title: modelData.title; line: modelData.shots ? modelData.shots + " shots" : ""
+                            Row_ { depth: 2; title: modelData.title; line: modelData.shots ? modelData.shots + (modelData.shots === 1 ? " shot" : " shots") : ""
                                    Accessible.name: "Shoot " + modelData.title }
                         }
                     }

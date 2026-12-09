@@ -36,7 +36,7 @@ private:
     void registerLibraryBrowserTools();
     void start(const QStringList &paths, const QString &libraryDir, bool setupOnly = false);
     void onLine(const QByteArray &line);
-    QString libraryDirFor(const QStringList &paths) const;
+    QString libraryDirFor(const QStringList &paths, bool newFilm = false) const;
 
     QPointer<QProcess> m_proc;
     QByteArray m_buffer;

@@ -514,7 +514,8 @@ QJsonObject KeepSafe::state() const
 
 void KeepSafe::tick()
 {
-    KdenliveDoc *doc = pCore ? pCore->currentDoc() : nullptr;
+    // the shared gate: no film read while a film is made, opened, closed or switched, with no film, or at quit
+    KdenliveDoc *doc = ProjectManager::filmReadable() ? pCore->currentDoc() : nullptr;
     // developer: KDL_KEEP_RESTORE_DELAY_MS holds the restore back (crashkeep.py uses it to act first, like an artist would)
     if (m_crashed && doc && !doc->loading && pCore->window() && !QApplication::activeModalWidget() && !ToolRegistry::self()->busy()
         && m_started.elapsed() >= qEnvironmentVariableIntValue("KDL_KEEP_RESTORE_DELAY_MS")) {

@@ -86,6 +86,9 @@ public:
      *  Timers that read the film must not run then: it is half built. */
     static bool opening() { return s_openingDepth > 0; }
     static int s_openingDepth;
+    /** agentic fork: the one gate for timers and queued work that read the film: false while a film is made, opened,
+     *  closed or switched (also inside the nested event processing of that work), with no film, and at quit. */
+    static bool filmReadable();
     void saveZone(const QStringList &info, const QDir &dir);
     /** @brief Move project data files to new url */
     void moveProjectData(ProjectStorageType storageType, const QString &src, const QString &dest);

@@ -506,8 +506,9 @@ void ChatController::drop(const QVariantList &urls)
     ToolRegistry::self()->call(QStringLiteral("chat.drop"), QJsonObject{{QStringLiteral("paths"), paths}}, ctx, nullptr);
 }
 
-QJsonObject ChatController::dropImpl(const QStringList &paths)
+QJsonObject ChatController::dropImpl(const QStringList &paths, bool newFilm)
 {
+    newFilm = std::exchange(m_newFilmNext, false) || newFilm;
     QVariantList attachments;
     for (const QString &p : paths) {
         const QFileInfo fi(p);
@@ -527,7 +528,11 @@ QJsonObject ChatController::dropImpl(const QStringList &paths)
         ToolContext ctx;
         ctx.actor = QStringLiteral("user");
         ctx.origin = QStringLiteral("drop");
-        ToolRegistry::self()->call(QStringLiteral("library.ingest"), QJsonObject{{QStringLiteral("paths"), QJsonArray::fromStringList(paths)}}, ctx, nullptr);
+        QJsonObject ia{{QStringLiteral("paths"), QJsonArray::fromStringList(paths)}};
+        if (newFilm) {
+            ia.insert(QStringLiteral("newFilm"), true);
+        }
+        ToolRegistry::self()->call(QStringLiteral("library.ingest"), ia, ctx, nullptr);
         result.insert(QStringLiteral("ingest"), QStringLiteral("library.ingest"));
     } else {
         const QString cardId = postCard(QStringLiteral("ingest"),
@@ -1140,6 +1145,9 @@ void ChatController::checkSequences()
 
 void ChatController::refreshContext()
 {
+    if (!ProjectManager::filmReadable()) {
+        return; // the film is being opened, closed or switched (or there is none): the chips stay as they were
+    }
     checkSequences();
     QVariantList chips;
     if (pCore && pCore->window() && pCore->projectManager() && pCore->currentDoc()) {
@@ -1533,7 +1541,9 @@ void ChatController::registerTools()
     drop.name = QStringLiteral("chat.drop");
     drop.aliases = {QStringLiteral("chat_drop")};
     drop.description = QStringLiteral("Files or folders dropped on the chat (what a drop from the Finder does): shows them and starts ingest.");
-    drop.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("absolute paths of files or folders"))}}, {QStringLiteral("paths")});
+    drop.schema = TR::obj({{QStringLiteral("paths"), TR::array(TR::path(), QStringLiteral("absolute paths of files or folders"))},
+                           {QStringLiteral("newFilm"), TR::boolean(QStringLiteral("as after New film in the sidebar: the footage starts a film of its own"))}},
+                          {QStringLiteral("paths")});
     drop.effect = ToolSpec::Edit;
     drop.agent = false;
     drop.run = [self](const QJsonObject &a, const ToolContext &) -> QJsonObject {
@@ -1547,7 +1557,7 @@ void ChatController::registerTools()
         if (paths.isEmpty()) {
             return TR::error(QStringLiteral("paths is empty"));
         }
-        return self->dropImpl(paths);
+        return self->dropImpl(paths, a.value(QLatin1String("newFilm")).toBool());
     };
     r->add(drop);
 

@@ -357,7 +357,7 @@ Rectangle {
         onTabRequested: (name) => root.chooseTab(name)
         onCollapseRequested: root.sidebarHidden = true
         onOpenRequested: (film, title) => root.offerFilm(film, title)
-        onNewFilmRequested: { root.chooseTab("chat"); root.announce("Drop the new film's footage on the conversation") }
+        onNewFilmRequested: { chat.startNewFilm(); root.chooseTab("chat"); root.announce("Drop the new film's footage on the conversation") }
         onSearchRequested: root.chooseTab("chat")
     }
     Divider {
@@ -707,7 +707,7 @@ Rectangle {
         onTabRequested: (name) => { root.drawerOpen = false; root.chooseTab(name) }
         onCollapseRequested: root.drawerOpen = false
         onOpenRequested: (film, title) => { root.drawerOpen = false; root.offerFilm(film, title) }
-        onNewFilmRequested: { root.drawerOpen = false; root.chooseTab("chat") }
+        onNewFilmRequested: { chat.startNewFilm(); root.drawerOpen = false; root.chooseTab("chat") }
         onSearchRequested: root.drawerOpen = false
     }
 
