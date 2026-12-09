@@ -343,24 +343,30 @@ do {   // chroma taps
     let dd: [Double] = [3.5, 2.5, 1.5, 0.5, 0.5, 1.5, 2.5, 3.5].map { cubic($0 / 2) }; let sd = dd.reduce(0, +)
     let d = dd.map { Float($0 / sd) }; P.dc = (d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
 }
-var glowBlur: BlurP? = nil
+var glowBlur: BlurP? = nil, glowBlurV: BlurP? = nil
+// [nightpipe] a blur may be anisotropic ("sigmaV", ffmpeg gblur's vertical sigma): a squeezed canvas shown de-squeezed
+// gets sigma / squeeze across and sigma down, so a halo is round on the screen. Post-scale = product of both passes'.
 if let g = glowC {
     P.thr = Float(g["threshold"] as! Double)
     let t = g["tint"] as! [Double]; P.tint = (Float(t[0]), Float(t[1]), Float(t[2]))
     P.amount = Float(g["amount"] as! Double)
     let f = (cfg["glow_scale"] as? Int) ?? 1
     P.gscale = UInt32(f)
-    let gp = gblurParams((g["sigma"] as! Double) / Double(f), (g["steps"] as? Int) ?? 3)
-    P.gpost = Float(gp.post * gp.post)
-    glowBlur = BlurP(W: UInt32(W / f), H: UInt32(H / f), steps: UInt32((g["steps"] as? Int) ?? 3), nu: gp.nu, bscale: gp.bscale)
+    let st = (g["steps"] as? Int) ?? 3
+    let gp = gblurParams((g["sigma"] as! Double) / Double(f), st)
+    let gv = gblurParams(((g["sigmaV"] as? Double) ?? (g["sigma"] as! Double)) / Double(f), st)
+    P.gpost = Float(gp.post * gv.post)
+    glowBlur = BlurP(W: UInt32(W / f), H: UInt32(H / f), steps: UInt32(st), nu: gp.nu, bscale: gp.bscale)
+    glowBlurV = BlurP(W: UInt32(W / f), H: UInt32(H / f), steps: UInt32(st), nu: gv.nu, bscale: gv.bscale)
 }
-var grainBlur: BlurP? = nil
+var grainBlur: BlurP? = nil, grainBlurV: BlurP? = nil
 if let g = grainC {
     P.grainOn = 1; P.grainStrength = Float(g["strength"] as! Double)
     let sg = (g["sigma"] as? Double) ?? 0
     if sg > 0 {
-        let gp = gblurParams(sg, 1); P.gpostGrain = Float(gp.post * gp.post)
+        let gp = gblurParams(sg, 1), gv = gblurParams((g["sigmaV"] as? Double) ?? sg, 1); P.gpostGrain = Float(gp.post * gv.post)
         grainBlur = BlurP(W: UInt32(W), H: UInt32(H), steps: 1, nu: gp.nu, bscale: gp.bscale)
+        grainBlurV = BlurP(W: UInt32(W), H: UInt32(H), steps: 1, nu: gv.nu, bscale: gv.bscale)
     }
 }
 // Kelvin local highlights (export_kelvin.py / kelvin_look.highlights_prefilter)
@@ -656,10 +662,12 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     enc.setBuffer(lutBuf, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
     enc.setBuffer(bufA, offset: 0, index: 2); enc.setBuffer(bufGlow, offset: 0, index: 3)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ planes: Int) {
+    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int) {
         var b = bp
         enc.setComputePipelineState(pBH); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+        var bv = bpv ?? bp
+        enc.setBytes(&bv, length: MemoryLayout<BlurP>.stride, index: 1)
         enc.setComputePipelineState(pBV)
         enc.dispatchThreads(MTLSize(width: Int(bp.W) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
     }
@@ -669,12 +677,12 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
             enc.setBuffer(bufGlow, offset: 0, index: 2)
             enc.dispatchThreads(MTLSize(width: Int(gb.W), height: Int(gb.H), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
-        blur(bufGlow, gb, 3)
+        blur(bufGlow, gb, glowBlurV, 3)
     }
     if P.grainOn > 0 {
         enc.setComputePipelineState(pGrain); enc.setBuffer(bufGrain, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-        if let gb = grainBlur { blur(bufGrain, gb, 1) }
+        if let gb = grainBlur { blur(bufGrain, gb, grainBlurV, 1) }
     }
     enc.setComputePipelineState(pFinal)
     enc.setBuffer(bufA, offset: 0, index: 0); enc.setBuffer(bufGlow, offset: 0, index: 1); enc.setBuffer(bufGrain, offset: 0, index: 2)

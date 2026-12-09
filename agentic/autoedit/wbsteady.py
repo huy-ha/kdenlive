@@ -204,10 +204,25 @@ def measure_track(feats, times, auto=None, changes=None):
     ax, ay = AWB_AXIS
     rows, vals, wts = [], [], []
     acc = 0
+    same1 = [False] * n          # same1[j]: frames j-1 and j show the same surfaces (the camera did not move between)
+    step1 = [(0.0, 0.0)] * n
     for lag, w in LAGS:
         for j in range(lag, n):
             i = j - lag
+            if lag > 1 and changes is None and not all(same1[i + 1:j + 1]):
+                # without the camera's word, a long baseline only across a stretch where the camera stayed put frame to
+                # frame: across a pan a few pixels of new content can match old ones in brightness by chance and pose
+                # as a same-surface step (with metadata the steps are gated by it, as before)
+                continue
             dx, dy, q, h = frame_step(feats[i], feats[j])
+            if lag == 1:
+                same1[j] = h == 'same surface'
+                step1[j] = (dx, dy)
+            elif h == 'same surface' and changes is None:
+                # ... and it must agree with the frame-to-frame steps it spans (a drift adds up; a chance match does not)
+                sx_, sy_ = sum(step1[k][0] for k in range(i + 1, j + 1)), sum(step1[k][1] for k in range(i + 1, j + 1))
+                if math.hypot(dx - sx_, dy - sy_) > 0.02 + 0.3 * math.hypot(dx, dy):
+                    continue
             t = 0.5 * (times[i] + times[j])
             if changes is not None and not changes:
                 ok = False                                   # the camera recorded one white balance all through the take
@@ -215,7 +230,10 @@ def measure_track(feats, times, auto=None, changes=None):
                 # the camera moved somewhere in this take: every step counts (a slow drift is many small ones)
                 ok = not WINDOW_S or any(abs(t - c) <= WINDOW_S + lag for c in changes)
             else:
-                ok = math.hypot(dx, dy) > DEADBAND * lag
+                # no metadata: only steps measured on the same surfaces (the camera locked off over this pair). Across a
+                # moving camera the whole-distribution alignment reads new content as a white-balance move (a hand-held
+                # take on a fixed preset gave a 0.2 / 0.34 stop curve): never accepted without the camera's word
+                ok = math.hypot(dx, dy) > DEADBAND * lag and h == 'same surface'
             ok = ok and q > 0.1
             k = (dx * ax + dy * ay) / (ax * ax + ay * ay) if ok else 0.0
             if lag > 1 and (h != 'same surface' or not ok):
@@ -516,7 +534,9 @@ def groups_from_solver(grade_mod, clip_ids):
     ev = (getattr(grade_mod.solve, 'last', None) or {}).get('evidence') or {}
     by = {}
     for cid in clip_ids:
-        g = (ev.get(cid) or {}).get('lighting_group')
+        # one light environment (grade.py light_environments: the camera's white-balance setting and the measured
+        # chroma of the lit surfaces); older evidence has only the lighting group
+        g = (ev.get(cid) or {}).get('environment') or (ev.get(cid) or {}).get('lighting_group')
         if g:
             by.setdefault(g, []).append(cid)
     return [sorted(v) for _, v in sorted(by.items())]
@@ -656,6 +676,20 @@ def selftest():
     fs = [features(f) for f in synth_take(12, lambda t: (0.12, -0.20), white, seed=15)]
     ms = measure_track(fs, list(range(12)), auto=True, changes=[])
     check(group_reference(ms, fs, others[0], nh)[0] is None, 'a take whose camera never moved is not pulled to the group')
+
+    # 3b. a hand-held pan over changing content, white balance never moved, no metadata: content is not white balance
+    rng = np.random.default_rng(21)
+    wide = np.concatenate([_synthetic_scene(s_) * rng.uniform(0.6, 1.6, 3) for s_ in (31, 32, 33, 34)], axis=1)
+    pan = [np.clip(lin_to_slog3(wide[:, int(t * 26):int(t * 26) + 320]), 0, 1) for t in range(36)]
+    mp = measure_track([features(f) for f in pan], list(range(36)), auto=True, changes=None)
+    rng_p = max(np.ptp(mp['sx']), np.ptp(mp['sy']))
+    a_, b_ = _synthetic_scene(41), _synthetic_scene(42) * np.array((1.3, 1.0, 0.7))
+    wide = np.concatenate([a_, b_, a_[:, ::-1]], axis=1)
+    for sp in (24, 40):            # a fast pan across a warmer wall: chance matches four frames apart
+        pan = [np.clip(lin_to_slog3(wide[:, int(t * sp):int(t * sp) + 320]), 0, 1) for t in range(int((wide.shape[1] - 320) / sp))]
+        mp = measure_track([features(f) for f in pan], list(range(len(pan))), auto=True, changes=None)
+        rng_p = max(rng_p, np.ptp(mp['sx']), np.ptp(mp['sy']))
+    check(rng_p < 0.03, 'a moving camera without metadata: new content is not read as white-balance drift (< 0.03)', '%.3f' % rng_p)
 
     # 4. the code offset is a gain in linear light
     lin = np.array([[0.3, 0.18, 0.9]])          # the +0.01 of S-Log3 makes it inexact in deep shadows only

@@ -127,8 +127,36 @@ SKIN_EXP_GAIN, SKIN_EXP_MAX = 0.6, 0.5   # share of a skin exposure departure co
                         # person must not jump in brightness between shots; the rest may be real (a back-lit face)
 SKIN_GLOBAL_MAX = 0.04  # log2 chroma: largest global neutral nudge for skin when the surround agrees
 
-GRADE_KEYS_OUT = ('version', 'gamma', 'gamut', 'black', 'clip_code', 'exposure', 'neutral', 'contrast', 'saturation',
-                  'scene_white', 'secondaries')
+GRADE_KEYS_OUT = ('version', 'gamma', 'gamut', 'black', 'flare', 'clip_code', 'exposure', 'neutral', 'contrast', 'saturation',
+                  'scene_white', 'secondaries', 'exposure_hold', 'light_change')
+
+# --- night / low-key intent ------------------------------------------------------------------------------------------
+# A take is low-key BY INTENT when the camera says the operator had no light to spare and the picture says night: the
+# bright surfaces are dim in absolute terms (meter equation, L_DIM) or the gain is high at a slow shutter, AND the
+# picture is lamps / lit patches against a dark surround (point light sources). Such a take keeps the camera's
+# exposure; only takes of one light environment are normalised towards their common night key, a bright outlier by a
+# share of its distance (it was exposed like dusk), a dark one by less (lifting night footage lifts its noise). The
+# daylight placement of the old solve is kept as an OFFER ("lift it"), never applied.
+NIGHT_L = 12.0          # cd/m2: bright surfaces (95th percentile) below this are a night / lamp-lit scene ...
+NIGHT_GAIN_DB = 18.0    # ... or the gain at least this (ISO ~5000 on the FX3A) at a shutter no faster than 1/(1.5 fps)
+NIGHT_SURROUND = 0.25   # ... with a dark surround: the median scene luminance at most this share of mid grey (2 stops under)
+NIGHT_POINTS = 3.0      # ... and point light sources: the 99.5th percentile at least this many stops above the median
+NIGHT_KEY_RANGE = (0.14, 0.26)   # display Y' of the environment's night key (median of its low-key takes' medians) ...
+NIGHT_KEY_PER_STOP = (0.04, 0.36)   # ... whose upper end rises by this per stop of the environment's bright-surface
+                        # luminance above 1 cd/m2, up to this (a lamp-lit room at 3-10 cd/m2 is lighter than a street)
+NIGHT_DEAD = 0.25       # stops: a take this close to the key keeps the camera's exposure exactly
+NIGHT_DOWN = 0.65       # share of the distance a take brighter than the key is brought down (a hand grade of such takes: 0.57-0.77)
+NIGHT_UP = 0.35         # share of the distance a take darker than the key is lifted ...
+NIGHT_LIFT_MAX = ((6400, 0.6), (25600, 0.45), (10 ** 9, 0.3))   # ... at most this many stops by ISO (noise)
+NIGHT_P1 = 0.035        # display Y' the darkest 1 % of a low-key take should not exceed (hand practice: 1-4 %)
+NIGHT_FLARE_CAP = 0.012     # largest hue-preserving flare for it (scene-linear, in front of the exposure)
+NIGHT_TRUE_BLACK = NIGHT_POINTS   # a low-key take without light sources in frame (nothing NIGHT_POINTS stops above its
+                            # median: a pale floor seen from above) has no true black either: its blacks are left alone
+ENV_DIST = 0.45         # log2 chroma: two takes (or two parts of one take) whose bright surfaces differ by more than this
+                        # are in different light (warm lamps against cool-white LED: about 0.9; content of one light,
+                        # e.g. a sky-lit view against lamp-lit paving under the same lamps: up to 0.3)
+ENV_MIN_SHARE = 0.15    # a light change inside a take needs at least this share of the take on each side
+ENV_TOL = 0.20          # log2 chroma: a frame within this of a side's median belongs to it (the rest is the cross-fade)
 
 
 def r(x, n=4):
@@ -147,6 +175,15 @@ def load_frames(frames_dir, n_frames):
     raw = subprocess.run(cmd, capture_output=True).stdout
     n = len(raw) // (W * H * 3)
     return np.frombuffer(raw[:n * W * H * 3], np.uint8).reshape(n, H, W, 3), [i * step for i in range(n)]
+
+
+def iso_of(cset):
+    """The ISO of a camera setting: Sony's 16-bit field saturates at 65535 above ISO 51200; then from the gain
+    (ingest/probe.py iso_from_gain: ISO 640 at 0 dB in S-Log3 on the FX3 family)."""
+    iso = cset.get('iso')
+    if iso and iso >= 65535 and cset.get('gain_db') is not None:
+        return int(round(640.0 * 10 ** (float(cset['gain_db']) / 20.0)))
+    return iso
 
 
 def ev100(cset, f_number=None):
@@ -238,13 +275,25 @@ def measure_clip(rec, faces, samples_dir=None, squeeze=None):
                         face_code=(np.concatenate(fcode) if fcode else np.zeros((0, 3), np.uint8)),
                         face_frame=np.array(fframe, int), face_size=np.array(fsize))
     cset = rec['camera_settings_at_start']
+    # the moment each sampled frame shows, and the exposure hold there (the solve measures a held take as it will be seen)
+    ft = rec.get('frame_times') if rec.get('frame_times_basis') == 'frame' else None
+    times = [float(ft[i]) if ft and i < len(ft) else float(i) * float(rec.get('frame_step_s') or 1.0) for i in idx]
+    hold = rec.get('exposure_hold')
+    try:
+        import exposurehold
+        hold_e = [round(float(exposurehold.e_at(hold, t)), 4) for t in times] if exposurehold.is_active(hold) else None
+    except ImportError:
+        hold_e = None
     return {
         'clip': rec['clip'], 'gamut': gamut, 'samples_path': spath, 'squeeze': sq, 'columns': [x0c, x1c], 'frames': idx, 'n_frames': len(idx),
         'veil_frames': [r(v, 5) for v in veils], 'veil': r(np.median(veils), 5),
         'min_p05': r(np.median(p05), 5), 'median_lin': r(np.median(med), 5),
         'clip_code_measured': r(clip_code), 'clip_plateau_share': r(plateau, 6),
         'face_pixels': int(sum(len(c) for c in fcode)), 'face_frames': len(set(fframe)),
-        'ev100': r(ev100(cset), 3), 'iso': cset.get('iso'), 'shutter': cset.get('shutter'), 'shutter_s': cset.get('shutter_s'),
+        'ev100': r(ev100(dict(cset, iso=iso_of(cset))), 3), 'iso': iso_of(cset), 'shutter': cset.get('shutter'), 'shutter_s': cset.get('shutter_s'),
+        'gain_db': cset.get('gain_db'), 'wb_mode': cset.get('wb_mode'), 'wb_kelvin': cset.get('wb_kelvin'), 'camera': rec.get('camera_model'),
+        'fps': rec.get('fps'), 'frame_times': [round(t, 3) for t in times], 'hold_e': hold_e, 'exposure_hold': hold if hold_e else None,
+        'gain_db_range': rec.get('gain_db_range'), 'iso_range': rec.get('iso_range'),
         'f_number': cset.get('f_number'), 'lens_data': bool(rec.get('lens_reports_aperture')),
         'awb': cset.get('awb_mode'), 'wb_preset_code': cset.get('wb_preset_code'),
         'settings_changed': rec.get('camera_settings_changed_during_clip', []),
@@ -422,6 +471,13 @@ class Clip:
         self.frames = list(z['frame'])
         self.code = self.code_u8.reshape(-1, 3).astype(np.float64) / 255.0
         self.frame_of = np.repeat(np.array(self.frames), self.code_u8.shape[1])
+        self.raw_max = self.code.max(-1)               # sensor clip is judged on the camera's own codes
+        if st.get('hold_e') and len(st['hold_e']) == len(self.frames):
+            # a held take is measured as it will be seen: each sampled frame through its exposure hold (a gain in
+            # scene-linear light, applied on the camera code like the exporter's nodes do through the grade)
+            e = np.repeat(np.asarray(st['hold_e'], float), self.code_u8.shape[1])[:, None]
+            self.code = np.clip(cs.linear_to_slog3(cs.slog3_to_linear(self.code) * 2.0 ** e), 0.0, 1.0)
+        self.offers = {}
         self.face = z['face_code'].astype(np.float64) / 255.0
         self.face_frame = z['face_frame']
         self.face_size = z['face_size']
@@ -440,6 +496,16 @@ class Clip:
 
     def flag(self, topic, text):
         self.flags[topic] = text
+
+    def restrict(self, frames):
+        """Keep only the samples of these cached frames (one light environment of a take that moves between two)."""
+        keep = np.isin(self.frame_of, list(frames))
+        self.code, self.frame_of, self.raw_max = self.code[keep], self.frame_of[keep], self.raw_max[keep]
+        self.frames = [f for f in self.frames if f in set(frames)]
+        n = len(self.code)
+        self.sub = np.sort(np.random.default_rng(1).choice(n, min(n, 24000), replace=False))
+        lum = cs.slog3_to_linear(self.code) @ cs.rgb_to_xyz_matrix(cs.PRIMARIES[self.st['gamut']])[1]
+        self.dark = np.sort(np.argsort(lum)[:max(200, int(DARK_EVAL * n))])
 
     def note(self, param, value, rule, conf, **meas):
         self.ev[param] = {'value': value, 'rule': rule, 'confidence': r(conf, 2), 'measured': meas}
@@ -485,7 +551,7 @@ def scene_stops(c, g=None):
     gg = dict(c.g if g is None else g, exposure=0.0, neutral=[0.0, 0.0], saturation=1.0)
     work = cs.camera_to_working(c.code, gg['gamut'], gg['black'])
     lum = np.maximum(work @ cs.LUMA_WORK, 1e-6)
-    return np.log2(lum / 0.18), c.code.max(-1) >= cs.DEFAULT_GRADE['clip_code'] - 0.01
+    return np.log2(lum / 0.18), c.raw_max >= c.g.get('clip_code', cs.DEFAULT_GRADE['clip_code']) - 0.01
 
 
 def own_exposure(c, sel=None):
@@ -556,7 +622,8 @@ def lighting_groups(clips):
             # a long pause matters for daylight (the sun moves) or when the bright surfaces changed; a lamp-lit room with
             # unchanged luminance is the same light after any pause
             daylight = min(c.l_key, pc.l_key) >= L_DIM
-            new = ((t - pend).total_seconds() > GROUP_GAP_S and (daylight or dl > GROUP_GAP_DL)) or dl > GROUP_DL
+            new = ((t - pend).total_seconds() > GROUP_GAP_S and (daylight or dl > GROUP_GAP_DL)) or dl > GROUP_DL \
+                or getattr(c, 'env', None) != getattr(pc, 'env', None)
         if new:
             groups.append([])
         groups[-1].append(c)
@@ -709,6 +776,226 @@ def solve_exposure(group, report):
 
 
 # =====================================================================================================================
+# 3b. light environments and the night (low-key) intent
+
+
+def frame_chroma(c):
+    """Per cached frame: (frame, log2 R/G, log2 B/G) of its bright near-neutral-ish surfaces (the brightest 30 % of the
+    unclipped pixels, after veil removal): what the light makes of the scene's lit surfaces."""
+    work = cs.camera_to_working(c.code, c.st['gamut'], c.g['black'])
+    lum = work @ cs.LUMA_WORK
+    ok = (c.raw_max < c.g.get('clip_code', 0.875) - 0.03) & (work.min(-1) > 1e-4)
+    out = []
+    for f in c.frames:
+        m = ok & (c.frame_of == f)
+        if m.sum() < 60:
+            continue
+        m &= lum >= np.percentile(lum[m], 70)
+        px = work[m]
+        out.append((f, float(np.median(np.log2(px[:, 0] / px[:, 1]))), float(np.median(np.log2(px[:, 2] / px[:, 1])))))
+    return out
+
+
+def split_light(c):
+    """A take that moves between two lights (a pan from a lamp-lit room to the city through a window): the contiguous
+    split of its frames' chroma with the largest distance between the two sides' medians, when that distance exceeds
+    ENV_DIST and each side holds ENV_MIN_SHARE of the take. Returns (frames A, frames B, t_fade_start, t_fade_end) or None."""
+    fc = frame_chroma(c)
+    n = len(fc)
+    if n < 6:
+        return None
+    a = np.array([[x[1], x[2]] for x in fc])
+    best = None
+    for k in range(max(2, int(math.ceil(ENV_MIN_SHARE * n))), n - max(2, int(math.ceil(ENV_MIN_SHARE * n))) + 1):
+        d = float(np.hypot(*(np.median(a[:k], 0) - np.median(a[k:], 0))))
+        if best is None or d > best[0]:
+            best = (d, k)
+    if best is None or best[0] <= ENV_DIST:
+        return None
+    k = best[1]
+    ma, mb = np.median(a[:k], 0), np.median(a[k:], 0)
+    ina = np.hypot(*(a - ma).T) <= ENV_TOL
+    inb = np.hypot(*(a - mb).T) <= ENV_TOL
+    first_b = next((i for i in range(n) if inb[i] and all(inb[i:i + 2])), k)
+    last_a = max([i for i in range(first_b) if ina[i]] or [k - 1])
+    times = dict(zip(c.st['frames'], c.st.get('frame_times') or c.st['frames']))
+    fa = [fc[i][0] for i in range(last_a + 1) if ina[i]]
+    fb = [fc[i][0] for i in range(first_b, n) if inb[i]]
+    if len(fa) < 2 or len(fb) < 2:
+        return None
+    return fa, fb, float(times[fc[last_a][0]]), float(times[fc[first_b][0]]), [r(v, 3) for v in ma], [r(v, 3) for v in mb]
+
+
+def light_environments(shoot):
+    """Takes in one light: the same camera white-balance setting (mode, and the preset's Kelvin), bright surfaces of
+    the same chromaticity (within ENV_DIST of the environment's median) and, in daylight, no long pause (lamps do not
+    move; the sun does). A take joins the closest environment that fits, so a short excursion into another light (or
+    the second part of a take) does not split the ones around it. One neutral per environment (solve_wb), one night
+    key (solve_night); the steady white balance matches takes only inside one (wbsteady, via the evidence)."""
+    envs = []
+    for c in shoot:
+        mode = str(c.st.get('wb_mode') or c.st.get('awb') or '').lower()
+        key = ('auto',) if mode.startswith('auto') else (mode, c.st.get('wb_kelvin'), c.st.get('wb_preset_code'))
+        fc = frame_chroma(c)
+        ch = np.median(np.array([[x[1], x[2]] for x in fc]), 0) if fc else None
+        c.light = None if ch is None else [r(v, 3) for v in ch]
+        t = datetime.datetime.fromisoformat(c.st['start'].replace('Z', '+00:00'))
+        best = None
+        for e in envs:
+            if e['key'] != key:
+                continue
+            gap = (t - e['end']).total_seconds()
+            if gap > GROUP_GAP_S and max(c.l_key, e['l_key']) >= L_DIM:
+                continue
+            cent = np.median(np.array(e['ch']), 0) if e['ch'] else None
+            d = float(np.hypot(*(ch - cent))) if ch is not None and cent is not None else 0.0
+            if d <= ENV_DIST and (best is None or d < best[0]):
+                best = (d, e)
+        if best is None:
+            envs.append({'key': key, 'clips': [], 'ch': [], 'end': t, 'l_key': c.l_key})
+            e = envs[-1]
+        else:
+            e = best[1]
+        e['clips'].append(c)
+        if ch is not None:
+            e['ch'].append(ch)
+        e['end'] = max(e['end'], t + datetime.timedelta(seconds=float(c.st['duration_s'])))
+        e['l_key'] = max(e['l_key'], c.l_key)
+    return [e['clips'] for e in envs]
+
+
+def display_median(c, e, sel=None):
+    g = dict(c.g, exposure=float(e), neutral=[0.0, 0.0], saturation=1.0)
+    return float(np.median(luma(c.stages(g, sel=c.sub if sel is None else sel)['code'])))
+
+
+def night_facts(c):
+    """What says night: the absolute luminance of the bright surfaces, the gain at the shutter, the surround and the
+    point light sources (scene-linear, at the camera's exposure, held)."""
+    stops, clipped = scene_stops(c, dict(c.g, black=[0.0, 0.0, 0.0]))
+    med = float(np.median(stops))
+    pts = float(np.percentile(stops, 99.5)) - med
+    fps = float(c.st.get('fps') or 24.0)
+    sh = shutter_seconds(c.st) or 0.0
+    gain = c.st.get('gain_db')
+    exhausted = gain is not None and gain >= NIGHT_GAIN_DB and sh >= 1.0 / (1.5 * fps) - 1e-9
+    dim = c.l_key < NIGHT_L
+    low = bool(dim or (exhausted and pts >= NIGHT_POINTS and med <= math.log2(NIGHT_SURROUND)))
+    return {'low_key': low, 'bright_surfaces_cd_m2': r(c.l_key, 3), 'gain_db': gain, 'shutter_s': r(sh, 5),
+            'exposure_exhausted': exhausted, 'median_stops': r(med, 2), 'points_stops_above_median': r(pts, 2),
+            'clipped_share': r(float(clipped.mean()), 5)}
+
+
+def lift_max(iso):
+    for lim, v in NIGHT_LIFT_MAX:
+        if (iso or 0) <= lim:
+            return v
+    return NIGHT_LIFT_MAX[-1][1]
+
+
+def solve_night(env, report):
+    """Rule (night intent): a low-key take keeps the camera's exposure; within its light environment it is moved
+    towards the environment's night key only by a share of its distance (NIGHT_DOWN / NIGHT_UP, NIGHT_DEAD, lift limit
+    by ISO). What the old solve would have done is kept as the offer 'lift' (creative, never applied)."""
+    low = []
+    for c in env:
+        c.night = night_facts(c)
+        c.low_key = c.night['low_key']
+        if c.low_key:
+            low.append(c)
+    if not low:
+        return
+    meds = {c.id: display_median(c, 0.0) for c in low}
+    lum = float(np.median([c.l_key for c in low]))
+    hi = float(np.clip(NIGHT_KEY_RANGE[1] + NIGHT_KEY_PER_STOP[0] * math.log2(max(lum, 1e-3)), NIGHT_KEY_RANGE[1], NIGHT_KEY_PER_STOP[1]))
+    key = float(np.clip(np.median(list(meds.values())), NIGHT_KEY_RANGE[0], hi))
+    for c in low:
+        lo, hi = -3.0, 3.0
+        if display_median(c, lo) > key:
+            d = lo
+        elif display_median(c, hi) < key:
+            d = hi
+        else:
+            for _ in range(14):
+                mid = 0.5 * (lo + hi)
+                if display_median(c, mid) < key:
+                    lo = mid
+                else:
+                    hi = mid
+            d = 0.5 * (lo + hi)
+        if abs(d) < NIGHT_DEAD:
+            e = 0.0
+        elif d < 0:
+            e = NIGHT_DOWN * d
+        else:
+            e = min(NIGHT_UP * d, lift_max(c.st.get('iso')))
+        old = c.g['exposure']
+        if old > e + 0.1:
+            c.offers['lift'] = {'exposure': r(old, 2), 'stops': r(old - e, 2),
+                                'words': 'Brighter, towards how the eye adapts (the night opens up; the noise rises with it).'}
+        c.g['exposure'] = float(e)
+        c.note('exposure', r(e, 3), 'night intent: the camera\'s exposure kept; %+.2f st towards the environment\'s night key '
+               '(display %.0f %%; this take %.0f %% at the camera\'s exposure, %+.2f st away)' % (e, key * 100, meds[c.id] * 100, d),
+               0.75, night=c.night, night_key=r(key, 3), distance_stops=r(d, 3), daylight_solve=r(old, 3))
+    report.append('  night intent (%s): key %.0f %% for %s' % (' '.join(c.id for c in env), key * 100,
+                  ', '.join('%s %+.2f' % (c.id, c.g['exposure']) for c in low)))
+
+
+def solve_night_black(c):
+    """Rule (h): a low-key take's black is a hue-preserving flare (never per-channel) that puts the darkest 1 % of its
+    darkest frame at NIGHT_P1 on screen, at most NIGHT_FLARE_CAP; none when the frame has no true black (its darkest
+    1 % within NIGHT_TRUE_BLACK stops of its median) or is already dark enough."""
+    c.g['black'] = [0.0, 0.0, 0.0]
+    stops, _ = scene_stops(c, dict(c.g, black=[0.0, 0.0, 0.0]))
+    span = float(np.percentile(stops, 99.5) - np.median(stops))      # light sources in frame
+    lum = cs.slog3_to_linear(c.code) @ cs.rgb_to_xyz_matrix(cs.PRIMARIES[c.st['gamut']])[1]
+    sel = []
+    for f in c.frames:
+        m = np.flatnonzero(c.frame_of == f)
+        if len(m) >= 100:
+            sel.append(m[np.argsort(lum[m])[:max(10, len(m) // 20)]])    # the darkest 5 % of each frame
+
+    def p1(fl):
+        g = dict(c.g, flare=float(fl))
+        # the darkest 1 % of a frame = the 20th percentile of its darkest 5 %
+        return min(float(np.percentile(luma(c.stages(g, sel=s)['code']), 20)) for s in sel) if sel else 0.0
+    before = p1(0.0)
+    f = 0.0
+    if span >= NIGHT_TRUE_BLACK and before > NIGHT_P1:
+        lo, hi = 0.0, NIGHT_FLARE_CAP
+        if p1(hi) > NIGHT_P1:
+            f = hi
+        else:
+            for _ in range(12):
+                mid = 0.5 * (lo + hi)
+                if p1(mid) > NIGHT_P1:
+                    lo = mid
+                else:
+                    hi = mid
+            f = hi
+    c.g['flare'] = float(f)
+    c.note('black', 0.0, 'night intent: hue-preserving flare %.4f (never per-channel black) so the darkest 1 %% of the darkest '
+           'frame sits at or below %.1f %%%s' % (f, NIGHT_P1 * 100, '' if span >= NIGHT_TRUE_BLACK else '; no light source and no true black in frame: left alone'),
+           0.7, flare=r(f, 5), display_p1_before=r(before, 4), display_p1_after=r(p1(f), 4), lights_above_median_stops=r(span, 2))
+
+
+def camera_clip_codes(clips, report):
+    """Rule (f): sensor clip is a property of the camera (and its gamma): the median of the levels measured on the clips
+    of one camera that clip (a plateau at the top) is used for its clips that do not, instead of the a6500's 0.875."""
+    by = {}
+    for c in clips:
+        if c.st.get('clip_code_measured'):
+            by.setdefault(c.st.get('camera') or '?', []).append(float(c.st['clip_code_measured']))
+    for cam, v in sorted(by.items()):
+        report.append('  sensor clip %s: %.3f (median of %d clips that clip)' % (cam, float(np.median(v)), len(v)))
+    for c in clips:
+        v = by.get(c.st.get('camera') or '?')
+        if 'clip_code' not in c.g and v:
+            c.g['clip_code'] = float(np.clip(np.median(v), 0.84, 0.92))
+            c.clip_code_from = 'camera'
+
+
+# =====================================================================================================================
 # 4. white balance
 
 
@@ -721,7 +1008,7 @@ def neutral_estimate(c, prior=(0.0, 0.0)):
     work = cs.camera_to_working(c.code, g['gamut'], g['black']) * 2.0 ** g['exposure']
     lum = work @ cs.LUMA_WORK
     stops = np.log2(np.maximum(lum, 1e-6) / 0.18)
-    ok = (stops > -1.0) & (stops < 3.2) & (c.code.max(-1) < c.g.get('clip_code', 0.875) - 0.03) & (work.min(-1) > 1e-4)
+    ok = (stops > -1.0) & (stops < 3.2) & (c.raw_max < c.g.get('clip_code', 0.875) - 0.03) & (work.min(-1) > 1e-4)
     if ok.sum() < 300:
         return None
     px = work[ok]
@@ -768,10 +1055,10 @@ def solve_wb(shoot, report):
     wrong for one of them."""
     parts = {}
     for c in shoot:
-        parts.setdefault((c.st['awb'], c.st['wb_preset_code']), []).append(c)
+        parts.setdefault(getattr(c, 'env', None) or (c.st['awb'], c.st['wb_preset_code']), []).append(c)
     for key, part in parts.items():
         if len(parts) > 1:
-            report.append('  WB setting %s / preset %s: %s' % (key[0], key[1], ' '.join(c.id for c in part)))
+            report.append('  light environment %s (WB %s): %s' % (key, part[0].st['awb'], ' '.join(c.id for c in part)))
         solve_wb_part(part, report)
 
 
@@ -1218,6 +1505,8 @@ def solve(stats, sessions, edls=None, out=None):
     clips = {k: Clip(v) for k, v in stats.items()}
     t_load = time.time() - t0
     report = []
+    camera_clip_codes(list(clips.values()), report)
+    virtual = {}
     shoots = []
     for si, members in enumerate(sessions):
         shoot = [clips[m] for m in members if m in clips]
@@ -1225,10 +1514,32 @@ def solve(stats, sessions, edls=None, out=None):
             continue
         shoots.append(shoot)
         report.append('shoot %d (%s..%s), %d clips' % (si + 1, members[0], members[-1], len(shoot)))
-        for c in shoot:
+        for c in list(shoot):
             c.shoot = si + 1
             solve_black(c)
+            sp = split_light(c)
+            if sp:
+                # the second light of the take is solved like a take of its own and handed to the export as a cross-fade
+                fa, fb, ta, tb, ma, mb = sp
+                v = Clip(dict(c.st, clip=c.id + '~2', start=(datetime.datetime.fromisoformat(c.st['start'].replace('Z', '+00:00'))
+                                                             + datetime.timedelta(seconds=tb)).isoformat()))
+                v.restrict(fb)
+                c.restrict(fa)
+                v.shoot, v.base, v.fade = si + 1, c, (ta, tb)
+                solve_black(v)
+                shoot.insert(shoot.index(c) + 1, v)
+                virtual[v.id] = v
+                report.append(' %s moves between two lights: chroma %s -> %s, cross-fade %.1f-%.1f s' % (c.id, ma, mb, ta, tb))
             solve_own(c)
+        for v in shoot:
+            if v.id in virtual:
+                solve_own(v)
+        envs = light_environments(shoot)
+        for ei, env in enumerate(envs):
+            for c in env:
+                c.env = '%d.%d' % (si + 1, ei + 1)
+            report.append(' light environment %d.%d: %s (bright surfaces log2 R/G, B/G %s)' % (
+                si + 1, ei + 1, ' '.join(c.id for c in env), ' '.join(str(c.light) for c in env[:3])))
         groups = lighting_groups(shoot)
         for gi, grp in enumerate(groups):
             report.append(' lighting group %d: %s (key luminance %s cd/m2)' % (
@@ -1236,21 +1547,48 @@ def solve(stats, sessions, edls=None, out=None):
             for c in grp:
                 c.group = '%d.%d' % (si + 1, gi + 1)
             solve_exposure(grp, report)
+        for env in envs:
+            solve_night(env, report)
         solve_wb(shoot, report)
         for grp in groups:
             solve_white(grp, report)
-            solve_blacks(grp, report)
+            day = [c for c in grp if not getattr(c, 'low_key', False)]
+            if day:
+                solve_blacks(day, report)
+            for c in grp:
+                if getattr(c, 'low_key', False):
+                    solve_night_black(c)
         solve_saturation(shoot, report)
         solve_skin(shoot, report)
         for grp in groups:
-            solve_blacks(grp, report, 'FINAL, after the skin step')   # exposure / balance may have moved
+            day = [c for c in grp if not getattr(c, 'low_key', False)]
+            if day:
+                solve_blacks(day, report, 'FINAL, after the skin step')   # exposure / balance may have moved
+            for c in grp:
+                if getattr(c, 'low_key', False):
+                    solve_night_black(c)
             solve_white(grp, report, 'FINAL, after the skin step')
     extra = solve_segments(clips, edls, out, report) if edls else {}
     grades, evidence, flags, topics = {}, {}, {}, {}
+    offers = {}
+    for cid, c in sorted(clips.items()):
+        if c.st.get('exposure_hold'):
+            c.g['exposure_hold'] = c.st['exposure_hold']
+        if c.offers:
+            offers[cid] = c.offers
+    for vid, v in virtual.items():
+        c = v.base
+        after = {k: final_grade(v.g)[k] for k in ('exposure', 'neutral', 'black', 'flare', 'scene_white', 'saturation') if k in final_grade(v.g)}
+        c.g['light_change'] = {'v': 1, 'on': True, 'fade': [r(v.fade[0], 3), r(v.fade[1], 3)], 'after': after}
+        c.ev['light_change'] = {'value': c.g['light_change'], 'rule': 'the take moves into another light: its second part solved as a '
+                                'take of its own (environment %s), cross-faded' % getattr(v, 'env', '?'), 'evidence': v.ev}
+        if v.offers:
+            offers.setdefault(c.id, {})['after the light change'] = v.offers
     for cid, c in sorted(clips.items()):
         grades[cid] = final_grade(c.g)
-        evidence[cid] = dict(c.ev, shoot=c.shoot, lighting_group=c.group, camera={k: c.st[k] for k in (
-            'iso', 'shutter', 'f_number', 'ev100', 'awb', 'lens_data')})
+        evidence[cid] = dict(c.ev, shoot=c.shoot, lighting_group=c.group, environment=getattr(c, 'env', None),
+                             low_key=getattr(c, 'low_key', None), camera={k: c.st.get(k) for k in (
+            'iso', 'shutter', 'f_number', 'ev100', 'awb', 'lens_data', 'gain_db', 'wb_kelvin')})
         flags[cid] = [c.flags[k] for k in sorted(c.flags)]
         topics[cid] = sorted(c.flags)
     for gid, (c, g, why, name, n) in extra.items():
@@ -1259,7 +1597,8 @@ def solve(stats, sessions, edls=None, out=None):
         flags[gid] = [c.flags[k] for k in sorted(c.flags)]
         topics[gid] = sorted(c.flags)
     dt = time.time() - t0
-    solve.last = {'evidence': evidence, 'flags': flags, 'flag_topics': topics, 'timing_s': {'load_samples': r(t_load, 2), 'solve_total': r(dt, 2)}}
+    solve.last = {'evidence': evidence, 'flags': flags, 'flag_topics': topics, 'offers': offers,
+                  'timing_s': {'load_samples': r(t_load, 2), 'solve_total': r(dt, 2)}}
     return grades, report
 
 

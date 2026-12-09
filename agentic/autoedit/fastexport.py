@@ -67,6 +67,8 @@ Command line (for people and checks):
   fastexport.py export SRC OUT --grade G.json [--look L] [--strength S] [--wb WB.json] [--engine E] [--ss T --t D]
                 [--quality Q] [--best-encode] [--work DIR] [--speed-book P] [--no-record]
                 [--size WxH] [--bitrate BPS] [--aac BPS] [--no-cache] [--cache-dir D] [--prerender] [--size-only]
+                [--denoise D] [--iso N] [--squeeze SQ] [--canvas WxH] [--steady T.json] [--stab S] [--no-headroom]
+                [--no-hold] [--split-min S] [--cache-gb G] [--no-verify]
   fastexport.py estimate --duration S [--src SRC | --format "3840x2160 hevc yuv422p10le"] [--look L] [--engine E]
 """
 import copy
@@ -193,15 +195,19 @@ def parse_graph(graph):
         cfg['kelvin'] = kel
     m = re.search(r"lutrgb=r='min\(max\(val/maxval-" + F + r",0\)/" + F, graph)
     if m:
-        g = re.search(r'gblur=sigma=' + F + r':steps=(\d+),colorchannelmixer=rr=' + F + ':gg=' + F + ':bb=' + F, graph)
+        g = re.search(r'gblur=sigma=' + F + r':steps=(\d+)(?::sigmaV=' + F + r')?,colorchannelmixer=rr=' + F + ':gg=' + F + ':bb=' + F, graph)
         o = re.search(r'blend=all_mode=screen:all_opacity=' + F, graph)
         if not (g and o):
             return None
         cfg['glow'] = {'threshold': float(m.group(1)), 'sigma': float(g.group(1)), 'steps': int(g.group(2)),
-                       'tint': [float(g.group(i)) for i in (3, 4, 5)], 'amount': float(o.group(1))}
-    m = re.search(r'noise=c0s=(\d+):c0f=t(,gblur=sigma=' + F + ')?,', graph)
+                       'tint': [float(g.group(i)) for i in (4, 5, 6)], 'amount': float(o.group(1))}
+        if g.group(3):
+            cfg['glow']['sigmaV'] = float(g.group(3))
+    m = re.search(r'noise=c0s=(\d+):c0f=t(,gblur=sigma=' + F + '(?::sigmaV=' + F + ')?)?,', graph)
     if m:
         cfg['grain'] = {'strength': float(m.group(1)), 'sigma': float(m.group(3)) if m.group(3) else 0.0}
+        if m.group(4):
+            cfg['grain']['sigmaV'] = float(m.group(4))
     elif 'noise=' in graph:
         return None                     # render.py's own fine grain (allf=t on 10-bit video) is not in the kernels
     m = re.search(r"lutrgb=r='max\(val,(\d+)\)':g='max\(val,(\d+)\)':b='max\(val,(\d+)\)'", graph)
@@ -332,6 +338,20 @@ class Plan:
 
 
 def _weights(wb, nn, ss, fps, nfr):
+    if wb.get('w') is not None:
+        # node weights over source time (exposurehold.grade_track: an exposure hold and a light change together),
+        # linear between `times`, one row per output frame as the sendcmd file has it
+        t = np.asarray(wb['times'], float)
+        w = np.asarray(wb['w'], float)
+        if w.shape != (len(t), nn):
+            raise ExportError('white-balance weights over time: need %d rows of %d' % (len(t), nn))
+        out = []
+        for n in range(nfr + 2):
+            x = ss + n / float(fps)
+            row = [float(np.interp(x, t, w[:, k])) for k in range(nn)]
+            sm = sum(row) or 1.0
+            out.append([float('%.5f' % (v / sm)) for v in row])
+        return out
     if wb.get('weights') is not None:
         ws = [list(map(float, w)) for w in wb['weights']]
         if len(ws) < nfr or any(len(w) != nn for w in ws):
@@ -451,6 +471,11 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p._grade_spec = (copy.deepcopy(grade), look, look_strength, head, gid0)
     _, g, lk = R.effective_grade({gid0: copy.deepcopy(grade)}, {'clip': gid0}, look, look_strength, 2.4)
     p.look = lk
+    if wb is None and o.get('hold', True) is not False and isinstance(grade, dict):
+        # the take's exposure hold / light change (grade.py, exposurehold.py): the per-frame grade track, like a white
+        # balance track; an explicit wb track wins
+        import exposurehold
+        wb = exposurehold.grade_track(grade)
     nodes = (wb or {}).get('nodes') or []
     if len(nodes) > MAX_NODES:
         raise ExportError('at most %d white-balance nodes' % MAX_NODES)
@@ -459,6 +484,12 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.node_grades = [dict(copy.deepcopy(grade), **n) for n in nodes] if len(nodes) > 1 else [dict(copy.deepcopy(grade), **(nodes[0] if nodes else {}))]
     look_mod = cs.load_look_module()
     p.snippet = look_mod.filtergraph(lk, cw, ch) if lk is not None else ''
+    # [nightpipe] spatial effects are round on the screen: when the canvas is shown at another aspect (a squeezed take
+    # de-squeezed by the deliverable's size, 3840x2160 -> 3840x1350), the blurs are anisotropic on the canvas
+    szo = o.get('size')
+    p.pixel_aspect = (float(szo[0]) / float(szo[1])) / (float(cw) / float(ch)) if szo else 1.0
+    if abs(p.pixel_aspect - 1.0) > 0.01:
+        p.snippet = aspect_blurs(p.snippet, p.pixel_aspect)
     # [denoise] the Metal engine denoises in its own pass (decided below, once the engine is known); the ffmpeg chain
     # gets hqdn3d by iso only when the clip ends up on that engine
     damount = denoise_amount(o.get('denoise', 'off'))
@@ -566,6 +597,19 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     if p.engine == 'metal' and cfg.get('glow') and glow_scale(p, cfg) == 1:
         p.kind = p.kind.replace('glow', 'glow(full)')
     p.estimate = estimate(p.duration_s, p.kind, info, p.engine, p.fast_encode, p.quality, p.wb_nodes, book=o.get('speed_book'))
+    # [nightpipe] the size before a run comes from the take itself: the speed book's bit rates are from other footage
+    # (the lab seeds from clean daylight; high-ISO night footage needs 2-3x the bits), so on the Metal engine a few short
+    # pieces of THIS take are encoded at the asked setting (estimate_size; remembered per film, so once per take and
+    # setting). size_probe False keeps the book's figure.
+    if o.get('size_probe', 'auto') is not False and p.engine == 'metal' and p.tool and not p.stab:
+        try:
+            sz = estimate_size(p, pieces=SIZE_PROBE_PIECES, piece_frames=SIZE_PROBE_FRAMES)
+            # an earlier export of exactly this piece is exact only to the encoder's own run-to-run spread (about 1 %)
+            spread = 0.02 * sz['bytes'] if sz['bytes_high'] - sz['bytes_low'] < 0.02 * sz['bytes'] else 0
+            p.estimate = dict(p.estimate, bytes=sz['bytes'], bytes_low=int(sz['bytes_low'] - spread), bytes_high=int(sz['bytes_high'] + spread),
+                              size_basis='this take: ' + sz['basis'], size_seconds=sz['seconds'])
+        except (ExportError, OSError, ValueError, subprocess.SubprocessError):
+            pass
     return p
 
 
@@ -599,6 +643,15 @@ def _ffmpeg_graph(p, luts, work):
         # [deliver] a smaller deliverable on this chain too: scaled in the same pass (no full-size file in between)
         chain += ',scale=%d:%d:flags=lanczos' % tuple(p.out_size)
     return '[0:v]%s,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' % chain
+
+
+def aspect_blurs(snippet, aspect):
+    """Every gblur of a look graph made round on a screen whose pixels are `aspect` times as wide as tall: horizontal
+    sigma / aspect, vertical sigma kept (ffmpeg gblur sigmaV; the Metal kernels read both)."""
+    def one(m):
+        sig = float(m.group(1))
+        return 'gblur=sigma=%.3f%s:sigmaV=%.2f' % (sig / aspect, m.group(2) or '', sig)
+    return re.sub(r'gblur=sigma=([0-9.]+)(:steps=\d+)?(?!:sigmaV)', one, snippet)
 
 
 GLOW_MIN_SIGMA = 12.0    # the reduced-resolution glow stays within tolerance while its blur is at least this wide
@@ -1173,6 +1226,7 @@ def prerender(p, progress=None, cancel=None, workers=2, pause=None):
 # pre-render cache: the same question again is instant, and real exports record their actual size against the
 # estimate so later estimates of that film are corrected.
 SIZE_PIECES, SIZE_PIECE_FRAMES = 8, 72
+SIZE_PROBE_PIECES, SIZE_PROBE_FRAMES = 3, 24     # the quick probe behind every plan's size (about 1 s for 4K)
 
 
 def _size_key(p, base):
@@ -1875,6 +1929,18 @@ def main(argv=None):
     e.add_argument('--prerender', action='store_true', help='only fill the pre-render cache (low priority), no file')
     e.add_argument('--size-only', action='store_true', help='only estimate the file size (seconds), no file')
     e.add_argument('--quality-step', type=int, dest='quality_alias', help=argparse.SUPPRESS)
+    # parity with the Python API's options
+    e.add_argument('--denoise', help="off | auto | 'a little' | medium | strong | an amount 0.25..2")
+    e.add_argument('--iso', type=int, help='the take\'s ISO (for denoise auto; ingest derives it from the gain above 65535)')
+    e.add_argument('--squeeze', type=float, help='anamorphic squeeze of the take (e.g. 1.6): the full picture de-squeezed')
+    e.add_argument('--canvas', help='WxH: the frame the picture is placed in (a framing choice, e.g. 3840x1608)')
+    e.add_argument('--steady', help='a JSON file holding a steady white balance track (wbsteady), instead of the grade\'s own')
+    e.add_argument('--stab', help='a steadying track file (the chosen crop)')
+    e.add_argument('--no-headroom', action='store_true', help='no highlight headroom knee')
+    e.add_argument('--no-hold', action='store_true', help="ignore the grade's exposure hold / light change track")
+    e.add_argument('--split-min', type=float, help='seconds: longer pieces are split over the encoder sessions')
+    e.add_argument('--cache-gb', type=float, help='pre-render cache size limit')
+    e.add_argument('--no-verify', action='store_true', help='skip run()\'s own file checks')
     s = sub.add_parser('estimate')
     s.add_argument('--duration', type=float, required=True)
     s.add_argument('--src')
@@ -1904,6 +1970,22 @@ def main(argv=None):
         opts['bitrate'] = a.bitrate
     if a.aac:
         opts['audio'], opts['audio_bitrate'] = 'aac', a.aac
+    if a.denoise:
+        opts['denoise'] = a.denoise
+    for k in ('iso', 'squeeze', 'stab', 'split_min', 'cache_gb'):
+        if getattr(a, k) is not None:
+            opts[k] = getattr(a, k)
+    if a.canvas:
+        opts['canvas'] = tuple(int(v) for v in a.canvas.lower().split('x'))
+    if a.steady:
+        with open(a.steady) as f:
+            opts['steady'] = json.load(f)
+    if a.no_headroom:
+        opts['headroom'] = False
+    if a.no_hold:
+        opts['hold'] = False
+    if a.no_verify:
+        opts['verify'] = False
     p = plan_clip(a.src, grade, a.look, a.strength, wb, opts)
     if a.size_only:
         print(json.dumps(estimate_size(p)), flush=True)

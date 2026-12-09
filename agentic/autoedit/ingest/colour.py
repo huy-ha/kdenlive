@@ -72,6 +72,9 @@ def cache_record(c, root):
     s['gamma'] = ('%s/%s' % (lg.get('gamut'), lg.get('gamma'))) if lg.get('gamma') == 'S-Log3' else lg.get('gamma')
     s['awb_mode'] = {'auto': 'Automatic', 'preset': 'Preset', 'hold': 'Hold', 'one-push': 'One Push'}.get(s.get('wb_mode'), s.get('wb_mode'))
     fr = c.get('frames') or {}
+    rt = rtmd_record(c, root)
+    if rt and rt['iso'] and s.get('iso') and s['iso'] >= 65535:
+        s['iso'] = rt['iso_start']        # a library probed before the ISO was derived from the gain
     return {'clip': c['id'], 'file': os.path.basename(c['source']['path']), 'source_path': c['source']['path'],
             'frames_log_dir': os.path.join(root, fr.get('dir', '')), 'n_cached_frames': fr.get('count', 0),
             # the moment each cached frame shows (logframes.py picks by it); absent in caches made before
@@ -80,8 +83,35 @@ def cache_record(c, root):
             'height': c['facts']['video']['height'], 'creation_time_utc_container': c['facts'].get('creation_time_utc'),
             'camera_local_time': c['facts'].get('capture_local'), 'camera_model': c['facts'].get('camera', {}).get('model'),
             'camera_settings_at_start': s,
-            'camera_settings_changed_during_clip': (c.get('analysis', {}).get('rtmd') or {}).get('changed', []),
-            'lens_reports_aperture': s.get('f_number') is not None}
+            'camera_settings_changed_during_clip': rt['changed'] if rt else (c.get('analysis', {}).get('rtmd') or {}).get('changed', []),
+            'lens_reports_aperture': s.get('f_number') is not None,
+            # the camera's per-frame record: the exposure hold (exposurehold.py) and the ISO / white balance it really had
+            'exposure_hold': rt['hold'] if rt else None,
+            'gain_db_range': rt['gain'] if rt else None, 'iso_range': rt['iso'] if rt else None}
+
+
+def rtmd_record(c, root):
+    """The clip's rtmd series (ingest stage e) read back: real changes (nulls ignored), the exposure hold, the gain and
+    ISO ranges (ISO from the gain where the 16-bit field saturates). None without a series."""
+    r = (c.get('analysis') or {}).get('rtmd') or {}
+    p = os.path.join(root, r['path']) if r.get('path') else None
+    if not p or not os.path.exists(p):
+        return None
+    eh = _import('exposurehold')
+    if isinstance(eh, Exception):
+        return None
+    try:
+        d = json.load(open(p))
+        from . import probe
+        series = probe.fix_iso_series(eh.clean_series(d.get('series') or {}))
+        dur, fps = float(c['facts']['duration_s']), float(c['facts']['video']['fps'] or 0)
+        hold = eh.hold_track(series, d.get('packets') or 0, dur, fps) if fps > 0 and d.get('packets') else None
+        g = [v for _, v in series.get('gain_db') or []]
+        i = [v for _, v in series.get('iso') or []]
+        return {'changed': eh.changed_keys(series), 'hold': hold, 'gain': [min(g), max(g)] if g else None,
+                'iso': [min(i), max(i)] if i else None, 'iso_start': i[0] if i else None}
+    except Exception:          # noqa: BLE001 - a damaged record must not stop the grade
+        return None
 
 
 def write_cache_index(clips, root):
@@ -119,8 +149,14 @@ def solve_and_bake(stats, sessions, out_dir, size=33):
     sessions = [[c for c in s if c in stats] for s in sessions]
     sessions = [s for s in sessions if s]
     grades, report = g.solve(stats, sessions)
+    offers = (getattr(g.solve, 'last', None) or {}).get('offers') or {}
+    held = sorted(k for k, v in grades.items() if v.get('exposure_hold') or v.get('light_change'))
+    if held:
+        eh = _import('exposurehold')
+        if not isinstance(eh, Exception):
+            report = list(report) + ['exposure hold: ' + eh.sentence(len(held)) + ' (' + ', '.join(held) + ')']
     os.makedirs(os.path.join(out_dir, 'luts'), exist_ok=True)
-    json.dump({'grades': grades, 'sessions': sessions, 'report': report}, open(os.path.join(out_dir, 'grades.json'), 'w'), indent=1)
+    json.dump({'grades': grades, 'sessions': sessions, 'report': report, 'offers': offers}, open(os.path.join(out_dir, 'grades.json'), 'w'), indent=1)
     out = {}
     for cid, gr in grades.items():
         lut = None
@@ -129,6 +165,8 @@ def solve_and_bake(stats, sessions, out_dir, size=33):
             cs.write_cube(lut + '.part', cs.bake_lut(gr, size), size, title='%s base grade' % cid)
             os.replace(lut + '.part', lut)
         out[cid] = {'params': gr, 'lut': lut}
+        if offers.get(cid):
+            out[cid]['offers'] = offers[cid]      # creative offers ("lift it"), never applied
     return out, report
 
 

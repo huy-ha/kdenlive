@@ -110,6 +110,10 @@ def decode_rtmd(t):
         d['gain_db'] = int.from_bytes(t[0x810a], 'big') / 100.0
     if 0x810b in t:
         d['iso'] = int.from_bytes(t[0x810b], 'big')
+        if d['iso'] >= ISO_SATURATED and 'gain_db' in d:
+            # the field is 16 bits: above ISO 65535 it reads 65535. The gain is exact: ISO from it (iso_from_gain)
+            d['iso_field'] = d['iso']
+            d['iso'] = iso_from_gain(d['gain_db'])
     if 0x810d in t and t[0x810d]:
         d['wb_mode'] = AWB.get(t[0x810d][0], str(t[0x810d][0]))
     if 0x810e in t:
@@ -118,6 +122,50 @@ def decode_rtmd(t):
         g = int.from_bytes(t[0x3210][-4:], 'big')
         d['gamma'] = GAMMA.get(g, hex(g))
     return d
+
+
+ISO_SATURATED = 65535
+ISO_AT_0DB = 640.0      # Sony FX3 / FX3A / FX6 / a7S III in S-Log3: ISO = 640 x 10^(gain dB / 20) (8 dB 1600, 20 dB 6400,
+                        # 26 dB 12800, 32 dB 25600); a file's own unsaturated pairs override it (fix_iso_series)
+
+
+def iso_from_gain(gain_db, at_0db=ISO_AT_0DB):
+    return int(round(at_0db * 10 ** (float(gain_db) / 20.0)))
+
+
+def iso_base(pairs):
+    """ISO at 0 dB from (iso, gain_db) pairs that are not saturated (median), else the default."""
+    v = sorted(i / 10 ** (g / 20.0) for i, g in pairs if i and i < ISO_SATURATED and g is not None)
+    return v[len(v) // 2] if v else ISO_AT_0DB
+
+
+def fix_iso_series(series):
+    """In place: saturated ISO entries (65535) of an rtmd series (libraries made before decode_rtmd derived it) replaced
+    by the ISO derived from the gain, at every gain change inside a saturated stretch. Nulls are dropped."""
+    iso = [[f, v] for f, v in series.get('iso') or [] if v is not None]
+    gain = [[f, v] for f, v in series.get('gain_db') or [] if v is not None]
+    if not iso or not gain or not any(v >= ISO_SATURATED for _, v in iso):
+        return series
+    def at(s, p):
+        x = None
+        for f, v in s:
+            if f > p:
+                break
+            x = v
+        return x
+    # pairs written in the same packet only (the two tags can change a packet apart: pairing across that gap mixes
+    # neighbouring 1 dB steps)
+    gset = dict(gain)
+    base = iso_base([(v, gset[f]) for f, v in iso if f in gset])
+    out = []
+    for p in sorted(set(f for f, _ in iso) | set(f for f, _ in gain)):
+        v, g = at(iso, p), at(gain, p)
+        if v is not None and v >= ISO_SATURATED and g is not None:
+            v = iso_from_gain(g, base)
+        if v is not None and (not out or out[-1][1] != v):
+            out.append([p, v])
+    series['iso'] = out
+    return series
 
 
 def rtmd_stream_index(info):
@@ -149,15 +197,14 @@ def rtmd_series(ffmpeg_bin, path, stream_index, duration_s=600.0):
                 if len(pk) < PACKET:
                     break
                 d = decode_rtmd(klv_tags(pk))
+                # a tag absent from a packet holds its last value: the camera writes the settings in the first packet of
+                # each frame only (about 1 in 29); writing a null there made every setting look "changed during clip"
                 for key, v in d.items():
-                    if last.get(key, '__none__') != v:
+                    if v is not None and last.get(key, '__none__') != v:
                         series.setdefault(key, []).append([n, v])
                         last[key] = v
-                for key in list(last):
-                    if key not in d and last[key] is not None:
-                        series.setdefault(key, []).append([n, None])
-                        last[key] = None
                 n += 1
+        fix_iso_series(series)
         return n, series
     finally:
         try:

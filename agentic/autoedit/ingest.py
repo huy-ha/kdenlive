@@ -423,7 +423,7 @@ class Ingest:
                                'note': 'each entry is [frame_index, value]; a value holds until the next entry'}, fh)
                 os.replace(p + '.part', p)
                 return {'path': self.rel(p), 'packets': n,
-                        'changed': sorted(k for k, s in series.items() if len(s) > 1 and k != 'focus_raw')}
+                        'changed': sorted(k for k, s in series.items() if len([v for _, v in s if v is not None]) > 1 and k != 'focus_raw')}
             r = self.unit('probe', c, rt)
             if r:
                 c['analysis']['rtmd'] = r
@@ -567,6 +567,8 @@ class Ingest:
                 p = g['params']
                 c['grade'] = {'kind': 'technical-base', 'solver': self.lib['tools']['colour'].get('solver'), 'lut': self.rel(g['lut']),
                               'params': p}
+                if g.get('offers'):
+                    c['grade']['offers'] = g['offers']     # night intent: "lift it" is the artist's choice, never applied
                 self.emit('grade', clip=c['id'], lut=c['grade']['lut'], exposure=p.get('exposure'), neutral=p.get('neutral'),
                           notes=p.get('notes', []))
         # the steady white balance (wbsteady.py): inside the same technical base, after its solve

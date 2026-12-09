@@ -168,7 +168,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
     clips = {c['id']: c for c in library.get('clips', [])}
     prev_docs = _previous_documents(lib_dir)
     docs_out, notes = [], []
-    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': [], 'steady': []}
+    applied = {'lens': [], 'look': [], 'levels': [], 'cuts': [], 'left_out': 0, 'frames': [], 'steady': [], 'hold': []}
     for di, d in enumerate(setup['documents']):
         _check_stop()
         pr = dict(d['profile'])
@@ -316,7 +316,12 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                 g = (clips.get(cid, {}).get('grade') or {}).get('params')
                 if not g:
                     continue
-                grade = {k: g[k] for k in ('exposure', 'neutral', 'black', 'contrast', 'saturation', 'shadows') if k in g}
+                grade = {k: g[k] for k in ('exposure', 'neutral', 'black', 'flare', 'clip_code', 'contrast', 'saturation', 'shadows') if k in g}
+                # [nightpipe] the exposure hold / light change of a take (grade.py, exposurehold.py): handed over with the
+                # grade; the application's counterpart (keyframed, like wb_track) is described in the night-pipe PATCH.md
+                for k in ('exposure_hold', 'light_change'):
+                    if g.get(k):
+                        grade[k] = g[k]
                 # the steady white balance (wbsteady.py): applied in front of the base's table, timed in the shot
                 if g.get('wb_track'):
                     grade['wb_track'] = g['wb_track']
@@ -326,6 +331,10 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                     if g.get('wb_track'):
                         applied['steady'].append({'document': d['id'], 'clip': cid, 'n': len(tl),
                                                   'across': bool(g['wb_track'].get('group'))})
+                    if g.get('exposure_hold') or g.get('light_change'):
+                        applied['hold'].append({'document': d['id'], 'clip': cid, 'n': len(tl),
+                                                'changes': (g.get('exposure_hold') or {}).get('changes', []),
+                                                'light_change': bool(g.get('light_change'))})
                 except Exception as e:  # noqa: BLE001
                     notes.append('base grade on %s: %s' % (cid, e))
             # levels from the measured loudness

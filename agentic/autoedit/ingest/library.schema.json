@@ -162,7 +162,8 @@
         "grade": {
           "type": "object",
           "properties": {"kind": {"const": "technical-base"}, "solver": {"type": ["string", "null"]}, "lut": {"type": ["string", "null"]},
-                         "params": {"type": "object", "description": "the solver's grade dict (gamma, gamut, black, exposure, neutral, ...)"}}
+                         "params": {"type": "object", "description": "the solver's grade dict (gamma, gamut, black, flare, exposure, neutral, ..., exposure_hold, light_change)"},
+                         "offers": {"type": "object", "description": "creative offers of the solve, never applied (night intent: {lift: {exposure, stops, words}})"}}
         },
         "flags": {"type": "array", "items": {"$ref": "#/$defs/flag"}},
         "usable_s": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
