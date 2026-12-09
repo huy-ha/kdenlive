@@ -435,6 +435,11 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.duration_s = p.frames / float(fps)
     p.work = os.path.abspath(o['work']) if o.get('work') else ''     # empty: run() uses default_work()
     cw, ch = info['width'], info['height']
+    sq0 = float(o.get('squeeze', 1.0) or 1.0)
+    if sq0 > 1.01:
+        # an anamorphic take without a canvas: the full de-squeezed picture (keep every line, widen; 3840x2160 at 1.6x
+        # -> 6144x2160), never a crop to the camera's 16:9 (a narrower crop is a framing choice, given as a canvas)
+        cw = int(round(cw * sq0)) // 2 * 2
     if 'canvas' in o and o['canvas']:
         cw, ch = o['canvas']
     head = bool(o.get('headroom', True))
