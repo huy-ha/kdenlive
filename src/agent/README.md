@@ -2743,3 +2743,40 @@ Tests: `agentic/dev/tooltests/cutexport.py --out DIR [--keep]`.
    output at their frames within 0.06 ms; the speaker turns it off. `scrubspeed.py --app` with the sound on: 62 frames
    shown / s, worst lag 2.5-7.8 ms. Known: in the hidden test instance playing showed about 12 frames / s (its timers
    are throttled); the sound file is not counted in the scrub cache's 40 GB bound.
+
+## 33. Memory: what held it, and the budgets (memory)
+
+Measured with `agentic/dev/tooltests/memprobe.py` (the app's physical footprint as Activity Monitor shows it and its
+lifetime peak from `proc_pid_rusage`, avformat producers alive and MLT's cache size from `debug.orphan_models`, open
+files, helper processes; `malloc_history -allBySize` under `MallocStackLogging=lite` and `heap` for the causes) on 15
+synthetic 4K HEVC 10-bit 4:2:2 takes. Before: 3.9 GB after the arrival, 3.2 GB settled, 6.1 GB peak.
+
+What held it, largest first:
+1. **Open decoders with one thread per core.** Every avformat producer (a take has three: the library's, and the cut's
+   picture and sound) kept its HEVC decoder open, and libavcodec's default frame threading gives each ~17 copies of its
+   per-thread state and reference frames: 685 MB of `av_malloc` on decoder threads for 15 takes. MltConnection sized
+   MLT's producer cache to every producer alive (+16), so none was ever closed.
+2. **Freed memory the allocator kept.** After the arrival `heap` counted 0.67 GB live in malloc against a 1.7 GB
+   footprint: freed 30-64 MB frame buffers stay dirty in the large-allocation zone.
+3. **MLT's pool and the producers' image caches.** The pool rounds a 4K 4:2:2 16-bit frame (33 MB) up to a 64 MB block
+   and keeps released blocks for reuse; each avformat producer's own image cache keeps up to 4 decoded frames
+   (the probe and thumbnail of every take on arrival: 0.5-0.8 GB).
+
+Fixes (`src/mltconnection.cpp`): MLT's avformat cache (LRU) is bounded at 8 (`KDL_AVFORMAT_CACHE_MAX`): a producer
+evicted closes its file and decoder and opens them again when next asked (safe with the patched MLT, section 2 of
+agentic/dev/mlt); avformat producers created in this process decode with 2 threads (`KDL_AVFORMAT_THREADS`; playback is
+the scrub engine's, export the exporter's, both in their own code); their image cache is off (`noimagecache`;
+`KDL_AVFORMAT_IMAGECACHE=1` keeps it); every 15 s (`KDL_MLT_POOL_PURGE_MS`) MLT's pool gives back its free blocks and
+`malloc_zone_pressure_relief` returns the allocator's free pages.
+
+After, on the test build (synthetic 4K HEVC 10-bit 4:2:2 takes, 2 s each):
+
+| | start | after arrival | settled | peak | after 50 shot cards | after an export |
+|---|---|---|---|---|---|---|
+| 15 takes | 0.7 GB | 1.9-2.2 GB | 1.5-1.9 GB | 2.2-2.4 GB | 1.0 GB | 1.2 GB |
+| 43 takes | 0.7 GB | 2.3 GB | 2.2 GB | 3.6 GB | 1.1 GB | - |
+
+Budgets, checked by the realuse group of `regression.py`: `memory15` (15 takes: settled under 2 GB, peak under 4 GB, no
+growth over 50 shot cards opened and closed, one export) and `memory43` (LONG: 43 takes, settled under 3 GB). The
+settled figure of 15 takes is near its budget (1.5-1.9 GB in four runs): the rest is the window (0.7 GB at start: Qt
+Quick, fonts, icons) and the producers still alive (three per take, their files and demuxers open; 45 for 15 takes).

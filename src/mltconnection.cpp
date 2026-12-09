@@ -6,6 +6,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "mltconnection.h"
 #include <dlfcn.h>
+#ifdef Q_OS_MACOS
+#include <malloc/malloc.h>
+#endif
 #include "core.h"
 #include "kdenlivesettings.h"
 #include "mainwindow.h"
@@ -17,6 +20,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDirIterator>
 #include <QFile>
 #include <QTextStream>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <atomic>
@@ -41,8 +45,15 @@ void applyAvformatCacheSize()
     // KDL_AVFORMAT_CACHE_SIZE forces a fixed size: a small one makes evictions of producers in use constant, which is
     // how the stress tests check that the MLT cache fix (agentic/dev/mlt) is in place.
     static const int forced = qEnvironmentVariableIntValue("KDL_AVFORMAT_CACHE_SIZE");
+    // [memory] Bounded: every producer in the cache keeps its file, its demuxer and an open decoder (a 4K HEVC 10-bit
+    // 4:2:2 decoder holds 30-60 MB of frames and per-thread state). The cache is MLT's LRU: a producer evicted closes
+    // them and opens them again when next asked for a frame (safe with the patched MLT, see setAvformatCacheFloor).
+    // In the chat window the MLT viewers are hidden and pictures come from the scrub engine, so a few are enough.
+    // KDL_AVFORMAT_CACHE_MAX raises the bound (the classic window's timeline plays many tracks at once).
+    static const int cap = qBound(4, qEnvironmentVariableIsSet("KDL_AVFORMAT_CACHE_MAX") ? qEnvironmentVariableIntValue("KDL_AVFORMAT_CACHE_MAX") : 8,
+                                  kMltMaxCacheSize);
     const int want = forced > 0 ? qMin(forced, kMltMaxCacheSize)
-                                : qBound(4, qMax(s_avformatFloor.load(), s_avformatAlive.load() + kAvformatCacheHeadroom), kMltMaxCacheSize);
+                                : qBound(4, qMin(qMax(s_avformatFloor.load(), s_avformatAlive.load() + kAvformatCacheHeadroom), cap), kMltMaxCacheSize);
     if (mlt_service_cache_get_size(nullptr, "producer_avformat") != want) {
         mlt_service_cache_set_size(nullptr, "producer_avformat", want);
     }
@@ -65,8 +76,23 @@ void onProducerCreated(mlt_properties, void *, mlt_event_data eventData)
         return;
     }
     ++s_avformatAlive;
+    mlt_properties props = MLT_PRODUCER_PROPERTIES(producer);
+    // [memory] Decoder threads: libavcodec's default (one per core, frame threading) gives every open 4K decoder ~17
+    // copies of its per-thread state and reference frames (measured: 685 MB of av_malloc on decoder threads for 15
+    // takes). This process decodes single frames for thumbnails, probes and the hidden viewers; playback and export
+    // run elsewhere (scrub engine, exporter). KDL_AVFORMAT_THREADS overrides; MLT_AVFORMAT_THREADS keeps MLT's own rule.
+    static const int threads = qEnvironmentVariableIsSet("KDL_AVFORMAT_THREADS") ? qEnvironmentVariableIntValue("KDL_AVFORMAT_THREADS") : 2;
+    if (threads > 0 && !qEnvironmentVariableIsSet("MLT_AVFORMAT_THREADS") && mlt_properties_get_int(props, "threads") == 0) {
+        mlt_properties_set_int(props, "threads", threads);
+    }
+    // [memory] The producer's own image cache keeps up to 4 decoded frames (each a 64 MB block of MLT's pool at 4K
+    // 4:2:2 16-bit) for every producer: no use when nothing plays here. KDL_AVFORMAT_IMAGECACHE=1 keeps it.
+    static const bool imageCache = qEnvironmentVariableIntValue("KDL_AVFORMAT_IMAGECACHE") == 1;
+    if (!imageCache && !mlt_properties_get(props, "noimagecache") && !getenv("MLT_AVFORMAT_CACHE")) {
+        mlt_properties_set_int(props, "noimagecache", 1);
+    }
     // its destructor runs when the producer's properties are closed
-    mlt_properties_set_data(MLT_PRODUCER_PROPERTIES(producer), "_kdenlive_avformat_alive", reinterpret_cast<void *>(1), 0, avformatProducerClosed, nullptr);
+    mlt_properties_set_data(props, "_kdenlive_avformat_alive", reinterpret_cast<void *>(1), 0, avformatProducerClosed, nullptr);
     applyAvformatCacheSize();
 }
 } // namespace
@@ -171,6 +197,22 @@ MltConnection::MltConnection(const QString &mltPath)
     // count the avformat producers alive, to size the cache for all of them (see setAvformatCacheFloor)
     mlt_events_listen(mlt_factory_event_object(), nullptr, "producer-create-done", onProducerCreated);
     applyAvformatCacheSize();
+    // [memory] MLT's pool keeps every released block (a 4K frame is a 64 MB block) for reuse, never giving it back:
+    // after footage arrives (a probe and a thumbnail per take on several threads) it held 0.5-1 GB with nothing in
+    // use. Released blocks are given back when they have been idle for a while.
+    if (QCoreApplication::instance()) {
+        auto *purge = new QTimer(QCoreApplication::instance());
+        purge->setInterval(qEnvironmentVariableIsSet("KDL_MLT_POOL_PURGE_MS") ? qEnvironmentVariableIntValue("KDL_MLT_POOL_PURGE_MS") : 15000);
+        QObject::connect(purge, &QTimer::timeout, purge, []() {
+            ::mlt_pool_purge();
+            // and the allocator's own free memory: measured 0.67 GB live in malloc against 1.7 GB footprint after an
+            // arrival of 15 4K takes (freed 30-60 MB frames and decoder buffers stay dirty in the large-allocation zone)
+#ifdef Q_OS_MACOS
+            malloc_zone_pressure_relief(nullptr, 0);
+#endif
+        });
+        purge->start();
+    }
 
 #ifdef Q_OS_FREEBSD
     setlocale(MLT_LC_CATEGORY, nullptr);

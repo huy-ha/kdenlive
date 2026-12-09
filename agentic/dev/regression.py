@@ -209,6 +209,12 @@ def main():
         'scrubroom':  ('self', [os.path.join(TT, 'scrubroom.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'windows':    ('self', [os.path.join(TT, 'windows.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'startquit':  ('self', [os.path.join(TT, 'startquit.py'), '--out', '{out}'], {}, ('REALUSE', 'LONG', 'ALONE')),
+        # memory budgets on 4K HEVC 10-bit 4:2:2 synthetic takes made on the fly (README 33): ALONE, so that no other
+        # instance's work changes the timings of the phases measured
+        'memory15':   ('self', [os.path.join(TT, 'memprobe.py'), '--out', '{out}', '--clips', '15'], {}, ('REALUSE', 'ALONE')),
+        'memory43':   ('self', [os.path.join(TT, 'memprobe.py'), '--out', '{out}', '--clips', '43', '--no-export', '--budget-settle', '3072'], {},
+                       ('REALUSE', 'LONG', 'ALONE')),
+        'realfilm':   ('self', [os.path.join(TT, 'realfilm.py'), '--out', '{out}'], {}, ('REALUSE',)),
     }
     for k, v in extra.items():
         if os.path.exists(v[1][0]):
