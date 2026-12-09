@@ -192,6 +192,13 @@ def main():
             take = shake[0][1] if shake else None
             if take:
                 tk = take.get('take')
+                if not a.files:
+                    # like the night shoot: the 1.6x widescreen lens (the steadied export of an anamorphic take failed on
+                    # real footage: "the canvas differs from the source size")
+                    try:
+                        chat.tool('library.set_desqueeze', {'clip': take['id'], 'squeeze': 1.6}, actor='user', timeout=120)
+                    except Exception as e:  # noqa: BLE001
+                        print('  set_desqueeze: %r' % e, flush=True)
                 print('  survey of the chosen take: %s' % json.dumps(shake[0][2])[:600], flush=True)
                 r = chat.tool('steady.plan', {'take': tk, 'maxCrop': 4}, actor='user', timeout=900)
                 cid = r.get('cardId')
