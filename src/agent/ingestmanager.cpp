@@ -4,6 +4,7 @@
 */
 
 #include "ingestmanager.h"
+#include <QDirIterator>
 #include "agent/longtasks.h"
 #include "scrub/scrubsource.h"
 #include "tools_common.h"
@@ -590,13 +591,29 @@ void IngestManager::start(const QStringList &paths, const QString &libraryDir, b
     p->setProgram(AgenticPaths::python());
     p->setArguments(args);
     p->setProcessChannelMode(QProcess::SeparateChannels);
+    // the first estimate follows the size of what arrives (measured on 4K 10-bit camera files, M3 Max: about 9 s a GB for
+    // getting to know footage, 15 clips / 5 GB in 35 s, 90 clips / 46 GB in about 7 minutes); it was a fixed 2 minutes
+    qint64 bytes = 0;
+    for (const QString &path : std::as_const(paths)) {
+        const QFileInfo fi(path);
+        if (fi.isDir()) {
+            QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories);
+            for (int n = 0; it.hasNext() && n < 20000; ++n) {
+                it.next();
+                bytes += it.fileInfo().size();
+            }
+        } else {
+            bytes += fi.size();
+        }
+    }
+    const int estimateS = setupOnly ? 60 : qBound(30, int(bytes / (1000.0 * 1000 * 1000) * 9.0), 4 * 3600);
     // [integration] arrival and set-up that take a while become a long task on the board (how long, is it done, stop)
     LongTasks::watchSlow(p, QJsonObject{{QStringLiteral("kind"), QStringLiteral("arrival")},
                                         {QStringLiteral("title"), setupOnly ? QStringLiteral("Setting up your footage") : QStringLiteral("Your footage arriving")},
                                         // words: never the folder's name (a date and a Finder folder, "2026-12-08 videos") nor "library"
                                         {QStringLiteral("what"), setupOnly ? QStringLiteral("set up your footage") : QStringLiteral("get to know your footage")},
                                         {QStringLiteral("unit"), QStringLiteral("-")},
-                                        {QStringLiteral("seconds"), 120},
+                                        {QStringLiteral("seconds"), estimateS},
                                         {QStringLiteral("okCodes"), QJsonArray{4}},
                                         {QStringLiteral("part"), QStringLiteral("your footage")}},
                          15000);

@@ -577,6 +577,10 @@ void LongTasks::tick()
             say(j, QStringLiteral("This is slower than I said: %1 left, %2 in all instead of %3; %4.")
                        .arg(aboutTime(left), aboutTime(j.activeS + left, false), aboutTime(j.saidS, false), why),
                 false);
+        } else if (!j.slowSaid && left < 0 && j.saidS > 0 && j.activeS > j.saidS * 1.5 + 10) {
+            // no measure of what is left (one part that reports no progress, as an arrival): still say it, once
+            j.slowSaid = true;
+            say(j, QStringLiteral("This is taking longer than the %1 I said; it is still going, and I'll say when it's done.").arg(aboutTime(j.saidS, false)), false);
         }
         sync(j);
     }
