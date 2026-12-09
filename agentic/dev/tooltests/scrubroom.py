@@ -31,8 +31,10 @@ def check(ok, what, detail=''):
         FAILS.append(what)
 
 
-def ensure(src, cache, reserve_gb):
+def ensure(src, cache, reserve_gb, free=None):
     env = dict(os.environ, KDL_SCRUB_RESERVE_GB=str(reserve_gb))
+    if free is not None:
+        env['KDL_SCRUB_FREE_BYTES'] = str(int(free))   # a fixed free space: other checks write to the disk meanwhile
     r = subprocess.run([PY, '-I', SP, 'ensure', src, '--cache', cache], capture_output=True, text=True, env=env)
     try:
         j = json.loads(r.stdout)
@@ -68,9 +70,9 @@ def main():
     check(sorted(os.listdir(cache)) == [] or not any(n.startswith('.part-') for n in os.listdir(cache)), 'no half-made copy is left')
     # 3. room for exactly one more: the oldest copy goes first, the new one is made
     used = sum(os.path.getsize(os.path.join(cache, n)) for n in os.listdir(cache) if not n.endswith('.json'))
-    need = 25 << 20
-    reserve = free_gb - (need + used // 2) / (1 << 30)   # room for the new one, not for both
-    code, j = ensure(clips[2], cache, reserve)
+    need = int(20 / 60.0 * (95 << 20))           # scrubproxy's estimate for a 20 s take
+    # pretend the disk has exactly the reserve plus room for the new copy (not for both)
+    code, j = ensure(clips[2], cache, 1, free=(1 << 30) + need - used + (1 << 20))
     left = [n for n in os.listdir(cache) if n.endswith('.mov')]
     check(code == 0 and len(left) == 1 and j.get('file') in left, 'when the copies would pass the reserve, the oldest goes first', (code, left, before))
     print('\n%s' % ('ALL PASS' if not FAILS else '%d failed' % len(FAILS)))

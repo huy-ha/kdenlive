@@ -67,7 +67,8 @@ def room(cache, bound=None):
     """Bytes the scrub copies may use in all (existing ones included) under the free-space rule and the bound."""
     du = shutil.disk_usage(cache if os.path.isdir(cache) else os.path.dirname(cache.rstrip('/')) or '/')
     reserve = int(RESERVE_GB * (1 << 30))
-    return max(0, min(bound or BOUND, cache_bytes(cache) + du.free - reserve))
+    free = int(os.environ.get('KDL_SCRUB_FREE_BYTES') or du.free)   # checks: a fixed free space (scrubroom.py)
+    return max(0, min(bound or BOUND, cache_bytes(cache) + free - reserve))
 
 
 def default_cache():
