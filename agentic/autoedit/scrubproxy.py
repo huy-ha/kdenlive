@@ -41,6 +41,35 @@ BOUND = 40 << 30            # default cache bound (bytes); LRU out
 SEGMENTS = 4                # parts made at once (see make)
 
 
+# the disk is the filmmaker's: scrub copies never take it below RESERVE free (20 GB;
+# KDL_SCRUB_RESERVE_GB overrides). With 40 GB free the copies may use about 20 GB in all, the oldest go first.
+RESERVE_GB = float(os.environ.get('KDL_SCRUB_RESERVE_GB', '20'))
+BYTES_PER_MINUTE = 95 << 20   # ProRes Proxy at 960 wide, measured on 4K 10-bit camera originals (about 90 MB a minute)
+
+
+class NoRoom(RuntimeError):
+    pass
+
+
+def cache_bytes(cache):
+    t = 0
+    if os.path.isdir(cache):
+        for n in os.listdir(cache):
+            if not n.endswith('.json'):
+                try:
+                    t += os.path.getsize(os.path.join(cache, n))
+                except OSError:
+                    pass
+    return t
+
+
+def room(cache, bound=None):
+    """Bytes the scrub copies may use in all (existing ones included) under the free-space rule and the bound."""
+    du = shutil.disk_usage(cache if os.path.isdir(cache) else os.path.dirname(cache.rstrip('/')) or '/')
+    reserve = int(RESERVE_GB * (1 << 30))
+    return max(0, min(bound or BOUND, cache_bytes(cache) + du.free - reserve))
+
+
 def default_cache():
     return os.path.join(os.path.expanduser('~/Library/Caches/kdenlive'), 'agentic', 'scrub')
 
@@ -194,8 +223,15 @@ def ensure(src, cache=None, fmt=None, bound=BOUND):
         os.utime(os.path.join(cache, j['file']), (now, now))
         j['cached'] = True
         return j
+    os.makedirs(cache, exist_ok=True)
+    pr = probe(src)
+    need = int((pr.get('duration') or 0) / 60.0 * BYTES_PER_MINUTE)
+    allowed = room(cache, bound)
+    if need > allowed:
+        raise NoRoom('no room on this Mac for a quick-scrub copy of this take: %d MB needed, %d MB allowed' % (need >> 20, allowed >> 20))
+    evict(cache, allowed - need)
     j = make(src, cache, fmt)
-    evict(cache, bound, keep=j['file'])
+    evict(cache, room(cache, bound), keep=j['file'])
     return j
 
 
@@ -244,7 +280,12 @@ def main(argv=None):
     if a.cmd == 'make':
         r = make(a.src, a.cache, a.format, a.width)
     elif a.cmd == 'ensure':
-        r = ensure(a.src, a.cache, a.format)
+        try:
+            r = ensure(a.src, a.cache, a.format)
+        except NoRoom as e:
+            json.dump({'error': 'noroom', 'detail': str(e)}, sys.stdout)
+            print()
+            return 3
     elif a.cmd == 'info':
         r = info(a.src, a.cache)
     else:

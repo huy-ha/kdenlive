@@ -163,6 +163,15 @@ void ScrubProxies::next()
             m_proxy.insert(src, p);
             m_state.insert(src, QStringLiteral("ready"));
             Q_EMIT ready(src, p);
+        } else if (st == QProcess::NormalExit && code == 3) {
+            // no room on the disk under the free-space rule (scrubproxy.py RESERVE): the other takes would not fit either;
+            // they are scrubbed from the camera originals (slower) and nothing more is written
+            const QStringList rest = QStringList{src} + m_queue;
+            m_queue.clear();
+            for (const QString &r : rest) {
+                m_state.insert(r, QStringLiteral("error"));
+                Q_EMIT failed(r, QStringLiteral("no room on this Mac for quick-scrub copies"));
+            }
         } else {
             m_state.insert(src, QStringLiteral("error"));
             Q_EMIT failed(src, err.section(QLatin1Char('\n'), -1));

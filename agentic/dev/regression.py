@@ -206,6 +206,7 @@ def main():
         'realstores': ('self', [os.path.join(TT, 'realstores.py'), '--out', '{out}'], {}, ('REALUSE', 'SERIAL')),
         'firstrun':   ('self', [os.path.join(TT, 'firstrun.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'filmcycle':  ('self', [os.path.join(TT, 'filmcycle.py'), '--out', '{out}'], {}, ('REALUSE',)),
+        'scrubroom':  ('self', [os.path.join(TT, 'scrubroom.py'), '--out', '{out}'], {}, ('REALUSE',)),
         'startquit':  ('self', [os.path.join(TT, 'startquit.py'), '--out', '{out}'], {}, ('REALUSE', 'LONG', 'ALONE')),
     }
     for k, v in extra.items():
