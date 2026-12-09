@@ -184,6 +184,26 @@ def main():
         check('plan: nothing is made before Export', bool(dest) and not [f for f in os.listdir(dest) if not f.startswith('.')], made_dirs)
         h_ready = height(chat, cid)
 
+        # ---- noise: "clean up the noise" is the artist's click only; the plan is measured again with it
+        check('noise: the card offers it, off by default ("As shot")', chat.card_eval(cid, 'card.exRequest.noise || "off"') == 'off'
+              and bool(wait_for(lambda: chat.controls(cid, name='exportNoise'))))
+        line0 = (p or {}).get('line', '')
+        seg = wait_for(lambda: [x for x in chat.controls(cid, text='Clean a little') if x.get('visible', True)])
+        if seg:
+            click_clear(chat, cid, seg[0])
+        q = wait_for(lambda: (lambda x: x if (x.get('request') or {}).get('noise') == 'a little' and x.get('phase') == 'ready' else None)(payload(chat, cid)), 240, 0.4)
+        check('noise: a click on "Clean a little" plans the export with the noise cleaned', bool(q), payload(chat, cid).get('request'))
+        # (these 8-bit synthetic shots: the export's estimate may stay the same; the size change is checked on 10-bit
+        # takes by tooltests/realfilm.py)
+        check('noise: the export is planned again with it (a new plan, measured: size and time in the line)',
+              bool(q) and q.get('jobId') != (p or {}).get('jobId') and 'about' in q.get('line', ''), (line0, q and q.get('line')))
+        seg = wait_for(lambda: [x for x in chat.controls(cid, text='As shot') if x.get('visible', True)])
+        if seg:
+            click_clear(chat, cid, seg[0])
+        p = wait_for(lambda: (lambda x: x if (x.get('request') or {}).get('noise') == 'off' and x.get('phase') == 'ready' else None)(payload(chat, cid)), 240, 0.4) or p
+        check('noise: "As shot" by a click goes back', bool(p) and (p.get('request') or {}).get('noise') == 'off', p and p.get('line'))
+        h_ready = height(chat, cid)
+
         # ---- guard
         for tool, args in (('export.start', {'jobId': p.get('jobId', '')}), ('export.show', {'jobId': p.get('jobId', '')})):
             try:

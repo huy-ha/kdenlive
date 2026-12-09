@@ -144,6 +144,28 @@ CardFrame {
             }
         }
 
+        // [denoise] "clean up the noise": only the artist's click (never set by itself); export.plan re-measures the
+        // size and the time with it (export.py: a cleaned picture is smaller and slower to make)
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.controlHeight
+            spacing: Theme.space3
+            UiText { text: "Noise"; role: "meta"; Layout.preferredWidth: 44 }
+            Segmented {
+                id: noiseSeg
+                objectName: "exportNoise"
+                readonly property var words: ["off", "a little", "medium", "strong"]
+                enabled: card.interactive && !card.exRunning && !card.pending
+                model: [{ text: "As shot", tooltip: "The picture as the camera recorded it" },
+                        { text: "Clean a little", tooltip: "Calms the fine noise of night or high-gain takes, keeps every detail" },
+                        { text: "Medium", tooltip: "Cleaner shadows; the finest texture softens a little" },
+                        { text: "Strong", tooltip: "For very noisy takes; smooth, some texture lost" }]
+                currentIndex: Math.max(0, words.indexOf(card.exRequest.noise || "off"))
+                onActivated: function (i) { card.exReplan({ noise: words[i] }) }
+            }
+            Item { Layout.fillWidth: true }
+        }
+
         UiText {   // what, how big, how long, where; then shot n of m and the time left; then the outcome
             id: lineText
             objectName: "exportLine"
