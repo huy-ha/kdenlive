@@ -391,6 +391,19 @@ def denoise_amount(mode):
     return min(max(v, 0.25), 2.0) if v > 0 else None
 
 
+def ffmpeg_denoise(amount, iso=None):
+    """[denoise] the ffmpeg chain's clean-up (8-bit, 4:2:0 or video-range sources, which the Metal pass does not take):
+    'auto' follows the ISO (render.denoise_filter); a level the artist chose is always applied, whatever the ISO (the
+    choice was ignored below ISO 3200 or without an ISO, so the picture, the size and the time did not change): 16-bit
+    hqdn3d, light spatial / moderate temporal, scaled by the amount (a little 0.5, medium 1, strong 1.5)."""
+    if amount is None:
+        return ''
+    if amount == 'auto':
+        return R.denoise_filter(iso, 'auto')
+    a = min(max(float(amount), 0.25), 2.0)
+    return 'format=yuv444p16le,hqdn3d=%.2f:%.2f:%.2f:%.2f' % (1.5 * a, 1.5 * a, 6.0 * a, 6.0 * a)
+
+
 def noise_cache_dir():
     return os.environ.get('KDL_NOISE_CACHE') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/noise')
 
@@ -462,6 +475,21 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         cw = int(round(cw * sq0)) // 2 * 2
     if 'canvas' in o and o['canvas']:
         cw, ch = o['canvas']
+    # [anamorphic] a canvas that is the whole take de-squeezed (3840x2160 at 1.6x -> 3840x1350 or 6144x2160) is made at
+    # the camera's own size on the GPU and scaled to the shown shape by the deliverable's resample (the same pass): the
+    # grade, the steadying and the blurs (aspect-correct, below) work on the stored picture, nothing is cropped, and
+    # the native path takes it (a steadied anamorphic take was refused: "the canvas differs from the source size")
+    p.desqueezed = None
+    W0, H0 = int(info['width']), int(info['height'])
+    if (sq0 > 1.01 and (cw, ch) != (W0, H0) and W0 % 8 == 0 and H0 % 8 == 0 and o.get('engine', 'auto') != 'ffmpeg'
+            and abs((float(cw) / ch) / (W0 * sq0 / H0) - 1.0) < 0.005
+            and (info['pix_fmt'] == 'yuv422p10le' or o.get('stab'))):
+        p.desqueezed = (int(cw), int(ch))
+        if not o.get('size'):
+            o = dict(o, size=(int(cw), int(ch)))
+        o = dict(o, squeeze=1.0)            # the chain itself crops nothing: the picture is the whole stored frame
+        p.options = o
+        cw, ch = W0, H0
     head = bool(o.get('headroom', True))
     # grade + look exactly as render.py folds them (effective_grade), one LUT per white-balance node
     gid0 = re.sub(r'[^A-Za-z0-9_-]', '_', os.path.splitext(os.path.basename(source))[0])
@@ -588,7 +616,7 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
             p.noise = o.get('noise_profile') or noise_profile(source, info, cache=o.get('noise_cache', True) is not False)
             p.denoise = denoise_config(p.noise, damount, o.get('iso'))
         else:
-            dn = R.denoise_filter(o.get('iso'), 'auto' if damount else 'off')
+            dn = ffmpeg_denoise(damount, o.get('iso'))
             if dn:
                 p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, True,
                                           'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)

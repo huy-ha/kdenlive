@@ -183,11 +183,12 @@ def t_solve(work):
 
 # ------------------------------------------------------------------------------------------------ export
 
-def write_take(path, n, w, h, frame_fn, bitrate='40M'):
+def write_take(path, n, w, h, frame_fn, bitrate='40M', video_range=False):
+    rg = 'tv' if video_range else 'pc'
     cmd = [FF, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv422p10le', '-s', '%dx%d' % (w, h),
-           '-r', '24000/1001', '-color_range', 'pc', '-i', '-', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+           '-r', '24000/1001', '-color_range', rg, '-i', '-', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
            '-c:v', 'hevc_videotoolbox', '-profile:v', 'main42210', '-pix_fmt', 'p210le', '-b:v', bitrate, '-g', '12',
-           '-color_range', 'pc', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-tag:v', 'hvc1',
+           '-color_range', rg, '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-tag:v', 'hvc1',
            '-c:a', 'pcm_s16le', '-t', '%.4f' % (n / FPS), path]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for t in range(n):
@@ -199,6 +200,11 @@ def write_take(path, n, w, h, frame_fn, bitrate='40M'):
         cb = 0.5 * (cb[:, 0::2] + cb[:, 1::2])
         cr = 0.5 * (cr[:, 0::2] + cr[:, 1::2])
         q = lambda a: np.clip(np.rint(a * 1023), 0, 1023).astype('<u2')   # noqa: E731
+        if video_range:
+            qy = lambda a: np.clip(np.rint(64 + a * 876), 0, 1023).astype('<u2')            # noqa: E731
+            qc = lambda a: np.clip(np.rint(512 + (a - 0.5) * 896), 0, 1023).astype('<u2')   # noqa: E731
+            pr.stdin.write(qy(Y).tobytes() + qc(cb).tobytes() + qc(cr).tobytes())
+            continue
         pr.stdin.write(q(Y).tobytes() + q(cb).tobytes() + q(cr).tobytes())
     pr.stdin.close()
     if pr.wait() != 0:
@@ -278,6 +284,75 @@ def t_glow(work):
           'across / down %.3f (widths at 20/10/5/2 %%: %s / %s px), engine %s' % (ratio, wx, wy, r['engine']))
 
 
+def t_anasteady(work):
+    """[anamorphic] a steadied 1.6x take (full range and video range) exports on the native path, de-squeezed whole at
+    the lens's shape (canvas = width x height / 1.6), the disc round (not stretched), and the steadying warp applied
+    where the transform predicts (a shift and a 0.9 zoom)."""
+    import fastexport as FX
+    w, h, n, sq = 1280, 720, 8, 1.6
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    xs, ys, rad = 0.40 * w, 0.45 * h, 90.0             # a disc, round on the screen (an ellipse 1/1.6 wide in the file)
+    d = np.hypot((xx - xs) * sq, yy - ys)
+    img = to_code(0.02 + (d < rad)[..., None] * np.array([0.6, 0.6, 0.6]))
+    cx, cy, k = 0.46, 0.52, 0.9
+    track = {'format': 'kdenlive-steady-track', 'version': 1, 'fields': ['cx', 'cy', 'angle', 'k'],
+             'frames': [[cx, cy, 0.0, k]] * n, 'cropUsed': 10.0, 'maxCrop': 10.0}
+    tpath = os.path.join(work, 'ana.kdsteady.json')
+    json.dump(track, open(tpath, 'w'))
+    oh = int(round(h / sq)) // 2 * 2
+    for vr in (False, True):
+        tag = 'video range' if vr else 'full range'
+        src = os.path.join(work, 'ana_%s.mov' % ('tv' if vr else 'pc'))
+        write_take(src, n, w, h, lambda t: img, video_range=vr)
+        out = os.path.join(work, 'ana_out.mp4')
+        try:
+            p = FX.plan_clip(src, base_grade(), options=opts(work, squeeze=sq, canvas=(w, oh), stab=tpath))
+            r = FX.run(p, out)
+        except Exception as e:  # noqa: BLE001
+            check('anamorphic steadied (%s): exported' % tag, False, '%s: %s' % (type(e).__name__, str(e)[:200]))
+            continue
+        y = decode_luma(out, w, oh)[n // 2]
+        on = y > 0.5 * (y.max() + np.median(y))
+        oy, ox = np.nonzero(on)
+        bw, bh = ox.max() - ox.min() + 1, oy.max() - oy.min() + 1
+        # where the transform puts the disc: u = (xs / W - cx) / k + 0.5 of the output width, likewise v
+        px, py = ((xs / w - cx) / k + 0.5) * w, ((ys / h - cy) / k + 0.5) * oh
+        ok_shape = abs(bw / float(bh) - 1) < 0.04
+        ok_warp = abs(ox.mean() - px) < 3 and abs(oy.mean() - py) < 3 and abs(bh - 2 * rad / k / sq) < 4
+        check('anamorphic steadied (%s): native engine, de-squeezed whole (%dx%d)' % (tag, w, oh),
+              r['engine'] == 'metal' and getattr(p, 'out_size', None) == (w, oh), 'engine %s, out %s' % (r['engine'], getattr(p, 'out_size', None)))
+        check('anamorphic steadied (%s): the disc is round, nothing stretched (within 4 %%)' % tag, ok_shape, '%d x %d px' % (bw, bh))
+        check('anamorphic steadied (%s): the steadying warp is applied where predicted (3 px)' % tag, ok_warp,
+              'centre %.1f, %.1f (want %.1f, %.1f), height %d (want %.0f)' % (ox.mean(), oy.mean(), px, py, bh, 2 * rad / k / sq))
+        os.remove(out)
+        os.remove(src)
+    os.remove(tpath)
+
+
+def t_noise8(work):
+    """[noise] an 8-bit 4:2:0 take (the ffmpeg chain): the artist's noise level is applied whatever the ISO (it was
+    ignored without an ISO or below 3200, so the picture, size and time never changed), and the export's estimate is
+    measured on the take for each level (export._book_estimate refuses a size from other footage)."""
+    import fastexport as FX
+    import export as EX
+    src = os.path.join(work, 'eight.mp4')
+    subprocess.run([FF, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24000/1001,noise=alls=14:allf=t',
+                    '-t', '3', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', '-pix_fmt', 'yuv420p', src], check=True)
+    sizes, chains = {}, {}
+    for d in ('off', 'a little', 'strong'):
+        p = FX.plan_clip(src, base_grade(), options=opts(work, denoise=d, quality=82))
+        out = os.path.join(work, 'eight_out.mp4')
+        FX.run(p, out)
+        sizes[d], chains[d] = os.path.getsize(out), (p.engine, p.kind, 'hqdn3d' in p.chain)
+        os.remove(out)
+    check('noise (8-bit): a chosen level is applied on the ffmpeg chain without an ISO',
+          chains['off'][2] is False and chains['a little'][2] and chains['strong'][2] and '+denoise' in chains['a little'][1], chains)
+    check('noise (8-bit): the file follows the level (smaller when cleaned)', sizes['strong'] < sizes['a little'] < sizes['off'], sizes)
+    check('noise: the export estimate takes a size only when measured on the take',
+          'this take' in open(EX.__file__).read().split('def _book_estimate', 1)[1].split('def plan', 1)[0], '')
+    os.remove(src)
+
+
 def t_size(work):
     import fastexport as FX
     w, h, n = 1920, 1080, 168          # 7 s: the probe (3 pieces of 24 frames) sees under half of it
@@ -326,7 +401,7 @@ def main():
         os.environ['KDL_GRADEEXPORT'] = a.tool
     only = set(a.only.split(',')) if a.only else None
     steps = [('probe', lambda: t_probe()), ('hold', lambda: t_hold()), ('solve', lambda: t_solve(a.out)), ('wbsteady', t_wbsteady),
-             ('export', lambda: t_export(a.out)), ('glow', lambda: t_glow(a.out)), ('size', lambda: t_size(a.out)), ('cli', t_cli)]
+             ('export', lambda: t_export(a.out)), ('glow', lambda: t_glow(a.out)), ('anasteady', lambda: t_anasteady(a.out)), ('noise8', lambda: t_noise8(a.out)), ('size', lambda: t_size(a.out)), ('cli', t_cli)]
     for name, fn in steps:
         if only is None or name in only:
             guard(name, fn)

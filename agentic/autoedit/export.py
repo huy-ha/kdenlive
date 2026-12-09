@@ -961,6 +961,11 @@ def _book_estimate(job, item, c):
         return None
     # only a measurement of the same engine, look kind (denoise and steady included) and source format: anything less
     # is not better than sampling the shot itself
+    # [noise] and the size measured on THIS take at the chosen settings (fastexport's size probe: pieces of the take,
+    # its noise clean-up included); a size from other footage (the ffmpeg chain has no probe) does not follow the
+    # artist's noise choice: such a shot is sampled (its class keyed by the noise level, _speed_key)
+    if not str(e.get('size_basis') or '').startswith('this take'):
+        return None
     return e if e.get('basis') == 'measured' and e.get('seconds') is not None and e.get('bytes') else None
 
 
