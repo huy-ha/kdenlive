@@ -740,6 +740,11 @@ void MainWindow::init()
     m_loadingDialog->setAutoClose(false);
     m_loadingDialog->setAutoReset(false);
     m_loadingDialog->setModal(true);
+    if (ChatWindow::chatOnly()) {
+        // agentic fork: never a "Loading Project" window; the chat says what the film is doing. The dialog still paces the
+        // load (its setValue keeps the window drawing), off screen
+        m_loadingDialog->setAttribute(Qt::WA_DontShowOnScreen, true);
+    }
     m_loadingDialog->close();
     if (!KdenliveSettings::showtitlebars()) {
         Q_EMIT pCore->hideBars(true);

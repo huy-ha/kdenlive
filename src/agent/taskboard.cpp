@@ -4,6 +4,8 @@
 */
 
 #include "taskboard.h"
+#include <tuple>
+#include <cmath>
 
 #include "agent/chatcontroller.h"
 #include "agent/toolregistry.h"
@@ -352,7 +354,7 @@ void TaskBoard::open(const QString &id)
     if (it && it->unread) {
         it->unread = false;
         scheduleSave(it->film);
-        Q_EMIT changed();
+        emitChanged();
     }
     Q_EMIT openChanged();
 }
@@ -375,7 +377,7 @@ void TaskBoard::selectFilm(const QString &film)
         return;
     }
     m_film = film;
-    Q_EMIT changed();
+    emitChanged();
 }
 
 void TaskBoard::showCut()
@@ -407,7 +409,7 @@ bool TaskBoard::reply(const QString &id, const QString &text)
                 again->updated = now();
                 scheduleSave(again->film);
             }
-            Q_EMIT changed();
+            emitChanged();
             return true;
         }
     }
@@ -427,7 +429,7 @@ bool TaskBoard::reply(const QString &id, const QString &text)
     }
     it->updated = now();
     scheduleSave(it->film);
-    Q_EMIT changed();
+    emitChanged();
     return true;
 }
 
@@ -467,13 +469,26 @@ void TaskBoard::touch(Item &it, const QString &oldStatus)
         Q_EMIT attention(film, id, it.status, title);
     }
     scheduleSave(film);
-    Q_EMIT changed();
+    emitChanged();
+}
+
+void TaskBoard::emitChanged()
+{
+    if (m_changePending) {
+        return;
+    }
+    m_changePending = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_changePending = false;
+        Q_EMIT changed();
+    });
 }
 
 QJsonObject TaskBoard::post(const QJsonObject &f)
 {
     QString id = f.value(QLatin1String("id")).toString();
     Item *it = id.isEmpty() ? nullptr : find(id);
+    const bool fresh = !it;
     if (!it) {
         Item n;
         n.id = id.isEmpty() ? QStringLiteral("t") + QUuid::createUuid().toString(QUuid::Id128).left(10) : id;
@@ -488,6 +503,7 @@ QJsonObject TaskBoard::post(const QJsonObject &f)
         it = &m_items.last();
     }
     const QString old = it->status;
+    const auto before = std::make_tuple(it->title, it->status, it->detail, it->progress, it->etaS < 0 ? -1.0 : std::round(it->etaS), it->cardId, it->thread.size());
     if (f.contains(QLatin1String("title"))) it->title = f.value(QLatin1String("title")).toString();
     if (f.contains(QLatin1String("status")) && !it->artistDone) it->status = normStatus(f.value(QLatin1String("status")).toString());
     if (f.contains(QLatin1String("detail"))) it->detail = f.value(QLatin1String("detail")).toString();
@@ -507,6 +523,9 @@ QJsonObject TaskBoard::post(const QJsonObject &f)
                                       {QStringLiteral("at"), double(now())}});
     }
     const QString rid = it->id;
+    if (!fresh && before == std::make_tuple(it->title, it->status, it->detail, it->progress, it->etaS < 0 ? -1.0 : std::round(it->etaS), it->cardId, it->thread.size())) {
+        return toJson(rid, false); // nothing the artist could see changed: no save, no redraw of the board
+    }
     touch(*it, old);
     return toJson(rid, false);
 }
@@ -527,7 +546,7 @@ bool TaskBoard::say(const QString &id, const QString &kind, const QString &text,
     }
     it->updated = now();
     scheduleSave(it->film);
-    Q_EMIT changed();
+    emitChanged();
     return true;
 }
 

@@ -91,6 +91,10 @@ private:
     QList<Item> m_items;
     QString m_film;
     QString m_openId;
+    bool m_changePending{false};
+    /** one changed() per turn of the event loop: a long task posts its parent and every part each second, and each
+     *  changed() rebuilt the whole board in QML (84 takes: the app spent all its time there, frozen for minutes) */
+    void emitChanged();
     QStringList m_openIds;
     QStringList m_dirtyFilms;
     Item *find(const QString &id);
