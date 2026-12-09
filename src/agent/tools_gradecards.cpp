@@ -637,7 +637,7 @@ void registerGradeCardTools()
                                             {QStringLiteral("description"), description}, {QStringLiteral("kind"), kind},
                                             {QStringLiteral("look"), look}, {QStringLiteral("grades"), gs}});
                 };
-                addOption(QStringLiteral("neutral"), QStringLiteral("Neutral technical"),
+                addOption(QStringLiteral("neutral"), QStringLiteral("As it was"),
                           QStringLiteral("Log decoded to Rec.709, exposure and white balance matched per shoot"), QStringLiteral("technical"), {});
                 for (const QJsonValue &v : lookList()) {
                     const QJsonObject l = v.toObject();

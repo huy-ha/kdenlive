@@ -266,13 +266,17 @@ QString LongTasks::beforeLine(const Job &j) const
     const int n = int(j.parts.size());
     const QString item = j.unit.isEmpty() ? QStringLiteral("part") : j.unit;
     QStringList bits;
-    bits << plural(n, item);
+    if (j.unit != QLatin1String("-")) { // "-": the parts are not something the artist counts (one arrival of footage)
+        bits << plural(n, item);
+    }
     const double secs = unitsTotal(j, true);
     if (!j.external && (j.kind == QLatin1String("export") || j.kind == QLatin1String("arrival") || j.kind == QLatin1String("looks"))) {
         bits << QStringLiteral("%1 of footage").arg(aboutTime(secs, false));
     }
     if (j.sizeBytes > 0) bits << sizeWords(j.sizeBytes);
-    QString s = QStringLiteral("I'll %1: %2. It should take %3").arg(j.what.isEmpty() ? QStringLiteral("work on ") + (j.title.startsWith(QLatin1String("The ")) ? QStringLiteral("the") + j.title.mid(3) : j.title) : j.what, bits.join(QStringLiteral(", ")), aboutTime(j.saidS));
+    const QString what = j.what.isEmpty() ? QStringLiteral("work on ") + (j.title.startsWith(QLatin1String("The ")) ? QStringLiteral("the") + j.title.mid(3) : j.title) : j.what;
+    QString s = bits.isEmpty() ? QStringLiteral("I'll %1. It should take %2").arg(what, aboutTime(j.saidS))
+                               : QStringLiteral("I'll %1: %2. It should take %3").arg(what, bits.join(QStringLiteral(", ")), aboutTime(j.saidS));
     if (!j.where.isEmpty()) s += QStringLiteral("; it will be in %1").arg(j.where);
     return s + QLatin1Char('.');
 }
@@ -325,11 +329,12 @@ QString LongTasks::endLine(const Job &j) const
     if (failed) {
         s = QStringLiteral("%1 stopped: %2 of %3 finished, %4 did not.").arg(j.title).arg(done).arg(done + failed).arg(failed);
     } else {
-        s = QStringLiteral("%1 finished: %2").arg(j.title, plural(done, item));
+        s = j.unit == QLatin1String("-") ? (j.kind == QLatin1String("arrival") ? QStringLiteral("Your footage is in") : QStringLiteral("%1: done").arg(j.title))
+                                         : QStringLiteral("%1 finished: %2").arg(j.title, plural(done, item));
         if (!j.where.isEmpty()) s += QStringLiteral(", in %1").arg(j.where);
         s += QLatin1Char('.');
     }
-    if (cancelled) s += QStringLiteral(" %1 left out as you asked.").arg(plural(cancelled, item));
+    if (cancelled && j.unit != QLatin1String("-")) s += QStringLiteral(" %1 left out as you asked.").arg(plural(cancelled, item));
     if (!checks.isEmpty()) s += QStringLiteral(" Checked: %1.").arg(checks.join(QStringLiteral(", ")));
     s += QStringLiteral(" It took %1; I said %2.").arg(aboutTime(j.activeS, false), aboutTime(j.saidS));
     return s;
@@ -540,6 +545,8 @@ void LongTasks::finishJob(Job &j)
     // the notification's sentence: no paths, no computer words
     QString body = failed ? QStringLiteral("%1 stopped before the end.").arg(j.title)
         : !j.review.isEmpty() ? QStringLiteral("%1 %2.").arg(j.title, j.review.toLower())
+                              : j.unit == QLatin1String("-") ? (j.kind == QLatin1String("arrival") ? QStringLiteral("Your footage is in, after %1.").arg(aboutTime(j.activeS, false))
+                                                                                                   : QStringLiteral("%1: done, after %2.").arg(j.title, aboutTime(j.activeS, false)))
                               : QStringLiteral("%1 finished. %2, %3.").arg(j.title, plural(done, j.unit.isEmpty() ? QStringLiteral("part") : j.unit), aboutTime(j.activeS, false));
     Q_EMIT ended(j.film, j.id, status, body, j.activeS);
 }
