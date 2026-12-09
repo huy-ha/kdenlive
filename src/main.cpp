@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "agent/automationserver.h"
 #include "agent/chatdock.h"
+#include "agent/chatwindow.h"
 #include "core.h"
 #ifdef CRASH_AUTO_TEST
 #include "logger.hpp"
@@ -687,6 +688,10 @@ int main(int argc, char *argv[])
         result = app.exec();
     }
     Core::clean();
+    // agentic fork: the chat window has no parent; its QML is bound to the chat controller, which the application object
+    // deletes as its child. Take the window (and its QML) down first: the other order crashed at every quit
+    // (QQmlDelegateModelItem::destroyObjectLater under ~ChatController).
+    delete ChatWindow::self();
     if (result == EXIT_RESTART || result == EXIT_CLEAN_RESTART) {
         qCDebug(KDENLIVE_LOG) << "restarting app";
         if (result == EXIT_CLEAN_RESTART) {
