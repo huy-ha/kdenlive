@@ -209,7 +209,14 @@ bool Core::build(LinuxPackageType packageType, bool testMode, bool debugMode, bo
             KdenliveSettings::setLastSeenVersionMinor(currentVersion.at(1).toInt());
             KdenliveSettings::setLastSeenVersionMicro(currentVersion.at(2).toInt());
         }
-        m_self->buildSplash(firstRun, showWelcome && KdenliveSettings::showWelcome() && !KdenliveSettings::openlastproject(), showRecovery, wasUpgraded);
+        // agentic fork: the chat window never asks for a frame size, frame rate or track counts, and has no welcome
+        // or recovery screen; the film's set-up is worked out from its footage when it arrives (README 23).
+        const bool chatOnly = qEnvironmentVariableIsEmpty("KDL_CLASSIC_WINDOW") || qEnvironmentVariable("KDL_CLASSIC_WINDOW") == QLatin1String("0");
+        if (chatOnly) {
+            m_self->buildSplash(false, false, false, false);
+        } else {
+            m_self->buildSplash(firstRun, showWelcome && KdenliveSettings::showWelcome() && !KdenliveSettings::openlastproject(), showRecovery, wasUpgraded);
+        }
     }
     if (m_self->closing) {
         return true;
