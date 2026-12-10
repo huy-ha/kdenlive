@@ -304,6 +304,17 @@ CardFrame {
             if (!s || !c || (row.document && card.currentDocument.length && row.document !== card.currentDocument)) return ""
             if (row.id.indexOf("format:") === 0 && s.frame) return s.frame.width / s.frame.height > 2 ? "widescreen 2.39" : "16:9"
             if (row.id.indexOf("grade:") === 0 && s.look) return s.look.on > 0 ? "on" : s.look.off > 0 ? "off" : ""
+            // "Night scenes": the film's exposure of those shots (by bin, kept across reopening) says which way the row is
+            if (row.id.indexOf("lift:") === 0 && s.exposure && c.shots && c.shots.length) {
+                var up = 0, down = 0
+                for (var i = 0; i < c.shots.length; ++i) {
+                    var x = s.exposure[String(c.shots[i].bin)]
+                    if (x === undefined) continue
+                    if (Math.abs(x - c.shots[i].to) < 0.005) ++up
+                    else if (Math.abs(x - c.shots[i].from) < 0.005) ++down
+                }
+                return up > 0 && down === 0 ? c.onValue : down > 0 && up === 0 ? c.offValue : ""
+            }
             if (row.id === "loudness" && s.levels && st.state === undefined)
                 return s.levels.evened > 0 ? "evened, " + s.levels.evened + " of " + s.levels.shots + " shots" : "as recorded"
             return ""
@@ -478,7 +489,8 @@ CardFrame {
             Row {
                 spacing: Theme.space2
                 height: Theme.rowHeight
-                readonly property bool on: r.liveValue === "on" ? true : r.liveValue === "off" ? false
+                readonly property bool on: r.liveValue === "on" || (!!r.c.onValue && r.liveValue === r.c.onValue) ? true
+                                         : r.liveValue === "off" || (!!r.c.offValue && r.liveValue === r.c.offValue) ? false
                                          : r.st.checked !== undefined ? r.st.checked : r.c.checked !== false
                 IconButton {
                     visible: !!r.c.open && parent.on && card.toolOk(r.c.open.tool)

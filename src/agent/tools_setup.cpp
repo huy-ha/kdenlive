@@ -21,6 +21,7 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 
 namespace AgentTools {
 
@@ -206,7 +207,7 @@ void registerSetupTools()
     add(QStringLiteral("setup.state"), ToolSpec::Read,
         QStringLiteral("What is set up in the open film right now: frame (width, height, rate), shots set up for the widescreen lens "
                        "(bin ids and squeeze), how many shots carry the natural base look and whether it is on, how many shots have "
-                       "their level evened (gain not 0), how many shots have their colour kept steady (steady: on / off)."),
+                       "their level evened (gain not 0), how many shots have their colour kept steady (steady: on / off), the grade's exposure by shot (bin id)."),
         TR::obj({}),
         [](const QJsonObject &, const ToolContext &) -> QJsonObject {
             QJsonObject out;
@@ -232,6 +233,8 @@ void registerSetupTools()
             }
             out.insert(QStringLiteral("lens"), lens);
             int lookOn = 0, lookOff = 0, video = 0, audio = 0, gained = 0, steadyOn = 0, steadyOff = 0, holdOn = 0, holdOff = 0;
+            // the grade's exposure by shot (bin id, first use): rows keyed by shot ("Night scenes") read what the film is
+            QJsonObject exposure;
             const QMap<QUuid, QString> all = pCore->projectItemModel()->getAllSequenceClips();
             for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
                 QString error;
@@ -257,6 +260,14 @@ void registerSetupTools()
                         auto e = findEffect(stack, QStringLiteral("avfilter.lut3d"), QStringLiteral("grade"));
                         if (e) {
                             (e->isAssetEnabled() ? lookOn : lookOff)++;
+                            const QString bin = t->getClipBinId(id);
+                            if (!exposure.contains(bin)) {
+                                const QJsonObject g =
+                                    QJsonDocument::fromJson(filterProperty(e, QStringLiteral("kdenlive:agentic.grade")).toUtf8()).object();
+                                if (g.contains(QLatin1String("exposure"))) {
+                                    exposure.insert(bin, g.value(QLatin1String("exposure")).toDouble());
+                                }
+                            }
                         }
                         // the steady white balance (grade.steady): counted on only while the base it belongs to is on
                         if (auto st = findEffect(stack, QStringLiteral("avfilter.colorlevels"), QStringLiteral("steady"))) {
@@ -273,6 +284,7 @@ void registerSetupTools()
             out.insert(QStringLiteral("levels"), QJsonObject{{QStringLiteral("evened"), gained}, {QStringLiteral("shots"), audio}});
             out.insert(QStringLiteral("steady"), QJsonObject{{QStringLiteral("on"), steadyOn}, {QStringLiteral("off"), steadyOff}});
             out.insert(QStringLiteral("hold"), QJsonObject{{QStringLiteral("on"), holdOn}, {QStringLiteral("off"), holdOff}});
+            out.insert(QStringLiteral("exposure"), exposure);
             return out;
         });
 

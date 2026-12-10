@@ -418,6 +418,8 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
                      "why": "Brighter, towards how the eye adapts: the night opens up and the grain rises with it (%d shot%s)"
                             % (len(xs), "" if len(xs) == 1 else "s"),
                      "control": {"type": "check", "checked": False, "onValue": "brighter, as the eye adapts", "offValue": "as the camera saw them",
+                                 # what the film is now (setup.state exposure by bin) decides the switch, also after reopening
+                                 "shots": [{"bin": x["bin"], "from": x["from"], "to": x["to"]} for x in xs if x.get("bin")],
                                  "on": steps("to", "Night brighter"), "off": steps("from", "Night as shot")}})
     if rows:
         groups.append({"id": "offers", "title": "Night scenes", "rows": rows})

@@ -54,6 +54,7 @@ CHECKS = {
     'proposalsafety': ('sock', [os.path.join(TT, 'proposalsafety.py')], {}, ()),
     'scenario':       ('sock', [os.path.join(TT, 'scenario.py')], {}, ()),
     'steadycolour':   ('sock', [os.path.join(TT, 'steadycolour.py')], {}, ()),
+    'nightrow':       ('sock', [os.path.join(TT, 'nightrow.py')], {}, ()),
     'words':          ('sock', [os.path.join(TT, 'words.py')], {}, ()),
     'scratchclean':   ('sock', [os.path.join(TT, 'scratchclean.py')],
                        {'KDL_EXPORT_JOBS': '{out}/jobs', 'KDL_EXPORT_ROOT': '{out}/movies', 'KDL_EXPORT_WORK': '{out}/work',
