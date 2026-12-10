@@ -367,7 +367,7 @@ def t_size(work):
         return to_code(np.maximum(L, -0.01))
     write_take(src, n, w, h, fr, bitrate='120M')
     out = os.path.join(work, 'noisy_out.mp4')
-    p = FX.plan_clip(src, base_grade(), options=opts(work, quality=70, speed_book=os.path.join(work, 'fx', 'empty_book.json')))
+    p = FX.plan_clip(src, base_grade(), options=opts(work, quality=70, speed_book=os.path.join(work, 'fx', 'empty_book.json'), size_probe=True))
     est = p.estimate['bytes']
     r = FX.run(p, out)
     real = os.path.getsize(out)
