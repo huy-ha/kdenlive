@@ -409,6 +409,8 @@ def _picture_ffmpeg(source, grade, out, options, progress, cancel):
             args += ['--half']
         if options.get('squeeze_file'):
             args += ['--squeeze', options['squeeze_file']]
+        # [noise] the artist's noise choice (default off): render.py's own default would clean up by ISO
+        args += ['--denoise', str(source.get('denoise') or 'off')]
         if grade.get('look'):
             args += ['--look', grade['look']]
             if grade.get('look_strength') is not None:
@@ -952,7 +954,8 @@ def _book_estimate(job, item, c):
     source = {'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'squeeze': sq,
               'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src), 'denoise': denoise_of(job, item['clip'])}
     options = {'codec': 'hevc', 'quality': pr['quality'], 'fast': pr['fast'], 'canvas': canvas, 'grades': job['grades'],
-               'speed_book': speed_book(job), 'fast_work': fast_work(job), 'stab': (steady_track(job, src) or {}).get('track')}
+               'speed_book': speed_book(job), 'fast_work': fast_work(job), 'stab': (steady_track(job, src) or {}).get('track'),
+               'size_probe': True}
     if not _fast_ok(source, options):
         return None
     try:

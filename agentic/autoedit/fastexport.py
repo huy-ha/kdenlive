@@ -628,8 +628,9 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     # [nightpipe] the size before a run comes from the take itself: the speed book's bit rates are from other footage
     # (the lab seeds from clean daylight; high-ISO night footage needs 2-3x the bits), so on the Metal engine a few short
     # pieces of THIS take are encoded at the asked setting (estimate_size; remembered per film, so once per take and
-    # setting). size_probe False keeps the book's figure.
-    if o.get('size_probe', 'auto') is not False and p.engine == 'metal' and p.tool and not p.stab:
+    # setting). Only when asked (size_probe True: export.plan's estimate): every other plan (an export, a pre-render, a
+    # size or time trial) must not quietly encode pieces, nor leave a 3-piece figure that a later ladder takes as its own.
+    if o.get('size_probe') is True and p.engine == 'metal' and p.tool and not p.stab:
         try:
             sz = estimate_size(p, pieces=SIZE_PROBE_PIECES, piece_frames=SIZE_PROBE_FRAMES)
             # an earlier export of exactly this piece is exact only to the encoder's own run-to-run spread (about 1 %)
@@ -1075,6 +1076,8 @@ def _seg_key(p, base, a, b):
 
 
 def _on_battery():
+    if os.environ.get('KDL_PRERENDER_IGNORE_BATTERY'):
+        return False            # checks on a laptop away from mains: the background work is tested, not the power rule
     try:
         return 'Battery Power' in subprocess.run(['/usr/bin/pmset', '-g', 'batt'], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
@@ -1314,6 +1317,9 @@ def estimate_size(p, pieces=None, piece_frames=None, workers=2, cancel=None):
     d = book.load()
     aud = _audio_bytes(p)
     e = d['entries'].get(key)
+    k = int(pieces or SIZE_PIECES)
+    if e and not e.get('actual') and int(e.get('pieces') or SIZE_PIECES) < min(k, max(1, p.frames // int(piece_frames or SIZE_PIECE_FRAMES))):
+        e = None        # a quicker probe's figure (fewer pieces) does not stand for a fuller measurement: measured again
     if e and e.get('actual'):
         v = e['actual']
         return {'bytes': v + aud, 'bytes_low': v + aud, 'bytes_high': v + aud, 'video_bytes': v, 'audio_bytes': aud,
@@ -1328,7 +1334,6 @@ def estimate_size(p, pieces=None, piece_frames=None, workers=2, cancel=None):
     f0 = math.ceil(p.ss * fps - 1e-6)
     n = p.frames
     src = np.ones(n)
-    k = int(pieces or SIZE_PIECES)
     pf = int(piece_frames or SIZE_PIECE_FRAMES)
     k = max(1, min(k, n // pf))
     # piece i: centre of slice i, on the 24-frame keyframe grid of the camera file
@@ -1390,7 +1395,7 @@ def estimate_size(p, pieces=None, piece_frames=None, workers=2, cancel=None):
     rel = float(np.std(ratios) / np.mean(ratios) / math.sqrt(k)) if k > 1 else 0.25
     rel = min(max(2 * rel, 0.0) + 0.03, 0.5)
     d['entries'][key] = {'est_raw': raw, 'low': raw * (1 - rel), 'high': raw * (1 + rel), 'when': time.strftime('%Y-%m-%dT%H:%M:%S'),
-                         'size': list(p.out_size), 'quality': p.quality, 'bitrate': p.bitrate, 'kind': p.kind}
+                         'size': list(p.out_size), 'quality': p.quality, 'bitrate': p.bitrate, 'kind': p.kind, 'pieces': k}
     book.save(d)
     v, lo, hi = raw * corr, raw * (1 - rel) * corr, raw * (1 + rel) * corr
     return {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v), 'audio_bytes': aud,

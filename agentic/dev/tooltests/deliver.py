@@ -144,6 +144,7 @@ def main():
     os.environ['KDL_EXPORT_SPEED'] = os.path.join(root, 'speed.json')
     os.environ['KDL_EXPORT_WORK'] = os.path.join(root, 'work')
     os.environ.setdefault('KDL_PRERENDER_IGNORE_LOAD', '1')     # the check's own exports make the Mac look busy
+    os.environ.setdefault('KDL_PRERENDER_IGNORE_BATTERY', '1')  # on battery the pre-render waits for mains (by design)
     import fastexport as FX
     if not FX.native_tool():
         check(False, 'the native exporter is built (KDL_GRADEEXPORT or KDL_BUILD)')
@@ -322,13 +323,17 @@ def main():
     os.makedirs(pdir, exist_ok=True)
     open(os.path.join(pdir, 'pause'), 'w').write('scrubbing')
     shutil.rmtree(os.environ['KDL_PRERENDER'], ignore_errors=True)
-    pr = subprocess.Popen([PY, os.path.join(AUTO, 'deliver.py'), 'prerender', pdir, '--jobs', json.dumps([[jp2, 0]])], stdout=subprocess.PIPE, text=True)
+    pr = subprocess.Popen([PY, os.path.join(AUTO, 'deliver.py'), 'prerender', pdir, '--jobs', json.dumps([[jp2, 0]])], stdout=subprocess.DEVNULL, text=True)
     time.sleep(3)
     st = json.load(open(os.path.join(pdir, 'state.json')))
     segs = [f for dp, _, fs in os.walk(os.environ['KDL_PRERENDER']) for f in fs if f.endswith('.mov')]
     check(st['state'] == 'paused' and 'working' in st['line'] and not segs, 'prerender: waits while the artist works (pause file)', st['line'])
     os.remove(os.path.join(pdir, 'pause'))
-    pr.wait(timeout=300)
+    try:
+        pr.wait(timeout=600)
+    except subprocess.TimeoutExpired:
+        pr.kill()                       # never leave the helper behind, whatever the outcome
+        pr.wait()
     st = json.load(open(os.path.join(pdir, 'state.json')))
     check(st['state'] == 'done' and st['segments_done'] == st['segments_total'] > 0, 'prerender: goes on by itself and fills the store', st['line'])
     jp4, dest4 = export_job(root, 'keeping again', 'keeping')
@@ -341,7 +346,7 @@ def main():
     pdir2 = os.path.join(root, 'prq2')
     shutil.rmtree(os.environ['KDL_PRERENDER'], ignore_errors=True)
     pr = subprocess.Popen([PY, os.path.join(AUTO, 'deliver.py'), 'prerender', pdir2, '--jobs', json.dumps([[jp2, 0]]), '--floor-gb', '100000'],
-                          stdout=subprocess.PIPE, text=True)
+                          stdout=subprocess.DEVNULL, text=True)
     time.sleep(3)
     st = json.load(open(os.path.join(pdir2, 'state.json')))
     check(st['state'] == 'paused' and 'disk' in st['line'], 'prerender: never goes below the free-space floor', st['line'])
@@ -349,6 +354,25 @@ def main():
     pr.wait(timeout=30)
     st = json.load(open(os.path.join(pdir2, 'state.json')))
     check(st['state'] == 'stopped', 'prerender: stops on request', st['line'])
+    # the app is gone (crash, force quit): its helper ends too, even while it waits for the pause to lift
+    pdir3 = os.path.join(root, 'prq3')
+    os.makedirs(pdir3, exist_ok=True)
+    open(os.path.join(pdir3, 'pause'), 'w').write('scrubbing')
+    app = subprocess.Popen([PY, '-c', 'import subprocess,sys,time; subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL); time.sleep(3)',
+                            PY, os.path.join(AUTO, 'deliver.py'), 'prerender', pdir3, '--jobs', json.dumps([[jp2, 0]])])
+    app.wait(timeout=30)
+    hpid = (json.load(open(os.path.join(pdir3, 'state.json'))) if os.path.exists(os.path.join(pdir3, 'state.json')) else {}).get('pid')
+    gone = False
+    for _ in range(40):
+        try:
+            os.kill(hpid, 0)
+        except (ProcessLookupError, TypeError):
+            gone = True
+            break
+        time.sleep(0.25)
+    if not gone and hpid:
+        os.kill(hpid, 9)
+    check(gone, 'prerender: the helper ends when the app that started it is gone', 'pid %s' % hpid)
 
     # ---- a recording arrives
     rec = os.path.join(root, 'dl', 'memo.m4a')

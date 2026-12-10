@@ -65,6 +65,15 @@ def has_audio(path):
     return bool(r.stdout.strip())
 
 
+def denoise_choice(iso, mode):
+    """[noise] auto / off as denoise_filter; a level the artist chose (words or an amount) as the fast exporter's ffmpeg
+    chain applies it (fastexport.ffmpeg_denoise), so a ProRes master follows the same choice as the HEVC files"""
+    if mode in ('auto', 'off'):
+        return denoise_filter(iso, mode)
+    import fastexport as FX
+    return FX.ffmpeg_denoise(FX.denoise_amount(mode), iso)
+
+
 def denoise_filter(iso, mode='auto'):
     """16-bit, light spatial / moderate temporal hqdn3d by ISO (v1 ran 8-bit hqdn3d 1.5..3 spatial / 3..6 temporal
     BEFORE the grade, which re-quantised the log picture and removed the sensor noise that dithers it)."""
@@ -334,7 +343,7 @@ def main():
                     'frame shape and size; --half halves it)')
     ap.add_argument('--fast', action='store_true', help='VideoToolbox HEVC: prioritise encoding speed (prio_speed)')
     ap.add_argument('--lut-size', type=int, default=65)
-    ap.add_argument('--denoise', choices=('auto', 'off'), default='auto')
+    ap.add_argument('--denoise', default='auto', help="auto (by ISO) | off | a little | medium | strong | an amount 0.25..2 (the artist's choice)")
     ap.add_argument('--deband', choices=('auto', 'on', 'off'), default='auto', help='auto: only on denoised segments')
     ap.add_argument('--grain', type=int, default=0, help='temporal luma noise after the grade (ffmpeg noise c0s, 10-bit); 0 = off')
     ap.add_argument('--headroom', choices=('on', 'off'), default='on', help='soft ceiling: max(R,G,B) above %.0f %%%% code is compressed towards %.1f %%%%' % (100 * HEADROOM_KNEE, 100 * HEADROOM_MAX))
@@ -388,7 +397,7 @@ def main():
                 pre = look_mod.prefilter(look, g, cw, ch)     # [recipe] the photo recipe's local Highlights (before the LUT)
         sq = float(squeeze.get(s['clip'], 1.0))
         iso = (c.get('camera_settings_at_start') or {}).get('iso')
-        dn = denoise_filter(iso, a.denoise)
+        dn = denoise_choice(iso, a.denoise)
         deband = a.deband == 'on' or (a.deband == 'auto' and bool(dn))
         # the steady white balance (wbsteady.py, the grade's wb_track): colorlevels on the log code in front of the LUT,
         # driven per quarter second by sendcmd (segment time 0 = in_s); stills get the static value at their time

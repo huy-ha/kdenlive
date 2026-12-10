@@ -342,7 +342,10 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
                 tm = {'error': str(e)}
         kept_bytes = None
         step = 0
-        for q in (qualities or QUALITIES):
+        qs = list(qualities or QUALITIES)
+        measured = {}
+
+        def measure(q):
             vb = lo = hi = 0.0
             warm = True
             basis = set()
@@ -357,6 +360,32 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
                 warm = warm and not e['basis'].startswith('pieces')
                 basis.add(e['basis'])
                 probe_s += e['seconds']
+            measured[q] = (vb, lo, hi, warm, basis, probe_s, size)
+        # [sizecard] the steps between measured ones follow the encoder's curve (bytes are close to exponential in the
+        # quality setting): measured at the ends and the middle, the rest read off that curve; the middle point,
+        # predicted from the ends, says how far the curve can be trusted, and the in-between rows carry that error
+        anchors = sorted({qs[0], qs[-1], qs[len(qs) // 2]}, reverse=True) if len(qs) > 3 and os.environ.get('KDL_SIZES_CURVE') else qs
+        for q in anchors:
+            measure(q)
+        curve_err = 0.0
+        if len(anchors) == 3:
+            (qa, qm, qb) = anchors
+            la, lb = math.log(max(measured[qa][0], 1)), math.log(max(measured[qb][0], 1))
+            pred = math.exp(la + (lb - la) * (qa - qm) / float(qa - qb))
+            curve_err = abs(pred / max(measured[qm][0], 1) - 1)
+
+        def read(q):
+            if q in measured:
+                return measured[q]
+            hi_q = min(x for x in measured if x > q)
+            lo_q = max(x for x in measured if x < q)
+            f = (hi_q - q) / float(hi_q - lo_q)
+            A, B = measured[hi_q], measured[lo_q]
+            vb = math.exp(math.log(max(A[0], 1)) + f * (math.log(max(B[0], 1)) - math.log(max(A[0], 1))))
+            rel = max((A[2] - A[1]) / max(2 * A[0], 1), (B[2] - B[1]) / max(2 * B[0], 1)) + curve_err
+            return (vb, vb * (1 - rel), vb * (1 + rel), A[3] and B[3], {'between measured steps'}, 0.0, A[6])
+        for q in qs:
+            vb, lo, hi, warm, basis, probe_s, size = read(q)
             vb, lo, hi = vb * scale, lo * scale, hi * scale
             if sample is not shots:
                 lo, hi = lo * 0.85, hi * 1.15            # shots not measured: the spread says so
@@ -1076,8 +1105,25 @@ def prerender_run(d, jobs, budget_gb=20.0, floor_gb=20.0, idle_load=0.6):
           'segments_total': 0, 'started': time.time(), 'pauses': 0, 'line': 'Preparing the chosen look in the background.'}
     _pr_save(d, st)
     stop = threading.Event()
+    # the app that started this helper: when it is gone (crash, force quit), the helper stops too (its parent becomes
+    # launchd / init and getppid() changes); KDL_PRERENDER_PARENT names the app's pid when it is not the direct parent
+    parent = int(os.environ.get('KDL_PRERENDER_PARENT') or 0) or os.getppid()
+
+    def parent_gone():
+        if os.getppid() != parent and not os.environ.get('KDL_PRERENDER_PARENT'):
+            return True
+        try:
+            os.kill(parent, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
 
     def why_wait():
+        if parent_gone():
+            stop.set()
+            return 'stop'
         if os.path.exists(os.path.join(d, 'stop')):
             stop.set()
             return 'stop'
@@ -1134,12 +1180,25 @@ def prerender_run(d, jobs, budget_gb=20.0, floor_gb=20.0, idle_load=0.6):
         def pause():
             return why_wait() is not None
 
+        failed = 0
         while True:
-            res = FX.prerender(p, cancel=stop.is_set, pause=pause, workers=1)
+            try:
+                res = FX.prerender(p, cancel=lambda: stop.is_set() or parent_gone(), pause=pause, workers=1)
+            except FX.ExportError as e:
+                res = {'complete': False, 'reused': 0, 'rendered': 0, 'error': str(e)[-300:]}
             if res['complete']:
                 st['segments_done'] += res['segments']
                 break
             w = why_wait()
+            if w is None:
+                # not paused, not stopped, yet not complete: a segment failed. A few tries, then the shot is skipped
+                # (the export makes it itself); never an endless loop
+                failed += 1
+                if failed >= 3:
+                    st['segments_done'] += res['reused'] + res['rendered']
+                    st.setdefault('skipped', []).append({'job': jp, 'why': res.get('error') or 'some pieces could not be prepared ahead'})
+                    break
+                continue
             if w == 'stop' or stop.is_set():
                 st['segments_done'] += res['reused'] + res['rendered']
                 st.update(state='stopped', line='Stopped as asked. What was prepared is kept for the export.')
