@@ -336,6 +336,7 @@ def apply_setup(ed, lib_dir, setup, library, emit):
                     lift = ((clips.get(cid, {}).get('grade') or {}).get('offers') or {}).get('lift')
                     if lift and 'exposure' in lift and 'exposure' in grade:
                         applied['offers'].append({'document': d['id'], 'kind': 'lift', 'sequence': seq, 'clip': cid, 'clipIds': tl,
+                                                  'bin': bin_of.get(cid),
                                                   'from': grade['exposure'], 'to': lift['exposure']})
                     if g.get('exposure_hold') or g.get('light_change'):
                         applied['hold'].append({'document': d['id'], 'clip': cid, 'n': len(tl),

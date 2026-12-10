@@ -408,8 +408,11 @@ def setup_payload(setup, library, docs=None, applied=None, notes=None):
     for did, xs in offer_docs.items():
         def steps(key, lbl):
             return {"tool": "setup.steps", "args": {"label": lbl, "steps": [
-                {"tool": "grade.set", "args": {"sequence": x["sequence"], "clipIds": x["clipIds"], "merge": True,
-                                               "grade": {"exposure": x[key]}}} for x in xs]}}
+                {"tool": "grade.set", "args": dict({"sequence": x["sequence"], "merge": True,
+                                               "grade": {"exposure": x[key]}},
+                                               # the shot's bin clip (kept in the project) rather than timeline ids,
+                                               # which are renumbered when the film is reopened
+                                               **({"binUses": [x["bin"]]} if x.get("bin") else {"clipIds": x["clipIds"]}))} for x in xs]}}
         rows.append({"id": "lift:" + did, "label": label(did, "Night scenes"), "document": did, "by": "offer",
                      "value": "as the camera saw them",
                      "why": "Brighter, towards how the eye adapts: the night opens up and the grain rises with it (%d shot%s)"

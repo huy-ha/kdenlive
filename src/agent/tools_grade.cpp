@@ -270,7 +270,13 @@ bool targets(const QJsonObject &args, const ToolContext &ctx, bool audio, QList<
         }
         out->append({clip->getEffectStack(), QStringLiteral("bin clip %1").arg(clip->clipName()), -1, binId});
     }
-    if (!ids.isEmpty() || args.value(QLatin1String("all")).toBool()) {
+    // [nightpipe] every use in the sequence of these bin clips: a stable selector for steps stored on a card (timeline
+    // clip ids are renumbered when the film is reopened; bin ids are kept in the project)
+    QSet<QString> uses;
+    for (const QJsonValue &v : args.value(QLatin1String("binUses")).toArray()) {
+        uses.insert(v.toVariant().toString());
+    }
+    if (!ids.isEmpty() || !uses.isEmpty() || args.value(QLatin1String("all")).toBool()) {
         auto t = resolveTimeline(args, ctx, error);
         if (!t) {
             return false;
@@ -282,6 +288,20 @@ bool targets(const QJsonObject &args, const ToolContext &ctx, bool audio, QList<
                 if (t->isAudioTrack(t->getClipTrackId(id)) == audio) {
                     ids << QJsonValue(id);
                 }
+            }
+        }
+        if (!uses.isEmpty()) {
+            int found = 0;
+            for (const QJsonValue &v : listClips(t, false)) {
+                const int id = v.toObject().value(QLatin1String("id")).toInt();
+                if (uses.contains(t->getClipBinId(id)) && !t->isAudioTrack(t->getClipTrackId(id))) {
+                    ids << QJsonValue(id);
+                    ++found;
+                }
+            }
+            if (found == 0 && ids.isEmpty()) {
+                *error = QStringLiteral("those shots are no longer in this cut");
+                return false;
             }
         }
         QSet<int> seen;
@@ -307,7 +327,7 @@ bool targets(const QJsonObject &args, const ToolContext &ctx, bool audio, QList<
         }
     }
     if (out->isEmpty()) {
-        *error = QStringLiteral("give clipId, clipIds, all:true or binId");
+        *error = QStringLiteral("give clipId, clipIds, binUses, all:true or binId");
         return false;
     }
     return true;
@@ -775,7 +795,8 @@ void registerGradeTools()
                                   {QStringLiteral("clipId"), TR::integer(QStringLiteral("timeline clip (its video part is used)"))},
                                   {QStringLiteral("clipIds"), TR::array(TR::integer())},
                                   {QStringLiteral("all"), TR::boolean(QStringLiteral("every clip of the sequence"))},
-                                  {QStringLiteral("binId"), TR::str(QStringLiteral("grade the bin clip itself (every use of it)"))}};
+                                  {QStringLiteral("binId"), TR::str(QStringLiteral("grade the bin clip itself (every use of it)"))},
+                                  {QStringLiteral("binUses"), TR::array(TR::str(), QStringLiteral("every use of these bin clips in the sequence (stable across reopening)"))}};
 
     add(QStringLiteral("grade.get"), ToolSpec::Read,
         QStringLiteral("The grade of timeline clips (clipId / clipIds / all) or of a bin clip (binId): the grade dict (colorsci format: exposure, "
