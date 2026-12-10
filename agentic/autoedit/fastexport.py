@@ -122,6 +122,17 @@ FFMPEG, FFPROBE = _ff('ffmpeg'), _ff('ffprobe')
 def native_tool():
     """The gradeexport binary: KDL_GRADEEXPORT, else the app bundle's MacOS folder (agentic/dev/build.sh bundle puts it
     there: KDL_BUILD's bundle, or the bundle this autoedit folder sits in), else None (the ffmpeg chain is used)."""
+    ck = (os.environ.get('KDL_GRADEEXPORT'), os.environ.get('KDL_BUILD'))
+    if ck in _NATIVE:
+        return _NATIVE[ck]
+    _NATIVE[ck] = _find_native()
+    return _NATIVE[ck]
+
+
+_NATIVE = {}
+
+
+def _find_native():
     cands = [os.environ.get('KDL_GRADEEXPORT')]
     if os.environ.get('KDL_BUILD'):
         cands.append(os.path.join(os.environ['KDL_BUILD'], 'bin', 'kdenlive.app', 'Contents', 'MacOS', 'gradeexport'))
@@ -132,7 +143,25 @@ def native_tool():
     return None
 
 
+_PROBED = {}
+
+
 def probe(source):
+    """the source's facts (remembered per file version: a size ladder plans the same file many times)"""
+    try:
+        st = os.stat(source)
+        key = (source, st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key in _PROBED:
+        return dict(_PROBED[key])
+    info = _probe_now(source)
+    if key is not None:
+        _PROBED[key] = dict(info)
+    return info
+
+
+def _probe_now(source):
     r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries',
                         'stream=index,codec_type,codec_name,pix_fmt,color_range,width,height,r_frame_rate,nb_frames,bit_rate,codec_tag_string',
                         '-show_entries', 'format=duration', '-of', 'json', source], capture_output=True, text=True)
@@ -1401,6 +1430,148 @@ def estimate_size(p, pieces=None, piece_frames=None, workers=2, cancel=None):
     return {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v), 'audio_bytes': aud,
             'basis': 'pieces' + (' (corrected by %d export%s of this film)' % (ncorr, '' if ncorr == 1 else 's') if ncorr else ''),
             'seconds': round(time.time() - t0, 2), 'pieces': k}
+
+
+def mov_sample_sizes(path):
+    """the video sample sizes of a one-track .mov / .mp4 (its stsz box), without starting ffprobe (a size ladder reads
+    dozens of short files); None when the box is not found"""
+    import struct
+    with open(path, 'rb') as f:
+        data = f.read()
+    i = data.rfind(b'stsz')
+    if i < 4:
+        return None
+    fixed, count = struct.unpack('>II', data[i + 8:i + 16])
+    if fixed:
+        return [fixed] * count
+    return list(struct.unpack('>%dI' % count, data[i + 16:i + 16 + 4 * count]))
+
+
+LADDER_SAME = ('quality', 'out2', 'primary', 'vt_props')     # what may differ between the plans of one ladder pass
+
+
+def estimate_ladder(plans, pieces=None, piece_frames=None, workers=2, cancel=None, lead=0):
+    """[sizecard] estimate_size for several plans of the same shot piece that differ only in picture quality and
+    output size (a size card's ladder): each sample piece is decoded and graded ONCE and handed to one encoder per plan
+    in the same pass (gradeexport "ladder"). Figures already in the film's size book are taken from it; the rest are
+    measured together and written to the book exactly as estimate_size would. Returns one estimate per plan, in order
+    (the same dict as estimate_size)."""
+    t0 = time.time()
+    out = [None] * len(plans)
+    p0 = plans[0]
+    work = p0.work or default_work()
+    os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
+    luts = _bake(p0, work, {})
+    bases = [metal_config(p, luts) for p in plans]
+    strip = lambda c: {k: v for k, v in c.items() if k not in LADDER_SAME}  # noqa: E731
+    book = SizeBook(p0)
+    d = book.load()
+    corr, ncorr = book.correction(d)
+    k = int(pieces or SIZE_PIECES)
+    pf = int(piece_frames or SIZE_PIECE_FRAMES)
+    todo = []
+    for j, p in enumerate(plans):
+        if p.engine != 'metal' or p.partial != p0.partial or (p.ss, p.t, p.source) != (p0.ss, p0.t, p0.source) or strip(bases[j]) != strip(bases[0]):
+            out[j] = estimate_size(p, pieces=pieces, piece_frames=piece_frames, workers=workers, cancel=cancel)
+            continue
+        key = _size_key(p, bases[j])
+        aud = _audio_bytes(p)
+        e = d['entries'].get(key)
+        if e and not e.get('actual') and int(e.get('pieces') or SIZE_PIECES) < min(k, max(1, p.frames // pf)):
+            e = None
+        if e and e.get('actual'):
+            v = e['actual']
+            out[j] = {'bytes': v + aud, 'bytes_low': v + aud, 'bytes_high': v + aud, 'video_bytes': v, 'audio_bytes': aud,
+                      'basis': 'measured export', 'seconds': 0.0, 'pieces': 0}
+        elif e and e.get('est_raw'):
+            v, lo, hi = e['est_raw'] * corr, e['low'] * corr, e['high'] * corr
+            out[j] = {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v),
+                      'audio_bytes': aud, 'basis': 'size book', 'seconds': 0.0, 'pieces': 0}
+        else:
+            todo.append((j, key, aud))
+    if not todo:
+        return out
+    fps = float(p0.fps)
+    f0 = math.ceil(p0.ss * fps - 1e-6)
+    n = p0.frames
+    k = max(1, min(k, n // pf))
+    jobs = []
+    for i in range(k):
+        s0, s1 = i * n // k, (i + 1) * n // k
+        a = f0 + max(s0, min(s1 - pf, ((s0 + s1) // 2 - pf // 2 + f0) // 24 * 24 - f0))
+        a = max(a, f0)
+        jobs.append((i, s0, s1, a, min(a + pf, f0 + n)))
+    cdir = os.path.join(work, 'sizeprobe')
+    os.makedirs(cdir, exist_ok=True)
+    tag = hashlib.sha1(('|'.join(x[1] for x in todo)).encode()).hexdigest()[:12]
+    got = {}
+    lock = threading.Lock()
+    q = list(jobs)
+
+    def worker():
+        while True:
+            with lock:
+                if not q or _is_cancelled(cancel):
+                    return
+                i, s0, s1, a, b = q.pop(0)
+            cfg = {kk: v for kk, v in bases[0].items() if kk not in ('out2',)}
+            cfg.update(primary=False, out=os.path.join(cdir, '%s.%d.unused.mov' % (tag, i)),
+                       seg=[max((a - 0.5) / fps, f0 / fps), (b - 0.5) / fps])
+            paths = [os.path.join(cdir, '%s.%d.%d.mov' % (tag, i, j)) for j, _, _ in todo]
+            cfg['ladder'] = [{'path': pth, 'width': int(plans[j].out_size[0]), 'height': int(plans[j].out_size[1]),
+                              'quality': plans[j].quality / 100.0} for pth, (j, _, _) in zip(paths, todo)]
+            cfgp = os.path.join(cdir, '%s.%d.json' % (tag, i))
+            with open(cfgp, 'w') as f:
+                json.dump(cfg, f)
+            try:
+                r = subprocess.run([p0.tool, cfgp], capture_output=True, text=True)
+                if r.returncode == 0:
+                    for jj, pth in enumerate(paths):
+                        pk = mov_sample_sizes(pth)
+                        if pk is None:
+                            r2 = subprocess.run([FFPROBE, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=size', '-of', 'csv=p=0', pth],
+                                                capture_output=True, text=True)
+                            pk = [int(x) for x in r2.stdout.split()]
+                        pk = pk[lead:] if len(pk) > lead else pk     # the encoder's first group, settling, left out
+                        with lock:
+                            got[(i, jj)] = (sum(pk), len(pk))
+            finally:
+                for pth in paths + [cfgp]:
+                    if os.path.exists(pth):
+                        os.remove(pth)
+
+    ths = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, workers))]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    if _is_cancelled(cancel):
+        raise Cancelled()
+    if len(got) < k * len(todo):
+        raise ExportError('the size probe failed')
+    spent = round(time.time() - t0, 2)
+    for jj, (j, key, aud) in enumerate(todo):
+        p = plans[j]
+        ratios, slices = [], []
+        for i, s0, s1, a, b in jobs:
+            ob, nf = got[(i, jj)]
+            ratios.append(ob / max(float(nf), 1.0))
+            slices.append(float(s1 - s0))
+        ratios, slices = np.array(ratios), np.array(slices)
+        raw = float((ratios * slices).sum())
+        # spread: the pieces' variation as a standard error (measured against whole exports of 15 real shots: within
+        # 1 to 9 % for one shot from 4 pieces, 3.5 to 9 % for the film, the encoder's figures vary a little between
+        # runs), 1.5 x that + 5 %; one piece alone: 15 %
+        rel = 1.5 * float(np.std(ratios) / np.mean(ratios) / math.sqrt(k)) if k > 1 else 0.10
+        rel = min(max(rel, 0.0) + 0.05, 0.5)
+        d['entries'][key] = {'est_raw': raw, 'low': raw * (1 - rel), 'high': raw * (1 + rel), 'when': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                             'size': list(p.out_size), 'quality': p.quality, 'bitrate': p.bitrate, 'kind': p.kind, 'pieces': k}
+        v, lo, hi = raw * corr, raw * (1 - rel) * corr, raw * (1 + rel) * corr
+        out[j] = {'bytes': int(v + aud), 'bytes_low': int(lo + aud), 'bytes_high': int(hi + aud), 'video_bytes': int(v), 'audio_bytes': aud,
+                  'basis': 'pieces' + (' (corrected by %d export%s of this film)' % (ncorr, '' if ncorr == 1 else 's') if ncorr else ''),
+                  'seconds': spent / len(todo), 'pieces': k}
+    book.save(d)
+    return out
 
 
 def record_size(p, out_path):

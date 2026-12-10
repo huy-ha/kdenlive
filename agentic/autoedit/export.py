@@ -28,6 +28,7 @@ Frame rate: a clip keeps its own rate (read from the camera file: 23.976, 25, 29
 made at the film's rate (job "fps", default 24000/1001).
 """
 import hashlib
+import copy
 import json
 import os
 import re
@@ -120,8 +121,22 @@ def _clips(job):
 
 def _probe(path, entries='stream=codec_type,codec_name,codec_tag_string,sample_fmt,bits_per_raw_sample,sample_rate,channels,nb_frames,'
                         'width,height,r_frame_rate,avg_frame_rate,color_primaries,color_transfer,color_space:format=duration'):
+    # [sizecard] remembered per file version: a ladder plans every step of every shot and asked the same file again and again
+    try:
+        st = os.stat(path)
+        key = (path, entries, st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key in _PROBED:
+        return copy.deepcopy(_PROBED[key])
     r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries', entries, '-of', 'json', path], capture_output=True, text=True)
-    return json.loads(r.stdout or '{}')
+    j = json.loads(r.stdout or '{}')
+    if key is not None and r.returncode == 0:
+        _PROBED[key] = copy.deepcopy(j)
+    return j
+
+
+_PROBED = {}
 
 
 def _audio_codec(src):

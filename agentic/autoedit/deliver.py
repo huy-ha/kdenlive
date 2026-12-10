@@ -53,7 +53,7 @@ QUALITIES = [82, 76, 70, 64, 58, 52]          # the picture steps tried, highest
 SAME_CLASS = 0.85                             # a step is kept only when it is at least 15 % smaller than the last kept
 RATES = [None, 192, 128, 96]                  # sound: as recorded, then AAC kbps
 STEP_WORDS = ['high', 'one step down', 'two steps down', 'three steps down', 'four steps down', 'five steps down']
-TRIAL_S = 12.0                                # the time trial: seconds of the shot exported at each frame size
+TRIAL_S = 8.0                                 # the time trial: seconds of the shot exported at each frame size
 PIECES = 4                                    # size probe pieces per row (fastexport's default is 8; the ladder has many rows)
 
 
@@ -278,7 +278,72 @@ def human_time(s):
     return '%d min' % m if s < 3600 else '%d h %02d min' % (m // 60, m % 60)
 
 
-SAMPLE_SHOTS = 4    # a ladder for many shots measures this many (spread over them, the longest first) and scales by length
+SAMPLE_SHOTS = 40   # a ladder for more shots than this measures this many (spread over them, the longest first) and scales by length
+PIECE_FRAMES = 24   # [sizecard] frames of each sample piece (two of the encoder's 12-frame groups)
+PIECE_LEAD = int(os.environ.get('KDL_SIZES_LEAD', 12))   # [sizecard] frames encoded before a piece is counted: the encoder's first group is larger than in a whole export
+FILM_PIECES = int(os.environ.get('KDL_SIZES_FILM_PIECES', 20))   # [sizecard] sample pieces for a ladder of several shots, shared by length (at least one per shot)
+
+
+def measure_ladder(job, sample, heights, qs, pieces=PIECES, total_s=None):
+    """[sizecard] every (frame size, picture step) of the ladder for these shots: {(height, quality): (video bytes, low,
+    high, warm, bases, probe seconds, size)}. Each shot's sample pieces are decoded and graded once and encoded at
+    every step of every frame size in the same pass (fastexport.estimate_ladder); several shots are measured two at a
+    time, each with a share of FILM_PIECES by its length. The film's range is the sum of the shots' ranges (their errors
+    were seen to lean the same way, so they are not taken as independent)."""
+    keys = [(h, q) for h in heights for q in qs]
+    total_s = total_s or sum(float(it['out_s'] - it['in_s']) for it, _ in sample)
+    per = [None] * len(sample)
+
+    def one(k):
+        it, c = sample[k]
+        plans = [plan_for(job, it, c, h, q) for h, q in keys]
+        if len(sample) == 1:
+            n = pieces
+        else:
+            n = max(1, int(round(FILM_PIECES * float(it['out_s'] - it['in_s']) / max(total_s, 1e-6))))
+        if all(p.engine == 'metal' for p, _ in plans):
+            es = FX.estimate_ladder([p for p, _ in plans], pieces=n, piece_frames=PIECE_FRAMES + PIECE_LEAD, workers=2 if len(sample) == 1 else 1,
+                                    lead=PIECE_LEAD)
+        else:   # the ffmpeg chain (a source the GPU path cannot take): each step on its own
+            es = [_size_of(job, it, c, h, q, n)[0] for h, q in keys]
+        per[k] = [(e, sz) for e, (_, sz) in zip(es, plans)]
+
+    ths, nxt, lock = [], [0], threading.Lock()
+
+    def worker():
+        while True:
+            with lock:
+                if nxt[0] >= len(sample):
+                    return
+                k = nxt[0]
+                nxt[0] += 1
+            one(k)
+    for _ in range(min(2, len(sample))):
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        ths.append(t)
+    for t in ths:
+        t.join()
+    if any(x is None for x in per):
+        raise SystemExit('the sizes could not be measured')
+    out = {}
+    for j, key in enumerate(keys):
+        vb = var = 0.0
+        warm, basis, probe_s, size = True, set(), 0.0, None
+        for k in range(len(sample)):
+            e, sz = per[k][j]
+            size = size or sz
+            v = float(e['video_bytes'])
+            half = max(e['bytes_high'] - e['audio_bytes'] - v, v - (e['bytes_low'] - e['audio_bytes']))
+            vb += v
+            var += half
+            warm = warm and not e['basis'].startswith('pieces')
+            basis.add(e['basis'])
+            probe_s += e['seconds']
+        half = var
+        out[key] = (vb, vb - half, vb + half, warm, basis, probe_s, size)
+    return out
+
 
 
 def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=out, with_time=True):
@@ -325,6 +390,7 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
                       'bytes': b, 'size': human_size(b)})
     emit({'sound': {'words': snd['words'], 'rates': rates}, 'condition': cond, 'seconds_of_film': round(total, 2), 'measured_on': which})
     rows, all_warm = [], True
+    measured = measure_ladder(job, sample, heights, list(qualities or QUALITIES), pieces, total_s=sample_s)
     for h in heights:
         fw = frame_words(canvas, h)
         tm = None
@@ -343,47 +409,9 @@ def sizes(job_path, item=None, frames=None, qualities=None, pieces=PIECES, emit=
         kept_bytes = None
         step = 0
         qs = list(qualities or QUALITIES)
-        measured = {}
-
-        def measure(q):
-            vb = lo = hi = 0.0
-            warm = True
-            basis = set()
-            probe_s = 0.0
-            size = None
-            for it, c in sample:
-                e, sz = _size_of(job, it, c, h, q, pieces)
-                size = size or sz
-                vb += e['video_bytes']
-                lo += e['bytes_low'] - e['audio_bytes']
-                hi += e['bytes_high'] - e['audio_bytes']
-                warm = warm and not e['basis'].startswith('pieces')
-                basis.add(e['basis'])
-                probe_s += e['seconds']
-            measured[q] = (vb, lo, hi, warm, basis, probe_s, size)
-        # [sizecard] the steps between measured ones follow the encoder's curve (bytes are close to exponential in the
-        # quality setting): measured at the ends and the middle, the rest read off that curve; the middle point,
-        # predicted from the ends, says how far the curve can be trusted, and the in-between rows carry that error
-        anchors = sorted({qs[0], qs[-1], qs[len(qs) // 2]}, reverse=True) if len(qs) > 3 and os.environ.get('KDL_SIZES_CURVE') else qs
-        for q in anchors:
-            measure(q)
-        curve_err = 0.0
-        if len(anchors) == 3:
-            (qa, qm, qb) = anchors
-            la, lb = math.log(max(measured[qa][0], 1)), math.log(max(measured[qb][0], 1))
-            pred = math.exp(la + (lb - la) * (qa - qm) / float(qa - qb))
-            curve_err = abs(pred / max(measured[qm][0], 1) - 1)
 
         def read(q):
-            if q in measured:
-                return measured[q]
-            hi_q = min(x for x in measured if x > q)
-            lo_q = max(x for x in measured if x < q)
-            f = (hi_q - q) / float(hi_q - lo_q)
-            A, B = measured[hi_q], measured[lo_q]
-            vb = math.exp(math.log(max(A[0], 1)) + f * (math.log(max(B[0], 1)) - math.log(max(A[0], 1))))
-            rel = max((A[2] - A[1]) / max(2 * A[0], 1), (B[2] - B[1]) / max(2 * B[0], 1)) + curve_err
-            return (vb, vb * (1 - rel), vb * (1 + rel), A[3] and B[3], {'between measured steps'}, 0.0, A[6])
+            return measured[(h, q)]
         for q in qs:
             vb, lo, hi, warm, basis, probe_s, size = read(q)
             vb, lo, hi = vb * scale, lo * scale, hi * scale

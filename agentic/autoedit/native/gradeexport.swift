@@ -180,15 +180,32 @@ if let o = out2C {
         AVVideoExpectedSourceFrameRateKey: Int(fps.rounded())]
     if let br = o["bitrate"] as? Int { comp2[AVVideoAverageBitRateKey] = br } else { comp2[AVVideoQualityKey] = (o["quality"] as? Double) ?? quality }
     for (k, v) in (o["vt_props"] as? [String: Any]) ?? ((cfg["vt_props"] as? [String: Any]) ?? [:]) { comp2[k] = v }
-} else if !primary { die("primary false needs out2") }
+} else if !primary && (cfg["ladder"] as? [[String: Any]]) == nil { die("primary false needs out2 or a ladder") }
+// [sizecard] the size ladder in one pass: "ladder": [{"path", "width", "height", "quality"}, ...] - the same decoded and
+// graded frames, scaled once per distinct size (as out2 is), each handed to its own encoder at its own quality. The
+// size card measures every picture step of every frame size from one decode and one grade of each piece.
+struct LOut { let path: String; let w: Int; let h: Int; let q: Double; let size: Int }
+var ladder: [LOut] = []
+var lsizes: [(w: Int, h: Int)] = []
+for o in (cfg["ladder"] as? [[String: Any]]) ?? [] {
+    let w = o["width"] as! Int, h = o["height"] as! Int
+    if w % 2 != 0 || h % 2 != 0 { die("ladder size must be even") }
+    var k = lsizes.firstIndex(where: { $0.w == w && $0.h == h })
+    if k == nil { lsizes.append((w, h)); k = lsizes.count - 1 }
+    ladder.append(LOut(path: o["path"] as! String, w: w, h: h, q: (o["quality"] as? Double) ?? quality, size: k!))
+}
 final class Sink {
     let w: AVAssetWriter, i: AVAssetWriterInput, a: AVAssetWriterInputPixelBufferAdaptor
-    init(_ path: String, _ ww: Int, _ hh: Int, _ props: [String: Any]) {
+    init(_ path: String, _ ww: Int, _ hh: Int, _ props: [String: Any], hardware: Bool = false) {
         let u = URL(fileURLWithPath: path); try? FileManager.default.removeItem(at: u)
         w = try! AVAssetWriter(outputURL: u, fileType: .mov)
         w.movieTimeScale = ts
-        i = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: ww,
-            AVVideoHeightKey: hh, AVVideoColorPropertiesKey: colour709, AVVideoCompressionPropertiesKey: props])
+        var os: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: ww,
+            AVVideoHeightKey: hh, AVVideoColorPropertiesKey: colour709, AVVideoCompressionPropertiesKey: props]
+        // [sizecard] a ladder's encoders must be the hardware one: a software fallback measures another encoder (and is
+        // many times slower); when the hardware has no session left the writer fails and the caller measures fewer at once
+        if hardware { os[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true] }
+        i = AVAssetWriterInput(mediaType: .video, outputSettings: os)
         i.expectsMediaDataInRealTime = false; i.mediaTimeScale = ts
         a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: nil)
         w.add(i)
@@ -205,6 +222,7 @@ if let ps = cfg["parts"] as? [[String: Any]] {
 }
 var partIdx = 0, partLeft = parts[0].frames, partStart: CMTime? = nil
 var sink1: Sink? = nil, sink2: Sink? = nil
+var lsinks: [Sink] = []
 let finishing = DispatchGroup()
 var finishErrors: [String] = []
 let finishLock = NSLock()
@@ -214,7 +232,7 @@ func openPart(_ k: Int) {
     sink2 = (out2C != nil && !nullEncode) ? Sink(q.out2 ?? (out2C!["path"] as! String), W2, H2, comp2) : nil
 }
 func closePart() {
-    for s in [sink1, sink2].compactMap({ $0 }) {
+    for s in [sink1, sink2].compactMap({ $0 }) + lsinks {
         finishing.enter()
         s.i.markAsFinished()
         s.w.finishWriting {
@@ -222,7 +240,7 @@ func closePart() {
             finishing.leave()
         }
     }
-    sink1 = nil; sink2 = nil
+    sink1 = nil; sink2 = nil; lsinks = []
 }
 // Several parts: our own VideoToolbox session (one for the whole run, never restarted: a new AVAssetWriter per file
 // restarted the encoder and cost ~1 s per file, notebook X5) with a forced keyframe at the first frame of each part;
@@ -305,12 +323,18 @@ final class PartEncoder {
     }
 }
 let useParts = parts.count > 1
+if !ladder.isEmpty && (useParts || nullEncode) { die("a ladder is made in one part") }
 var enc1: PartEncoder? = nil, enc2: PartEncoder? = nil
 if useParts && !nullEncode {
     if primary { enc1 = PartEncoder(W, H, compProps, parts.map { $0.out ?? outPath }) }
     if out2C != nil { enc2 = PartEncoder(W2, H2, comp2, parts.map { $0.out2 ?? "" }) }
 } else {
     openPart(0)
+    for o in ladder {
+        var props = compProps
+        props[AVVideoQualityKey] = o.q
+        lsinks.append(Sink(o.path, o.w, o.h, props, hardware: true))
+    }
 }
 func makePool(_ ww: Int, _ hh: Int) -> CVPixelBufferPool {
     var pool: CVPixelBufferPool? = nil
@@ -323,6 +347,7 @@ func makePool(_ ww: Int, _ hh: Int) -> CVPixelBufferPool {
 // our own IOSurface pools (zero copy into the encoder; independent of which file is being written)
 let pool1 = makePool(W, H)
 let pool2: CVPixelBufferPool? = out2C != nil ? makePool(W2, H2) : nil
+let lpools: [CVPixelBufferPool?] = lsizes.map { ($0.w == W && $0.h == H) ? nil : makePool($0.w, $0.h) }
 if !reader.startReading() { die("reader: \(String(describing: reader.error))") }
 
 var tcache: CVMetalTextureCache?
@@ -401,7 +426,7 @@ let kI = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!, kT = dev
 let kA = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!, kB = dev.makeBuffer(length: kN * 4, options: .storageModePrivate)!
 let kG = dev.makeBuffer(length: kN * 4, options: dumpFrame >= 0 ? .storageModeShared : .storageModePrivate)!
 let kTab = dev.makeBuffer(bytes: ktab, length: 65536 * 4, options: .storageModeShared)!
-let rsTmp = dev.makeBuffer(length: max(W2 * H * 8, 16), options: .storageModePrivate)!
+let rsTmp = dev.makeBuffer(length: max(max(W2, lsizes.map { $0.w }.max() ?? 0) * H * 8, 16), options: .storageModePrivate)!
 let bufC = dev.makeBuffer(length: N * 8, options: .storageModePrivate)!
 func privTex(_ fmt: MTLPixelFormat, _ w: Int, _ h: Int) -> MTLTexture {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: false)
@@ -420,7 +445,7 @@ func setW(_ p: inout Params, _ ws: [Double]) {
 }
 setW(&P, [1] + [Double](repeating: 0, count: max(lutPaths.count - 1, 0)))
 
-struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let out2: CVPixelBuffer?; let pts: CMTime; let keep: [Any] }
+struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let out2: CVPixelBuffer?; let pts: CMTime; let keep: [Any]; var louts: [CVPixelBuffer] = [] }
 var inflight: [Flight] = []
 var tClose = 0.0, tOpen = 0.0, nOutAppended = 0
 var tGpu = 0.0, tGpuWait = 0.0, tEncWait = 0.0, tRead = 0.0
@@ -453,6 +478,10 @@ func appendDone(_ f: Flight) {
     if let o2 = f.out2, let s2 = sink2 {
         while !s2.i.isReadyForMoreMediaData { usleep(300) }
         if !s2.a.append(o2, withPresentationTime: t) { die("append2: \(String(describing: s2.w.error))") }
+    }
+    for (k, s) in lsinks.enumerated() {
+        while !s.i.isReadyForMoreMediaData { usleep(300) }
+        if !s.a.append(f.louts[ladder[k].size], withPresentationTime: t) { die("ladder append: \(String(describing: s.w.error))") }
     }
     partLeft -= 1
     tEncWait += Date().timeIntervalSince(a1)
@@ -712,6 +741,28 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
             enc.dispatchThreads(MTLSize(width: dw, height: dh, depth: 1), threadsPerThreadgroup: tg)
         }
     }
+    var louts: [CVPixelBuffer] = []
+    for (k, sz) in lsizes.enumerated() {
+        guard let lp = lpools[k] else { louts.append(opb); continue }
+        var ob: CVPixelBuffer? = nil
+        CVPixelBufferPoolCreatePixelBuffer(nil, lp, &ob)
+        guard let o3 = ob else { die("ladder pool") }
+        let (yl, yl1) = tex(o3, 0, .r16Uint)
+        let (cl, cl1) = tex(o3, 1, .rg16Uint)
+        keep.append(yl1); keep.append(cl1)
+        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        let planes: [(MTLTexture, MTLTexture, Int, Int, Int, Int)] = [(yo, yl, W, H, sz.w, sz.h), (co, cl, W / 2, H / 2, sz.w / 2, sz.h / 2)]
+        for pl in 0..<2 {
+            let (si, di, sw, sh, dw, dh) = planes[pl]
+            var q = DownP(sw: UInt32(sw), sh: UInt32(sh), dw: UInt32(dw), dh: UInt32(dh), planes: UInt32(pl + 1), rx: Float(W) / Float(sz.w), ry: Float(H) / Float(sz.h))
+            enc.setComputePipelineState(pResizeH); enc.setTexture(si, index: 0); enc.setBuffer(rsTmp, offset: 0, index: 1)
+            enc.setBytes(&q, length: MemoryLayout<DownP>.stride, index: 0)
+            enc.dispatchThreads(MTLSize(width: dw, height: sh, depth: 1), threadsPerThreadgroup: tg)
+            enc.setComputePipelineState(pResizeV); enc.setTexture(di, index: 1)
+            enc.dispatchThreads(MTLSize(width: dw, height: dh, depth: 1), threadsPerThreadgroup: tg)
+        }
+        louts.append(o3)
+    }
     enc.endEncoding()
     let dumpThis = dumpInFrames.contains(nOut)
     if dumpThis, let db = dumpBuf {
@@ -723,7 +774,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         bl.endEncoding()
     }
     cb.commit()
-    let f = Flight(cb: cb, out: opb, out2: opb2, pts: pts, keep: keep)
+    let f = Flight(cb: cb, out: opb, out2: opb2, pts: pts, keep: keep, louts: louts)
     if dumpThis, let db = dumpBuf {
         cb.waitUntilCompleted()
         let dir = dumpInC!["dir"] as! String
