@@ -388,6 +388,7 @@ def main():
     lines, rc, err = dv('near', root, rec2)
     n = next((x['near'] for x in lines if 'near' in x), {})
     check(n.get('takes') == [], 'arrival: a recording from another day is offered for none')
+    master_noise(root, ff)
 
     if a.socket:
         in_app(a, root, ref)
@@ -472,6 +473,49 @@ def in_app(a, root, ref):
     trash = os.environ.get('KDL_TRASH_DIR_CHECK') or os.path.join(root, 'trash')
     check(isinstance(r, dict) and r.get('removed') is True and os.path.isdir(trash) and os.listdir(trash),
           'app: the named one is removed (into the test\'s own trash folder)', (r or {}).get('line') or json.dumps(r))
+
+
+def master_noise(root, ff):
+    """the ProRes master follows the artist's noise choice: cleaned up when chosen, never by itself ("As shot" = off,
+    whatever the ISO; render.py's own default would clean a high-ISO shot)"""
+    import render as R
+    check(all(R.denoise_choice(iso, 'off') == '' for iso in (None, 100, 800, 3200, 6400, 12800, 51200, 409600)),
+          'master noise: "As shot" adds no clean-up at any ISO')
+    cp = os.path.join(root, 'clips.json')
+    keep = open(cp).read()
+
+    def master(name, noise, iso):
+        clips = json.loads(keep)
+        for c in clips:
+            c['camera_settings_at_start'] = {'iso': iso}
+        json.dump(clips, open(cp, 'w'))
+        jp, dest = export_job(root, name, 'master', items=[{'clip': 'S2', 'name': 'Shot two', 'in_s': 2.0, 'out_s': 3.0, 'grade': 'S2'}])
+        job = json.load(open(jp))
+        job['denoise'] = noise
+        json.dump(job, open(jp, 'w'))
+        rc, st, wall, err = run_export(jp, dest)
+        movs = [os.path.join(dp, f) for dp, _, fs in os.walk(dest) if '.export' not in dp for f in fs if f.endswith('.mov')]
+        if rc or not movs:
+            return None, err
+        raw = subprocess.run([ff, '-v', 'error', '-i', movs[0], '-frames:v', '6', '-vf', 'scale=960:540', '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'],
+                             capture_output=True).stdout
+        shutil.rmtree(dest, ignore_errors=True)
+        return raw, ''
+    try:
+        off, e1 = master('noise-off', 'off', 12800)
+        med, e2 = master('noise-medium', 'medium', 12800)
+        low, e3 = master('noise-off-800', 'off', 800)
+    finally:
+        open(cp, 'w').write(keep)
+    import numpy as np
+    if off is None or med is None or low is None:
+        check(False, 'master noise: the masters are made', e1 or e2 or e3)
+        return
+    a16 = lambda b: np.frombuffer(b, dtype='<u2').astype(np.float64)  # noqa: E731
+    d = float(np.mean(np.abs(a16(off) - a16(med)))) / 65535 * 255
+    check(len(off) == len(med) and d > 0.3, 'master noise: a master with the noise cleaned up differs from one without', '%.2f of 255' % d)
+    check(off == low, 'master noise: "As shot" at ISO 12800 is the same picture as at ISO 800 (no clean-up by ISO)')
+    NUM['master_noise_diff'] = round(d, 2)
 
 
 def finish(a, root):
