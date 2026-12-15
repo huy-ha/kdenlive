@@ -14,6 +14,9 @@ looks.filtergraph() calls honour_spatial() itself, so every render that uses a l
 """
 import json
 import os
+# [testhome] a test instance's own home (agentic/run-dev.sh): every ~ below is that home, never the real one
+if os.environ.get('CFFIXED_USER_HOME'):
+    os.environ['HOME'] = os.environ['CFFIXED_USER_HOME']
 
 DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memory.json')
 

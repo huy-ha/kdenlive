@@ -15,6 +15,9 @@ and photorecipe.py (the reader of the artist's photo edits runs only when this i
 """
 import json
 import os
+# [testhome] a test instance's own home (agentic/run-dev.sh): every ~ below is that home, never the real one
+if os.environ.get('CFFIXED_USER_HOME'):
+    os.environ['HOME'] = os.environ['CFFIXED_USER_HOME']
 import time
 from datetime import datetime
 
