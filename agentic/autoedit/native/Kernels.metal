@@ -789,3 +789,71 @@ kernel void k_gblurTG(device float *buf [[buffer(0)]], constant BlurP &b [[buffe
     }
     for (uint x = t; x < len; x += tn) buf[base + x * st] = row[x];
 }
+
+// [perf] k_gblurTG with the chunk carries found by a parallel scan of affine maps (x -> A x + B; A = nu^chunk, B = the
+// chunk's end from zero) over the threads (simd shuffles, then across the simdgroups), instead of thread 0 chaining
+// them one by one. threads_per_threadgroup: a multiple of 32, at most 256.
+static inline float2 scanAffineUp(float2 v, uint lane) {      // inclusive, in lane order; v = (A, B)
+    for (ushort d = 1; d < 32; d <<= 1) {
+        float2 o = simd_shuffle_up(v, d);
+        if (lane >= d) v = float2(v.x * o.x, v.x * o.y + v.y);
+    }
+    return v;
+}
+static inline float2 scanAffineDown(float2 v, uint lane) {    // inclusive, in reverse lane order
+    for (ushort d = 1; d < 32; d <<= 1) {
+        float2 o = simd_shuffle_down(v, d);
+        if (lane + d < 32) v = float2(v.x * o.x, v.x * o.y + v.y);
+    }
+    return v;
+}
+kernel void k_gblurTG2(device float *buf [[buffer(0)]], constant BlurP &b [[buffer(1)]], constant uint &axis [[buffer(2)]],
+                       uint line [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+                       uint tn [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                       uint sg [[simdgroup_index_in_threadgroup]], threadgroup float *row [[threadgroup(0)]]) {
+    threadgroup float2 gtot[8];
+    uint G = tn / 32;
+    uint len = axis == 0 ? b.W : b.H;
+    uint nl = axis == 0 ? b.H : b.W;
+    uint plane = line / nl, l = line % nl;
+    size_t base = (size_t)plane * b.W * b.H + (axis == 0 ? (size_t)l * b.W : (size_t)l);
+    size_t st = axis == 0 ? 1 : b.W;
+    for (uint x = t; x < len; x += tn) row[x] = buf[base + x * st];
+    uint ch = (len + tn - 1) / tn, x0 = min(t * ch, len), x1 = min(x0 + ch, len);
+    float A = (x1 - x0 == ch) ? pow(b.nu, float(ch)) : pow(b.nu, float(x1 - x0));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint s = 0; s < b.steps; s++) {
+        if (t == 0) row[0] *= b.bscale;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float prev = 0.0f;
+        for (uint x = x0; x < x1; x++) { prev = row[x] + b.nu * prev; row[x] = prev; }
+        float2 v = scanAffineUp(float2(A, prev), lane);
+        if (lane == 31) gtot[sg] = v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float E = v.y;                                   // true end of this chunk = v applied to the previous groups' end
+        float pe = 0.0f;
+        for (uint g = 0; g < sg; g++) pe = gtot[g].x * pe + gtot[g].y;
+        E = v.x * pe + v.y;
+        float cin = simd_shuffle_up(E, (ushort)1);
+        if (lane == 0) cin = pe;
+        float m = b.nu * cin;
+        for (uint x = x0; x < x1; x++) { row[x] += m; m *= b.nu; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (t == 0) row[len - 1] *= b.bscale;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        prev = 0.0f;
+        for (uint x = x1; x > x0; x--) { prev = row[x - 1] + b.nu * prev; row[x - 1] = prev; }
+        v = scanAffineDown(float2(A, prev), lane);
+        if (lane == 0) gtot[sg] = v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        pe = 0.0f;
+        for (int g = int(G) - 1; g > int(sg); g--) pe = gtot[g].x * pe + gtot[g].y;
+        E = v.x * pe + v.y;
+        cin = simd_shuffle_down(E, (ushort)1);
+        if (lane == 31) cin = pe;
+        m = b.nu * cin;
+        for (uint x = x1; x > x0; x--) { row[x - 1] += m; m *= b.nu; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint x = t; x < len; x += tn) buf[base + x * st] = row[x];
+}

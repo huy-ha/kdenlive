@@ -120,7 +120,8 @@ let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
 let seg = cfg["seg"] as? [Double]
-let blurTN = Int(ProcessInfo.processInfo.environment["GE_BLUR_TN"] ?? "64") ?? 64
+let blurTN = Int(ProcessInfo.processInfo.environment["GE_BLUR_TN"] ?? (ProcessInfo.processInfo.environment["GE_BLUR_SCAN"] != "0" ? "128" : "64")) ?? 64
+let blurScan = ProcessInfo.processInfo.environment["GE_BLUR_SCAN"] != "0"     // [perf] k_gblurTG2 (journal K9)
 let blurTG = (cfg["blur_tg"] as? Bool) ?? (ProcessInfo.processInfo.environment["GE_BLUR_TG"] != "0")   // [perf] see k_gblurTG
 let nullEncode = (cfg["null_encode"] as? Bool) == true     // benchmark: render every frame, never hand it to the encoder
 // [exportspeed2] a second, smaller deliverable made in the same pass ("out2": {"path", "width", "height", "bitrate"
@@ -144,7 +145,7 @@ do { lib = try dev.makeLibrary(source: ((cfg["kdefines"] as? String) ?? "") + ks
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
 let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
 let pWarp = pso("k_warp")
-let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pBTG = pso("k_gblurTG"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
+let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pBTG = pso("k_gblurTG"), pBTG2 = pso("k_gblurTG2"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
 
 var S = 0; var lutData: [SIMD4<Float>] = []
 for lp in lutPaths { let (s, v) = loadCube(lp); if S != 0 && s != S { die("LUT sizes differ") }; S = s; lutData += v }
@@ -757,9 +758,11 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         var b = bp
         if tg && blurTG && bp.W <= 8000 && bp.H <= 8000 {     // [perf] one threadgroup per line (k_gblurTG)
             var ax: UInt32 = 0
-            enc.setComputePipelineState(pBTG); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
+            enc.setComputePipelineState(blurScan ? pBTG2 : pBTG); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
             enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.W) * 4 + 15) / 16 * 16, index: 0)
             enc.dispatchThreadgroups(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
+            cut("glowH")
+            enc.setComputePipelineState(blurScan ? pBTG2 : pBTG); enc.setBuffer(buf, offset: 0, index: 0)
             var bv = bpv ?? bp; ax = 1
             enc.setBytes(&bv, length: MemoryLayout<BlurP>.stride, index: 1); enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.H) * 4 + 15) / 16 * 16, index: 0)
             enc.dispatchThreadgroups(MTLSize(width: Int(bp.W) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
