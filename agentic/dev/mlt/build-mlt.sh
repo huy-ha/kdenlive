@@ -76,7 +76,7 @@ for m in $OURS; do rm -f "$APP/PlugIns/mlt/$m"; install_file "$(find "$OUT" -nam
 for exe in "$@"; do
   rel="@executable_path/$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(os.path.realpath(sys.argv[2]))))' "$APP/Frameworks" "$exe")"
   rps=$(otool -l "$exe" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}')
-  [ "$(echo "$rps" | head -1)" = "$rel" ] && continue
+  if [ "$(echo "$rps" | head -1)" = "$rel" ]; then continue; fi
   # (|| true: under set -e a path listed twice, or one the linker already dropped, must not stop the bundle silently;
   # the result is checked below)
   for r in $rps; do install_name_tool -delete_rpath "$r" "$exe" 2>/dev/null || true; done
@@ -84,6 +84,11 @@ for exe in "$@"; do
   for r in $rps; do [ "$r" = "$rel" ] || install_name_tool -add_rpath "$r" "$exe" 2>/dev/null || true; done
   [ "$(otool -l "$exe" | awk '/LC_RPATH/{f=1} f&&/ path /{print $2; f=0}' | head -1)" = "$rel" ] \
     || { echo "MLT BUNDLE: the run path of $exe does not start with $rel"; exit 1; }
-  codesign -f -s - "$exe" 2>/dev/null
+  # re-signed OUTSIDE the bundle: codesign on Contents/MacOS/kdenlive signs the whole bundle and fails on its unsigned
+  # resource files (Kernels.metal: "code object is not signed at all"); that failure used to stop this script silently
+  tmpx="$(mktemp -d)/${exe##*/}"
+  cp -f "$exe" "$tmpx"
+  cs=$(codesign -f -s - "$tmpx" 2>&1) || { echo "MLT BUNDLE: re-signing $exe failed: $cs"; exit 1; }
+  mv -f "$tmpx" "$exe"; rmdir "$(dirname "$tmpx")"
 done
 echo "private MLT (${COMMIT:0:8} + $(ls "$HERE"/*.patch | wc -l | tr -d ' ') patches): libmlt in $APP/Frameworks, $OURS in $APP/PlugIns/mlt"
