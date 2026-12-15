@@ -101,6 +101,8 @@ let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
 let seg = cfg["seg"] as? [Double]
+let blurTN = Int(ProcessInfo.processInfo.environment["GE_BLUR_TN"] ?? "64") ?? 64
+let blurTG = (cfg["blur_tg"] as? Bool) ?? (ProcessInfo.processInfo.environment["GE_BLUR_TG"] != "0")   // [perf] see k_gblurTG
 let nullEncode = (cfg["null_encode"] as? Bool) == true     // benchmark: render every frame, never hand it to the encoder
 // [exportspeed2] a second, smaller deliverable made in the same pass ("out2": {"path", "width", "height", "bitrate"
 // (bits/s, else "quality")}); "primary": false skips the full-size file (direct 1080p export)
@@ -123,7 +125,7 @@ do { lib = try dev.makeLibrary(source: ((cfg["kdefines"] as? String) ?? "") + ks
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
 let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
 let pWarp = pso("k_warp")
-let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
+let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pBTG = pso("k_gblurTG"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
 
 var S = 0; var lutData: [SIMD4<Float>] = []
 for lp in lutPaths { let (s, v) = loadCube(lp); if S != 0 && s != S { die("LUT sizes differ") }; S = s; lutData += v }
@@ -448,6 +450,8 @@ setW(&P, [1] + [Double](repeating: 0, count: max(lutPaths.count - 1, 0)))
 struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let out2: CVPixelBuffer?; let pts: CMTime; let keep: [Any]; var louts: [CVPixelBuffer] = [] }
 var inflight: [Flight] = []
 var tClose = 0.0, tOpen = 0.0, nOutAppended = 0
+let profOn = ProcessInfo.processInfo.environment["GE_PROF"] != nil
+var profT: [String: Double] = [:]
 var tGpu = 0.0, tGpuWait = 0.0, tEncWait = 0.0, tRead = 0.0
 func appendDone(_ f: Flight) {
     let a0 = Date()
@@ -647,10 +651,18 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     var yT: MTLTexture = yIn, cT: MTLTexture = cIn
     let (yo, y2) = tex(opb, 0, .r16Uint)
     let (co, c2) = tex(opb, 1, .rg16Uint)
-    let cb = queue.makeCommandBuffer()!
-    let enc = cb.makeComputeCommandEncoder()!
+    var cb = queue.makeCommandBuffer()!
+    var enc = cb.makeComputeCommandEncoder()!
+    // [perf] GE_PROF=1: every stage in its own command buffer, waited for, its GPU time summed per stage (slow; measuring only)
+    func cut(_ name: String) {
+        if !profOn { return }
+        enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        profT[name, default: 0] += cb.gpuEndTime - cb.gpuStartTime
+        cb = queue.makeCommandBuffer()!; enc = cb.makeComputeCommandEncoder()!
+    }
     var p = P
     if let d = dn { d(enc); yT = dnYd!; cT = dnCd! }
+    cut("denoise")
     let yG: MTLTexture = yT, cG: MTLTexture = cT          // what enters the steadying / grade (dumped on request)
     if let sf = stabFrames, let wy = warpY, let wc = warpC {
         let t = sf[min(max(Int((tsec * fps).rounded()) - stabFirst, 0), sf.count - 1)]
@@ -665,6 +677,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         }
         yT = wy; cT = wc
     }
+    cut("warp")
     p.dbg = (nOut == dumpFrame) ? 1 : 0
     if P.kOn == 1 {
         let kg = MTLSize(width: Int(P.kW), height: Int(P.kH), depth: 1), tg = MTLSize(width: 16, height: 16, depth: 1)
@@ -685,14 +698,26 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         enc.setBuffer(kB, offset: 0, index: 3); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 4); enc.setBytes(&m1, length: 4, index: 5)
         enc.dispatchThreads(kg, threadsPerThreadgroup: tg)
     }
+    cut("highlights")
     enc.setComputePipelineState(pMain)
     enc.setTexture(yT, index: 0); enc.setTexture(cT, index: 1)
     enc.setBuffer(kG, offset: 0, index: 4); enc.setBuffer(kTab, offset: 0, index: 5)
     enc.setBuffer(lutBuf, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
     enc.setBuffer(bufA, offset: 0, index: 2); enc.setBuffer(bufGlow, offset: 0, index: 3)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    cut("main")
     func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int) {
         var b = bp
+        if blurTG && bp.W <= 8000 && bp.H <= 8000 {     // [perf] one threadgroup per line (k_gblurTG)
+            var ax: UInt32 = 0
+            enc.setComputePipelineState(pBTG); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
+            enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.W) * 4 + 15) / 16 * 16, index: 0)
+            enc.dispatchThreadgroups(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
+            var bv = bpv ?? bp; ax = 1
+            enc.setBytes(&bv, length: MemoryLayout<BlurP>.stride, index: 1); enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.H) * 4 + 15) / 16 * 16, index: 0)
+            enc.dispatchThreadgroups(MTLSize(width: Int(bp.W) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
+            return
+        }
         enc.setComputePipelineState(pBH); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         var bv = bpv ?? bp
@@ -706,8 +731,10 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
             enc.setBuffer(bufGlow, offset: 0, index: 2)
             enc.dispatchThreads(MTLSize(width: Int(gb.W), height: Int(gb.H), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
+        cut("glowdown")
         blur(bufGlow, gb, glowBlurV, 3)
     }
+    cut("glow")
     if P.grainOn > 0 {
         enc.setComputePipelineState(pGrain); enc.setBuffer(bufGrain, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
@@ -717,9 +744,11 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     enc.setBuffer(bufA, offset: 0, index: 0); enc.setBuffer(bufGlow, offset: 0, index: 1); enc.setBuffer(bufGrain, offset: 0, index: 2)
     enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 3); enc.setBuffer(bufC, offset: 0, index: 4); enc.setTexture(yo, index: 0); enc.setBuffer(bufX, offset: 0, index: 5)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    cut("grain+final")
     enc.setComputePipelineState(pChroma)
     enc.setBuffer(bufC, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1); enc.setTexture(co, index: 0)
     enc.dispatchThreads(MTLSize(width: W / 2, height: H / 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    cut("chroma")
     var opb2: CVPixelBuffer? = nil
     var keep: [Any] = keepIn
     keep.append(y2); keep.append(c2)
@@ -763,6 +792,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         }
         louts.append(o3)
     }
+    cut("resize")
     enc.endEncoding()
     let dumpThis = dumpInFrames.contains(nOut)
     if dumpThis, let db = dumpBuf {
@@ -852,3 +882,4 @@ if useParts {
 }
 let el = Date().timeIntervalSince(t0)
 print("{\"frames\": \(nOut), \"seconds\": \(String(format: "%.2f", el)), \"fps\": \(String(format: "%.2f", Double(nOut) / el)), \"read_wait\": \(String(format: "%.2f", tRead)), \"gpu_wait\": \(String(format: "%.2f", tGpuWait)), \"enc_wait\": \(String(format: "%.2f", tEncWait)), \"setup_s\": \(String(format: "%.2f", tSetup)), \"compile_and_lut_s\": \(String(format: "%.2f", tCompiled)), \"switch_close_s\": \(String(format: "%.2f", tClose)), \"switch_open_s\": \(String(format: "%.2f", tOpen)), \"gpu_ms_per_frame\": \(String(format: "%.2f", tGpu * 1000 / Double(max(nOut, 1))))}")
+if profOn { FileHandle.standardError.write(("{\"prof_ms_per_frame\": {" + profT.sorted { $0.key < $1.key }.map { "\"\($0.key)\": \(String(format: "%.3f", $0.value * 1000 / Double(max(nOut, 1))))" }.joined(separator: ", ") + "}}\n").data(using: .utf8)!) }

@@ -374,7 +374,26 @@ kernel void k_warp(texture2d<ushort, access::read> src [[texture(0)]], texture2d
     int x0 = int(floor(fx)), y0 = int(floor(fy));
     float tx = fx - x0, ty = fy - y0;
     float wx[6], wy[6], swx = 0, swy = 0;
+#ifndef PERF_WARP_EXACT   // kdefines "#define PERF_WARP_EXACT" restores the per-tap lz3
+    // [perf] the 12 lanczos taps from two sin/cos pairs per axis: sin(pi (t + k)) = (-1)^k sin(pi t) and
+    // sin(pi (t + k) / 3) by angle addition (same function as lz3, fewer transcendentals)
+    {
+        const float C3[6] = {-0.5f, 0.5f, 1.0f, 0.5f, -0.5f, -1.0f};               // cos(pi (2 - i) / 3)
+        const float S3[6] = {0.8660254f, 0.8660254f, 0.0f, -0.8660254f, -0.8660254f, 0.0f}; // sin(pi (2 - i) / 3)
+        float sx1 = sinpi(tx), sx3 = sinpi(tx / 3.0f), cx3 = cospi(tx / 3.0f);
+        float sy1 = sinpi(ty), sy3 = sinpi(ty / 3.0f), cy3 = cospi(ty / 3.0f);
+        for (int i = 0; i < 6; i++) {
+            float sg = (i & 1) ? -1.0f : 1.0f;
+            float xa = tx - (i - 2), ya = ty - (i - 2);
+            float ax = fabs(xa), ay = fabs(ya);
+            wx[i] = ax < 1e-5f ? 1.0f : (ax >= 3.0f ? 0.0f : 3.0f * (sg * sx1) * (sx3 * C3[i] + cx3 * S3[i]) / (M_PI_F * M_PI_F * xa * xa));
+            wy[i] = ay < 1e-5f ? 1.0f : (ay >= 3.0f ? 0.0f : 3.0f * (sg * sy1) * (sy3 * C3[i] + cy3 * S3[i]) / (M_PI_F * M_PI_F * ya * ya));
+            swx += wx[i]; swy += wy[i];
+        }
+    }
+#else
     for (int i = 0; i < 6; i++) { wx[i] = lz3(tx - (i - 2)); swx += wx[i]; wy[i] = lz3(ty - (i - 2)); swy += wy[i]; }
+#endif
     float2 acc = 0, lo = 65535.0f, hi = 0.0f;
     for (int j = 0; j < 6; j++) {
         int yy = clamp(y0 - 2 + j, 0, ph - 1);
@@ -709,4 +728,64 @@ kernel void k_dn_meh2(texture2d<half, access::read> hc [[texture(0)]], texture2d
         }
         mvf[gy * p.bhW + gx] = short2(hv2);
     }
+}
+
+// [perf] the same ffmpeg gblur passes (k_blurH / k_blurV) with one 32-thread threadgroup per line instead of one thread:
+// the line is held in threadgroup memory, each thread scans its chunk from zero, thread 0 chains the 32 chunk ends, each
+// thread adds its carry times nu^(i+1). Mathematically the same recursion (only float summation order differs); depth per
+// pass ~ len/32 + 32 + len/32 instead of len. axis 0: rows, axis 1: columns. len <= 8000.
+kernel void k_gblurTG(device float *buf [[buffer(0)]], constant BlurP &b [[buffer(1)]], constant uint &axis [[buffer(2)]],
+                      uint line [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+                      uint tn [[threads_per_threadgroup]], threadgroup float *row [[threadgroup(0)]]) {
+    threadgroup float ends[64];
+    uint len = axis == 0 ? b.W : b.H;
+    uint nl = axis == 0 ? b.H : b.W;
+    uint plane = line / nl, l = line % nl;
+    size_t base = (size_t)plane * b.W * b.H + (axis == 0 ? (size_t)l * b.W : (size_t)l);
+    size_t st = axis == 0 ? 1 : b.W;
+    for (uint x = t; x < len; x += tn) row[x] = buf[base + x * st];
+    uint ch = (len + tn - 1) / tn, x0 = min(t * ch, len), x1 = min(x0 + ch, len);
+    float P = pow(b.nu, float(ch));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint s = 0; s < b.steps; s++) {
+        if (t == 0) row[0] *= b.bscale;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // forward
+        float prev = 0.0f;
+        for (uint x = x0; x < x1; x++) { prev = row[x] + b.nu * prev; row[x] = prev; }
+        ends[t] = prev;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (t == 0) {
+            float c = 0.0f;
+            for (uint k = 0; k < tn; k++) {
+                uint a0 = min(k * ch, len), a1 = min(a0 + ch, len);
+                float e = ends[k] + (a1 - a0 == ch ? P : pow(b.nu, float(a1 - a0))) * c;
+                ends[k] = c; c = e;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float m = b.nu * ends[t];
+        for (uint x = x0; x < x1; x++) { row[x] += m; m *= b.nu; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (t == 0) row[len - 1] *= b.bscale;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // backward
+        prev = 0.0f;
+        for (uint x = x1; x > x0; x--) { prev = row[x - 1] + b.nu * prev; row[x - 1] = prev; }
+        ends[t] = prev;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (t == 0) {
+            float c = 0.0f;
+            for (int k = int(tn) - 1; k >= 0; k--) {
+                uint a0 = min(uint(k) * ch, len), a1 = min(a0 + ch, len);
+                float e = ends[k] + (a1 - a0 == ch ? P : pow(b.nu, float(a1 - a0))) * c;
+                ends[k] = c; c = e;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        m = b.nu * ends[t];
+        for (uint x = x1; x > x0; x--) { row[x - 1] += m; m *= b.nu; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint x = t; x < len; x += tn) buf[base + x * st] = row[x];
 }
