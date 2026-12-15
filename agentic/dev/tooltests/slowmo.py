@@ -15,6 +15,7 @@ frame 15 of every second and whose sound has a click at exactly that frame's tim
   rate       a bit-rate export of the slowed take lands at the asked bit rate AS PLAYED (the by-hand re-timing lands
              2.5 x under it); in quality mode the bits are the same either way (stated, not a failure)
   nosound    a normal-speed export with no sound: no sound track, all frames
+  job        export.py (the chat's export) with a slowed take (deep sound) and with no sound
   memory     the film remembers the sound choice; the offer appears for 59.94 in a 23.976 film and not for 23.976
 The native exporter: --tool, else the KDL_BUILD bundle's when it knows out_fps, else built from the tree into DIR
 (native/build.sh, ~5 s). Writes DIR/slowmo.json. Exit code 0 when every check passed.
@@ -177,6 +178,39 @@ def main():
     check('no sound at normal speed: no sound track, every frame', pr['audio'] is None and pr['frames'] == info['frames'] and r['checks']['pass'],
           {'audio': pr['audio'], 'frames': pr['frames']})
     os.remove(o)
+
+    # the export from the chat (export.py): a job with the take slowed, deep sound; and a job with no sound
+    cache = os.path.join(d, 'cache')
+    os.makedirs(cache, exist_ok=True)
+    json.dump([{'clip': 'T1', 'duration_s': info['frames'] / float(info['fps']), 'width': 1280, 'height': 720,
+                'camera_settings_at_start': {'iso': 800}, 'source_path': src}], open(os.path.join(cache, 'clips.json'), 'w'))
+    json.dump({'version': 2, 'grades': {'T1': g}}, open(os.path.join(d, 'grades.json'), 'w'))
+    for name, extra in (('slow-deep', {'slow': True, 'slow_sound': 'deep'}), ('no-sound', {'no_sound': True})):
+        dest = os.path.join(d, 'job-' + name)
+        j = dict({'title': 'Test film', 'dest': dest, 'preset': 'keeping', 'mode': 'clips', 'cache': cache, 'fps': '24000/1001',
+                  'grades': os.path.join(d, 'grades.json'), 'items': [{'clip': 'T1', 'name': 'Swing', 'in_s': 1.0, 'out_s': 5.0}],
+                  'id': name}, **extra)
+        jp = os.path.join(d, 'job-%s.json' % name)
+        json.dump(j, open(jp, 'w'))
+        r = subprocess.run([sys.executable, os.path.join(AUTOEDIT, 'export.py'), 'run', jp], capture_output=True, text=True)
+        made = [f for f in os.listdir(dest) if f.endswith('.mov')] if os.path.isdir(dest) else []
+        st = json.load(open(os.path.join(dest, '.export', 'state.json'))) if os.path.exists(os.path.join(dest, '.export', 'state.json')) else {}
+        row = {'rc': r.returncode, 'made': made, 'state': st.get('state'), 'err': r.stderr[-600:], 'line': str(st)[-600:]}
+        if made:
+            f = os.path.join(dest, made[0])
+            m = S.measure_sync(f)
+            row.update(frames=m['frames'], fps=m['fps'], video_s=m['video_s'], audio_s=m['audio_s'], end_gap_ms=m['end_gap_ms'],
+                       offsets=[p['offset_ms'] for p in m['pairs']])
+        RESULTS['job/' + name] = row
+        want = int(round(4.0 * float(info['fps'])))
+        if name == 'slow-deep':
+            check('chat export, slowed: every frame of the piece at the film rate, sound to the frame, in sync',
+                  r.returncode == 0 and row.get('frames') in (want, want + 1) and abs(row.get('fps', 0) - 24000 / 1001.0) < 1e-6
+                  and row.get('end_gap_ms') is not None and abs(row['end_gap_ms']) <= FRAME_MS and row.get('offsets')
+                  and max(abs(x) for x in row['offsets']) <= 20, row)
+        else:
+            check('chat export, no sound: no sound track, the camera rate', r.returncode == 0 and row.get('audio_s') is None
+                  and abs(row.get('fps', 0) - 60000 / 1001.0) < 1e-6, row)
 
     film = os.path.join(out, 'film')
     check('the film starts with natural sound', S.sound_choice(film) == 'natural')
