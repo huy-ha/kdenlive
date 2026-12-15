@@ -115,6 +115,7 @@ func wantDump(_ n: String) -> Bool { dumpOnly == nil || dumpOnly!.contains(n) }
 // [perf] a still from an already decoded frame: "input_raw" = a file as written by dump "in" (the decoded 10-bit 4:2:2
 // planes, Y W x H then CbCr W/2 x H, 16-bit); one frame at ss is rendered, nothing is read from the camera file
 let inputRaw = cfg["input_raw"] as? String
+let dumpXSize = cfg["dump_x_size"] as? [Int]      // [perf] write only the area-averaged picture (dumpSmallX)
 let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
@@ -157,8 +158,11 @@ let reader = try! AVAssetReader(asset: asset)
 let ts = vtrack.naturalTimeScale
 let ssT = CMTime(seconds: ss, preferredTimescale: ts)
 let rd0 = seg?[0] ?? ss, rd1 = seg?[1] ?? (dur > 0 ? ss + dur : -1)
-reader.timeRange = CMTimeRange(start: CMTime(seconds: max(rd0 - 0.5, 0), preferredTimescale: ts),
-                               duration: rd1 > 0 ? CMTime(seconds: rd1 - max(rd0 - 0.5, 0) + 0.5, preferredTimescale: ts) : .positiveInfinity)
+// [perf] read_lead: how far before the piece the reader starts (default 0.5 s); a still asks for 2 frames, so the decoder
+// does not begin a GOP earlier than it must
+let readLead = (cfg["read_lead"] as? Double) ?? 0.5
+reader.timeRange = CMTimeRange(start: CMTime(seconds: max(rd0 - readLead, 0), preferredTimescale: ts),
+                               duration: rd1 > 0 ? CMTime(seconds: rd1 - max(rd0 - readLead, 0) + 0.5, preferredTimescale: ts) : .positiveInfinity)
 // [cutexport] "decode": "convert" takes a source that is not 10-bit 4:2:2 full range (an 8-bit 4:2:0 phone or camera
 // file, video range): VideoToolbox converts it on decode to 10-bit 4:2:2 WITHOUT changing its code values' range (the
 // video-range buffer keeps the codes as stored), which is what the ffmpeg chain does (scale in_range=pc: the stored codes
@@ -508,6 +512,29 @@ func appendDone(_ f: Flight) {
     partLeft -= 1
     tEncWait += Date().timeIntervalSince(a1)
 }
+// [perf] the pre-YUV picture (debug buffer X) area-averaged to w x h, RGB 16-bit packed, rounded: a sheet cell without
+// writing the 66 MB full-size buffer (integer block factors W / w, H / h; the remainder rows / columns are left out, as
+// gradepreview.area does)
+func dumpSmallX(_ w: Int, _ h: Int, _ name: String) {
+    let fx = max(1, W / w), fy = max(1, H / h)
+    let src = bufX.contents().bindMemory(to: UInt16.self, capacity: N * 4)
+    let out = UnsafeMutablePointer<UInt16>.allocate(capacity: w * h * 3)
+    defer { out.deallocate() }
+    DispatchQueue.concurrentPerform(iterations: h) { y in
+        var acc = [Double](repeating: 0, count: w * 3)
+        for j in 0..<fy {
+            let row = (y * fy + j) * W
+            for x in 0..<w {
+                var r = 0.0, g = 0.0, b = 0.0
+                for i in 0..<fx { let o = (row + x * fx + i) * 4; r += Double(src[o]); g += Double(src[o + 1]); b += Double(src[o + 2]) }
+                acc[3 * x] += r; acc[3 * x + 1] += g; acc[3 * x + 2] += b
+            }
+        }
+        let k = 1.0 / Double(fx * fy)
+        for i in 0..<(w * 3) { out[y * w * 3 + i] = UInt16((acc[i] * k).rounded(.toNearestOrEven)) }
+    }
+    try! Data(bytes: out, count: w * h * 6).write(to: URL(fileURLWithPath: dumpDir! + "/" + name))
+}
 func dumpRaw(_ pb: CVPixelBuffer, _ name: String) {
     CVPixelBufferLockBaseAddress(pb, .readOnly)
     var d = Data()
@@ -834,6 +861,10 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         cb.waitUntilCompleted()
         if wantDump("out") { dumpRaw(opb, "out_\(nOut).raw") }
         if wantDump("X") { try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw")) }
+    }
+    if nOut == dumpFrame, let ds = dumpXSize, let _ = dumpDir {
+        cb.waitUntilCompleted()
+        dumpSmallX(ds[0], ds[1], "Xs_\(nOut).raw")
     }
     if nOut == dumpFrame, let _ = dumpDir, let ibb = ib {
         cb.waitUntilCompleted()

@@ -131,11 +131,14 @@ def still(source, time_s, grade, look=None, look_strength=None, options=None, si
     cfg['luts'] = luts
     cfg['weights'] = w
     cfg['null_encode'] = True
+    cfg['read_lead'] = float(os.environ.get('KDL_PREVIEW_LEAD', 2.0 / fps))   # [perf] journal K8
     cfg['dump_frame'] = 0
     tmpd = tempfile.mkdtemp(dir=os.path.join(root, 'tmp'))
     cfg['dump_dir'] = tmpd
     cfg['out'] = os.path.join(tmpd, 'none.mov')
-    want = ['X'] if out == 'rgb' else ['out']
+    want = ['X'] if out == 'rgb' and not size else (['out'] if out != 'rgb' else [])
+    if out == 'rgb' and size:
+        cfg['dump_x_size'] = [int(size[0]), int(size[1])]     # [perf] journal K7: the cell, not the 66 MB picture
     fkey = _frame_key(source, frame)
     fpath = os.path.join(root, 'frames', fkey + '.raw')
     cached = os.path.exists(fpath) and not cfg.get('denoise')
@@ -157,10 +160,10 @@ def still(source, time_s, grade, look=None, look_strength=None, options=None, si
         if 'in' in want and os.path.exists(os.path.join(tmpd, 'in_0.raw')):
             os.replace(os.path.join(tmpd, 'in_0.raw'), fpath)
             _evict(os.path.join(root, 'frames'), float(o.get('cache_gb', 2.0)) * (1 << 30), keep={fpath})
-        if out == 'rgb':
+        if out == 'rgb' and size:
+            img = np.fromfile(os.path.join(tmpd, 'Xs_0.raw'), dtype='<u2').reshape(int(size[1]), int(size[0]), 3)
+        elif out == 'rgb':
             img = np.fromfile(os.path.join(tmpd, 'X_0.raw'), dtype='<u2').reshape(H, W, 4)[..., :3]
-            if size:
-                img = area(img, size)
         else:
             a = np.fromfile(os.path.join(tmpd, 'out_0.raw'), dtype='<u2')
             img = {'y': (a[:W * H] >> 6).reshape(H, W), 'cbcr': (a[W * H:] >> 6).reshape(H // 2, W // 2, 2)}
