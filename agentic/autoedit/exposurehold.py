@@ -42,6 +42,8 @@ def clean_series(series):
         for f, x in s or []:
             if x is None:
                 continue
+            if k == 'gain_db' and isinstance(x, (int, float)) and x > 327.67:
+                x = round(float(x) - 655.36, 2)      # a signed gain read unsigned (ingest/probe.py signed_gain)
             if not v or v[-1][1] != x:
                 v.append([f, x])
         out[k] = v

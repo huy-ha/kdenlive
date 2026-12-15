@@ -64,6 +64,7 @@ CHECKS = {
     'duettheme':      ('self', [os.path.join(TT, 'duettheme.py'), '--out', '{out}'], {}, ()),
     'exportclips':    ('self', [os.path.join(TT, 'exportclips.py'), '--out', '{out}'], {}, ()),
     'recipe':         ('self', [os.path.join(TT, 'recipe.py'), '--out', '{out}'], {}, ()),
+    'foldcorrect':    ('self', [os.path.join(TT, 'foldcorrect.py'), '--out', '{out}'], {}, ()),
     'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
     'filtertitles':   ('self', [os.path.join(TT, 'filtertitles.py'), '--out', '{out}'], {}, ()),
     'lutreuse':       ('self', [os.path.join(TT, 'lutreuse.py'), '--out', '{out}'], {}, ()),

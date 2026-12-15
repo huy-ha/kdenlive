@@ -634,8 +634,8 @@ def validate_grade(grade, strict=False):
                 vec('balance.%s [temp, tint]' % z, 2, -20.0, 20.0, v=v)
         g['balance'] = b
     sw = g['scene_white']
-    if not (sw is None or sw == 'auto' or (_isnum(sw) and 0.5 <= sw <= 10000.0)):
-        errors.append("scene_white: must be None, 'auto' or a number in 0.5..10000, got %r" % (sw,))
+    if not (sw is None or sw == 'auto' or (_isnum(sw) and 0.1 <= sw <= 10000.0)):
+        errors.append("scene_white: must be None, 'auto' or a number in 0.1..10000, got %r" % (sw,))
     if g['tone_mode'] not in ('channel', 'norm'):
         errors.append("tone_mode: must be 'channel' or 'norm', got %r" % (g['tone_mode'],))
     pk = g['peak_knee']

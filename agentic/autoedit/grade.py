@@ -91,6 +91,7 @@ REAL_BLACK = 2.0 ** -5.5    # a scene's darkest 1 % is assumed to reach at least
 FLARE_STRENGTH = 0.85   # fraction of the excess veil removed (the estimate is noisy; never chase it to zero)
 FLARE_CAP = 0.20        # never subtract more than this (scene-linear, grey = 0.18; the anamorphic lens's veil reaches 0.19;
                         # the engine's limit for 'black' is 0.2). The display crush guard (CRUSH_Y) is the real limit
+HL_CLIP_MAX = 1.0        # most highlights lift used to bring a low sensor clip (under base ISO) to white
 CLIP_Y_MIN = 0.92        # display Y' that a neutral at a clip's own sensor clip level must reach (no grey ceiling)
 FLARE_SAFE = 0.85       # never subtract more than this share of the darkest 0.5 % min-channel level (no crushing)
 P1_TARGET = (0.02, 0.04)    # display Y range for the group black target (the v1 reviewers asked for p1 at 2-4 %)
@@ -128,7 +129,7 @@ SKIN_EXP_GAIN, SKIN_EXP_MAX = 0.6, 0.5   # share of a skin exposure departure co
 SKIN_GLOBAL_MAX = 0.04  # log2 chroma: largest global neutral nudge for skin when the surround agrees
 
 GRADE_KEYS_OUT = ('version', 'gamma', 'gamut', 'black', 'flare', 'clip_code', 'exposure', 'neutral', 'contrast', 'saturation',
-                  'scene_white', 'secondaries', 'exposure_hold', 'light_change')
+                  'scene_white', 'secondaries', 'exposure_hold', 'light_change', 'highlights')
 
 # --- night / low-key intent ------------------------------------------------------------------------------------------
 # A take is low-key BY INTENT when the camera says the operator had no light to spare and the picture says night: the
@@ -177,6 +178,10 @@ def load_frames(frames_dir, n_frames):
     return np.frombuffer(raw[:n * W * H * 3], np.uint8).reshape(n, H, W, 3), [i * step for i in range(n)]
 
 
+def cset_gain(rec):
+    return (rec.get('camera_settings_at_start') or {}).get('gain_db')
+
+
 def iso_of(cset):
     """The ISO of a camera setting: Sony's 16-bit field saturates at 65535 above ISO 51200; then from the gain
     (ingest/probe.py iso_from_gain: ISO 640 at 0 dB in S-Log3 on the FX3 family)."""
@@ -184,6 +189,23 @@ def iso_of(cset):
     if iso and iso >= 65535 and cset.get('gain_db') is not None:
         return int(round(640.0 * 10 ** (float(cset['gain_db']) / 20.0)))
     return iso
+
+
+def stops_below_base(gain_db):
+    """Stops of NEGATIVE camera gain (an ISO under the camera's base, e.g. ISO 160 = -12 dB on the FX3 family): the
+    sensor clips that many stops lower on the S-Log3 code (measured: ISO 160 clips at 0.7175 in 16-bit, 0.870 at ISO
+    640..3200, i.e. 2.0 stops x 0.0770 lower). Gains read unsigned by old libraries (655.36 - x) count as -x."""
+    if gain_db is None:
+        return 0.0
+    g = float(gain_db)
+    if g > 327.67:
+        g -= 655.36
+    return max(0.0, -g) / (20.0 * math.log10(2.0))
+
+
+def expected_clip_code(base_clip, gain_db):
+    """The sensor clip code at this gain from the camera's clip code at or above its base ISO."""
+    return float(base_clip) - stops_below_base(gain_db) * cs.SLOG3_STOP
 
 
 def ev100(cset, f_number=None):
@@ -251,7 +273,9 @@ def measure_clip(rec, faces, samples_dir=None, squeeze=None):
     mc = frames.max(-1).ravel()
     top = int(np.percentile(mc, 99.995))
     plateau = float((mc >= top - 2).mean())
-    clip_code = (top - 1) / 255.0 if (plateau >= 5e-4 and top >= 215) else None
+    # below the base ISO the sensor clips lower (stops_below_base): the plateau is looked for from there
+    floor = 215 - int(round(255 * stops_below_base(cset_gain(rec)) * cs.SLOG3_STOP))
+    clip_code = (top - 1) / 255.0 if (plateau >= 5e-4 and top >= floor) else None
     # face samples (central part of each detected face box: cheeks / forehead, away from hair and background)
     fcode, fframe, fsize = [], [], []
     for k, i in enumerate(idx):
@@ -490,7 +514,8 @@ class Clip:
         self.g = {'version': 2, 'gamma': 'S-Log3', 'gamut': st['gamut'], 'black': [0.0, 0.0, 0.0], 'exposure': 0.0,
                   'neutral': [0.0, 0.0], 'saturation': 1.0, 'scene_white': 'auto'}
         if st.get('clip_code_measured'):
-            self.g['clip_code'] = float(np.clip(st['clip_code_measured'], 0.84, 0.92))
+            lo = 0.84 - stops_below_base(st.get('gain_db')) * cs.SLOG3_STOP
+            self.g['clip_code'] = float(np.clip(st['clip_code_measured'], lo, 0.92))
         self.ev = {}       # evidence: parameter -> record
         self.flags = {}    # topic -> text (a later step overwrites an earlier statement on the same topic)
 
@@ -985,14 +1010,24 @@ def camera_clip_codes(clips, report):
     by = {}
     for c in clips:
         if c.st.get('clip_code_measured'):
-            by.setdefault(c.st.get('camera') or '?', []).append(float(c.st['clip_code_measured']))
+            # brought to the camera's base-ISO level (a take under the base ISO clips lower: stops_below_base)
+            v = float(c.st['clip_code_measured']) + stops_below_base(c.st.get('gain_db')) * cs.SLOG3_STOP
+            by.setdefault(c.st.get('camera') or '?', []).append(v)
     for cam, v in sorted(by.items()):
-        report.append('  sensor clip %s: %.3f (median of %d clips that clip)' % (cam, float(np.median(v)), len(v)))
+        report.append('  sensor clip %s: %.3f (median of %d clips that clip, at base ISO)' % (cam, float(np.median(v)), len(v)))
     for c in clips:
         v = by.get(c.st.get('camera') or '?')
-        if 'clip_code' not in c.g and v:
-            c.g['clip_code'] = float(np.clip(np.median(v), 0.84, 0.92))
-            c.clip_code_from = 'camera'
+        below = stops_below_base(c.st.get('gain_db'))
+        if 'clip_code' not in c.g and (v or below > 0):
+            base = float(np.clip(np.median(v), 0.84, 0.92)) if v else 0.8824     # ingest's measured FX3A level (8-bit cache scale)
+            c.g['clip_code'] = expected_clip_code(base, c.st.get('gain_db'))
+            c.clip_code_from = 'camera' if not below else 'camera, %.1f stops under base ISO' % below
+        elif below > 0 and 'clip_code' in c.g:
+            # a measured plateau far from where this gain clips is something else (a lamp, a white wall)
+            exp_ = expected_clip_code(float(np.median(v)) if v else 0.8824, c.st.get('gain_db'))
+            if abs(c.g['clip_code'] - exp_) > 0.03:
+                c.g['clip_code'] = exp_
+                c.clip_code_from = 'camera, %.1f stops under base ISO' % below
 
 
 # =====================================================================================================================
@@ -1176,6 +1211,25 @@ def solve_white(group, report, stage='first pass'):
             ys = np.array([clip_white_y(c, x) for x in grid])
             okw = grid[ys >= CLIP_Y_MIN]
             wc = float(okw.max()) if len(okw) else float(grid[int(np.argmax(ys))])
+            if not len(okw) and stops_below_base(c.st.get('gain_db')) > 0:
+                # under the base ISO the sensor clips up to two stops low: the remap's slope limit cannot take it to
+                # white, a burnt-out lamp would show grey (C0101: 69 %). Lift the highlights (smooth mask above grey,
+                # the colourist's +0.6) just enough that the clip level reaches CLIP_Y_MIN.
+                def yh(h):
+                    return clip_white_y_h(c, auto_white(dict(c.g, highlights=h)), h)
+                lo_, hi_ = 0.0, HL_CLIP_MAX
+                if yh(hi_) >= CLIP_Y_MIN:
+                    for _ in range(14):
+                        mid = 0.5 * (lo_ + hi_)
+                        lo_, hi_ = (mid, hi_) if yh(mid) < CLIP_Y_MIN else (lo_, mid)
+                c.g['highlights'] = round(hi_, 3)
+                wc = auto_white(c.g)
+                c.note('highlights', r(hi_, 3), 'sensor clips %.1f stops low (camera gain under base ISO): highlights lifted so that '
+                       'the clip level renders at %.0f %% Y\' (aim %.0f %%)' % (stops_below_base(c.st.get('gain_db')), yh(hi_) * 100, CLIP_Y_MIN * 100), 0.8)
+                if yh(hi_) >= CLIP_Y_MIN:
+                    okw = [wc]
+                else:
+                    ys = np.array([yh(hi_)])
             if not len(okw):
                 c.flag('white', 'clipped highlights reach only %.0f %% Y\' (the balance leaves the clipped sensor level coloured)' % (ys.max() * 100))
         c.g['scene_white'] = round(wc, 4)
@@ -1201,6 +1255,12 @@ def clip_white_y(c, w):
     g = dict(c.g, scene_white=float(w))
     code = np.full((1, 3), g.get('clip_code', cs.DEFAULT_GRADE['clip_code']))
     return _memo('cwy', g, lambda: float(luma(cs.grade_stages(code, g)['code'])[0]))
+
+
+def clip_white_y_h(c, w, h):
+    g = dict(c.g, scene_white=float(w), highlights=float(h))
+    code = np.full((1, 3), g.get('clip_code', cs.DEFAULT_GRADE['clip_code']))
+    return _memo('cwyh', g, lambda: float(luma(cs.grade_stages(code, g)['code'])[0]))
 
 
 def auto_white(g):

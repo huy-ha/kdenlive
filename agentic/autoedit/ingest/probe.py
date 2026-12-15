@@ -107,7 +107,9 @@ def decode_rtmd(t):
             d['shutter'] = '%d/%d' % (n, den)
             d['shutter_s'] = n / den
     if 0x810a in t:
-        d['gain_db'] = int.from_bytes(t[0x810a], 'big') / 100.0
+        # a SIGNED 16-bit number of 1/100 dB: below the base ISO the camera writes negative gain (ISO 160 on the FX3
+        # family = -12 dB = 0xFB50, which read unsigned is "643.36 dB")
+        d['gain_db'] = int.from_bytes(t[0x810a], 'big', signed=True) / 100.0
     if 0x810b in t:
         d['iso'] = int.from_bytes(t[0x810b], 'big')
         if d['iso'] >= ISO_SATURATED and 'gain_db' in d:
@@ -129,6 +131,14 @@ ISO_AT_0DB = 640.0      # Sony FX3 / FX3A / FX6 / a7S III in S-Log3: ISO = 640 x
                         # 26 dB 12800, 32 dB 25600); a file's own unsaturated pairs override it (fix_iso_series)
 
 
+def signed_gain(v):
+    """A gain_db value from a library probed before decode_rtmd read the field as signed: 655.36 - x read unsigned
+    is -x dB (643.36 = -12 dB = ISO 160 at base 640). None and real gains pass through."""
+    if isinstance(v, (int, float)) and v > 327.67:
+        return round(float(v) - 655.36, 2)
+    return v
+
+
 def iso_from_gain(gain_db, at_0db=ISO_AT_0DB):
     return int(round(at_0db * 10 ** (float(gain_db) / 20.0)))
 
@@ -142,6 +152,8 @@ def iso_base(pairs):
 def fix_iso_series(series):
     """In place: saturated ISO entries (65535) of an rtmd series (libraries made before decode_rtmd derived it) replaced
     by the ISO derived from the gain, at every gain change inside a saturated stretch. Nulls are dropped."""
+    if series.get('gain_db'):
+        series['gain_db'] = [[f, signed_gain(v)] for f, v in series['gain_db']]
     iso = [[f, v] for f, v in series.get('iso') or [] if v is not None]
     gain = [[f, v] for f, v in series.get('gain_db') or [] if v is not None]
     if not iso or not gain or not any(v >= ISO_SATURATED for _, v in iso):

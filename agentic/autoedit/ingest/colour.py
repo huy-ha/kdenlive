@@ -68,6 +68,9 @@ def display_lut(path, gamma, gamut):
 
 def cache_record(c, root):
     s = dict(c['facts'].get('camera', {}).get('settings', {}))
+    from . import probe as _probe
+    if s.get('gain_db') is not None:
+        s['gain_db'] = _probe.signed_gain(s['gain_db'])
     lg = c['facts'].get('log', {})
     s['gamma'] = ('%s/%s' % (lg.get('gamut'), lg.get('gamma'))) if lg.get('gamma') == 'S-Log3' else lg.get('gamma')
     s['awb_mode'] = {'auto': 'Automatic', 'preset': 'Preset', 'hold': 'Hold', 'one-push': 'One Push'}.get(s.get('wb_mode'), s.get('wb_mode'))
