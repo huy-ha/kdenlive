@@ -431,10 +431,10 @@ class Ingest:
         # [exposuretrack] where the camera's exposure moved, every frame is measured once (96x54): the hold is built
         # from the record AND the picture (a hold from the record alone puts a jump at every 1/3-stop rounding flip)
         rr = (c['analysis'].get('rtmd') or {})
-        if rr.get('path') and not self.is_done(c, 'perframe'):
+        if rr.get('path') and not self.a.no_grade and not self.is_done(c, 'perframe'):
             def pf():
                 return colour.perframe(c, self.root, self.ffmpeg, hw=not self.a.no_hw)
-            r2 = self.unit('perframe', c, pf)
+            r2 = self.unit('grade', c, pf)       # timed with the grade stage (it feeds the exposure hold)
             if r2 is not None:
                 c['analysis']['perframe'] = r2
                 self.done(c, 'perframe')
@@ -551,10 +551,14 @@ class Ingest:
             p = os.path.join(self.root, 'grade', 'stats', c['id'] + '.json')
             if os.path.exists(p) and 'grade-measure' in c.get('done', []):
                 stats[c['id']] = json.load(open(p))
+                # [exposuretrack] the hold as it is NOW (the per-frame measurement may have finished after this take's
+                # statistics were taken: the picture-based track, or none, never the record alone)
+                colour.refresh_hold(stats[c['id']], c, self.root)
         colour.write_cache_index(self.live(), self.root)
         # skip the library-level solve when nothing it depends on changed (stats files, shoot membership, solver)
         key = hashlib.sha1(json.dumps([sorted((k, os.path.getmtime(os.path.join(self.root, 'grade', 'stats', k + '.json')))
                                               for k in stats), [s['clips'] for s in shoots],
+                                       sorted((k, bool(v.get('exposure_hold'))) for k, v in stats.items()),
                                        self.lib['tools']['colour'].get('solver')], sort_keys=True, default=str).encode()).hexdigest()
         have = [c for c in self.lib['clips'] if c['id'] in stats]
         if (self.lib.get('grade_key') == key and all(c.get('grade') for c in have)

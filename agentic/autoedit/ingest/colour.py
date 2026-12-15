@@ -154,6 +154,26 @@ def perframe(c, root, ffmpeg, hw=True):
     return {'path': os.path.relpath(out, root), 'frames': int(len(M['step']))}
 
 
+def refresh_hold(st, c, root):
+    """In place: the statistics' exposure hold (and its value at each sampled frame) from the take's current record +
+    per-frame measurement (rtmd_record)."""
+    eh = _import('exposurehold')
+    if isinstance(eh, Exception) or not isinstance(st, dict):
+        return st
+    rt = rtmd_record(c, root)
+    hold = rt['hold'] if rt else None
+    times = st.get('frame_times') or []
+    if eh.is_active(hold) and times:
+        st['exposure_hold'] = hold
+        st['hold_e'] = [round(float(eh.e_at(hold, t)), 4) for t in times]
+    else:
+        st['exposure_hold'] = None
+        st['hold_e'] = None
+    if rt and rt.get('hold_note'):
+        st['hold_note'] = rt['hold_note']
+    return st
+
+
 def write_cache_index(clips, root):
     recs = [cache_record(c, root) for c in clips if (c.get('frames') or {}).get('count')]
     tmp = os.path.join(root, 'clips.json.part')

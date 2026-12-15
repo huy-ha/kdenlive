@@ -131,6 +131,9 @@ def t_track(a):
     check('track: ingest measures every frame of a take whose record moved', pf.get('frames') == len(frames), str(pf))
     check('track: ingest ships the picture-based track (v2, one point per frame)', bool(h) and h['v'] == 2 and len(h['e']) == len(frames)
           and h['basis'].startswith('camera record + measured'), str(h and {k: h[k] for k in ('v', 'basis', 'range', 'check')}))
+    st = colour.refresh_hold({'frame_times': [0.0, 5.0, 9.0], 'exposure_hold': {'v': 1, 'e': [9.0]}}, clip, root)
+    check('track: statistics taken before the measurement get the picture-based hold at solve time',
+          st['exposure_hold'] is h or (st['exposure_hold'] and st['exposure_hold']['v'] == 2 and len(st['hold_e']) == 3), str(st.get('hold_e')))
     check('track: its check on the generated file (held < record-only)', bool(h) and h['check']['held_max3'] < 0.12 < h['check']['record_only_max3'],
           str(h and h['check']))
 
