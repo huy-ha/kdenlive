@@ -61,7 +61,13 @@ API (all paths absolute; nothing is written outside `out`'s folder and `options[
       the file size in seconds: short pieces encoded at the asked setting, scaled by the camera file's own bits;
       remembered per film (size book), corrected by the film's real exports
   options size (w, h): a smaller deliverable straight from the camera file (GPU lanczos3, same pass); bitrate (bits/s
-      instead of quality); audio 'copy' (default) | 'aac' with audio_bitrate (96000)
+      instead of quality); audio 'copy' (default) | 'aac' with audio_bitrate (96000) | 'none' (no sound track)
+  [slowmo] options out_fps (a rate 'num/den', a Fraction or [num, den]): the output PLAYS at this rate (slow motion when
+      lower than the source's): every source frame is kept, in order, none blended or dropped, and the encoder is told
+      the rate it really plays at (one encode; the pre-render cache is not used). sound_file: a prepared sound (already
+      the output's length, e.g. slowmo.slow_sound) muxed instead of the camera's ('copy' keeps its PCM, 'aac' encodes it).
+      An exporter binary built before out_fps existed encodes at the source rate and the file is re-timed by stream copy
+      (the by-hand method; its rate control then assumed the source rate): plan.retime says which ('native' | 'copy').
 
 Command line (for people and checks):
   fastexport.py export SRC OUT --grade G.json [--look L] [--strength S] [--wb WB.json] [--engine E] [--ss T --t D]
@@ -621,6 +627,7 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p.bitrate = int(o['bitrate']) if o.get('bitrate') else None
     p.audio_mode = o.get('audio', 'copy')
     p.audio_bitrate = int(o.get('audio_bitrate') or 96000)
+    _plan_out_rate(p, o)                                            # [slowmo]
     p.kind = look_kind(lk, p.wb_nodes)
     # [export] what else costs time per frame on the ffmpeg chain: denoise (high ISO) and the steady white balance; the
     # speed book keeps them apart so an estimate for a denoised shot is not taken from clean ones
@@ -697,6 +704,8 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     if want == 'metal' and p.engine != 'metal':
         raise ExportError('the native exporter cannot run this clip: ' + '; '.join(reasons))
     p.tool = tool
+    if p.out_fps is not None:                                       # [slowmo]
+        p.retime = 'native' if (p.engine == 'metal' and tool_has(tool, 'out_fps')) else ('copy' if p.engine == 'metal' else 'ffmpeg')
     if damount is not None:
         if p.engine == 'metal':
             p.noise = o.get('noise_profile') or noise_profile(source, info, cache=o.get('noise_cache', True) is not False)
@@ -850,6 +859,8 @@ def _ffmpeg_graph(p, luts, work):
     if getattr(p, 'out_size', None) and tuple(p.out_size) != tuple(p.canvas):
         # [deliver] a smaller deliverable on this chain too: scaled in the same pass (no full-size file in between)
         chain += ',scale=%d:%d:flags=lanczos' % tuple(p.out_size)
+    if getattr(p, 'out_fps', None) is not None:
+        chain += ',setpts=N*%d/%d/TB' % (p.out_fps.denominator, p.out_fps.numerator)   # [slowmo] frame n shown at n / out_fps
     return '[0:v]%s,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' % chain
 
 
@@ -898,6 +909,8 @@ def metal_config(p, luts):
         cfg['stab'] = {'first': p.stab['first'], 'frames': p.stab['frames']}
     if getattr(p, 'decode', None):
         cfg.update(p.decode)              # [cutexport] converted on decode
+    if getattr(p, 'retime', None) == 'native':
+        cfg['out_fps'] = [p.out_fps.numerator, p.out_fps.denominator]     # [slowmo]
     if getattr(p, 'denoise', None):
         cfg['denoise'] = {k: v for k, v in p.denoise.items() if k != 'amount'}   # [denoise] part of every segment's key
     if p.fast_encode:
@@ -1014,6 +1027,8 @@ def run(p, out, progress=None, cancel=None):
         counter = [0]
         if p.engine == 'metal':
             _run_metal(p, luts, work, tag, part, temps, counter, t0, progress, cancel)
+            if getattr(p, 'retime', None) == 'copy':
+                _retime_copy(p, part, work, tag, temps)             # [slowmo] an exporter built before out_fps
         else:
             _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel)
         if progress:
@@ -1036,8 +1051,10 @@ def run(p, out, progress=None, cancel=None):
     el = time.time() - t0
     size = os.path.getsize(out)
     res = {'out': out, 'engine': p.engine, 'frames': p.frames, 'duration_s': round(p.duration_s, 3), 'seconds': round(el, 2),
-           'realtime': round(p.duration_s / el, 3), 'bytes': size, 'mbps': round(size * 8 / max(p.duration_s, 1e-3) / 1e6, 1),
+           'realtime': round(p.duration_s / el, 3), 'bytes': size, 'mbps': round(size * 8 / max(getattr(p, 'out_duration_s', p.duration_s), 1e-3) / 1e6, 1),
            'checks': checks, 'estimate': p.estimate, 'reasons': p.reasons, 'kind': p.kind, 'quality': p.quality, 'fast_encode': p.fast_encode}
+    if getattr(p, 'out_fps', None) is not None:                     # [slowmo]
+        res.update(out_fps='%d/%d' % (p.out_fps.numerator, p.out_fps.denominator), out_duration_s=round(p.out_duration_s, 3), retime=p.retime)
     res['segments_reused'] = getattr(p, 'reused_segments', 0)
     res['segments_total'] = res['segments_reused'] + getattr(p, 'rendered_segments', 0)
     if p.engine == 'metal' and p.options.get('size_book', True):
@@ -1082,6 +1099,7 @@ def _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel):
         cmd += ['-prio_speed', '1']
     cmd += ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
             '-fps_mode', 'passthrough', '-c:a', 'copy', '-map_metadata', '0', '-movflags', '+faststart+write_colr', part]
+    cmd = _ffmpeg_sound_and_rate(p, cmd)                            # [slowmo]
     pr = _popen(cmd, counter, 0, 'ffmpeg')
     bad = _watch([pr], counter, p.frames, t0, p, progress, cancel)
     if bad is not None:
@@ -1167,6 +1185,7 @@ def _join(p, vids, work, name, part, temps, cancel):
             '-map_metadata', str(len(cmd_inputs(cmd))), '-map_metadata:s:v', '%d:s:v:0' % (len(cmd_inputs(cmd)))] + \
         (['-map_metadata:s:a', '%d:s:a:0' % (len(cmd_inputs(cmd)))] if p.info['audio'] else []) + [
             '-movflags', fast + '+write_colr', part]
+    cmd = _join_sound_and_rate(p, cmd, vids)                        # [slowmo]
     pr = _popen(cmd, [0], 0, '')
     bad = _watch([pr], [nfr], nfr, time.time(), p, None, cancel)
     for f in temps[1:]:
@@ -1196,6 +1215,160 @@ def _aac_conform(p):
     return path
 
 
+# ------------------------------------------------------------------------------------------- [slowmo] output rate
+# Slow motion (README 34): the frames of a fast take played at the film's rate. Every helper here is new and only acts
+# when the plan has an out_fps, a sound_file or audio 'none'; a plan without them takes exactly the old path.
+
+def parse_rate(v):
+    """'24000/1001', '23.976', 23.976, Fraction or [num, den] -> Fraction (23.976 / 29.97 / 59.94 -> the NTSC rationals)"""
+    if v is None or v == '':
+        return None
+    if isinstance(v, (list, tuple)):
+        return Fraction(int(v[0]), int(v[1]))
+    if isinstance(v, Fraction):
+        return v
+    if isinstance(v, str) and '/' in v:
+        return Fraction(v)
+    f = float(v)
+    for r in (Fraction(24000, 1001), Fraction(30000, 1001), Fraction(60000, 1001), Fraction(120000, 1001)):
+        if abs(f - float(r)) < 0.002:
+            return r
+    return Fraction(f).limit_denominator(1001)
+
+
+def _plan_out_rate(p, o):
+    p.out_fps = parse_rate(o.get('out_fps'))
+    if p.out_fps is not None and p.out_fps == p.fps:
+        p.out_fps = None                     # the same rate: nothing to do
+    p.retime = None
+    p.out_duration_s = p.frames / float(p.out_fps or p.fps)
+    p.sound_file = os.path.abspath(o['sound_file']) if o.get('sound_file') else None
+    if p.audio_mode not in ('copy', 'aac', 'none'):
+        raise ExportError('unknown sound choice %r' % p.audio_mode)
+    if p.out_fps is not None and p.audio_mode != 'none' and not p.sound_file:
+        raise ExportError('a slowed picture needs a slowed sound (sound_file) or no sound (audio none): the camera sound would end early')
+    if p.out_fps is not None and p.options.get('size_probe') is True:
+        p.options = dict(p.options, size_probe=False)    # pieces at the source rate would not stand for this file
+
+
+_TOOL_HAS = {}
+
+
+def tool_has(tool, word):
+    """the exporter binary can do this (gradeexport --caps; a build from before --caps can do none of the new things)"""
+    if not tool:
+        return False
+    try:
+        st = os.stat(tool)
+    except OSError:
+        return False
+    k = (tool, st.st_size, int(st.st_mtime))
+    if k not in _TOOL_HAS:
+        try:
+            r = subprocess.run([tool, '--caps'], capture_output=True, text=True, timeout=20)
+            _TOOL_HAS[k] = json.loads(r.stdout.strip().splitlines()[-1]).get('caps', []) if r.returncode == 0 and r.stdout.strip() else []
+        except (OSError, ValueError, subprocess.SubprocessError, IndexError):
+            _TOOL_HAS[k] = []
+    return word in _TOOL_HAS[k]
+
+
+def _sound_args(p, idx):
+    """map and codec of the output's sound: none, a prepared file (input idx) or the camera's (as before)"""
+    if p.audio_mode == 'none':
+        return ['-an']
+    codec = ['-c:a', 'aac', '-b:a', str(p.audio_bitrate)] if p.audio_mode == 'aac' else ['-c:a', 'copy']
+    return ['-map', '%d:a:0' % idx] + codec
+
+
+def _ffmpeg_sound_and_rate(p, cmd):
+    if getattr(p, 'out_fps', None) is None and p.audio_mode != 'none' and not getattr(p, 'sound_file', None):
+        return cmd
+    cmd = list(cmd)
+    i = cmd.index('0:a:0?')
+    del cmd[i - 1:i + 1]                      # the camera sound's map
+    j = cmd.index('-c:a')
+    del cmd[j:j + 2]
+    extra_in = []
+    if getattr(p, 'sound_file', None) and p.audio_mode != 'none':
+        k = cmd.index('-i') + 2
+        cmd[k:k] = ['-i', p.sound_file]
+        extra_in = _sound_args(p, 1)
+    else:
+        extra_in = ['-an']
+    o = cmd.index('-map_metadata')
+    rate = ['-r', '%d/%d' % (p.out_fps.numerator, p.out_fps.denominator)] if getattr(p, 'out_fps', None) is not None else []
+    return cmd[:o] + extra_in + rate + cmd[o:]
+
+
+def _join_sound_and_rate(p, cmd, vids):
+    """the join's command with a prepared sound or none in place of the camera's"""
+    if p.audio_mode != 'none' and not getattr(p, 'sound_file', None):
+        return cmd
+    cmd = list(cmd)
+    ins = cmd_inputs(cmd)
+    last = len(ins) - 1                       # the camera file: metadata only from here on
+    a = cmd.index('1:a:0?') if '1:a:0?' in cmd else None
+    if a is not None:
+        del cmd[a - 1:a + 1]
+    if '-c:a' in cmd:
+        j = cmd.index('-c:a')
+        del cmd[j:j + 4 if cmd[j + 1] == 'aac' else j + 2]
+    if '-map_metadata:s:a' in cmd:
+        j = cmd.index('-map_metadata:s:a')
+        del cmd[j:j + 2]
+    # the camera's AAC conform input (when present) is not used
+    if p.audio_mode == 'none':
+        add_in, snd = [], ['-an']
+    else:
+        add_in, snd = ['-i', p.sound_file], _sound_args(p, last + 1)
+    k = max(i for i, x in enumerate(cmd) if x == '-i') + 2
+    cmd[k:k] = add_in
+    o = cmd.index('-tag:v')
+    return cmd[:o] + snd + cmd[o:]
+
+
+def _retime_copy(p, part, work, tag, temps):
+    """[slowmo] the old exporter's file (frames at the source rate) shown at out_fps: the same compressed frames,
+    re-timed by stream copy (no re-encode)"""
+    tmp = os.path.join(work, '%s.retime.mov' % tag)
+    temps.append(tmp)
+    scale = float(p.fps / p.out_fps)
+    # the picture scaled in time; the sound (prepared, already the slowed length) taken from the same file unscaled
+    cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-itsscale', '%.9f' % scale, '-i', part, '-i', part,
+           '-map', '0:v:0', '-map', '1:a:0?', '-c', 'copy', '-video_track_timescale', str(p.out_fps.numerator), '-tag:v', 'hvc1',
+           '-map_metadata', '0', '-movflags', '+write_colr', tmp]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ExportError('re-timing the picture failed: ' + r.stderr[-500:])
+    os.replace(tmp, part)
+
+
+def _verify_slowmo(p, probe_json, a, fail):
+    """the checks a slowed / silent / re-sounded output needs instead of 'the camera sound is identical'; True when it
+    took over the sound check"""
+    slow = getattr(p, 'out_fps', None) is not None
+    if not slow and p.audio_mode != 'none' and not getattr(p, 'sound_file', None):
+        return False
+    r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries', 'stream=codec_type,r_frame_rate,duration:format=duration', '-of', 'json', p._verify_path],
+                       capture_output=True, text=True) if getattr(p, '_verify_path', None) else None
+    st = json.loads(r.stdout or '{}').get('streams', []) if r else []
+    v = next((s for s in st if s.get('codec_type') == 'video'), {})
+    if slow and v and Fraction(v.get('r_frame_rate') or '0/1') != p.out_fps:
+        fail.append('the picture plays at %s, expected %d/%d' % (v.get('r_frame_rate'), p.out_fps.numerator, p.out_fps.denominator))
+    if p.audio_mode == 'none':
+        if a is not None:
+            fail.append('a sound track is present, none was asked for')
+        return True
+    if a is None:
+        fail.append('the sound is missing')
+        return True
+    aa = next((s for s in st if s.get('codec_type') == 'audio'), {})
+    vd, ad = float(v.get('duration') or 0), float(aa.get('duration') or 0)
+    if vd and ad and abs(vd - ad) > 1.0 / float(p.out_fps or p.fps):
+        fail.append('the sound is %.3f s, the picture %.3f s: more than a frame apart' % (ad, vd))
+    return True
+
+
 # ------------------------------------------------------------------------------------ pre-render (segment cache)
 # [exportspeed2] The picture of a whole-clip export is made of independent segments of SEG_FRAMES frames on a fixed
 # grid of the camera file (a multiple of the camera's 24-frame keyframe interval and of the 12-frame GOP: every segment
@@ -1215,7 +1388,7 @@ def default_cache():
 
 
 def _cache_ok(p):
-    return p.engine == 'metal' and not p.partial and p.options.get('cache', True) is not False
+    return p.engine == 'metal' and not p.partial and p.options.get('cache', True) is not False and getattr(p, 'out_fps', None) is None
 
 
 def cache_dir(p):
@@ -1483,7 +1656,7 @@ class SizeBook:
 
 
 def _audio_bytes(p):
-    if not p.info['audio']:
+    if not p.info['audio'] or p.audio_mode == 'none':               # [slowmo]
         return 0
     if p.audio_mode == 'aac':
         return int(p.audio_bitrate * p.duration_s / 8)
@@ -1761,6 +1934,7 @@ def _audio_md5(path):
 def verify(path, p):
     """The old exporter's checks: frame count, HEVC Main10 4:2:0 10-bit BT.709 video-range tags, and the camera sound
     identical to the source (whole clips; for a piece: present and the same codec)."""
+    p._verify_path = path                                          # [slowmo] for _verify_slowmo
     r = subprocess.run([FFPROBE, '-v', 'error', '-count_packets', '-show_entries',
                         'stream=codec_type,codec_name,profile,pix_fmt,color_range,color_primaries,color_transfer,color_space,codec_tag_string,nb_read_packets,width,height',
                         '-of', 'json', path], capture_output=True, text=True)
@@ -1778,7 +1952,9 @@ def verify(path, p):
     if bad:
         fail.append('tags ' + ', '.join('%s=%s' % (k, tags[k]) for k in bad))
     audio = None
-    if p.info['audio']:
+    if _verify_slowmo(p, r.stdout, a, fail):                        # [slowmo] no sound / a prepared sound / the output rate
+        pass
+    elif p.info['audio']:
         if a is None:
             fail.append('the sound is missing')
         elif p.audio_mode == 'aac':
@@ -2304,6 +2480,9 @@ def main(argv=None):
     e.add_argument('--split-min', type=float, help='seconds: longer pieces are split over the encoder sessions')
     e.add_argument('--cache-gb', type=float, help='pre-render cache size limit')
     e.add_argument('--no-verify', action='store_true', help='skip run()\'s own file checks')
+    e.add_argument('--out-fps', help='[slowmo] the rate the output plays at, e.g. 24000/1001 (slow motion)')
+    e.add_argument('--no-sound', action='store_true', help='[slowmo] no sound track')
+    e.add_argument('--sound-file', help='[slowmo] a prepared sound of the output\'s length, muxed instead of the camera\'s')
     s = sub.add_parser('estimate')
     s.add_argument('--duration', type=float, required=True)
     s.add_argument('--src')
@@ -2349,6 +2528,12 @@ def main(argv=None):
         opts['hold'] = False
     if a.no_verify:
         opts['verify'] = False
+    if a.out_fps:
+        opts['out_fps'] = a.out_fps
+    if a.no_sound:
+        opts['audio'] = 'none'
+    if a.sound_file:
+        opts['sound_file'] = a.sound_file
     p = plan_clip(a.src, grade, a.look, a.strength, wb, opts)
     if a.size_only:
         print(json.dumps(estimate_size(p)), flush=True)

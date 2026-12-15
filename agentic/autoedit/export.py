@@ -22,7 +22,10 @@ JOB.json: {"title": film name, "dest": folder, "preset": "keeping" | "sending" |
            "look_strength": s|null,
            "items": [{"clip": id, "name": shown name, "in_s": s, "out_s": s}]   (clips; out_s missing = the whole clip)
            "edl": EDL file, "fps": the film's rate ("24000/1001")                (cut)
-           "id": the job's id (a state of another job in the same place is not resumed)}
+           "id": the job's id (a state of another job in the same place is not resumed),
+           [slowmo] "slow": true | [clip ids]  (those takes filmed faster than the film, played at the film's rate "fps":
+                    every frame kept), "slow_sound": "natural" | "deep" | "none" (default: the film's remembered choice),
+                    "no_sound": true (no sound track at all, any speed)}
 
 Frame rate: a clip keeps its own rate (read from the camera file: 23.976, 25, 29.97, 50, 59.94, 119.88 ...); a cut is
 made at the film's rate (job "fps", default 24000/1001).
@@ -459,6 +462,24 @@ def chosen_sound(job, item):
     return c if c.get('file') else None
 
 
+def slow_rate(job, item, src):
+    """[slowmo] the film's rate when this take is to be slowed (asked in job['slow'] and filmed faster), else None"""
+    want = job.get('slow')
+    if not want or (isinstance(want, (list, tuple, set)) and item['clip'] not in want):
+        return None
+    import slowmo
+    film = Fraction(str(job.get('fps') or '24000/1001'))
+    return film if slowmo.factor(source_fps(src), film) else None
+
+
+def slow_sound_of(job):
+    """[slowmo] the sound of slowed takes: the job's choice, else the film's remembered one (natural at first)"""
+    import slowmo
+    if job.get('slow_sound') in slowmo.MODES:
+        return job['slow_sound']
+    return slowmo.sound_choice(os.path.dirname(os.path.abspath(job['cache']))) if job.get('cache') else 'natural'
+
+
 def render_shot(job, item, out_path, preset, cancel=None, progress=None):
     """One whole graded shot: the picture (make_picture), the original sound re-wrapped (or AAC without gain). Returns seconds."""
     t0 = time.time()
@@ -486,13 +507,17 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
             json.dump(job['squeeze'], open(sqf, 'w'))
         ext = '.mov' if p['codec'] == 'prores' else '.mp4'
         pic0 = os.path.join(work, 'picture' + ext)
+        slow = slow_rate(job, item, src)                              # [slowmo]
+        fx_opts = job.get('fx')
+        if slow:
+            fx_opts = dict(fx_opts or {}, out_fps=slow, audio='none')
         make_picture({'clip': item['clip'], 'path': src, 'in_s': item['in_s'], 'out_s': item['out_s'], 'fps': source_fps(src),
                       'width': c.get('width'), 'height': c.get('height'), 'squeeze': sq,
                       'iso': (c.get('camera_settings_at_start') or {}).get('iso'), 'whole': _whole(item, src), 'denoise': denoise_of(job, item['clip'])},
                      {'id': item.get('grade'), 'look': job.get('look'), 'look_strength': job.get('look_strength')}, pic0,
                      {'codec': p['codec'], 'quality': p['quality'], 'fast': p['fast'], 'canvas': canvas, 'half': p['half'] and canvas is None, 'cache': job['cache'],
                       'grades': job['grades'], 'squeeze_file': sqf, 'work': work, 'speed_book': speed_book(job),
-                      'fast_work': fast_work(job), 'size': out_size, 'fx': job.get('fx'),
+                      'fast_work': fast_work(job), 'size': out_size, 'fx': fx_opts,
                       'stab': (steady_track(job, src) or {}).get('track')}, progress, cancel)
         if out_size and LAST.get('engine') not in ('metal', 'ffmpeg'):
             raise ExportError('picture', 'a smaller deliverable needs the fast exporter')
@@ -507,7 +532,11 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
         acodec = _audio_codec(src)
         snd = chosen_sound(job, item)
         aac = PRESETS[preset].get('aac_kbps') or 192
-        if snd:
+        if slow or job.get('no_sound'):
+            if slow and LAST.get('engine') not in ('metal', 'ffmpeg'):
+                raise ExportError('picture', 'slow motion needs the fast exporter')
+            cmd = _slow_or_silent_sound(job, item, src, snd, slow, nfr, cmd, preset, work)   # [slowmo]
+        elif snd:
             # the artist's chosen sound (already on the camera's timeline, its exact length): untouched for keeping and
             # master (24-bit PCM, the same samples), AAC at the chosen level for sending
             cmd[cmd.index(src)] = snd['file']
@@ -540,6 +569,24 @@ def render_shot(job, item, out_path, preset, cancel=None, progress=None):
                 os.remove(f)
 
 
+def _slow_or_silent_sound(job, item, src, snd, slow, nfr, cmd, preset, work):
+    """[slowmo] the mux command's sound for a slowed take (natural / deep / none) or for 'no sound': the slowed sound
+    is made from the artist's chosen sound when there is one, else the camera's, exactly as long as the picture"""
+    import slowmo
+    mode = 'none' if job.get('no_sound') else slow_sound_of(job)
+    if mode == 'none' or not (snd or _audio_codec(src)):
+        return cmd[:cmd.index('-i', cmd.index('-i') + 1)] + ['-map', '0:v:0']
+    base = snd['file'] if snd else src
+    wav = os.path.join(work, 'slow-sound.wav')
+    r = slowmo.slow_sound(base, wav, source_fps(src), slow, mode, ss=float(item['in_s']), frames=nfr)
+    LAST['slow_sound'] = r
+    cmd = list(cmd)
+    cmd[cmd.index('-i', cmd.index('-i') + 1) + 1] = wav
+    cmd += ['-map', '1:a:0']
+    cmd += ['-c:a', 'pcm_s24le'] if PRESETS[preset]['audio'] == 'pcm' else ['-c:a', 'aac', '-b:a', '%dk' % int(PRESETS[preset].get('aac_kbps') or 192)]
+    return cmd
+
+
 def fast_work(job):
     """[deliver] fastexport's scratch (LUTs, configs) for this job: in its own cache folder, never under the export's
     place, whose name is the film's and the artist's words (a comma there broke the picture chain: ffmpeg reads a
@@ -564,7 +611,7 @@ def _pcm_md5(path, start, dur, codec):
     return r.stdout.strip()
 
 
-def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound=None, size=None):
+def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound=None, size=None, play_fps=None, no_sound=False):
     """Duration, frame count, the frame's shape and size (the source's, de-squeezed), Rec.709 tags, hvc1 (plays in
     QuickTime), the sound identical to the source. One line."""
     p = _probe(out)
@@ -604,12 +651,22 @@ def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound
         problems.append('QuickTime will not play it (not tagged hvc1)')
     dur = float(p.get('format', {}).get('duration') or 0)
     rate = _rate_of(v)
-    if rate and abs(rate - float(fps)) / float(fps) > 0.002:
-        problems.append('%s frames a second instead of the camera\'s %s' % (_rate_words(rate), _rate_words(fps)))
-    if abs(dur - want / float(fps)) > 0.05:
-        problems.append('it lasts %.2f s instead of %.2f s' % (dur, want / float(fps)))
-    chosen, sound = sound, None
-    pcm = _pcm_codec(src)
+    shown = Fraction(play_fps) if play_fps else fps                 # [slowmo] a slowed take plays at the film's rate
+    if rate and abs(rate - float(shown)) / float(shown) > 0.002:
+        problems.append('%s frames a second instead of %s' % (_rate_words(rate), _rate_words(shown)))
+    if abs(dur - want / float(shown)) > 0.05:
+        problems.append('it lasts %.2f s instead of %.2f s' % (dur, want / float(shown)))
+    slow_words = None
+    if play_fps or no_sound:
+        _verify_slow_sound(out, a, no_sound, shown, problems)
+        sound = chosen = None
+        pcm = None
+        import slowmo
+        k = slowmo.factor(fps, shown) if play_fps else None
+        slow_words = (('slowed %s times, ' % ('%g' % round(float(k), 2))) if k else '') + ('no sound' if a is None else 'the slowed sound in sync')
+    else:
+        chosen, sound = sound, None
+        pcm = _pcm_codec(src)
     chosen_line = ''
     if sound_file_ok(chosen):
         d = want / float(fps)
@@ -643,11 +700,26 @@ def verify(out, src, in_s, out_s, untouched=True, squeeze=1.0, half=False, sound
             problems.append('the sound is not identical to the camera\'s')
     line = ('Checked: all %d frames, %.1f s, its own frame%s, colour right for screens%s%s.' % (
         got, dur, (' (%s)' % shape) if shape else '', ', plays in QuickTime' if v.get('codec_tag_string') in ('hvc1', 'apch') else '',
-        ', the camera\'s sound exactly as recorded' if sound is True else chosen_line)
+        ', the camera\'s sound exactly as recorded' if sound is True else (', ' + slow_words) if slow_words else chosen_line)
             if not problems else 'Something is wrong: ' + '; '.join(problems) + '.')
     return {'ok': not problems, 'line': line, 'frames': got, 'duration_s': round(dur, 3), 'sound_identical': sound is True, 'problems': problems,
-            'sound': chosen['words'] if sound_file_ok(chosen) else None,
+            'sound': slow_words or (chosen['words'] if sound_file_ok(chosen) else None),
             'fps': _fps_arg(fps), 'frame': shape}
+
+
+def _verify_slow_sound(out, a, no_sound, fps, problems):
+    """[slowmo] no sound asked: none there; a slowed sound: there and as long as the picture (within one frame)"""
+    if no_sound:
+        if a is not None:
+            problems.append('it has a sound track, and none was asked for')
+        return
+    if a is None:
+        return                     # a slowed take asked without sound (its own choice), or a camera without sound
+    r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', out], capture_output=True, text=True)
+    d = {x.get('codec_type'): float(x.get('duration') or 0) for x in json.loads(r.stdout or '{}').get('streams', [])}
+    ad, vd = d.get('audio', 0.0), d.get('video', 0.0)
+    if ad and vd and abs(ad - vd) > 1.0 / float(fps):
+        problems.append('the slowed sound is %.2f s, the picture %.2f s' % (ad, vd))
 
 
 def _rate_of(v):
@@ -1310,7 +1382,8 @@ def run(job_path):
                 sq = float((job.get('squeeze') or {}).get(it['clip'], 1.0))
                 v = verify(out, clips[it['clip']]['source_path'], it['in_s'], it['out_s'], untouched=PRESETS[job['preset']]['audio'] == 'pcm',
                            squeeze=sq, half=PRESETS[job['preset']]['half'], sound=chosen_sound(job, it),
-                           size=LAST.get('size'))
+                           size=LAST.get('size'), play_fps=slow_rate(job, it, clips[it['clip']]['source_path']),
+                           no_sound=bool(job.get('no_sound')))
                 seg = it['out_s'] - it['in_s']
         except (RuntimeError, OSError) as e:
             if stop['now']:

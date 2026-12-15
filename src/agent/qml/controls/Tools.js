@@ -75,7 +75,8 @@ var _required = {
     "sound": { "take": "string" },
     "shot": { "source": "string" },
     "size": { "rows": "array" },
-    "match-photo": { "phase": "string" }
+    "match-photo": { "phase": "string" },
+    "quality-choice": { "phase": "string" }
 }
 function requiredFields(kind) { return _required[kind] || ({}) }
 function _typeOk(v, t) {
@@ -88,7 +89,8 @@ function _typeOk(v, t) {
 var _kindWords = { "trim": "trim", "color": "colour", "audio": "audio levels", "grade-options": "grade options",
                    "ingest": "ingest", "proposal": "proposal", "choice": "choice",
                    "feature-request": "feature request", "models": "models", "export": "export", "sound": "sound", "shot": "shot",
-                   "size": "size", "match-photo": "reference picture" }
+                   "size": "size", "match-photo": "reference picture",
+                   "quality-choice": "quality choice" }
 function payloadProblem(kind, payload, fields) {
     if (!fields) return ""
     var p = payload || {}

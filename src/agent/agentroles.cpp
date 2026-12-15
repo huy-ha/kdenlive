@@ -60,7 +60,11 @@ const QStringList &AgentRoles::chatTools()
         QStringLiteral("deliver.sizes"), QStringLiteral("deliver.compare"), QStringLiteral("deliver.listen"), QStringLiteral("looks.match_photo"),
         QStringLiteral("prerender.state"), QStringLiteral("prerender.pause"), QStringLiteral("prerender.stop"),
         // [J4] what the app keeps of its own work and how much room it takes; clearing it now
-        QStringLiteral("scratch.state"), QStringLiteral("scratch.clean")};
+        QStringLiteral("scratch.state"), QStringLiteral("scratch.clean"),
+        // [fold] slow motion and the sound of slowed takes, how fine the files should be (the pick is the artist's click),
+        // a look like one of the artist's photographs (offered; looks.use_like_photograph is the artist's click)
+        QStringLiteral("export.slow_motion"), QStringLiteral("export.slow_sound"), QStringLiteral("deliver.quality_choice"),
+        QStringLiteral("looks.like_photograph")};
     return t;
 }
 
