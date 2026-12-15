@@ -26,6 +26,13 @@ import shutil
 import sys
 import time
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN_USE_S = 600
 
@@ -49,8 +56,8 @@ def _size_and_newest(path):
 def areas(jobs, library=None):
     """[(key, words, [entry paths])]: what may be cleaned, in the artist's words"""
     sys.path.insert(0, HERE)
-    work = os.environ.get('KDL_EXPORT_WORK') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/fastexport')
-    pre = os.environ.get('KDL_PRERENDER') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/prerender')
+    work = os.environ.get('KDL_EXPORT_WORK') or _userhome('~/Library/Caches/kdenlive/agentic/fastexport')
+    pre = os.environ.get('KDL_PRERENDER') or _userhome('~/Library/Caches/kdenlive/agentic/prerender')
     import filterpath
     out = [('comparisons', 'comparisons and size trials',
             sorted(glob.glob(os.path.join(jobs, 'deliver', '*'))) if jobs else [])]
@@ -83,7 +90,7 @@ def protected(path, movies, keep):
 
 
 def survey(a):
-    movies = [a.movies or os.environ.get('KDL_EXPORT_ROOT') or os.path.expanduser('~/Movies')]
+    movies = [a.movies or os.environ.get('KDL_EXPORT_ROOT') or _userhome('~/Movies')]
     keep = kept(a.jobs)
     now = time.time()
     res = []

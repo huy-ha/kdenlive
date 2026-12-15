@@ -99,6 +99,13 @@ import render as R  # noqa: E402
 import noiseprofile  # noqa: E402  [denoise]
 from filterpath import fpath  # noqa: E402  (no artist-named folder inside a filter string)
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_QUALITY = R.HEVC_Q
 MAX_NODES = 8                       # the Metal kernel mixes at most 8 LUTs per frame
@@ -441,7 +448,7 @@ def ffmpeg_denoise(amount, iso=None):
 
 
 def noise_cache_dir():
-    return os.environ.get('KDL_NOISE_CACHE') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/noise')
+    return os.environ.get('KDL_NOISE_CACHE') or _userhome('~/Library/Caches/kdenlive/agentic/noise')
 
 
 def noise_profile(source, info, cache=True):
@@ -1081,7 +1088,7 @@ def run(p, out, progress=None, cancel=None):
 
 def default_work():
     """Scratch for LUTs, configs and the picture-only temp files: a cache folder, never the artist's export folder."""
-    return os.environ.get('KDL_EXPORT_WORK') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/fastexport')
+    return os.environ.get('KDL_EXPORT_WORK') or _userhome('~/Library/Caches/kdenlive/agentic/fastexport')
 
 
 def _same_file(a, b):
@@ -1398,7 +1405,7 @@ CACHE_GB = 20.0
 
 
 def default_cache():
-    return os.environ.get('KDL_PRERENDER') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/prerender')
+    return os.environ.get('KDL_PRERENDER') or _userhome('~/Library/Caches/kdenlive/agentic/prerender')
 
 
 def _cache_ok(p):
@@ -2028,7 +2035,7 @@ DENOISE_SIZE = 0.8
 
 
 def default_book_path():
-    return os.environ.get('KDL_EXPORT_SPEED') or os.path.expanduser('~/Library/Application Support/kdenlive/agentic/exportspeed.json')
+    return os.environ.get('KDL_EXPORT_SPEED') or _userhome('~/Library/Application Support/kdenlive/agentic/exportspeed.json')
 
 
 class SpeedBook:

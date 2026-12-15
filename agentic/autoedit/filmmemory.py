@@ -15,7 +15,14 @@ looks.filtergraph() calls honour_spatial() itself, so every render that uses a l
 import json
 import os
 
-DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memory.json')
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
+DEFAULT = _userhome('~/Library/Application Support/kdenlive/artist-memory.json')
 
 
 def _path():

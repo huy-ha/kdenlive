@@ -47,8 +47,15 @@ sys.path.insert(0, HERE)
 import artistprefs  # noqa: E402
 import recipe as rc  # noqa: E402
 
-DEFAULT_CATALOG = os.path.expanduser('~/Library/Application Support/Kelvin/catalog.db')
-PROFILE_DIRS = [os.path.expanduser('~/Library/Application Support/Kelvin/profiles'), os.path.expanduser('~/code/kelvin/resources/profiles')]
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
+DEFAULT_CATALOG = _userhome('~/Library/Application Support/Kelvin/catalog.db')
+PROFILE_DIRS = [_userhome('~/Library/Application Support/Kelvin/profiles'), os.path.expanduser('~/code/kelvin/resources/profiles')]
 ALLOWED = ('path', 'capture_time', 'camera_model', 'lens', 'iso', 'aperture', 'shutter', 'has_edits', 'develop_json')
 MARGIN_S = 3600.0
 VIDEO_EXPOSURE = -0.5      # the recipe's Exposure for video: the technical base sits about half a stop over a metered raw

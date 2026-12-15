@@ -45,6 +45,13 @@ import numpy as np
 import fastexport as FX
 import render as R
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 LUT_CACHE_BYTES = 600 << 20      # 65^3 tables 3.3 MB, the exact-gain pair 2 x 11 MB (97^3)
 _mem = {}
 _mem_lock = threading.Lock()
@@ -52,7 +59,7 @@ _mem_lock = threading.Lock()
 
 def cache_root(options=None):
     o = options or {}
-    d = o.get('cache_dir') or os.environ.get('KDL_PREVIEW_CACHE') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/gradepreview')
+    d = o.get('cache_dir') or os.environ.get('KDL_PREVIEW_CACHE') or _userhome('~/Library/Caches/kdenlive/agentic/gradepreview')
     for sub in ('frames', 'luts', 'work', 'tmp'):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     return d

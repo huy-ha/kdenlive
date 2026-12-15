@@ -256,7 +256,7 @@ def main():
         check('background: starts', isinstance(r, dict) and 'state' in r, r)
         for _ in range(8):
             try:
-                inst.call('monitor.seek', {'frame': 10 + _ * 5})
+                inst.call('monitor.seek', {'position': 10 + _ * 5})
             except Exception:  # noqa: BLE001
                 pass
             time.sleep(0.15)

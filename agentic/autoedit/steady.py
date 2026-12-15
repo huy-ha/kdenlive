@@ -64,6 +64,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import scrubproxy  # noqa: E402
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 ANALYSIS_W = 256
 VERSION = 2                                  # 2: the survey also fits the rolling-shutter read-out ([steadyrender])
 STEADY, MILD, SHAKY = 0.08, 0.25, 0.6        # tremor RMS % of width per second: class edges
@@ -74,7 +81,7 @@ PROFILE_STEP = 2                             # edge / skin profiles every N fram
 
 
 def default_cache():
-    return os.path.join(os.path.expanduser('~/Library/Caches/kdenlive'), 'agentic', 'steady')
+    return os.path.join(_userhome('~/Library/Caches/kdenlive'), 'agentic', 'steady')
 
 
 def _key(src):

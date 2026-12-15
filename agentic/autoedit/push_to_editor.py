@@ -21,13 +21,20 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import kdlctl  # noqa: E402
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 FPS = 24000 / 1001
 
 
 def custom_profile(width, height):
     """A project profile for a non-standard frame, in the application's profile folder (created when missing).
     The application reads that folder at start-up, so a newly written profile needs a restart to be seen."""
-    folder = os.path.expanduser('~/Library/Application Support/kdenlive/profiles')
+    folder = _userhome('~/Library/Application Support/kdenlive/profiles')
     path = os.path.join(folder, 'agentic_%dx%d_2398' % (width, height))
     if not os.path.exists(path):
         from math import gcd

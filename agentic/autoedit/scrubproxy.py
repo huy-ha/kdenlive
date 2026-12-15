@@ -31,6 +31,13 @@ import subprocess
 import sys
 import time
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CRAFT = os.environ.get('KDL_CRAFT_ROOT', os.path.expanduser('~/CraftRoot'))
 FFMPEG = os.environ.get('KDL_FFMPEG') or (os.path.join(CRAFT, 'bin', 'ffmpeg') if os.path.exists(os.path.join(CRAFT, 'bin', 'ffmpeg')) else 'ffmpeg')
@@ -72,7 +79,7 @@ def room(cache, bound=None):
 
 
 def default_cache():
-    return os.path.join(os.path.expanduser('~/Library/Caches/kdenlive'), 'agentic', 'scrub')
+    return os.path.join(_userhome('~/Library/Caches/kdenlive'), 'agentic', 'scrub')
 
 
 # name -> (container extension, encoder arguments, bits kept)

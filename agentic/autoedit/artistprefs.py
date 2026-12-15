@@ -18,8 +18,15 @@ import os
 import time
 from datetime import datetime
 
-DEFAULT = os.path.expanduser('~/Library/Application Support/kdenlive/artist-memory.json')
-LEGACY = os.path.expanduser('~/Library/Application Support/kdenlive/agentic/preferences.json')
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
+DEFAULT = _userhome('~/Library/Application Support/kdenlive/artist-memory.json')
+LEGACY = _userhome('~/Library/Application Support/kdenlive/agentic/preferences.json')
 SCHEMA = 'dailies.artist-memory'
 KNOWN = {'no_added_grain', 'photo_edits', 'steady_crop'}   # steady_crop: {on, max_crop, said} (steady.py use)
 KEY = {'no_added_grain': 'grain', 'photo_edits': 'photo_edits', 'steady_crop': 'steady_crop'}

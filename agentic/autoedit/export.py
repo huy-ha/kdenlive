@@ -43,6 +43,13 @@ import tempfile
 import time
 from fractions import Fraction
 
+
+def _userhome(p):
+    """[testhome] ~ under a test instance's own home (CFFIXED_USER_HOME, agentic/run-dev.sh), else the user's: a test
+    never writes the real stores (only Apple's frameworks honour CFFIXED_USER_HOME by themselves)"""
+    h = os.environ.get('CFFIXED_USER_HOME')
+    return os.path.join(h, p[2:]) if h and p.startswith('~/') else os.path.expanduser(p)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
 FPS_F = Fraction(24000, 1001)
@@ -74,7 +81,7 @@ FOLDER = {'keeping': 'For keeping', 'sending': 'For sending', 'master': 'Master'
 
 
 def default_dest(title, preset):
-    return os.path.join(os.path.expanduser('~/Movies'), re.sub(r'[/:]', '-', title or 'Film'), FOLDER.get(preset, 'To show'))
+    return os.path.join(_userhome('~/Movies'), re.sub(r'[/:]', '-', title or 'Film'), FOLDER.get(preset, 'To show'))
 
 
 # [deliver] a deliverable: one frame size x one picture quality x one sound level, chosen by the artist from the size
@@ -591,7 +598,7 @@ def fast_work(job):
     """[deliver] fastexport's scratch (LUTs, configs) for this job: in its own cache folder, never under the export's
     place, whose name is the film's and the artist's words (a comma there broke the picture chain: ffmpeg reads a
     comma in a LUT path as the end of a filter)"""
-    base = os.environ.get('KDL_EXPORT_WORK') or os.path.expanduser('~/Library/Caches/kdenlive/agentic/fastexport')
+    base = os.environ.get('KDL_EXPORT_WORK') or _userhome('~/Library/Caches/kdenlive/agentic/fastexport')
     key = hashlib.sha1(job['dest'].encode()).hexdigest()[:12]
     return os.path.join(base, 'jobs', re.sub(r'[^A-Za-z0-9_-]', '_', str(job.get('id') or 'job'))[:40] + '-' + key)
 
@@ -1216,7 +1223,7 @@ def _dur(s):
 
 
 def _where(d):
-    m = os.path.expanduser('~/Movies')
+    m = _userhome('~/Movies')
     parts = ['Movies'] + os.path.relpath(d, m).split(os.sep) if d.startswith(m + os.sep) else d.rstrip(os.sep).split(os.sep)[-2:]
     return ' > '.join(parts)
 
