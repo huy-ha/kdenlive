@@ -62,6 +62,18 @@ func cubic(_ x0: Double, B: Double = 0, C: Double = 0.6) -> Double {
 }
 
 func loadCube(_ path: String) -> (Int, [SIMD4<Float>]) {
+    // [perf] a raw table (".f32": size^3 x 3 little-endian float32, red fastest, as the .cube rows): no text parsing
+    if path.hasSuffix(".f32") {
+        guard let d = FileManager.default.contents(atPath: path) else { die("cannot read \(path)") }
+        let n = d.count / 12, s = Int(cbrt(Double(n)).rounded())
+        if s * s * s != n { die("bad raw LUT \(path)") }
+        var v = [SIMD4<Float>](repeating: .zero, count: n)
+        d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            let f = raw.bindMemory(to: Float.self)
+            for i in 0..<n { v[i] = SIMD4<Float>(f[3 * i], f[3 * i + 1], f[3 * i + 2], 0) }
+        }
+        return (s, v)
+    }
     // byte-level parser with strtof (Swift String splitting took ~0.6 s per 65^3 cube)
     guard var data = FileManager.default.contents(atPath: path) else { die("cannot read \(path)") }
     data.append(0)
@@ -106,10 +118,20 @@ let quality = (cfg["quality"] as? Double) ?? 0.82
 let glowC = cfg["glow"] as? [String: Any], grainC = cfg["grain"] as? [String: Any]
 let limC = cfg["lim"] as? [Double], kneeC = cfg["knee"] as? [Double]
 let dumpFrame = (cfg["dump_frame"] as? Int) ?? -1, dumpDir = cfg["dump_dir"] as? String
+// [perf] which dumps to write (default all): "in", "out", "A", "K", "G", "X"
+let dumpOnly: Set<String>? = (cfg["dump_only"] as? [String]).map { Set($0) }
+func wantDump(_ n: String) -> Bool { dumpOnly == nil || dumpOnly!.contains(n) }
+// [perf] a still from an already decoded frame: "input_raw" = a file as written by dump "in" (the decoded 10-bit 4:2:2
+// planes, Y W x H then CbCr W/2 x H, 16-bit); one frame at ss is rendered, nothing is read from the camera file
+let inputRaw = cfg["input_raw"] as? String
+let dumpXSize = cfg["dump_x_size"] as? [Int]      // [perf] write only the area-averaged picture (dumpSmallX)
 let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
 let seg = cfg["seg"] as? [Double]
+let blurTN = Int(ProcessInfo.processInfo.environment["GE_BLUR_TN"] ?? (ProcessInfo.processInfo.environment["GE_BLUR_SCAN"] != "0" ? "128" : "64")) ?? 64
+let blurScan = ProcessInfo.processInfo.environment["GE_BLUR_SCAN"] != "0"     // [perf] k_gblurTG2 (journal K9)
+let blurTG = (cfg["blur_tg"] as? Bool) ?? (ProcessInfo.processInfo.environment["GE_BLUR_TG"] != "0")   // [perf] see k_gblurTG
 let nullEncode = (cfg["null_encode"] as? Bool) == true     // benchmark: render every frame, never hand it to the encoder
 // [exportspeed2] a second, smaller deliverable made in the same pass ("out2": {"path", "width", "height", "bitrate"
 // (bits/s, else "quality")}); "primary": false skips the full-size file (direct 1080p export)
@@ -132,7 +154,7 @@ do { lib = try dev.makeLibrary(source: ((cfg["kdefines"] as? String) ?? "") + ks
 func pso(_ n: String) -> MTLComputePipelineState { try! dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
 let pResizeH = pso("k_resizeH"), pResizeV = pso("k_resizeV")
 let pWarp = pso("k_warp")
-let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
+let pMain = pso("k_main"), pBH = pso("k_blurH"), pBV = pso("k_blurV"), pBTG = pso("k_gblurTG"), pBTG2 = pso("k_gblurTG2"), pGrain = pso("k_grain"), pFinal = pso("k_final"), pChroma = pso("k_chroma"), pDown = pso("k_down"), pKlum = pso("k_klum"), pKbH = pso("k_boxH"), pKbV = pso("k_boxV")
 
 var S = 0; var lutData: [SIMD4<Float>] = []
 for lp in lutPaths { let (s, v) = loadCube(lp); if S != 0 && s != S { die("LUT sizes differ") }; S = s; lutData += v }
@@ -146,8 +168,11 @@ let reader = try! AVAssetReader(asset: asset)
 let ts = vtrack.naturalTimeScale
 let ssT = CMTime(seconds: ss, preferredTimescale: ts)
 let rd0 = seg?[0] ?? ss, rd1 = seg?[1] ?? (dur > 0 ? ss + dur : -1)
-reader.timeRange = CMTimeRange(start: CMTime(seconds: max(rd0 - 0.5, 0), preferredTimescale: ts),
-                               duration: rd1 > 0 ? CMTime(seconds: rd1 - max(rd0 - 0.5, 0) + 0.5, preferredTimescale: ts) : .positiveInfinity)
+// [perf] read_lead: how far before the piece the reader starts (default 0.5 s); a still asks for 2 frames, so the decoder
+// does not begin a GOP earlier than it must
+let readLead = (cfg["read_lead"] as? Double) ?? 0.5
+reader.timeRange = CMTimeRange(start: CMTime(seconds: max(rd0 - readLead, 0), preferredTimescale: ts),
+                               duration: rd1 > 0 ? CMTime(seconds: rd1 - max(rd0 - readLead, 0) + 0.5, preferredTimescale: ts) : .positiveInfinity)
 // [cutexport] "decode": "convert" takes a source that is not 10-bit 4:2:2 full range (an 8-bit 4:2:0 phone or camera
 // file, video range): VideoToolbox converts it on decode to 10-bit 4:2:2 WITHOUT changing its code values' range (the
 // video-range buffer keeps the codes as stored), which is what the ffmpeg chain does (scale in_range=pc: the stored codes
@@ -370,7 +395,7 @@ func makePool(_ ww: Int, _ hh: Int) -> CVPixelBufferPool {
 let pool1 = makePool(W, H)
 let pool2: CVPixelBufferPool? = out2C != nil ? makePool(W2, H2) : nil
 let lpools: [CVPixelBufferPool?] = lsizes.map { ($0.w == W && $0.h == H) ? nil : makePool($0.w, $0.h) }
-if !reader.startReading() { die("reader: \(String(describing: reader.error))") }
+if inputRaw == nil, !reader.startReading() { die("reader: \(String(describing: reader.error))") }
 
 var tcache: CVMetalTextureCache?
 CVMetalTextureCacheCreate(nil, nil, dev, nil, &tcache)
@@ -479,6 +504,8 @@ setW(&P, [1] + [Double](repeating: 0, count: max(lutPaths.count - 1, 0)))
 struct Flight { let cb: MTLCommandBuffer; let out: CVPixelBuffer; let out2: CVPixelBuffer?; let pts: CMTime; let keep: [Any]; var louts: [CVPixelBuffer] = [] }
 var inflight: [Flight] = []
 var tClose = 0.0, tOpen = 0.0, nOutAppended = 0
+let profOn = ProcessInfo.processInfo.environment["GE_PROF"] != nil
+var profT: [String: Double] = [:]
 var tGpu = 0.0, tGpuWait = 0.0, tEncWait = 0.0, tRead = 0.0
 func appendDone(_ f: Flight) {
     let a0 = Date()
@@ -517,6 +544,29 @@ func appendDone(_ f: Flight) {
     }
     partLeft -= 1
     tEncWait += Date().timeIntervalSince(a1)
+}
+// [perf] the pre-YUV picture (debug buffer X) area-averaged to w x h, RGB 16-bit packed, rounded: a sheet cell without
+// writing the 66 MB full-size buffer (integer block factors W / w, H / h; the remainder rows / columns are left out, as
+// gradepreview.area does)
+func dumpSmallX(_ w: Int, _ h: Int, _ name: String) {
+    let fx = max(1, W / w), fy = max(1, H / h)
+    let src = bufX.contents().bindMemory(to: UInt16.self, capacity: N * 4)
+    let out = UnsafeMutablePointer<UInt16>.allocate(capacity: w * h * 3)
+    defer { out.deallocate() }
+    DispatchQueue.concurrentPerform(iterations: h) { y in
+        var acc = [Double](repeating: 0, count: w * 3)
+        for j in 0..<fy {
+            let row = (y * fy + j) * W
+            for x in 0..<w {
+                var r = 0.0, g = 0.0, b = 0.0
+                for i in 0..<fx { let o = (row + x * fx + i) * 4; r += Double(src[o]); g += Double(src[o + 1]); b += Double(src[o + 2]) }
+                acc[3 * x] += r; acc[3 * x + 1] += g; acc[3 * x + 2] += b
+            }
+        }
+        let k = 1.0 / Double(fx * fy)
+        for i in 0..<(w * 3) { out[y * w * 3 + i] = UInt16((acc[i] * k).rounded(.toNearestOrEven)) }
+    }
+    try! Data(bytes: out, count: w * h * 6).write(to: URL(fileURLWithPath: dumpDir! + "/" + name))
 }
 func dumpRaw(_ pb: CVPixelBuffer, _ name: String) {
     CVPixelBufferLockBaseAddress(pb, .readOnly)
@@ -683,10 +733,18 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     var yT: MTLTexture = yIn, cT: MTLTexture = cIn
     let (yo, y2) = tex(opb, 0, .r16Uint)
     let (co, c2) = tex(opb, 1, .rg16Uint)
-    let cb = queue.makeCommandBuffer()!
-    let enc = cb.makeComputeCommandEncoder()!
+    var cb = queue.makeCommandBuffer()!
+    var enc = cb.makeComputeCommandEncoder()!
+    // [perf] GE_PROF=1: every stage in its own command buffer, waited for, its GPU time summed per stage (slow; measuring only)
+    func cut(_ name: String) {
+        if !profOn { return }
+        enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        profT[name, default: 0] += cb.gpuEndTime - cb.gpuStartTime
+        cb = queue.makeCommandBuffer()!; enc = cb.makeComputeCommandEncoder()!
+    }
     var p = P
     if let d = dn { d(enc); yT = dnYd!; cT = dnCd! }
+    cut("denoise")
     let yG: MTLTexture = yT, cG: MTLTexture = cT          // what enters the steadying / grade (dumped on request)
     if let sf = stabFrames, let wy = warpY, let wc = warpC {
         let t = sf[min(max(Int((tsec * fps).rounded()) - stabFirst, 0), sf.count - 1)]
@@ -701,6 +759,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         }
         yT = wy; cT = wc
     }
+    cut("warp")
     p.dbg = (nOut == dumpFrame) ? 1 : 0
     if P.kOn == 1 {
         let kg = MTLSize(width: Int(P.kW), height: Int(P.kH), depth: 1), tg = MTLSize(width: 16, height: 16, depth: 1)
@@ -721,14 +780,30 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         enc.setBuffer(kB, offset: 0, index: 3); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 4); enc.setBytes(&m1, length: 4, index: 5)
         enc.dispatchThreads(kg, threadsPerThreadgroup: tg)
     }
+    cut("highlights")
     enc.setComputePipelineState(pMain)
     enc.setTexture(yT, index: 0); enc.setTexture(cT, index: 1)
     enc.setBuffer(kG, offset: 0, index: 4); enc.setBuffer(kTab, offset: 0, index: 5)
     enc.setBuffer(lutBuf, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
     enc.setBuffer(bufA, offset: 0, index: 2); enc.setBuffer(bufGlow, offset: 0, index: 3)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int) {
+    cut("main")
+    // [perf] tg: the threadgroup form (k_gblurTG) is used for the glow only: the grain is rounded to 8 bit after its blur,
+    // so a last-bit float difference can move a grain value by one 8-bit step = 4 ten-bit codes (journal K1b)
+    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int, tg: Bool = false) {
         var b = bp
+        if tg && blurTG && bp.W <= 8000 && bp.H <= 8000 {     // [perf] one threadgroup per line (k_gblurTG)
+            var ax: UInt32 = 0
+            enc.setComputePipelineState(blurScan ? pBTG2 : pBTG); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
+            enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.W) * 4 + 15) / 16 * 16, index: 0)
+            enc.dispatchThreadgroups(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
+            cut("glowH")
+            enc.setComputePipelineState(blurScan ? pBTG2 : pBTG); enc.setBuffer(buf, offset: 0, index: 0)
+            var bv = bpv ?? bp; ax = 1
+            enc.setBytes(&bv, length: MemoryLayout<BlurP>.stride, index: 1); enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.H) * 4 + 15) / 16 * 16, index: 0)
+            enc.dispatchThreadgroups(MTLSize(width: Int(bp.W) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blurTN, height: 1, depth: 1))
+            return
+        }
         enc.setComputePipelineState(pBH); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: Int(bp.H) * planes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         var bv = bpv ?? bp
@@ -742,8 +817,10 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
             enc.setBuffer(bufGlow, offset: 0, index: 2)
             enc.dispatchThreads(MTLSize(width: Int(gb.W), height: Int(gb.H), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
-        blur(bufGlow, gb, glowBlurV, 3)
+        cut("glowdown")
+        blur(bufGlow, gb, glowBlurV, 3, tg: true)
     }
+    cut("glow")
     if P.grainOn > 0 {
         enc.setComputePipelineState(pGrain); enc.setBuffer(bufGrain, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1)
         enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
@@ -753,9 +830,11 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     enc.setBuffer(bufA, offset: 0, index: 0); enc.setBuffer(bufGlow, offset: 0, index: 1); enc.setBuffer(bufGrain, offset: 0, index: 2)
     enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 3); enc.setBuffer(bufC, offset: 0, index: 4); enc.setTexture(yo, index: 0); enc.setBuffer(bufX, offset: 0, index: 5)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    cut("grain+final")
     enc.setComputePipelineState(pChroma)
     enc.setBuffer(bufC, offset: 0, index: 0); enc.setBytes(&p, length: MemoryLayout<Params>.stride, index: 1); enc.setTexture(co, index: 0)
     enc.dispatchThreads(MTLSize(width: W / 2, height: H / 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+    cut("chroma")
     var opb2: CVPixelBuffer? = nil
     var keep: [Any] = keepIn
     keep.append(y2); keep.append(c2)
@@ -799,6 +878,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         }
         louts.append(o3)
     }
+    cut("resize")
     enc.endEncoding()
     let dumpThis = dumpInFrames.contains(nOut)
     if dumpThis, let db = dumpBuf {
@@ -816,12 +896,23 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         let dir = dumpInC!["dir"] as! String
         try! Data(bytes: db.contents(), count: N * 4).write(to: URL(fileURLWithPath: dir + "/in_\(nOut).raw"))
     }
+    if nOut == dumpFrame, inputRaw != nil, let _ = dumpDir {
+        cb.waitUntilCompleted()
+        if wantDump("out") { dumpRaw(opb, "out_\(nOut).raw") }
+        if wantDump("X") { try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw")) }
+    }
+    if nOut == dumpFrame, let ds = dumpXSize, let _ = dumpDir {
+        cb.waitUntilCompleted()
+        dumpSmallX(ds[0], ds[1], "Xs_\(nOut).raw")
+    }
     if nOut == dumpFrame, let _ = dumpDir, let ibb = ib {
-        cb.waitUntilCompleted(); dumpRaw(ibb, "in_\(nOut).raw"); dumpRaw(opb, "out_\(nOut).raw")
-        try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw"))
-        if kelC != nil { try! Data(bytes: kG.contents(), count: kN * 4).write(to: URL(fileURLWithPath: dumpDir! + "/K_\(nOut).raw")) }
-        if glowBlur != nil { try! Data(bytes: bufGlow.contents(), count: N * 12).write(to: URL(fileURLWithPath: dumpDir! + "/G_\(nOut).raw")) }
-        try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw"))
+        cb.waitUntilCompleted()
+        if wantDump("in") { dumpRaw(ibb, "in_\(nOut).raw") }
+        if wantDump("out") { dumpRaw(opb, "out_\(nOut).raw") }
+        if wantDump("A") { try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw")) }
+        if kelC != nil && wantDump("K") { try! Data(bytes: kG.contents(), count: kN * 4).write(to: URL(fileURLWithPath: dumpDir! + "/K_\(nOut).raw")) }
+        if glowBlur != nil && wantDump("G") { try! Data(bytes: bufGlow.contents(), count: N * 12).write(to: URL(fileURLWithPath: dumpDir! + "/G_\(nOut).raw")) }
+        if wantDump("X") { try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw")) }
     }
     inflight.append(f)
     if inflight.count >= inflightMax { appendDone(inflight.removeFirst()) }
@@ -829,7 +920,18 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     if nOut % 12 == 0 { progress(nOut) }
 }
 
-if dnC == nil {
+if let rawPath = inputRaw {
+    guard let d = FileManager.default.contents(atPath: rawPath), d.count == W * H * 4 else { die("input_raw: expected \(W * H * 4) bytes") }
+    let yd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: W, height: H, mipmapped: false)
+    let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Uint, width: W / 2, height: H, mipmapped: false)
+    yd.usage = [.shaderRead]; cd.usage = [.shaderRead]
+    let yT = dev.makeTexture(descriptor: yd)!, cT = dev.makeTexture(descriptor: cd)!
+    d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        yT.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: W * 2)
+        cT.replace(region: MTLRegionMake2D(0, 0, W / 2, H), mipmapLevel: 0, withBytes: raw.baseAddress! + W * H * 2, bytesPerRow: W * 2)
+    }
+    render(yT, cT, CMTime(seconds: ss, preferredTimescale: ts), ss, [], nil, nil)
+} else if dnC == nil {
     while let sb = rout.copyNextSampleBuffer() {
         tRead += Date().timeIntervalSince(r0)
         defer { r0 = Date() }
@@ -888,3 +990,4 @@ if useParts {
 }
 let el = Date().timeIntervalSince(t0)
 print("{\"frames\": \(nOut), \"seconds\": \(String(format: "%.2f", el)), \"fps\": \(String(format: "%.2f", Double(nOut) / el)), \"read_wait\": \(String(format: "%.2f", tRead)), \"gpu_wait\": \(String(format: "%.2f", tGpuWait)), \"enc_wait\": \(String(format: "%.2f", tEncWait)), \"setup_s\": \(String(format: "%.2f", tSetup)), \"compile_and_lut_s\": \(String(format: "%.2f", tCompiled)), \"switch_close_s\": \(String(format: "%.2f", tClose)), \"switch_open_s\": \(String(format: "%.2f", tOpen)), \"gpu_ms_per_frame\": \(String(format: "%.2f", tGpu * 1000 / Double(max(nOut, 1))))}")
+if profOn { FileHandle.standardError.write(("{\"prof_ms_per_frame\": {" + profT.sorted { $0.key < $1.key }.map { "\"\($0.key)\": \(String(format: "%.3f", $0.value * 1000 / Double(max(nOut, 1))))" }.joined(separator: ", ") + "}}\n").data(using: .utf8)!) }

@@ -992,7 +992,18 @@ def bake_lut(grade, size=33):
     65 for final renders."""
     grid = np.linspace(0.0, 1.0, size)
     b, g, r = np.meshgrid(grid, grid, grid, indexing='ij')
-    return grade_transform(np.stack([r.ravel(), g.ravel(), b.ravel()], 1), grade)
+    pts = np.stack([r.ravel(), g.ravel(), b.ravel()], 1)
+    # [perf] the transform is pointwise: baked in chunks on BAKE_THREADS threads (numpy releases the GIL), bit-identical
+    # to one call; 65^3: 0.16-0.19 s -> 0.045-0.055 s on an M3 Max (journal B1). KDL_BAKE_THREADS=1 turns it off.
+    n = int(os.environ.get('KDL_BAKE_THREADS', BAKE_THREADS))
+    if n <= 1 or len(pts) < 20000:
+        return grade_transform(pts, grade)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(n) as ex:
+        return np.concatenate(list(ex.map(lambda a: grade_transform(a, grade), np.array_split(pts, n))))
+
+
+BAKE_THREADS = 6
 
 
 def write_cube(path, table, size, title='grade', comments=()):
