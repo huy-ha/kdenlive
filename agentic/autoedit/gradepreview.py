@@ -81,7 +81,6 @@ def _bake_gain_raw(p, root):
     decimals), stored raw, baked in chunks on threads (each thread sets its own clip-desaturation override). The tables
     depend on the grade, the look and the shaper (the hold's RANGE), not on the per-frame gains: editing the hold
     inside its range re-bakes nothing. Sets p.gain_shaper's grade fields as _bake_gain does."""
-    from concurrent.futures import ThreadPoolExecutor
     grade, look, strength, head, gid0 = p._grade_spec
     _, g, lk = R.effective_grade({gid0: p.node_grades[0]}, {'clip': gid0}, look, strength, 2.4)
     pg = R.cs.prepare_grade(g)
@@ -99,14 +98,7 @@ def _bake_gain_raw(p, root):
             hit = False
             if codes is None:
                 codes = FX.shaper_codes(p.gain_shaper, pg['black'])
-            n = max(1, int(os.environ.get('KDL_BAKE_THREADS', R.cs.BAKE_THREADS)))
-
-            def part(a, k=k):
-                with R.cs.fixed_clip_desat(float(k)):
-                    return R.cs.grade_transform(a, g)
-            with ThreadPoolExecutor(n) as ex:
-                table = np.concatenate(list(ex.map(part, np.array_split(codes, n))))
-            table = R.headroom(table, head)
+            table = R.headroom(FX._gain_transform(codes, g, k), head)
             arr = np.round(np.asarray(table, dtype=np.float64), 6).astype('<f4')
             tmp = '%s.%d.%d.part' % (path, os.getpid(), threading.get_ident())
             arr.tofile(tmp)

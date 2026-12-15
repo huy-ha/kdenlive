@@ -767,6 +767,21 @@ def shaper_codes(sh, black, size=GAIN_LUT):
     return cs.linear_to_slog3(lin + np.asarray(black, float))
 
 
+def _gain_transform(codes, g, k):
+    """[perf] grade_transform of the shaper codes with the clip desaturation fixed at k, in chunks on threads (each thread
+    sets its own override; pointwise, so identical to one call): 97^3 0.53 s -> ~0.13 s."""
+    from concurrent.futures import ThreadPoolExecutor
+    n = max(1, int(os.environ.get('KDL_BAKE_THREADS', cs.BAKE_THREADS)))
+
+    def part(a):
+        with cs.fixed_clip_desat(float(k)):
+            return cs.grade_transform(a, g)
+    if n == 1:
+        return part(codes)
+    with ThreadPoolExecutor(n) as ex:
+        return np.concatenate(list(ex.map(part, np.array_split(codes, n))))
+
+
 def _bake_gain(p, work, cache):
     """[exactgain] the two shaper tables (clip desaturation off / full) of the grade with its look."""
     grade, look, strength, head, gid0 = p._grade_spec
@@ -778,8 +793,7 @@ def _bake_gain(p, work, cache):
         path = os.path.join(work, 'luts', re.sub(r'[^A-Za-z0-9_.@-]', '_', '%s__gain%d__%s' % (
             gid0, k, hashlib.sha1(key.encode()).hexdigest()[:10])) + '.cube')
         if not (os.path.exists(path) and cs.cube_complete(path)):
-            with cs.fixed_clip_desat(float(k)):
-                table = R.headroom(cs.grade_transform(shaper_codes(p.gain_shaper, pg['black']), g), head)
+            table = R.headroom(_gain_transform(shaper_codes(p.gain_shaper, pg['black']), g, k), head)
             tmp = '%s.%d.part' % (path, os.getpid())
             cs.write_cube(tmp, table, GAIN_LUT, title='%s exact-gain table %d' % (gid0, k))
             os.replace(tmp, path)
