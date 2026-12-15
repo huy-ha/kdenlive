@@ -66,6 +66,53 @@ SOFT_RATIO, SOFT_SHARE = 0.55, 0.7
 CLIP_DISP, CLIP_SHARE, CRUSH_DISP, CRUSH_SHARE = 0.975, 0.006, 0.012, 0.03
 
 
+# [skin at the top] (item 42/43) unclipped camera values that a grade or look takes to within NEAR_WHITE_GAP of the
+# file's own white. The white is measured, not assumed: the finished file's top is the headroom ceiling of a clipped
+# neutral through the same grade (0.969-0.979 on real files), never 1.0 (a threshold tuned on a numpy preview, >= 0.97,
+# counted nothing on real stills).
+NEAR_WHITE_GAP = 0.03       # display code
+UNCLIPPED_MARGIN = 0.077    # camera code under the clip (one stop) below which a value is 'unclipped'
+NEAR_WHITE_SHARE = 0.04     # share of the sampled picture that makes it a warning (lamp-lit rooms under a clear look:
+                            # 2 %; the look that put a face at the file's white: 8.5 %, C0102)
+
+
+def file_white(grade, head=True):
+    """The display code a clipped neutral reaches in the finished file (headroom applied) under this grade."""
+    import render as R
+    cc = float((grade or {}).get('clip_code', cs.DEFAULT_GRADE['clip_code']))
+    w = np.clip(cs.grade_transform(np.full((1, 3), max(cc, 0.95)), grade), 0, 1)
+    return float(R.headroom(w, head).max())
+
+
+def near_white(code, grade, hold_e=None, head=True):
+    """Unclipped camera values (largest channel at least UNCLIPPED_MARGIN under the clip) that the grade (look
+    included) takes to within NEAR_WHITE_GAP of the file's white. code: (n, 3) camera samples; hold_e: per-sample
+    exposure hold (stops) or None. Returns {'share', 'white', 'stops_under_clip' (median of those values), 'warn'}."""
+    import render as R
+    code = np.asarray(code, float).reshape(-1, 3)
+    cc = float((grade or {}).get('clip_code', cs.DEFAULT_GRADE['clip_code']))
+    unclipped = code.max(-1) < cc - UNCLIPPED_MARGIN
+    if hold_e is not None and np.ptp(hold_e) > 1e-4:
+        out = np.zeros_like(code)
+        he = np.asarray(hold_e, float)
+        for e in np.unique(np.round(he, 2)):
+            m = np.round(he, 2) == e
+            g = dict(grade, exposure=float(grade.get('exposure', 0.0)) + float(e))
+            out[m] = cs.grade_transform(code[m], g)
+    else:
+        out = cs.grade_transform(code, grade)
+    disp = R.headroom(np.clip(out, 0, 1), head)
+    white = file_white(grade, head)
+    top = unclipped & (disp.max(-1) >= white - NEAR_WHITE_GAP)
+    share = float(top.mean())
+    under = float(np.median((cc - code[top].max(-1)) / cs.SLOG3_STOP)) if top.any() else None
+    warn = None
+    if share >= NEAR_WHITE_SHARE:
+        warn = ('%.1f %% of the picture is taken to within %d %% of white although the camera holds it %.1f stops under '
+                'its clip (skin or a lit surface may look burnt)' % (share * 100, round(NEAR_WHITE_GAP * 100), under))
+    return {'share': round(share, 5), 'white': round(white, 4), 'stops_under_clip': None if under is None else round(under, 2), 'warn': warn}
+
+
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
@@ -628,7 +675,21 @@ def check_clipping(shots, M, ctx):
         clip_code = float(g.get('clip_code', 0.875))
         hi = p['clip_frames'] >= 0.5 and p['src_max'] < clip_code - 0.01
         lo = p['crush_frames'] >= 0.5
+        first = None
         if not (hi or lo):
+            # [skin at the top] nothing clips, but unclipped camera values (a face beside a lamp) reach the file's white
+            first = np.load(os.path.join(p['frames_dir'], 'first.npy')).astype(np.float64) / 255.0
+            nw = near_white(first.reshape(-1, 3)[::7], g)
+            if not nw['warn']:
+                continue
+            for h in (-0.3, -0.6, -0.9):
+                if not near_white(first.reshape(-1, 3)[::7], dict(g, highlights=float(g.get('highlights', 0.0)) + h))['warn']:
+                    out.append(finding('clipping', [s], cap('in %s, %s.' % (named(s), nw['warn'])), dict(nw, offset={'highlights': h}), 0.6,
+                                       {'kind': 'frames'},
+                                       {'label': 'Give it room', 'steps': [{'tool': 'grade.set', 'args': {'clipIds': [s['clipId']], 'offset': {'highlights': h}, 'label': 'Room at the top'}}],
+                                        'undo': [{'tool': 'grade.set', 'args': {'clipIds': [s['clipId']], 'offset': {'highlights': -h}, 'label': 'Room at the top'}}]},
+                                       salt='nearwhite'))
+                    break
             continue
         first = np.load(os.path.join(p['frames_dir'], 'first.npy')).astype(np.float64) / 255.0
         offset = {}

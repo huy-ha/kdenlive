@@ -554,7 +554,7 @@ V1_DEFAULTS = {'version': 1, 'clip_desat': 0.0, 'scene_white': None, 'peak_knee'
 
 # keys that grade files carry as metadata (ignored by the engine)
 META_KEYS = {'session', 'own_exposure', 'notes', 'clip', 'id', 'source', 'solver', 'comment', 'stats', 'label', 'skin', 'history', 'wb_track',
-             'exposure_hold', 'light_change'}
+             'exposure_hold', 'light_change', 'technical'}
 
 _RANGES = {
     'flare': (0.0, 0.1), 'clip_code': (0.5, 1.0), 'clip_soft': (0.005, 0.3), 'clip_desat': (0.0, 1.0),

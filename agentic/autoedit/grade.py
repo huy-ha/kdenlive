@@ -129,7 +129,7 @@ SKIN_EXP_GAIN, SKIN_EXP_MAX = 0.6, 0.5   # share of a skin exposure departure co
 SKIN_GLOBAL_MAX = 0.04  # log2 chroma: largest global neutral nudge for skin when the surround agrees
 
 GRADE_KEYS_OUT = ('version', 'gamma', 'gamut', 'black', 'flare', 'clip_code', 'exposure', 'neutral', 'contrast', 'saturation',
-                  'scene_white', 'secondaries', 'exposure_hold', 'light_change', 'highlights')
+                  'scene_white', 'secondaries', 'exposure_hold', 'light_change', 'highlights', 'technical')
 
 # --- night / low-key intent ------------------------------------------------------------------------------------------
 # A take is low-key BY INTENT when the camera says the operator had no light to spare and the picture says night: the
@@ -1223,6 +1223,7 @@ def solve_white(group, report, stage='first pass'):
                         mid = 0.5 * (lo_ + hi_)
                         lo_, hi_ = (mid, hi_) if yh(mid) < CLIP_Y_MIN else (lo_, mid)
                 c.g['highlights'] = round(hi_, 3)
+                c.g['technical'] = sorted(set(c.g.get('technical') or []) | {'highlights'})   # kept under a recipe look
                 wc = auto_white(c.g)
                 c.note('highlights', r(hi_, 3), 'sensor clips %.1f stops low (camera gain under base ISO): highlights lifted so that '
                        'the clip level renders at %.0f %% Y\' (aim %.0f %%)' % (stops_below_base(c.st.get('gain_db')), yh(hi_) * 100, CLIP_Y_MIN * 100), 0.8)

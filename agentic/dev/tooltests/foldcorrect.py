@@ -17,6 +17,9 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
   flare       item 17: a veil switching on (sun into the lens) is told from an exposure step
   rotation    item 29: a file whose rotation flag is wrong: ingest's decodes (thumbnail) ignore the flag like the
               exporter, the flag is read and kept in the facts
+  white       item 42/43: the file's white is measured through the grade and headroom (never 1.0); unclipped camera values
+              taken to within 3 % of it are reported; item 33: a technical highlights lift survives a recipe look's
+              technical base
   gain        item 18/28: the exporter's exact per-frame gain: shaper tables against the grade's exact math at several
               hold exposures (mean < 0.8 ten-bit codes; the 8-LUT node mix is measured alongside); the clip pin is
               monotonic; a held take plans one gain track with two tables on the native engine
@@ -201,7 +204,26 @@ def t_rotation(a):
           'top %.0f bottom %.0f' % (img[:40].mean(), img[50:].mean()))
 
 
-TESTS = {'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
+def t_white(a):
+    import checks
+    import recipe
+    g = {'version': 2, 'gamma': 'S-Log3', 'gamut': 'S-Gamut3.Cine', 'exposure': 0.0, 'neutral': [0.0, 0.0], 'clip_code': 0.8824}
+    w = checks.file_white(g)
+    check('white: the file white is under 1.0 (headroom)', 0.95 < w < 0.99, '%.4f' % w)
+    rng = np.random.default_rng(3)
+    import colorsci as cs
+    skin = cs.linear_to_slog3(np.full((4000, 3), 1.0) * np.array([1.0, 0.8, 0.65]) * rng.uniform(0.9, 1.1, (4000, 1)))
+    dark = cs.linear_to_slog3(np.full((20000, 3), 0.05) * rng.uniform(0.5, 1.5, (20000, 1)))
+    code = np.concatenate([skin, dark])
+    calm = checks.near_white(code, g)
+    hot = checks.near_white(code, dict(g, exposure=2.5))
+    check('white: skin 2 stops over grey under a normal grade is not flagged', calm['warn'] is None, str(calm))
+    check('white: the same skin pushed 2.5 stops is flagged, with its distance to the clip', bool(hot['warn']) and hot['stops_under_clip'] > 1.5, str(hot))
+    tb = recipe.technical_base({'highlights': 0.8, 'technical': ['highlights'], 'contrast': 1.3})
+    check('white: a technical highlights lift stays under a recipe look; creative trims go', tb['highlights'] == 0.8 and tb['contrast'] == 1.0, str(tb))
+
+
+TESTS = {'white': t_white, 'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
 
 
 def main():

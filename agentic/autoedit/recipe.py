@@ -498,9 +498,15 @@ def display_code(lin709, gamma=2.4):
 
 def technical_base(grade):
     """The grade with its creative trims taken out (the recipe is the creative layer): saturation, contrast, shadow and
-    highlight trims neutral, no look; white balance, exposure, temp / tint trims kept."""
+    highlight trims neutral, no look; white balance, exposure, temp / tint trims kept, and the trims listed in
+    grade['technical']."""
     g = {k: v for k, v in dict(grade).items() if k != 'look'}
+    keep = {k: g[k] for k in (g.get('technical') or []) if k in g}
     g.update(saturation=1.0, contrast=1.0, highlights=0.0, shadows=0.0)
+    # trims the solver set for a technical reason (grade['technical'], e.g. the highlights lift that takes a sensor
+    # clip two stops under the base ISO to white, C0101) are not creative: they stay, so the recipe's highlight tint
+    # starts from a clip that is white (item 33)
+    g.update(keep)
     return g
 
 
