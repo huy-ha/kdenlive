@@ -30,7 +30,8 @@ CardFrame {
     function mpUse() {
         if (!interactive || pending || mpP.applied) return
         mpStatus = ""
-        call(mpP.use || "looks.use_matched", { cardId: cardId })   // [fold] the photograph card gives each take its own grade.then(function (r) { card.mpStatus = r.line || ""; emitEvent("used", {}) },
+        // [fold] the photograph card names its own tool (each take its own grade); default the fitted look for all
+        call(mpP.use || "looks.use_matched", { cardId: cardId }).then(function (r) { card.mpStatus = r.line || ""; emitEvent("used", {}) },
                                                           function (e) { card.mpStatus = card.artistError(e, "The look was not given to the shots") })
     }
     function mpRow(n) {
