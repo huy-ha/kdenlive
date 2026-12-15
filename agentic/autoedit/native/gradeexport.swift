@@ -57,6 +57,18 @@ func cubic(_ x0: Double, B: Double = 0, C: Double = 0.6) -> Double {
 }
 
 func loadCube(_ path: String) -> (Int, [SIMD4<Float>]) {
+    // [perf] a raw table (".f32": size^3 x 3 little-endian float32, red fastest, as the .cube rows): no text parsing
+    if path.hasSuffix(".f32") {
+        guard let d = FileManager.default.contents(atPath: path) else { die("cannot read \(path)") }
+        let n = d.count / 12, s = Int(cbrt(Double(n)).rounded())
+        if s * s * s != n { die("bad raw LUT \(path)") }
+        var v = [SIMD4<Float>](repeating: .zero, count: n)
+        d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            let f = raw.bindMemory(to: Float.self)
+            for i in 0..<n { v[i] = SIMD4<Float>(f[3 * i], f[3 * i + 1], f[3 * i + 2], 0) }
+        }
+        return (s, v)
+    }
     // byte-level parser with strtof (Swift String splitting took ~0.6 s per 65^3 cube)
     guard var data = FileManager.default.contents(atPath: path) else { die("cannot read \(path)") }
     data.append(0)
@@ -97,6 +109,12 @@ let quality = (cfg["quality"] as? Double) ?? 0.82
 let glowC = cfg["glow"] as? [String: Any], grainC = cfg["grain"] as? [String: Any]
 let limC = cfg["lim"] as? [Double], kneeC = cfg["knee"] as? [Double]
 let dumpFrame = (cfg["dump_frame"] as? Int) ?? -1, dumpDir = cfg["dump_dir"] as? String
+// [perf] which dumps to write (default all): "in", "out", "A", "K", "G", "X"
+let dumpOnly: Set<String>? = (cfg["dump_only"] as? [String]).map { Set($0) }
+func wantDump(_ n: String) -> Bool { dumpOnly == nil || dumpOnly!.contains(n) }
+// [perf] a still from an already decoded frame: "input_raw" = a file as written by dump "in" (the decoded 10-bit 4:2:2
+// planes, Y W x H then CbCr W/2 x H, 16-bit); one frame at ss is rendered, nothing is read from the camera file
+let inputRaw = cfg["input_raw"] as? String
 let inflightMax = (cfg["inflight"] as? Int) ?? 3
 // optional segment of the piece [seg0, seg1) in source seconds (for splitting one clip over several encoders); frame
 // numbering (grain seed, white-balance weights) stays relative to ss
@@ -350,7 +368,7 @@ func makePool(_ ww: Int, _ hh: Int) -> CVPixelBufferPool {
 let pool1 = makePool(W, H)
 let pool2: CVPixelBufferPool? = out2C != nil ? makePool(W2, H2) : nil
 let lpools: [CVPixelBufferPool?] = lsizes.map { ($0.w == W && $0.h == H) ? nil : makePool($0.w, $0.h) }
-if !reader.startReading() { die("reader: \(String(describing: reader.error))") }
+if inputRaw == nil, !reader.startReading() { die("reader: \(String(describing: reader.error))") }
 
 var tcache: CVMetalTextureCache?
 CVMetalTextureCacheCreate(nil, nil, dev, nil, &tcache)
@@ -810,12 +828,19 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         let dir = dumpInC!["dir"] as! String
         try! Data(bytes: db.contents(), count: N * 4).write(to: URL(fileURLWithPath: dir + "/in_\(nOut).raw"))
     }
+    if nOut == dumpFrame, inputRaw != nil, let _ = dumpDir {
+        cb.waitUntilCompleted()
+        if wantDump("out") { dumpRaw(opb, "out_\(nOut).raw") }
+        if wantDump("X") { try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw")) }
+    }
     if nOut == dumpFrame, let _ = dumpDir, let ibb = ib {
-        cb.waitUntilCompleted(); dumpRaw(ibb, "in_\(nOut).raw"); dumpRaw(opb, "out_\(nOut).raw")
-        try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw"))
-        if kelC != nil { try! Data(bytes: kG.contents(), count: kN * 4).write(to: URL(fileURLWithPath: dumpDir! + "/K_\(nOut).raw")) }
-        if glowBlur != nil { try! Data(bytes: bufGlow.contents(), count: N * 12).write(to: URL(fileURLWithPath: dumpDir! + "/G_\(nOut).raw")) }
-        try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw"))
+        cb.waitUntilCompleted()
+        if wantDump("in") { dumpRaw(ibb, "in_\(nOut).raw") }
+        if wantDump("out") { dumpRaw(opb, "out_\(nOut).raw") }
+        if wantDump("A") { try! Data(bytes: bufA.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/A_\(nOut).raw")) }
+        if kelC != nil && wantDump("K") { try! Data(bytes: kG.contents(), count: kN * 4).write(to: URL(fileURLWithPath: dumpDir! + "/K_\(nOut).raw")) }
+        if glowBlur != nil && wantDump("G") { try! Data(bytes: bufGlow.contents(), count: N * 12).write(to: URL(fileURLWithPath: dumpDir! + "/G_\(nOut).raw")) }
+        if wantDump("X") { try! Data(bytes: bufX.contents(), count: N * 8).write(to: URL(fileURLWithPath: dumpDir! + "/X_\(nOut).raw")) }
     }
     inflight.append(f)
     if inflight.count >= inflightMax { appendDone(inflight.removeFirst()) }
@@ -823,7 +848,18 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     if nOut % 12 == 0 { progress(nOut) }
 }
 
-if dnC == nil {
+if let rawPath = inputRaw {
+    guard let d = FileManager.default.contents(atPath: rawPath), d.count == W * H * 4 else { die("input_raw: expected \(W * H * 4) bytes") }
+    let yd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: W, height: H, mipmapped: false)
+    let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Uint, width: W / 2, height: H, mipmapped: false)
+    yd.usage = [.shaderRead]; cd.usage = [.shaderRead]
+    let yT = dev.makeTexture(descriptor: yd)!, cT = dev.makeTexture(descriptor: cd)!
+    d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        yT.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: W * 2)
+        cT.replace(region: MTLRegionMake2D(0, 0, W / 2, H), mipmapLevel: 0, withBytes: raw.baseAddress! + W * H * 2, bytesPerRow: W * 2)
+    }
+    render(yT, cT, CMTime(seconds: ss, preferredTimescale: ts), ss, [], nil, nil)
+} else if dnC == nil {
     while let sb = rout.copyNextSampleBuffer() {
         tRead += Date().timeIntervalSince(r0)
         defer { r0 = Date() }

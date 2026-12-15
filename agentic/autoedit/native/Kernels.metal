@@ -374,7 +374,7 @@ kernel void k_warp(texture2d<ushort, access::read> src [[texture(0)]], texture2d
     int x0 = int(floor(fx)), y0 = int(floor(fy));
     float tx = fx - x0, ty = fy - y0;
     float wx[6], wy[6], swx = 0, swy = 0;
-#ifndef PERF_WARP_EXACT   // kdefines "#define PERF_WARP_EXACT" restores the per-tap lz3
+#ifdef PERF_WARP_SINCOS   // research option (kdefines): NOT default, 4 codes max on a real frame (journal K2)
     // [perf] the 12 lanczos taps from two sin/cos pairs per axis: sin(pi (t + k)) = (-1)^k sin(pi t) and
     // sin(pi (t + k) / 3) by angle addition (same function as lz3, fewer transcendentals)
     {
