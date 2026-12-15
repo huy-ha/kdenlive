@@ -514,6 +514,32 @@ Snapshot snapshot(const QJsonObject &args, const ToolContext &ctx, const QString
             job.insert(QStringLiteral("denoise"), noise);
         }
     }
+    {
+        // [slowmo] slow motion (takes filmed faster than the film, every frame kept, at the film's rate), the sound of
+        // slowed takes (natural / deep / none; default the film's remembered choice) and "no sound" at any speed
+        const QJsonValue slow = args.value(QLatin1String("slow"));
+        if (slow.isBool() ? slow.toBool() : slow.isArray()) {
+            job.insert(QStringLiteral("slow"), slow);
+            if (!job.contains(QLatin1String("fps"))) {
+                const auto &pr = pCore->getCurrentProfile();
+                job.insert(QStringLiteral("fps"), pr ? QStringLiteral("%1/%2").arg(pr->frame_rate_num()).arg(pr->frame_rate_den()) : QStringLiteral("24000/1001"));
+            }
+        }
+        const QString ss = args.value(QLatin1String("slowSound")).toString();
+        if (ss == QLatin1String("natural") || ss == QLatin1String("deep") || ss == QLatin1String("none")) {
+            job.insert(QStringLiteral("slow_sound"), ss);
+        }
+        if (args.value(QLatin1String("noSound")).toBool()) {
+            job.insert(QStringLiteral("no_sound"), true);
+        }
+        // [qualitychoice] the picture quality the artist picked on the quality-choice card (the exporter's 1..100)
+        const int q = args.value(QLatin1String("quality")).toInt(0);
+        if (q >= 20 && q <= 100) {
+            QJsonObject fx = job.value(QLatin1String("fx")).toObject();
+            fx.insert(QStringLiteral("quality"), q);
+            job.insert(QStringLiteral("fx"), fx);
+        }
+    }
     if (!writeJson(dir + QStringLiteral("/grades.json"), QJsonObject{{QStringLiteral("version"), 2}, {QStringLiteral("grades"), grades}})) {
         s.error = QStringLiteral("could not prepare the export");
         return s;
@@ -1175,6 +1201,15 @@ QJsonObject planSchema()
                                {QStringLiteral("noise"), enumOf({QStringLiteral("off"), QStringLiteral("a little"), QStringLiteral("medium"), QStringLiteral("strong")},
                                                                 QStringLiteral("clean up the noise (night / high-gain takes), only when the artist chose it; default off"))},
                                {QStringLiteral("same"), TR::boolean(QStringLiteral("'re-export', 'same as last time': the last deliverable's frame size, picture step and sound level"))},
+                               // [slowmo]
+                               {QStringLiteral("slow"), TR::boolean(QStringLiteral("slow motion: takes filmed faster than the film play at the film's speed, every moment kept "
+                                                                                   "(only when the artist chose it; export.slow_motion says which takes can)"))},
+                               {QStringLiteral("slowSound"), enumOf({QStringLiteral("natural"), QStringLiteral("deep"), QStringLiteral("none")},
+                                                                    QStringLiteral("the sound of slowed takes: natural (slowed, pitch kept), deep (slowed with the picture), "
+                                                                                   "none; default the film's remembered choice"))},
+                               {QStringLiteral("noSound"), TR::boolean(QStringLiteral("no sound track at all (any speed), when the artist asks for picture only"))},
+                               {QStringLiteral("quality"), TR::integer(QStringLiteral("the picture quality the artist picked on the quality-choice card (deliver.quality_choice); "
+                                                                                      "never chosen by you"))},
                                {QStringLiteral("deliver"), TR::obj({}, {}, QStringLiteral("the size card's resolved choice (internal)"))}},
                               {});
     sch.insert(QStringLiteral("additionalProperties"), false);

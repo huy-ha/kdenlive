@@ -1,0 +1,19 @@
+{
+ "library": {"id": "demo", "name": "Weekend (synthetic)"},
+ "busy": false,
+ "busyText": "",
+ "messages": [
+  {
+   "kind": "card",
+   "card": "quality-choice",
+   "state": "live",
+   "taskId": "t9",
+   "payload": {
+    "phase": "ready",
+    "line": "The same moments at 3 levels of picture quality, side by side at 100 %, nothing enlarged. The whole set would be about 54 MB to 69 MB at \"very fine\" and 5 MB at \"lighter\". Pick the column where you stop seeing a difference.",
+    "sheet": "../dev/fixtures/agent-cards/quality_sheet.png",
+    "levels": [{"quality": 82, "words": "very fine", "set_words": "54 MB to 69 MB"}, {"quality": 70, "words": "fine", "set_words": "28 MB to 34 MB"}, {"quality": 50, "words": "lighter", "set_words": "5 MB"}]
+   }
+  }
+ ]
+}

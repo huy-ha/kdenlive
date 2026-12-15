@@ -13,7 +13,8 @@ import "../controls"
 // look" (the artist's click) keeps it with the film and gives it to the shots; "Keep the current look" leaves all as is.
 // payload:
 //   phase (fitting | ready | failed), line, pictures {current, new, reference}, numbers {current, new, reference: {middle,
-//   darks, brights, warmth, colour}}, cannot [sentence], applied, kept
+//   darks, brights, warmth, colour}}, cannot [sentence], applied, kept, use (the tool of "Use this look": default
+//   looks.use_matched; looks.like_photograph's card: looks.use_like_photograph)
 CardFrame {
     id: card
     readonly property var mpP: payload || ({})
@@ -29,7 +30,7 @@ CardFrame {
     function mpUse() {
         if (!interactive || pending || mpP.applied) return
         mpStatus = ""
-        call("looks.use_matched", { cardId: cardId }).then(function (r) { card.mpStatus = r.line || ""; emitEvent("used", {}) },
+        call(mpP.use || "looks.use_matched", { cardId: cardId })   // [fold] the photograph card gives each take its own grade.then(function (r) { card.mpStatus = r.line || ""; emitEvent("used", {}) },
                                                           function (e) { card.mpStatus = card.artistError(e, "The look was not given to the shots") })
     }
     function mpRow(n) {

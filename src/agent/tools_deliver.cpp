@@ -26,6 +26,7 @@
 #include "agent/tracerecorder.h"
 #include "bin/projectclip.h"
 #include "core.h"
+#include "profiles/profilemodel.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <QCoreApplication>
@@ -956,12 +957,383 @@ void startScratchTimer()
     t->start();
 }
 
+// ---- [fold] slow motion, the quality choice, "like this photograph" (README 34). Each runs one autoedit script in a
+// worker process; nothing here changes a shot except looks.use_like_photograph, the artist's click.
+namespace {
+
+QString filmRate()
+{
+    if (!pCore) {
+        return QStringLiteral("24000/1001");
+    }
+    const auto &p = pCore->getCurrentProfile();
+    return p ? QStringLiteral("%1/%2").arg(p->frame_rate_num()).arg(p->frame_rate_den()) : QStringLiteral("24000/1001");
+}
+
+/** run agentic/autoedit/@p script with @p args; the last JSON line of its output goes to @p done */
+QProcess *runAutoedit(const QString &script, const QStringList &args, const DoneFn &done)
+{
+    auto *proc = new QProcess(qApp);
+    proc->setProcessEnvironment(environment());
+    QObject::connect(proc, &QProcess::finished, qApp, [proc, done](int code, QProcess::ExitStatus status) {
+        const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
+        const QJsonObject last = lines.isEmpty() ? QJsonObject() : QJsonDocument::fromJson(lines.last()).object();
+        const QString err = QString::fromUtf8(proc->readAllStandardError());
+        proc->deleteLater();
+        if (status != QProcess::NormalExit || code != 0) {
+            qWarning() << "autoedit:" << err.right(800);
+            done(last, plain(err, QStringLiteral("it could not be done")));
+            return;
+        }
+        done(last, QString());
+    });
+    QObject::connect(proc, &QProcess::errorOccurred, qApp, [proc, done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            proc->deleteLater();
+            done({}, QStringLiteral("it could not start"));
+        }
+    });
+    proc->start(AgenticPaths::python(), QStringList{QStringLiteral("-u"), AgenticPaths::autoeditDir() + QLatin1Char('/') + script} + args);
+    return proc;
+}
+
+QString libOf(const QJsonObject &args)
+{
+    return str(args, "library").isEmpty() ? agenticLibraryRoot() : str(args, "library");
+}
+
+void slowMotion(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
+{
+    QStringList a{QStringLiteral("offer"), libOf(args), QStringLiteral("--film-fps"), str(args, "filmRate").isEmpty() ? filmRate() : str(args, "filmRate")};
+    if (args.contains(QLatin1String("clipIds")) || args.contains(QLatin1String("shoot")) || args.contains(QLatin1String("clip"))) {
+        QString err;
+        const QStringList shots = shotsOf(args, ctx, &err);
+        if (!shots.isEmpty()) {
+            a << QStringLiteral("--clips") << shots.join(QLatin1Char(','));
+        }
+    }
+    runAutoedit(QStringLiteral("slowmo.py"), a, [reply](const QJsonObject &last, const QString &e) {
+        if (!e.isEmpty()) {
+            reply.fail(e);
+            return;
+        }
+        QJsonObject o = last;
+        o.insert(QStringLiteral("count"), last.value(QLatin1String("takes")).toArray().size());
+        reply.ok(o);
+    });
+}
+
+void slowSound(const QJsonObject &args, const ToolContext &, ToolReply reply)
+{
+    const QString m = str(args, "sound");
+    if (m != QLatin1String("natural") && m != QLatin1String("deep") && m != QLatin1String("none")) {
+        reply.fail(QStringLiteral("the sound of slowed takes is natural, deep or none"));
+        return;
+    }
+    runAutoedit(QStringLiteral("slowmo.py"), {QStringLiteral("remember"), libOf(args), m}, [reply](const QJsonObject &last, const QString &e) {
+        if (!e.isEmpty()) {
+            reply.fail(e);
+        } else {
+            reply.ok(last);
+        }
+    });
+}
+
+void qualityChoice(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
+{
+    const QString work = newWork(QStringLiteral("quality"));
+    QJsonObject req = args;
+    req.remove(QStringLiteral("cardId"));
+    QString job = work + QStringLiteral("/job/job.json");
+    if (str(args, "job").isEmpty()) {
+        const QString err = exportSnapshotJob(req, ctx, work + QStringLiteral("/job"));
+        if (!err.isEmpty()) {
+            reply.fail(err);
+            return;
+        }
+    } else {
+        job = str(args, "job"); // tests only
+    }
+    QStringList a{QStringLiteral("job"), job, work + QStringLiteral("/out")};
+    if (args.value(QLatin1String("slow")).toBool()) {
+        a << QStringLiteral("--slow");
+    }
+    QVariantMap p{{QStringLiteral("title"), QStringLiteral("How fine should it be?")},
+                  {QStringLiteral("phase"), QStringLiteral("measuring")},
+                  {QStringLiteral("line"), QStringLiteral("Making the same few seconds at each level, to show side by side…")},
+                  {QStringLiteral("work"), work},
+                  {QStringLiteral("request"), req.toVariantMap()}};
+    QString cardId = str(args, "cardId");
+    if (cardId.isEmpty() || !ChatController::self()->updateCard(cardId, p, QStringLiteral("live"))) {
+        cardId = ChatController::self()->postCard(QStringLiteral("quality-choice"), p);
+    }
+    QProcess *proc = runAutoedit(QStringLiteral("qualitychoice.py"), a, [cardId, reply](const QJsonObject &last, const QString &e) {
+        const QJsonObject q = last.value(QLatin1String("quality_choice")).toObject();
+        if (!e.isEmpty() || q.isEmpty()) {
+            patch(cardId, {{QStringLiteral("phase"), QStringLiteral("failed")}, {QStringLiteral("line"), QStringLiteral("The comparison could not be made.")}});
+            reply.fail(e.isEmpty() ? QStringLiteral("the comparison could not be made") : e);
+            return;
+        }
+        patch(cardId, {{QStringLiteral("phase"), QStringLiteral("ready")}, {QStringLiteral("sheet"), q.value(QLatin1String("sheet")).toString()},
+                       {QStringLiteral("levels"), q.value(QLatin1String("levels")).toArray().toVariantList()},
+                       {QStringLiteral("line"), q.value(QLatin1String("line")).toString()}},
+              QStringLiteral("live"));
+        QJsonArray levels;
+        for (const QJsonValue &v : q.value(QLatin1String("levels")).toArray()) {
+            const QJsonObject l = v.toObject();
+            levels.append(QJsonObject{{QStringLiteral("words"), l.value(QLatin1String("words"))}, {QStringLiteral("whole_set"), l.value(QLatin1String("set_words"))}});
+        }
+        reply.ok(QJsonObject{{QStringLiteral("cardId"), cardId}, {QStringLiteral("line"), q.value(QLatin1String("line"))}, {QStringLiteral("levels"), levels},
+                             {QStringLiteral("offered"), true}});
+    });
+    if (proc) {
+        LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("export")},
+                                               {QStringLiteral("title"), QStringLiteral("How fine should it be")},
+                                               {QStringLiteral("what"), QStringLiteral("the same seconds at each quality level")},
+                                               {QStringLiteral("unit"), QStringLiteral("comparison")},
+                                               {QStringLiteral("review"), QStringLiteral("Ready to compare")},
+                                               {QStringLiteral("seconds"), 40},
+                                               {QStringLiteral("part"), QStringLiteral("the comparison")}});
+    }
+}
+
+void qualityPick(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
+{
+    if (ctx.actor != QLatin1String("user")) {
+        reply.fail(QStringLiteral("only the artist picks the quality: it is offered on its card"));
+        return;
+    }
+    const QString cardId = str(args, "cardId");
+    const QJsonObject p = payloadOf(cardId);
+    const int q = args.value(QLatin1String("quality")).toInt(0);
+    QString words, size;
+    for (const QJsonValue &v : p.value(QLatin1String("levels")).toArray()) {
+        if (v.toObject().value(QLatin1String("quality")).toInt() == q) {
+            words = v.toObject().value(QLatin1String("words")).toString();
+            size = v.toObject().value(QLatin1String("set_words")).toString();
+        }
+    }
+    if (words.isEmpty()) {
+        reply.fail(QStringLiteral("that level is not on the card"));
+        return;
+    }
+    patch(cardId, {{QStringLiteral("picked"), q}});
+    // the export card for the same takes at that level (the artist presses Export on it)
+    QJsonObject plan = p.value(QLatin1String("request")).toObject();
+    plan.insert(QStringLiteral("what"), QStringLiteral("clips"));
+    plan.insert(QStringLiteral("quality"), q);
+    reply.ok(QJsonObject{{QStringLiteral("quality"), q}, {QStringLiteral("line"), QStringLiteral("“%1” it is: about %2 for the whole set.").arg(words, size)}});
+    QTimer::singleShot(0, qApp, [plan, ctx]() {
+        ToolRegistry::self()->call(QStringLiteral("export.plan"), plan, ctx, [](bool ok, const QJsonObject &, const QString &e) {
+            if (!ok) {
+                qWarning() << "deliver.quality_pick: export.plan" << e;
+            }
+        });
+    });
+}
+
+void likePhotograph(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
+{
+    const QString work = newWork(QStringLiteral("photograph"));
+    QJsonArray photos;
+    for (const QJsonValue &v : args.value(QLatin1String("photos")).toArray()) {
+        photos.append(v.isString() ? QJsonValue(QJsonObject{{QStringLiteral("name"), v.toString()}}) : v);
+    }
+    if (photos.isEmpty() && !str(args, "photo").isEmpty()) {
+        photos.append(QJsonObject{{QStringLiteral("name"), str(args, "photo")}});
+    }
+    if (photos.isEmpty()) {
+        reply.fail(QStringLiteral("which photograph? ask the artist to name it or drop it in"));
+        return;
+    }
+    QJsonObject req{{QStringLiteral("photos"), photos}};
+    for (const char *k : {"allow", "remember", "catalog", "trims", "export_dirs"}) {
+        if (args.contains(QLatin1String(k))) {
+            req.insert(QLatin1String(k), args.value(QLatin1String(k)));
+        }
+    }
+    if (args.contains(QLatin1String("clipIds")) || args.contains(QLatin1String("shoot")) || args.contains(QLatin1String("clips"))) {
+        QString err;
+        const QStringList shots = args.contains(QLatin1String("clips")) ? args.value(QLatin1String("clips")).toVariant().toStringList() : shotsOf(args, ctx, &err);
+        if (!shots.isEmpty()) {
+            req.insert(QStringLiteral("clips"), QJsonArray::fromStringList(shots));
+        }
+    }
+    const QString lib = libOf(args);
+    {
+        QFile rq(work + QStringLiteral("/req.json"));
+        if (!rq.open(QIODevice::WriteOnly)) {
+            reply.fail(QStringLiteral("could not prepare it"));
+            return;
+        }
+        rq.write(QJsonDocument(req).toJson());
+    }
+    QVariantMap p{{QStringLiteral("title"), QStringLiteral("Like your photograph")},
+                  {QStringLiteral("phase"), QStringLiteral("fitting")},
+                  {QStringLiteral("line"), QStringLiteral("Reading your edit of the photograph and matching the takes filmed in its light…")},
+                  {QStringLiteral("work"), work},
+                  {QStringLiteral("library"), lib}};
+    QString cardId = str(args, "cardId");
+    if (cardId.isEmpty() || !ChatController::self()->updateCard(cardId, p, QStringLiteral("live"))) {
+        cardId = ChatController::self()->postCard(QStringLiteral("match-photo"), p);
+    }
+    QProcess *proc = runAutoedit(QStringLiteral("photomatch.py"), {QStringLiteral("match"), lib, work + QStringLiteral("/req.json"), work + QStringLiteral("/out")},
+                                 [cardId, reply](const QJsonObject &r, const QString &e) {
+        if (r.value(QLatin1String("needs_yes")).toBool()) {
+            patch(cardId, {{QStringLiteral("phase"), QStringLiteral("failed")}, {QStringLiteral("line"), r.value(QLatin1String("text")).toString()}});
+            reply.ok(QJsonObject{{QStringLiteral("needs_yes"), true}, {QStringLiteral("line"), r.value(QLatin1String("text"))}});
+            return;
+        }
+        if (!e.isEmpty() || r.isEmpty() || r.value(QLatin1String("isError")).toBool()) {
+            const QString why = r.value(QLatin1String("text")).toString(e.isEmpty() ? QStringLiteral("the photograph could not be matched") : e);
+            patch(cardId, {{QStringLiteral("phase"), QStringLiteral("failed")}, {QStringLiteral("line"), why}});
+            reply.fail(why);
+            return;
+        }
+        const QJsonObject card = r.value(QLatin1String("card")).toObject();
+        patch(cardId, {{QStringLiteral("phase"), QStringLiteral("ready")},
+                       {QStringLiteral("pictures"), card.value(QLatin1String("pictures")).toObject().toVariantMap()},
+                       {QStringLiteral("numbers"), card.value(QLatin1String("numbers")).toObject().toVariantMap()},
+                       {QStringLiteral("line"), r.value(QLatin1String("line")).toString()},
+                       {QStringLiteral("result"), r.toVariantMap()},
+                       {QStringLiteral("use"), QStringLiteral("looks.use_like_photograph")}},
+              QStringLiteral("live"));
+        reply.ok(QJsonObject{{QStringLiteral("cardId"), cardId}, {QStringLiteral("line"), r.value(QLatin1String("line"))},
+                             {QStringLiteral("matched"), r.value(QLatin1String("matched")).toArray().size()},
+                             {QStringLiteral("judged"), r.value(QLatin1String("judged")).toArray().size()}, {QStringLiteral("offered"), true},
+                             {QStringLiteral("applied"), false}});
+    });
+    if (proc) {
+        LongTasks::watchSlow(proc, QJsonObject{{QStringLiteral("kind"), QStringLiteral("looks")},
+                                               {QStringLiteral("title"), QStringLiteral("Like your photograph")},
+                                               {QStringLiteral("what"), QStringLiteral("match the takes to the photograph")},
+                                               {QStringLiteral("unit"), QStringLiteral("look")},
+                                               {QStringLiteral("review"), QStringLiteral("Ready to compare")},
+                                               {QStringLiteral("seconds"), 20},
+                                               {QStringLiteral("part"), QStringLiteral("the look")}});
+    }
+}
+
+void useLikePhotograph(const QJsonObject &args, const ToolContext &ctx, ToolReply reply)
+{
+    if (ctx.actor != QLatin1String("user")) {
+        reply.fail(QStringLiteral("only the artist gives the takes this look: it is offered on its card"));
+        return;
+    }
+    const QString cardId = str(args, "cardId");
+    const QJsonObject res = payloadOf(cardId).value(QLatin1String("result")).toObject();
+    QFile f(res.value(QLatin1String("grades")).toString());
+    if (!f.open(QIODevice::ReadOnly)) {
+        reply.fail(QStringLiteral("the look is no longer there; ask for it again"));
+        return;
+    }
+    const QJsonObject g = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject grades = g.value(QLatin1String("grades")).toObject();
+    const QJsonObject lookOf = g.value(QLatin1String("look_of")).toObject();
+    // the takes of the open cut: each gets its own grade (the room's white balance, its exposure) and its look file
+    QJsonObject exact;
+    QString e;
+    if (auto t = resolveTimeline(QJsonObject(), ToolContext(), &e)) {
+        for (const QJsonValue &v : listClips(t, false)) {
+            const QJsonObject c = v.toObject();
+            auto bc = binClip(c.value(QLatin1String("bin")).toString());
+            const QString stem = bc ? shotStem(bc) : QString();
+            if (stem.isEmpty() || !grades.contains(stem) || t->isAudioTrack(t->getClipTrackId(c.value(QLatin1String("id")).toInt()))) {
+                continue;
+            }
+            QJsonObject gr = grades.value(stem).toObject();
+            gr.insert(QStringLiteral("look"), QJsonObject{{QStringLiteral("file"), lookOf.value(stem).toString()}, {QStringLiteral("strength"), 1.0}});
+            exact.insert(QString::number(c.value(QLatin1String("id")).toInt()), gr);
+        }
+    }
+    if (exact.isEmpty()) {
+        reply.fail(QStringLiteral("none of these takes is in the open cut"));
+        return;
+    }
+    QJsonArray ids;
+    for (auto it = exact.begin(); it != exact.end(); ++it) {
+        ids.append(it.key().toInt());
+    }
+    reply.ok(QJsonObject{{QStringLiteral("applied"), ids.size()}, {QStringLiteral("line"), QStringLiteral("These takes now look like your photograph; undo takes it back.")}});
+    QTimer::singleShot(0, qApp, [cardId, ids, exact, ctx]() {
+        ToolRegistry::self()->call(QStringLiteral("grade.set"),
+                                   QJsonObject{{QStringLiteral("clipIds"), ids}, {QStringLiteral("exact"), exact}, {QStringLiteral("label"), QStringLiteral("Like the photograph")}},
+                                   ctx, [cardId](bool ok, const QJsonObject &, const QString &err) {
+                                       patch(cardId, ok ? QVariantMap{{QStringLiteral("applied"), true}}
+                                                        : QVariantMap{{QStringLiteral("problem"), QStringLiteral("The look was not given to the takes.")}});
+                                       if (!ok) {
+                                           qWarning() << "looks.use_like_photograph: grade.set" << err;
+                                       }
+                                   });
+    });
+}
+
+} // namespace
+
+void registerFoldTools(const QJsonObject &shotArgs)
+{
+    addAsync(QStringLiteral("export.slow_motion"), ToolSpec::View,
+             QStringLiteral("Which takes were filmed fast enough to play in slow motion at the film's speed (every moment kept, none "
+                            "invented), by how much, the offer in the artist's words and the film's remembered sound for slowed takes. Call "
+                            "it when footage arrives or before an export; when it finds takes, OFFER slow motion in one sentence (its 'offer'), "
+                            "never apply it. Shots: clipIds or shoot (default every take of the film)."),
+             TR::obj(shotArgs), slowMotion);
+    addAsync(QStringLiteral("export.slow_sound"), ToolSpec::View,
+             QStringLiteral("Remember the artist's sound for slowed takes in this film: natural (slowed, voices keep their pitch), deep "
+                            "(slowed with the picture, lower), none. Use when the artist says it; export.plan uses it by itself."),
+             TR::obj({{QStringLiteral("sound"), TR::str(QStringLiteral("natural | deep | none"))},
+                      {QStringLiteral("library"), TR::path(QStringLiteral("tests only: another film library"))}},
+                     {QStringLiteral("sound")}),
+             slowSound);
+    addAsync(QStringLiteral("deliver.quality_choice"), ToolSpec::View,
+             QStringLiteral("'How good should the files be?', 'which quality?': the same few seconds of the longest takes made at several "
+                            "quality levels, side by side at full detail on a card, with the measured size of the WHOLE set at each level. "
+                            "The artist picks; never pick for them. slow: the takes slowed (as they will be exported). Shots: clipIds or shoot."),
+             TR::obj([&]() {
+                 QJsonObject p = shotArgs;
+                 p.insert(QStringLiteral("slow"), TR::boolean(QStringLiteral("measure the takes slowed, as they will be exported")));
+                 p.insert(QStringLiteral("cardId"), TR::str());
+                 p.insert(QStringLiteral("job"), TR::path(QStringLiteral("tests only: an export job file")));
+                 return p;
+             }()),
+             qualityChoice);
+    addAsync(QStringLiteral("deliver.quality_pick"), ToolSpec::View,
+             QStringLiteral("The artist's click on a level of the quality-choice card: the export card for those takes at that level."),
+             TR::obj({{QStringLiteral("cardId"), TR::str()}, {QStringLiteral("quality"), TR::integer()}}, {QStringLiteral("cardId"), QStringLiteral("quality")}),
+             qualityPick, {}, false);
+    addAsync(QStringLiteral("looks.like_photograph"), ToolSpec::View,
+             QStringLiteral("'Grade these like this photograph of mine': a look made from the artist's own edit of ONE photograph (its develop "
+                            "settings, read only), its exposure and white balance matched on the takes filmed in the same light as the photo, "
+                            "the other takes judged (said plainly). Shows now / like the photograph / the photograph. Offered only. photos: "
+                            "the photo's name as the artist says it ('_DSC0001'), or several, one per light; trims: per take exposure / "
+                            "Highlights the artist asked for ('her face by the lamp is too bright'). allow: the artist's yes to reading their "
+                            "photo edits this time; remember: 'always'."),
+             TR::obj([&]() {
+                 QJsonObject p = shotArgs;
+                 p.insert(QStringLiteral("photos"), TR::array(TR::str(), QStringLiteral("the photograph(s), by name")));
+                 p.insert(QStringLiteral("photo"), TR::str(QStringLiteral("one photograph, by name")));
+                 p.insert(QStringLiteral("trims"), TR::obj({}, {}, QStringLiteral("take -> {exposure: stops, highlights: -100..100}")));
+                 p.insert(QStringLiteral("allow"), TR::boolean());
+                 p.insert(QStringLiteral("remember"), TR::boolean());
+                 p.insert(QStringLiteral("clips"), TR::array(TR::str(), QStringLiteral("tests only: library clip ids")));
+                 p.insert(QStringLiteral("catalog"), TR::path(QStringLiteral("tests only: another photo catalog")));
+                 p.insert(QStringLiteral("export_dirs"), TR::array(TR::path(), QStringLiteral("tests only: where the exported photos are")));
+                 p.insert(QStringLiteral("cardId"), TR::str());
+                 return p;
+             }()),
+             likePhotograph);
+    addAsync(QStringLiteral("looks.use_like_photograph"), ToolSpec::Edit,
+             QStringLiteral("The artist's click on the photograph card: each take gets its matched (or judged) grade and the look (one undo step)."),
+             TR::obj({{QStringLiteral("cardId"), TR::str()}}, {QStringLiteral("cardId")}), useLikePhotograph, {}, false);
+}
+
 void registerDeliverTools()
 {
     const QJsonObject shotArgs{{QStringLiteral("clipIds"), TR::array(TR::str(), QStringLiteral("the shot(s): bin ids or library clip ids"))},
                                {QStringLiteral("shoot"), TR::str(QStringLiteral("a shoot's title (its shots)"))},
                                {QStringLiteral("library"), TR::path(QStringLiteral("tests only: another film library"))},
                                {QStringLiteral("clip"), TR::str(QStringLiteral("tests only: the library's clip id"))}};
+    registerFoldTools(shotArgs); // [fold] slow motion, quality choice, like this photograph
 
     addAsync(QStringLiteral("deliver.sizes"), ToolSpec::View,
              QStringLiteral("Show the artist the size card for a shot with its chosen look and sound: a ladder of options (the shot's own frame "

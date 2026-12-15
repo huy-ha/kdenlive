@@ -37,6 +37,8 @@ usage:
     slowmo.py export SRC OUT --grade G.json --film-fps 24000/1001 [--sound natural|deep|none] [--look L] [--ss S --t D]
                      [--quality Q] [--size WxH] [--work DIR]
     slowmo.py sync FILE
+    slowmo.py offer ROOT --film-fps 24000/1001 [--clips a,b]     the takes that can be slowed, the offer in words
+    slowmo.py remember ROOT natural|deep|none                     the film's sound choice for slowed takes
 """
 import json
 import math
@@ -295,6 +297,31 @@ def measure_sync(path, flash_threshold=None, sound_threshold=None):
             'end_gap_ms': round(1000 * (d['audio'] - d['video']), 2) if 'audio' in d and 'video' in d else None}
 
 
+def offer_for(root, film_fps, clips=None):
+    """the takes of the film's library filmed fast enough to slow, and the offer in words (None when there are none)"""
+    import ast
+    with open(os.path.join(root, 'library.json')) as f:
+        lib = json.load(f)
+    takes, k = [], None
+    for c in lib.get('clips', []):
+        if clips and c.get('id') not in clips:
+            continue
+        fa = c.get('facts') or {}
+        if isinstance(fa, str):
+            fa = ast.literal_eval(fa)
+        v = fa.get('video') or {}
+        rate = v.get('fps_rational') or v.get('fps')
+        kk = factor(rate, film_fps) if rate else None
+        if kk is not None and kk >= SLOW_MIN:
+            takes.append(c['id'])
+            k = kk if k is None else max(k, kk)
+    if not takes:
+        return {'takes': [], 'offer': None, 'sound': sound_choice(root)}
+    of = offer(FX.parse_rate(film_fps) * k, film_fps)
+    return {'takes': takes, 'factor': float(k), 'offer': of['words'], 'sound': sound_choice(root),
+            'sound_words': {m: WORDS[m] for m in MODES}}
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -323,11 +350,23 @@ def main(argv=None):
     e.add_argument('--method', default='auto')
     y = sub.add_parser('sync')
     y.add_argument('file')
+    of = sub.add_parser('offer')
+    of.add_argument('root')
+    of.add_argument('--film-fps', required=True)
+    of.add_argument('--clips')
+    rm = sub.add_parser('remember')
+    rm.add_argument('root')
+    rm.add_argument('mode', choices=MODES)
     a = ap.parse_args(argv)
     if a.cmd == 'sound':
         print(json.dumps(slow_sound(a.src, a.out, a.src_fps, a.film_fps, a.mode, a.ss, a.t, method=a.method)))
     elif a.cmd == 'sync':
         print(json.dumps(measure_sync(a.file)))
+    elif a.cmd == 'offer':
+        print(json.dumps(offer_for(a.root, a.film_fps, a.clips.split(',') if a.clips else None)))
+    elif a.cmd == 'remember':
+        remember_sound(a.root, a.mode)
+        print(json.dumps({'sound': a.mode, 'line': 'Slowed takes in this film will have %s.' % WORDS[a.mode]}))
     else:
         with open(a.grade) as f:
             g = json.load(f)

@@ -64,6 +64,10 @@ CHECKS = {
     'duettheme':      ('self', [os.path.join(TT, 'duettheme.py'), '--out', '{out}'], {}, ()),
     'exportclips':    ('self', [os.path.join(TT, 'exportclips.py'), '--out', '{out}'], {}, ()),
     'recipe':         ('self', [os.path.join(TT, 'recipe.py'), '--out', '{out}'], {}, ()),
+    'nightpipe':      ('self', [os.path.join(TT, 'nightpipe.py'), '--out', '{out}'], {}, ()),
+    'slowmo':         ('self', [os.path.join(TT, 'slowmo.py'), '--out', '{out}'], {}, ()),           # [slowmo] README 34
+    'qualitychoice':  ('self', [os.path.join(TT, 'qualitychoice.py'), '--out', '{out}'], {}, ()),
+    'photomatch':     ('self', [os.path.join(TT, 'photomatch.py'), '--out', '{out}'], {}, ()),
     'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
     'filtertitles':   ('self', [os.path.join(TT, 'filtertitles.py'), '--out', '{out}'], {}, ()),
     'lutreuse':       ('self', [os.path.join(TT, 'lutreuse.py'), '--out', '{out}'], {}, ()),

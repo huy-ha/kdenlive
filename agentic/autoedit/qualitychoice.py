@@ -19,6 +19,7 @@ API:
         samples: [{'source', 'grade', 'look'?, 'ss'?, 'label'?}]   (ss: where the few seconds start; default middle)
 usage:
     qualitychoice.py REQ.json OUTDIR     REQ {samples, set_seconds, qualities?, seconds?, size?, out_fps?, sound_bps?}
+    qualitychoice.py job JOB.json OUTDIR [--slow]     the app's export job: its longest takes, the whole set's length
 """
 import json
 import math
@@ -155,7 +156,51 @@ def _sheet(rows, levels, path):
     im.save(path)
 
 
+def samples_of_job(job, slow=False, most=3):
+    """the samples and the set's length for an export job as the app writes it (export.py's JOB.json): the longest few
+    takes, their grades and the film's look; slowed takes counted at their slowed length"""
+    import colorsci as cs
+    import slowmo
+    clips = {c['clip']: c for c in json.load(open(os.path.join(job['cache'], 'clips.json')))}
+    grades = cs.load_grades(job['grades'])
+    film = job.get('fps') or '24000/1001'
+    items = [it for it in job.get('items') or [] if it.get('clip') in clips]
+    set_s, rows = 0.0, []
+    for it in items:
+        c = clips[it['clip']]
+        a = float(it.get('in_s') or 0.0)
+        b = float(it['out_s']) if it.get('out_s') is not None else float(c['duration_s'])
+        k = slowmo.factor(FX.probe(c['source_path'])['fps'], film) if slow else None
+        set_s += (b - a) * (float(k) if k else 1.0)
+        rows.append((b - a, it, c))
+    rows.sort(key=lambda r: -r[0])
+    out = []
+    for n, (dur, it, c) in enumerate(rows[:most]):
+        g = grades.get(it.get('grade') or it['clip'])
+        if g is None:
+            continue
+        out.append({'source': c['source_path'], 'grade': g, 'look': job.get('look'), 'ss': float(it.get('in_s') or 0) + max(0.0, dur / 2 - 2.0),
+                    'label': it.get('name') or 'take %d' % (n + 1)})
+    return out, set_s
+
+
 def main(argv):
+    if argv[1] == 'job':
+        job = json.load(open(argv[2]))
+        slow = '--slow' in argv
+        samples, set_s = samples_of_job(job, slow)
+        d = job.get('deliver') or {}
+        size = None
+        if d.get('height'):
+            info = FX.probe(samples[0]['source'])
+            h = int(d['height'])
+            size = (int(round(info['width'] * h / float(info['height']) / 2)) * 2, h)
+        snd = (int(d['aac']) * 1000) if d.get('aac') else (0 if job.get('no_sound') else 1536000)
+        r = choose(samples, argv[3], set_s, size=size, out_fps=(job.get('fps') or '24000/1001') if slow else None, sound_bps=snd,
+                   work=os.environ.get('KDL_EXPORT_WORK'))
+        print(json.dumps({'quality_choice': {k: v for k, v in r.items() if k != 'rows'}}))
+        return 0
+
     with open(argv[1]) as f:
         req = json.load(f)
     r = choose(req['samples'], argv[2], float(req['set_seconds']), req.get('qualities', (82, 70, 60, 50)), req.get('seconds', 4.0),
