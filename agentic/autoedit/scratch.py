@@ -22,9 +22,6 @@ import argparse
 import glob
 import json
 import os
-# [testhome] a test instance's own home (agentic/run-dev.sh): every ~ below is that home, never the real one
-if os.environ.get('CFFIXED_USER_HOME'):
-    os.environ['HOME'] = os.environ['CFFIXED_USER_HOME']
 import shutil
 import sys
 import time
