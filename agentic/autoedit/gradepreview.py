@@ -131,7 +131,9 @@ def still(source, time_s, grade, look=None, look_strength=None, options=None, si
     cfg['luts'] = luts
     cfg['weights'] = w
     cfg['null_encode'] = True
-    cfg['read_lead'] = float(os.environ.get('KDL_PREVIEW_LEAD', 2.0 / fps))   # [perf] journal K8
+    # [perf] journal K8: the reader starts AT the frame (ss = n / fps is an exact tick of the track's timescale): any lead
+    # reaches into the previous frame's interval and, before a keyframe, makes the decoder run the whole previous GOP
+    cfg['read_lead'] = float(os.environ.get('KDL_PREVIEW_LEAD', 0.0))
     cfg['dump_frame'] = 0
     tmpd = tempfile.mkdtemp(dir=os.path.join(root, 'tmp'))
     cfg['dump_dir'] = tmpd
