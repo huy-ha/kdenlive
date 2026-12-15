@@ -29,8 +29,10 @@ to frame 0, tx as a part of the width, ty of the height, roll in radians (clockw
 Shake classes per second (tremor = RMS of the path minus its 0.25 s smoothing, in % of the frame width, the same measure
 family as checks.py's shake check): steady < 0.08 (checks.SHAKE_STEADY), mild < 0.25, shaky < 0.6, heavy >= 0.6.
 Deliberate move: the 1 s smoothed path moving faster than 1 % of the width per second.
-Verdict: too shaky if heavy > 25 % or shaky + heavy > 50 %; good candidate if heavy <= 5 % and shaky + heavy <= 20 %;
-otherwise marginal.
+Verdict: already steady (leave it) if at least 85 % of the seconds are steady and at most 15 % shaky or heavy; too
+shaky if heavy > 25 % or shaky + heavy > 50 %; good candidate if heavy <= 5 % and shaky + heavy <= 20 %; otherwise
+marginal. plan() adds what the crop buys at the asked budget: gain (share of tremor removed) and budgetVerdict
+(worth it >= 30 %, a small gain >= 12 %, no measurable gain).
 
 TRANSFORM TRACK (".kdsteady.json", version 1) - the exporter's input:
   {"format": "kdenlive-steady-track", "version": 1,
@@ -301,7 +303,11 @@ def crop_needed(D, aspect):
 # exactly that (least squares over the take), and uses it only when the fit is clear (correlation >= RS_MIN_R, enough
 # sideways acceleration, 0.05 < T < 1.2): otherwise no correction (a wrong T adds lean instead of removing it).
 RS_MIN_R = 0.5
-RS_MIN_ACC = 2e-6      # mean squared acceleration (part of the width per frame^2) needed to fit T at all
+RS_MIN_ACC = 2e-6      # mean squared acceleration (part of the width per frame^2) needed to fit T at all, AT RS_REF_FPS:
+RS_REF_FPS = 24000 / 1001.0   # the same sideways movement has fps^4 times less squared acceleration per frame^2 at a
+                              # higher rate (59.94p: 39x less), so the threshold is scaled by (RS_REF_FPS / fps)^4; unscaled,
+                              # no 59.94p take ever reached it ("not enough sideways movement", 47 of 47 takes, hand-held
+                              # walks included: item 20)
 
 
 def velocity(x):
@@ -321,7 +327,7 @@ def velocity(x):
     return np.fft.irfft(1j * w * np.fft.rfft(r), N)[:n] + lin[0]
 
 
-def readout(P, skew, block_x=None):
+def readout(P, skew, block_x=None, fps=RS_REF_FPS):
     """The read-out time T (part of a frame) from the lean (SKEW) against the sideways acceleration: of BLOCK_X (the
     path of the four blocks that measure the lean, the same under-reading in both) when given, else of the camera path."""
     skew = np.asarray(skew, np.float64)
@@ -335,7 +341,7 @@ def readout(P, skew, block_x=None):
     m = np.isfinite(q) & np.isfinite(a)
     a, q = a[m], q[m]
     sa = float(np.mean(a * a)) if len(a) else 0.0
-    if sa < RS_MIN_ACC:
+    if sa < RS_MIN_ACC * (RS_REF_FPS / float(fps or RS_REF_FPS)) ** 4:
         return {'readout': 0.0, 'r': 0.0, 'used': False, 'why': 'not enough sideways movement to measure it'}
     T = float(2.0 * np.sum(q * a) / np.sum(a * a))
     r = float(np.corrcoef(q, a)[0, 1]) if np.std(q) > 0 else 0.0
@@ -528,6 +534,34 @@ def _per_second(P, fps, aspect):
     return out
 
 
+LEAVE_STEADY_SHARE = 0.85   # 'already steady': at least this share of seconds steady ...
+LEAVE_ROUGH_MAX = 0.15      # ... at most this share shaky or heavy (a bump or two is not worth a crop for the whole take)
+
+
+def verdict_of(share, secs=None):
+    """The survey's verdict: 'already steady' (leave it: no crop is worth it; C0089, C0090, C0080: locked off, 87-94 %
+    steady seconds), else good candidate / marginal / too shaky as before. What a crop will gain is plan()'s 'gain'."""
+    heavy, rough = share['heavy'], share['shaky'] + share['heavy']
+    if share['steady'] >= LEAVE_STEADY_SHARE and rough <= LEAVE_ROUGH_MAX:
+        return 'already steady'
+    if secs:
+        med = float(np.median([x['tremor'] for x in secs]))
+        if med < STEADY and rough <= LEAVE_ROUGH_MAX:
+            return 'already steady'
+    return 'too shaky' if heavy > 0.25 or rough > 0.5 else 'good candidate' if heavy <= 0.05 and rough <= 0.2 else 'marginal'
+
+
+GAIN_WORTH, GAIN_SMALL = 0.3, 0.12   # plan: tremor falls by at least this share -> 'worth it' / 'a small gain'
+
+
+def gain_words(before, after, crop):
+    """What a crop buys, in one verdict usable at any budget (item 20: 'too shaky' for 20 takes at 4 % was no guidance)."""
+    g = 1.0 - after / before if before > 0 else 0.0
+    v = 'worth it' if g >= GAIN_WORTH else 'a small gain' if g >= GAIN_SMALL else 'no measurable gain'
+    return {'gain': round(g, 3), 'budgetVerdict': v,
+            'budgetWords': '%s at %.1f %% crop: the shake falls by %d %%' % (v[0].upper() + v[1:], crop, round(100 * g))}
+
+
 def _paths(cache, key):
     d = os.path.join(cache, key)
     return d, os.path.join(d, 'survey.json'), os.path.join(d, 'path.f64'), os.path.join(d, 'profiles.f16')
@@ -539,7 +573,10 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     d, sj, pf, prf = _paths(cache, key)
     if not force and os.path.exists(sj) and os.path.exists(pf):
         with open(sj) as f:
-            return json.load(f)
+            j = json.load(f)
+        if j.get('share'):
+            j['verdict'] = verdict_of(j['share'], j.get('seconds'))     # caches made before 'already steady'
+        return j
     t0 = time.time()
     pr = scrubproxy.probe(src)
     fps = pr['fps']
@@ -549,7 +586,7 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     ah = int(round(aw * (pr['height'] or 9) / (pr['width'] or 16) / 2)) * 2
     P, prof, (w, h) = measure(path_in, fps, aw, ah, hw=hw)
     t2 = time.time()
-    rsh = readout(P, prof['skew'], prof.get('blockX'))
+    rsh = readout(P, prof['skew'], prof.get('blockX'), fps)
     if rsh['used']:
         # the roll was measured as the mean of two estimates, one of which (the bottom half's sideways shift) also sees
         # the rolling-shutter lean: take that share out, or the plan would turn half the lean into a roll correction
@@ -562,8 +599,7 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
     n = max(1, len(secs))
     share = {c: round(sum(1 for s in secs if s['class'] == c) / n, 4) for c in ('steady', 'mild', 'shaky', 'heavy')}
     moving = round(sum(1 for s in secs if s['deliberate']) / n, 4)
-    heavy, rough = share['heavy'], share['shaky'] + share['heavy']
-    verdict = 'too shaky' if heavy > 0.25 or rough > 0.5 else 'good candidate' if heavy <= 0.05 and rough <= 0.2 else 'marginal'
+    verdict = verdict_of(share, secs)
     pl = Planner(P, fps, aspect, moving)
     # crop each kind of passage needs at the middle smoothing level (0.33 s)
     mid = SIGMAS_S.index(0.33)
@@ -596,6 +632,8 @@ def survey(src, cache=None, force=False, hw=True, proxy_cache=None):
 def load(src, cache=None):
     cache = cache or os.environ.get('KDL_STEADY_CACHE') or default_cache()
     sv = survey(src, cache)
+    if sv.get('share'):
+        sv['verdict'] = verdict_of(sv['share'], sv.get('seconds'))
     d, _, pf, prf = _paths(cache, sv['key'])
     P = np.fromfile(pf, '<f8').reshape(-1, 3)
     m, w, h = sv['profileShape']
@@ -689,6 +727,12 @@ def plan(src, max_crop, cache=None, track_out=None, zoom='fixed'):
                 'marksBasis': sv.get('marksBasis')})
     rsh = sv.get('rollingShutter') or {'used': False, 'why': 'not measured (survey older than the rolling-shutter fit)'}
     out['rollingShutter'] = rsh
+    out.update(gain_words(res['shakeBefore'], res['shakeAfter'], res['cropUsed']))
+    v = verdict_of(sv['share'], sv.get('seconds'))
+    if v == 'already steady':
+        # leave it: no crop for a take that does not need one (the locked-off takes lost 4 % for nothing)
+        out['leave'] = True
+        out['budgetWords'] = 'Already steady: best left as it is (no crop)'
     out['zoom'] = zoom
     if zoom == 'eased' and len(need):
         ec = eased_crop(need, sv['fps'], res['maxCrop'])
@@ -764,6 +808,23 @@ def trial_passages(sv, res, need, length=5.0):
     return out
 
 
+def self_check(before, afters, fps, aspect, predicted, keeps):
+    """The steadying checked on the exporter's own files (item 21): the camera path measured again on each file and its
+    BAND-PASSED tremor (jitter_pct: path minus its 0.25 s smoothing) compared. Frame-to-frame differences of the measured
+    path are below the measurement's precision at light budgets (the second difference went UP after steadying in all
+    five of the colourist's passages although the track was right), so they are not used. A steadied file's tremor is
+    in parts of ITS width: times its kept size (k) it is in the original's."""
+    def trem(path):
+        P, _, _ = measure(path, fps, hw=False)
+        return jitter_pct(P, fps, aspect)
+    b = trem(before)
+    out = {'before': round(b, 4), 'after': [], 'predicted': [round(x, 4) for x in predicted], 'basis': 'band-passed tremor of the measured path (0.25 s)'}
+    for f, k in zip(afters, keeps):
+        out['after'].append(round(trem(f) * k, 4))
+    out['ok'] = all(x < b for x in out['after']) if b > 0 else True
+    return out
+
+
 def trial(src, out_dir, budgets=(3,), cache=None, length=5.0, zoom='fixed', grade=None, width=1920):
     """[steadyrender] Before / after at full quality, through the export path itself (fastexport + the native exporter:
     10-bit, the same warp and resampler as the final export): the worst and a typical passage, the original next to the
@@ -829,7 +890,10 @@ def trial(src, out_dir, budgets=(3,), cache=None, length=5.0, zoom='fixed', grad
             raise RuntimeError('trial: side by side failed: ' + r.stderr[-300:])
         subprocess.run([fx.FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error', '-ss', '%.3f' % ((b - a) / fps / 2), '-i', mp4,
                         '-frames:v', '1', png], capture_output=True)
-        results.append(dict(ps, video=mp4, still=png, labels=labels, before=files[0], after=files[1:]))
+        results.append(dict(ps, video=mp4, still=png, labels=labels, before=files[0], after=files[1:],
+                            check=self_check(files[0], files[1:], fps, sv['aspect'],
+                                             [jitter_pct((P + r['D'])[a:b], fps, sv['aspect']) for _, r, _ in sols],
+                                             [1.0 - min(float(np.max(crop_needed(r['D'][a:b], sv['aspect']))) if b > a else 0, X) / 100.0 for X, r, _ in sols])))
     return {'passages': results, 'budgets': list(budgets), 'zoom': zoom, 'engine': 'native exporter (10-bit, the export path)'}
 
 

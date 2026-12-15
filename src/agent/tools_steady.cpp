@@ -142,7 +142,8 @@ QString surveySentence(const QJsonObject &s)
     const QJsonObject sh = s.value(QLatin1String("share")).toObject();
     auto p = [&](const char *k) { return int(std::round(sh.value(QLatin1String(k)).toDouble() * 100)); };
     QString v = s.value(QLatin1String("verdict")).toString();
-    QString head = v == QLatin1String("good candidate") ? QStringLiteral("A good candidate for steadying")
+    QString head = v == QLatin1String("already steady") ? QStringLiteral("Already steady: best left as it is, no crop")
+        : v == QLatin1String("good candidate")          ? QStringLiteral("A good candidate for steadying")
         : v == QLatin1String("too shaky")              ? QStringLiteral("Too shaky for a light steadying")
                                                        : QStringLiteral("Borderline for steadying");
     QString out = QStringLiteral("%1: %2 % steady, %3 % a little shake, %4 % shaky, %5 % heavy.")
@@ -227,7 +228,7 @@ void registerSteadyTools()
     addAsync(QStringLiteral("steady.survey"), ToolSpec::Read,
              QStringLiteral("How shaky a take is, measured over the whole take on its scrub proxy (well under a minute for 17 minutes): shake "
                             "per second by kind (fast tremor vs deliberate moves), the shares of steady / a little shake / shaky / heavy "
-                            "seconds, a verdict (good candidate / borderline / too shaky) and the crop each kind of passage needs. take: "
+                            "seconds, a verdict (already steady / good candidate / borderline / too shaky) and the crop each kind of passage needs. take: "
                             "a file path or a footage clip id. Returns text (say it as is) and the numbers."),
              TR::obj({{QStringLiteral("take"), TR::str(QStringLiteral("file path or footage clip id"))}}, {QStringLiteral("take")}),
              [](const QJsonObject &args, const ToolContext &, ToolReply reply) {

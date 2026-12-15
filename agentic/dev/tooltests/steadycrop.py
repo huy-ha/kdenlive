@@ -116,7 +116,7 @@ def main():
     check('survey finds the deliberate pan', sum(pan) >= 5, 'deliberate seconds 39-44: %d of 6' % sum(pan))
     calm = [secs[s]['deliberate'] for s in range(1, 7)]
     check('no deliberate move in the calm opening', not any(calm))
-    check('survey verdict', sv['verdict'] in ('marginal', 'too shaky', 'good candidate'), '%s; shares %s' % (sv['verdict'], sv['share']))
+    check('survey verdict', sv['verdict'] in ('marginal', 'too shaky', 'good candidate', 'already steady'), '%s; shares %s' % (sv['verdict'], sv['share']))
     check('survey on proxy', sv.get('proxy') is not None, 'proxy %s, %.1f s (%s)' % (sv.get('proxy'), took, sv['timing']))
 
     sv2, P, prof = steady.load(take, cache)

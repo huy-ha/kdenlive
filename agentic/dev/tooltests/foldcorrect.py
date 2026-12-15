@@ -20,6 +20,10 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
   white       item 42/43: the file's white is measured through the grade and headroom (never 1.0); unclipped camera values
               taken to within 3 % of it are reported; item 33: a technical highlights lift survives a recipe look's
               technical base
+  steady      item 20/21: 'already steady' for locked-off takes (shares as measured on C0089 / C0090 / C0080), a verdict
+              of what the crop buys at the asked budget, the rolling-shutter threshold scaled with the frame rate (the
+              same movement at 59.94p is fitted), and the self-check on the exporter's files by band-passed tremor
+              (synthetic shaken / steadied clips)
   gain        item 18/28: the exporter's exact per-frame gain: shaper tables against the grade's exact math at several
               hold exposures (mean < 0.8 ten-bit codes; the 8-LUT node mix is measured alongside); the clip pin is
               monotonic; a held take plans one gain track with two tables on the native engine
@@ -223,7 +227,51 @@ def t_white(a):
     check('white: a technical highlights lift stays under a recipe look; creative trims go', tb['highlights'] == 0.8 and tb['contrast'] == 1.0, str(tb))
 
 
-TESTS = {'white': t_white, 'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
+def t_steady(a):
+    import steady
+    lock = {'steady': 0.9444, 'mild': 0.0556, 'shaky': 0.0, 'heavy': 0.0}
+    bump = {'steady': 0.875, 'mild': 0.0, 'shaky': 0.125, 'heavy': 0.0}
+    walk = {'steady': 0.0, 'mild': 0.2432, 'shaky': 0.1622, 'heavy': 0.5946}
+    check('steady: a locked-off take is already steady (leave it)', steady.verdict_of(lock) == 'already steady' and steady.verdict_of(bump) == 'already steady')
+    check('steady: a hand-held walk is not', steady.verdict_of(walk) == 'too shaky')
+    gw = steady.gain_words(1.58, 1.46, 7.0)
+    check('steady: 1.58 -> 1.46 at 7 % is "no measurable gain"', gw['budgetVerdict'] == 'no measurable gain', str(gw))
+    check('steady: 0.234 -> 0.172 at 4 % is "a small gain"', steady.gain_words(0.234, 0.172, 4)['budgetVerdict'] == 'a small gain')
+    # rolling shutter: the same sideways shake filmed at 23.976 and 59.94 fps
+    for fps in (24000 / 1001.0, 60000 / 1001.0):
+        n = int(fps * 10)
+        t = np.arange(n) / fps
+        x = 0.004 * np.sin(2 * np.pi * 2.5 * t) + 0.002 * np.sin(2 * np.pi * 5.3 * t)
+        P = np.zeros((n, 3))
+        P[:, 0] = x
+        v = steady.velocity(x)
+        acc = np.diff(v, prepend=v[0])
+        skew = 0.5 * 0.6 * acc + np.random.default_rng(1).normal(0, 2e-6, n)
+        r = steady.readout(P, skew, None, fps)
+        check('steady: rolling shutter fitted at %.2f fps' % fps, r['used'] and abs(r['readout'] - 0.6) < 0.1, str(r))
+    # self-check on files: a textured picture shaken by 0.6 % of the width, and the same shaken by 0.1 %
+    import subprocess
+    rng = np.random.default_rng(2)
+    tex = (rng.random((240, 400)) * 255).astype(np.uint8)
+    from scipy.ndimage import gaussian_filter, shift as nshift
+    tex = gaussian_filter(tex.astype(float), 1.5)
+    fps = 24.0
+    paths = []
+    for amp in (0.006, 0.001):
+        frames = []
+        for i in range(96):
+            dx = amp * 400 * math.sin(2 * math.pi * 4 * i / fps)
+            fr = nshift(tex, (0, dx), order=1, mode='nearest')[20:200, 40:360]
+            frames.append(np.clip(fr, 0, 255).astype(np.uint8))
+        pth = os.path.join(a.out, 'shake_%g.mov' % amp)
+        rr = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', '320x180', '-r', '24', '-i', '-',
+                             '-c:v', 'libx264', '-qp', '10', '-pix_fmt', 'yuv420p', pth], input=b''.join(f.tobytes() for f in frames), capture_output=True)
+        paths.append(pth)
+    c = steady.self_check(paths[0], paths[1:], fps, 16 / 9.0, [0.1], [1.0])
+    check('steady: the self-check sees the smaller shake on the files', c['ok'] and c['after'][0] < 0.5 * c['before'], str(c))
+
+
+TESTS = {'steady': t_steady, 'white': t_white, 'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
 
 
 def main():
