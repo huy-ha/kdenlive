@@ -108,13 +108,50 @@ def rtmd_record(c, root):
         from . import probe
         series = probe.fix_iso_series(eh.clean_series(d.get('series') or {}))
         dur, fps = float(c['facts']['duration_s']), float(c['facts']['video']['fps'] or 0)
-        hold = eh.hold_track(series, d.get('packets') or 0, dur, fps) if fps > 0 and d.get('packets') else None
+        hold, hold_note = None, None
+        if fps > 0 and d.get('packets') and eh.hold_track(series, d['packets'], dur, fps) is not None:
+            # [exposuretrack] never the record alone: the picture says how the level moved between the record's
+            # rounded values; without the per-frame measurement there is no hold (and a note says why)
+            et = _import('exposuretrack')
+            pf = (c.get('analysis') or {}).get('perframe') or {}
+            pp = os.path.join(root, pf['path']) if pf.get('path') else None
+            if isinstance(et, Exception) or not pp or not os.path.exists(pp):
+                hold_note = 'not held: the frames were not measured'
+            else:
+                import numpy as np
+                z = np.load(pp)
+                hold, info = et.track(series, d['packets'], dur, fps, {k: z[k] for k in z.files})
+                hold_note = info.get('reason')
         g = [v for _, v in series.get('gain_db') or []]
         i = [v for _, v in series.get('iso') or []]
-        return {'changed': eh.changed_keys(series), 'hold': hold, 'gain': [min(g), max(g)] if g else None,
+        return {'changed': eh.changed_keys(series), 'hold': hold, 'hold_note': hold_note, 'gain': [min(g), max(g)] if g else None,
                 'iso': [min(i), max(i)] if i else None, 'iso_start': i[0] if i else None}
     except Exception:          # noqa: BLE001 - a damaged record must not stop the grade
         return None
+
+
+def perframe(c, root, ffmpeg, hw=True):
+    """Ingest stage e2: when the camera record of a take moves its exposure, measure every frame (exposuretrack.
+    measure_file, 96x54) into perframe/<clip>.npz. Returns {'path'} or {'skipped': why}."""
+    eh = _import('exposurehold')
+    et = _import('exposuretrack')
+    if isinstance(eh, Exception) or isinstance(et, Exception):
+        return {'skipped': 'exposure modules unavailable'}
+    r = (c.get('analysis') or {}).get('rtmd') or {}
+    p = os.path.join(root, r['path']) if r.get('path') else None
+    if not p or not os.path.exists(p):
+        return {'skipped': 'no camera record'}
+    from . import probe
+    d = json.load(open(p))
+    series = probe.fix_iso_series(eh.clean_series(d.get('series') or {}))
+    dur, fps = float(c['facts']['duration_s']), float(c['facts']['video']['fps'] or 0)
+    if not (fps > 0 and d.get('packets')) or eh.hold_track(series, d['packets'], dur, fps) is None:
+        return {'skipped': 'the camera exposure did not move'}
+    g = [v for _, v in series.get('gain_db') or [] if v is not None]
+    out = os.path.join(root, 'perframe', c['id'] + '.npz')
+    proc.check()
+    M = et.measure_file(ffmpeg, c['source']['path'], out, clip_code=et.clip_threshold(min(g) if g else None), hw=hw)
+    return {'path': os.path.relpath(out, root), 'frames': int(len(M['step']))}
 
 
 def write_cache_index(clips, root):

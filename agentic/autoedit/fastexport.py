@@ -96,6 +96,7 @@ from filterpath import fpath  # noqa: E402  (no artist-named folder inside a fil
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_QUALITY = R.HEVC_Q
 MAX_NODES = 8                       # the Metal kernel mixes at most 8 LUTs per frame
+GAIN_PIN = 0.5 * 261.5 * math.log10(2.0) / 1023.0   # [exactgain] half a stop of S-Log3 code under the sensor clip
 SESSIONS = threading.BoundedSemaphore(2)   # hardware encoder sessions at once (2 measured best, notebook E5b / E9)
 
 
@@ -528,11 +529,34 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     p._grade_spec = (copy.deepcopy(grade), look, look_strength, head, gid0)
     _, g, lk = R.effective_grade({gid0: copy.deepcopy(grade)}, {'clip': gid0}, look, look_strength, 2.4)
     p.look = lk
+    import exposurehold
+    hold_wb = None
     if wb is None and o.get('hold', True) is not False and isinstance(grade, dict):
         # the take's exposure hold / light change (grade.py, exposurehold.py): the per-frame grade track, like a white
         # balance track; an explicit wb track wins
-        import exposurehold
-        wb = exposurehold.grade_track(grade)
+        wb = hold_wb = exposurehold.grade_track(grade)
+    # [exactgain] an exposure hold alone (no light change, no white-balance track) on the native engine is an EXACT
+    # per-frame gain, not a mix of up to 8 LUTs half a stop apart (item 18): every frame's camera light is scaled by
+    # 2^e(t) above the camera black, and the grade is looked up in a table indexed by the log of that light (a shaper
+    # 'u', the same precision at every exposure) instead of the camera code; the grade's clip desaturation, which
+    # belongs to the camera code BEFORE the gain, is weighted per pixel between two such tables (desaturation off /
+    # full). Within 0.4-0.7 ten-bit codes (mean) of the grade's exact math at every point of a 3.7-stop hold, where the
+    # node mix was 0.4-1.2. The sensor clip is pinned: codes within half a stop of clip_code keep the reference light,
+    # so a burnt-out lamp stays at one white through the hold (item 28). The ffmpeg chain keeps the node mix.
+    hold = grade.get('exposure_hold') if isinstance(grade, dict) else None
+    lc = grade.get('light_change') if isinstance(grade, dict) else None
+    gain_mode = bool(hold_wb is not None and exposurehold.is_active(hold) and not (lc and lc.get('on', True) and lc.get('after'))
+                     and o.get('exact_gain', True) is not False and o.get('engine', 'auto') != 'ffmpeg')
+    p.gains = None
+    p.gain_shaper = None
+    node_wb = wb
+    if gain_mode:
+        hi = float(max(hold['range'])) if hold.get('range') else float(max(hold['e']))
+        eps = GAIN_EPS
+        p.gain_shaper = {'eps': eps, 'u0': round(math.log2(eps * 0.05), 6),
+                         'u1': round(math.log2(float(cs.slog3_to_linear(1.0)) * 2.0 ** max(hi, 0.0) + eps), 6)}
+        wb = None
+        p.gains = [round(float(exposurehold.e_at(hold, ss + n / float(fps))), 5) for n in range(p.frames + 2)]
     nodes = (wb or {}).get('nodes') or []
     if len(nodes) > MAX_NODES:
         raise ExportError('at most %d white-balance nodes' % MAX_NODES)
@@ -551,7 +575,9 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     # gets hqdn3d by iso only when the clip ends up on that engine
     damount = denoise_amount(o.get('denoise', 'off'))
     dn = ''
-    pre = look_mod.prefilter(lk, g, cw, ch) if lk is not None and hasattr(look_mod, 'prefilter') else ''   # [recipe]
+    # [recipe] the area-wise Highlights step sees the camera code; in gain mode it sees the code AFTER the per-frame
+    # gain (the kernels apply it first), so it follows the hold (item 38)
+    pre = look_mod.prefilter(lk, g, cw, ch) if lk is not None and hasattr(look_mod, 'prefilter') else ''
     # [export] the steady white balance (wbsteady.py, the grade's wb_track) exactly as render.py applies it: colorlevels
     # on the log code in front of the LUT, driven by sendcmd from the piece's start (the Metal kernels do not have this
     # stage yet: such a clip runs the ffmpeg chain, chosen below like every other reason)
@@ -633,6 +659,29 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
         reasons = []
     p.reasons = reasons
     p.engine = 'metal' if not reasons else 'ffmpeg'
+    if gain_mode and p.engine != 'metal':
+        # the ffmpeg chain has no per-frame gain: the node mix (exposurehold.to_nodes), and a recipe look's area-wise
+        # Highlights step replaced by its per-pixel form inside every node (the area-wise step on the camera code
+        # cannot follow the hold: item 38)
+        gain_mode, p.gains, p.gain_shaper, wb = False, None, None, node_wb
+        nodes = wb.get('nodes') or []
+        p.wb_nodes = max(1, len(nodes))
+        p.weights = _weights(wb, len(nodes), ss, fps, p.frames) if len(nodes) > 1 else None
+        p.node_grades = [dict(copy.deepcopy(grade), **n) for n in nodes] if len(nodes) > 1 else [dict(copy.deepcopy(grade), **(nodes[0] if nodes else {}))]
+        p.kind = look_kind(lk, p.wb_nodes) + ''.join(x for x in ('+steady' if steady else '',))
+    if exposurehold.is_active(hold) and len(p.node_grades) > 1 and pre and isinstance(lk, dict):
+        lk2 = per_pixel_highlights(lk)
+        if lk2 is not None:
+            gs = list(p._grade_spec)
+            gs[0] = dict(gs[0], look=lk2)
+            gs[1], gs[2] = None, None
+            p._grade_spec = tuple(gs)
+            p.node_grades = [dict(ng, look=lk2) for ng in p.node_grades]
+            p.look = lk = lk2
+            pre = ''
+            p.chain = R.picture_chain(dn, R.crop_filter(info['width'], info['height'], float(o.get('squeeze', 1.0)), cw / ch), cw, ch, bool(dn),
+                                      'LUTPLACEHOLDER', p.snippet, 0, head, steady=steady, pre=pre)
+            p.highlights_per_pixel = True
     if p.decode:
         p.kind += '+converted'
     if p.stab and p.engine != 'metal':
@@ -671,9 +720,63 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     return p
 
 
+def per_pixel_highlights(look):
+    """A recipe look with an area-wise Highlights step ('spatial.local_highlights') as the same look with Highlights
+    applied per pixel inside the LUT (recipe.develop without the spatial stage), or None when the look has no such step."""
+    lh = ((look or {}).get('spatial') or {}).get('local_highlights')
+    if not lh:
+        return None
+    lk = copy.deepcopy(look)
+    sp = dict(lk.get('spatial') or {})
+    sp.pop('local_highlights', None)
+    if sp:
+        lk['spatial'] = sp
+    else:
+        lk.pop('spatial', None)
+    lk['name'] = str(lk.get('name', 'look')) + ' (highlights per pixel)'
+    return lk
+
+
+GAIN_EPS = 2.0 ** -10     # [exactgain] shaper offset (scene linear): u = log2(light above black + eps)
+GAIN_LUT = 97             # its tables' size (65: 0.65-1.1 codes mean from the exact math; 97: 0.37-0.72)
+
+
+def shaper_codes(sh, black, size=GAIN_LUT):
+    """The camera codes whose light (above black) sits on the shaper grid (red fastest, as bake_lut)."""
+    grid = np.linspace(0.0, 1.0, size)
+    b, g, r = np.meshgrid(grid, grid, grid, indexing='ij')
+    u = np.stack([r.ravel(), g.ravel(), b.ravel()], 1)
+    lin = 2.0 ** (sh['u0'] + u * (sh['u1'] - sh['u0'])) - sh['eps']
+    return cs.linear_to_slog3(lin + np.asarray(black, float))
+
+
+def _bake_gain(p, work, cache):
+    """[exactgain] the two shaper tables (clip desaturation off / full) of the grade with its look."""
+    grade, look, strength, head, gid0 = p._grade_spec
+    _, g, lk = R.effective_grade({gid0: p.node_grades[0]}, {'clip': gid0}, look, strength, 2.4)
+    pg = cs.prepare_grade(g)
+    out = []
+    for k in (0, 1):
+        key = json.dumps([g, p.gain_shaper, k, GAIN_LUT, bool(head)], sort_keys=True, default=str)
+        path = os.path.join(work, 'luts', re.sub(r'[^A-Za-z0-9_.@-]', '_', '%s__gain%d__%s' % (
+            gid0, k, hashlib.sha1(key.encode()).hexdigest()[:10])) + '.cube')
+        if not (os.path.exists(path) and cs.cube_complete(path)):
+            with cs.fixed_clip_desat(float(k)):
+                table = R.headroom(cs.grade_transform(shaper_codes(p.gain_shaper, pg['black']), g), head)
+            tmp = '%s.%d.part' % (path, os.getpid())
+            cs.write_cube(tmp, table, GAIN_LUT, title='%s exact-gain table %d' % (gid0, k))
+            os.replace(tmp, path)
+        out.append(path)
+    p.gain_shaper = dict(p.gain_shaper, black=[float(x) for x in pg['black']], clip_code=float(pg['clip_code']),
+                         clip_soft=float(pg['clip_soft']), clip_desat=float(pg['clip_desat']))
+    return out
+
+
 def _bake(p, work, cache):
     grade, look, strength, head, gid0 = p._grade_spec
     os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
+    if getattr(p, 'gains', None):
+        return _bake_gain(p, work, cache)
     luts = []
     for k, ng in enumerate(p.node_grades):
         gid = gid0 if len(p.node_grades) == 1 else '%s_wb%d' % (gid0, k)
@@ -738,6 +841,12 @@ def metal_config(p, luts):
         cfg['luts'] = list(luts)
     cfg.update({'src': p.source, 'ss': p.ss, 't': p.t, 'quality': p.quality / 100.0, 'weights': p.weights, 'fps': float(p.fps),
                 'glow_scale': glow_scale(p, cfg)})
+    if getattr(p, 'gains', None):
+        # [exactgain] stops per output frame, the shaper and the clip pin (the grade's clip_code, half a stop below it)
+        cc = float(p.gain_shaper.get('clip_code', p.node_grades[0].get('clip_code', cs.DEFAULT_GRADE['clip_code'])))
+        cfg['gains'] = list(p.gains)
+        cfg['gain_pin'] = [round(cc - GAIN_PIN, 5), round(cc, 5)]
+        cfg['gain_shaper'] = dict(p.gain_shaper)
     if getattr(p, 'stab', None):
         cfg['stab'] = {'first': p.stab['first'], 'frames': p.stab['frames']}
     if getattr(p, 'decode', None):
@@ -1094,10 +1203,12 @@ def segments(p):
 
 def _seg_key(p, base, a, b):
     tool_dir = os.path.dirname(p.tool)
-    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't', 'stab')}
+    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't', 'stab', 'gains')}
     rec = {'tool': _file_sha(p.tool), 'kernels': _file_sha(os.path.join(tool_dir, 'Kernels.metal')),
            'luts': [_file_sha(x) for x in base['luts']], 'cfg': fixed, 'range': [a, b],
            'weights': base['weights'][a:b] if base.get('weights') else None, 'v': 1}
+    if base.get('gains'):
+        rec['gains'] = base['gains'][a:b]
     if base.get('stab'):     # [steadyrender] only this segment's frames of the track: a changed passage re-renders alone
         st = base['stab']
         rec['stab'] = st['frames'][a - st['first']:b - st['first']]
@@ -1290,7 +1401,8 @@ SIZE_PROBE_PIECES, SIZE_PROBE_FRAMES = 3, 24     # the quick probe behind every 
 
 
 def _size_key(p, base):
-    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't')}
+    fixed = {k: v for k, v in base.items() if k not in ('src', 'out', 'seg', 'weights', 'luts', 'ss', 't', 'gains')}
+    fixed['gains'] = hashlib.sha1(json.dumps(base.get('gains')).encode()).hexdigest() if base.get('gains') else None
     st = os.stat(p.source)
     rec = {'src': [os.path.realpath(p.source), st.st_size, int(st.st_mtime)], 'luts': [_file_sha(x) for x in base['luts']],
            'cfg': fixed, 'weights': hashlib.sha1(json.dumps(base.get('weights')).encode()).hexdigest(), 'ss': p.ss, 't': p.t}

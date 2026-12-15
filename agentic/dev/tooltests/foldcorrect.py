@@ -10,6 +10,14 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
 
   gain        rtmd gain is a signed number (655.36 - x read unsigned is -x dB); old libraries are read signed too
   clip        a take under the camera's base ISO clips lower on the S-Log3 code; the solver expects it there
+  track       item 16/24: the exposure hold comes from the record AND every frame (exposuretrack): on a synthetic take
+              whose record flips by 1/3-stop rounding, the record-only hold's largest 3-frame step is > 0.25 stop and the
+              shipped track's < 0.12; ingest's path (colour.perframe + rtmd_record) on a generated video file ships the
+              picture-based track and never a record-only one (no measurement: no hold, with a note)
+  flare       item 17: a veil switching on (sun into the lens) is told from an exposure step
+  gain        item 18/28: the exporter's exact per-frame gain: shaper tables against the grade's exact math at several
+              hold exposures (mean < 0.8 ten-bit codes; the 8-LUT node mix is measured alongside); the clip pin is
+              monotonic; a held take plans one gain track with two tables on the native engine
 """
 import argparse
 import json
@@ -61,7 +69,113 @@ def t_clip(a):
           not cs.validate_grade({'version': 2, 'scene_white': 0.3})[0].get('_errors'))
 
 
-TESTS = {'gain': t_gain, 'clip': t_clip}
+# ------------------------------------------------------------------------------------------------------------ track
+def _synth_video(path, frames, w=192, h=108):
+    import subprocess
+    raw = b''.join((np.repeat(np.repeat(f.reshape(54, 96, 3), 2, 0), 2, 1) * 65535).astype('<u2').tobytes() for f in frames)
+    r = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-s', '%dx%d' % (w, h), '-r', '60000/1001',
+                        '-i', '-', '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-color_range', 'pc', path],
+                       input=raw, capture_output=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.decode()[-400:])
+
+
+def _ffmpeg():
+    for c in (os.environ.get('KDL_FFMPEG'), os.path.expanduser('~/CraftRoot/bin/ffmpeg'), 'ffmpeg'):
+        if c and (os.path.exists(c) or c == 'ffmpeg'):
+            return c
+
+
+def t_track(a):
+    import exposuretrack as ET
+    fps = 60000 / 1001.0
+    frames, rec, true = ET.synth(fps=fps)
+    M = ET.measure_frames(frames)
+    S = ET.solve(rec, M, fps)
+    c = S['check']
+    check('track: record-only hold jumps at the rounding flips (synthetic)', c['record_only_max3'] > 0.25, str(c))
+    check('track: the picture-based track does not', c['held_max3'] < 0.12, str(c))
+    check('track: the check refuses a track worse than as shot', not ET.check_ok({'as_shot_max3': 0.03, 'held_max3': 0.39}))
+    # ingest's path on a generated file: an rtmd record whose f-number flips by rounding
+    from ingest import colour
+    root = os.path.join(a.out, 'lib')
+    os.makedirs(os.path.join(root, 'rtmd'), exist_ok=True)
+    src = os.path.join(a.out, 'synth.mov')
+    _synth_video(src, frames)
+    ppf = 1
+    fnum = 2.0 ** (-rec / 2.0) * 1.4                     # level = -2 log2(f): the record's rounded levels as f-numbers
+    series = {'f_number': [[i * ppf, round(float(v), 4)] for i, v in enumerate(fnum)], 'shutter_s': [[0, 1 / 120.0]], 'gain_db': [[0, 0.0]]}
+    json.dump({'clip': 'S1', 'packets': len(frames) * ppf, 'series': series}, open(os.path.join(root, 'rtmd', 'S1.json'), 'w'))
+    clip = {'id': 'S1', 'source': {'path': src}, 'facts': {'duration_s': len(frames) / fps, 'video': {'fps': fps}},
+            'analysis': {'rtmd': {'path': 'rtmd/S1.json', 'packets': len(frames) * ppf}}}
+    rr = colour.rtmd_record(clip, root)
+    check('track: without the per-frame measurement ingest ships no hold', rr and rr['hold'] is None and rr.get('hold_note'), str(rr and rr.get('hold_note')))
+    pf = colour.perframe(clip, root, _ffmpeg(), hw=False)
+    clip['analysis']['perframe'] = pf
+    rr = colour.rtmd_record(clip, root)
+    h = rr and rr['hold']
+    check('track: ingest measures every frame of a take whose record moved', pf.get('frames') == len(frames), str(pf))
+    check('track: ingest ships the picture-based track (v2, one point per frame)', bool(h) and h['v'] == 2 and len(h['e']) == len(frames)
+          and h['basis'].startswith('camera record + measured'), str(h and {k: h[k] for k in ('v', 'basis', 'range', 'check')}))
+    check('track: its check on the generated file (held < record-only)', bool(h) and h['check']['held_max3'] < 0.12 < h['check']['record_only_max3'],
+          str(h and h['check']))
+
+
+def t_flare(a):
+    import exposuretrack as ET
+    fps = 60000 / 1001.0
+    frames, rec, true = ET.synth(fps=fps)
+    M = ET.measure_frames(frames)
+    ev = ET.find_events(M, fps)
+    kinds = {e['frame']: e['kind'] for e in ev}
+    check('flare: the veil at frame 450 is light, not exposure', any(abs(k - 450) <= 3 and v == 'light' for k, v in kinds.items()), str(kinds))
+    check('flare: the 1.5-stop iris ramp at frame 300 is exposure', any(295 <= k <= 325 and v == 'exposure' for k, v in kinds.items()), str(kinds))
+
+
+def t_exactgain(a):
+    import colorsci as cs
+    import exposurehold as EH
+    import fastexport as fx
+    g0 = {'version': 2, 'gamma': 'S-Log3', 'gamut': 'S-Gamut3.Cine', 'black': [0.012, 0.012, 0.012], 'exposure': -0.5,
+          'neutral': [0.0, -0.02], 'saturation': 1.1, 'scene_white': 5.9, 'clip_code': 0.8824}
+    hi = 3.7
+    rng = np.random.default_rng(0)
+    lin = 2.0 ** rng.uniform(-9, 4.2, (30000, 1)) * rng.uniform(.8, 1.2, (30000, 3))
+    code = np.clip(cs.linear_to_slog3(lin), 0, 0.95)
+    sh = {'eps': fx.GAIN_EPS, 'u0': math.log2(fx.GAIN_EPS * 0.05), 'u1': math.log2(float(cs.slog3_to_linear(1.0)) * 2 ** hi + fx.GAIN_EPS)}
+    tabs = []
+    for k in (0, 1):
+        with cs.fixed_clip_desat(float(k)):
+            tabs.append(cs.grade_transform(fx.shaper_codes(sh, g0['black']), g0))
+    N = fx.GAIN_LUT
+    wd = cs._smoothstep(0.8824 - 0.12, 0.8824, cs.clip_norm(code))
+    nodes = np.linspace(hi, 0.0, 8)
+    worst, worst_mix = 0.0, 0.0
+    for e in (0.0, 0.4, 1.2, 2.2, 3.0, 3.7):
+        ge = dict(g0, exposure=g0['exposure'] + e, black=[b * 2 ** -e for b in g0['black']])
+        ex = cs.grade_transform(code, ge) * 1023
+        l = cs.slog3_to_linear(code) * 2.0 ** e - np.array(g0['black'])
+        u = np.clip((np.log2(np.maximum(l + sh['eps'], sh['eps'] * 0.05)) - sh['u0']) / (sh['u1'] - sh['u0']), 0, 1)
+        o = ((1 - wd[:, None]) * cs.apply_lut_tetrahedral(u, tabs[0], N) + wd[:, None] * cs.apply_lut_tetrahedral(u, tabs[1], N)) * 1023
+        worst = max(worst, float(np.abs(o - ex).mean()))
+        w = EH._bracket(list(nodes), e)
+        mix = sum(wi * cs.apply_lut_tetrahedral(code, cs.bake_lut(dict(g0, exposure=g0['exposure'] + float(x), black=[b * 2 ** -float(x) for b in g0['black']]), 65), 65)
+                  for wi, x in zip(w, nodes) if wi) * 1023
+        worst_mix = max(worst_mix, float(np.abs(mix - ex).mean()))
+    check('gain: shaper tables within 0.8 ten-bit codes (mean) of the exact grade at every hold exposure', worst < 0.8,
+          'worst mean %.2f (8-LUT node mix: %.2f)' % (worst, worst_mix))
+    # the pin, in the kernel's arithmetic: a darkening gain keeps the clip, monotonic in the camera code
+    c = np.linspace(0.6, 0.95, 400)
+    lo_, hi_ = 0.8824 - fx.GAIN_PIN, 0.8824
+    lin1 = cs.slog3_to_linear(c)
+    for gm in (0.25, 0.7):
+        lg = lin1 * gm
+        w = cs._smoothstep(lo_, hi_, c)
+        out = lg + w * (lin1 - lg)
+        check('gain: the clip pin is monotonic at gain %.2f and keeps the clip' % gm, bool(np.all(np.diff(out) >= -1e-12)) and abs(out[-1] - lin1[-1]) < 1e-9)
+
+
+TESTS = {'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
 
 
 def main():

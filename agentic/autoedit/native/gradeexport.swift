@@ -35,6 +35,11 @@ struct Params {
     var kEps: Float = 0
     var klum: (Float, Float, Float) = (0, 0, 0)
     var ku: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    var gmul: Float = 1, gpin0: Float = 2, gpin1: Float = 3
+    var gainOn: UInt32 = 0
+    var gblack: (Float, Float, Float) = (0, 0, 0)
+    var gu0: Float = 0, gu1: Float = 1, geps: Float = 0.001
+    var gcc: Float = 2, gsoft: Float = 0.1, gdesat: Float = 0
 }
 struct DownP { var sw: UInt32, sh: UInt32, dw: UInt32, dh: UInt32, planes: UInt32; var rx: Float, ry: Float }
 struct WarpP { var W: UInt32, H: UInt32; var cx: Float, cy: Float, ca: Float, sa: Float, k: Float, rs: Float; var plane: UInt32 }
@@ -93,6 +98,8 @@ let src = cfg["src"] as! String, outPath = cfg["out"] as! String
 let ss = (cfg["ss"] as? Double) ?? 0, dur = (cfg["t"] as? Double) ?? -1
 let lutPaths = cfg["luts"] as! [String]
 let weights = cfg["weights"] as? [[Double]]          // per output frame (sendcmd rule applied by the caller) or nil
+let gains = cfg["gains"] as? [Double]                // [exactgain] stops per output frame (same indexing) or nil
+let gainPin = cfg["gain_pin"] as? [Double]
 let quality = (cfg["quality"] as? Double) ?? 0.82
 let glowC = cfg["glow"] as? [String: Any], grainC = cfg["grain"] as? [String: Any]
 let limC = cfg["lim"] as? [Double], kneeC = cfg["knee"] as? [Double]
@@ -362,6 +369,15 @@ func tex(_ pb: CVPixelBuffer, _ plane: Int, _ fmt: MTLPixelFormat) -> (MTLTextur
 // ---------------------------------------------------------------- per-run parameters
 var P = Params()
 P.W = UInt32(W); P.H = UInt32(H); P.S = UInt32(S); P.nlut = UInt32(lutPaths.count)
+if gains != nil {
+    // [exactgain] luts[0] / luts[1]: tables over the shaper u (clip desaturation 0 / full), mixed per pixel
+    guard let sh = cfg["gain_shaper"] as? [String: Any], lutPaths.count == 2 else { die("gains need gain_shaper and two tables") }
+    P.gainOn = 1
+    if let gp = gainPin, gp.count == 2 { P.gpin0 = Float(gp[0]); P.gpin1 = Float(gp[1]) }
+    if let gb = sh["black"] as? [Double], gb.count == 3 { P.gblack = (Float(gb[0]), Float(gb[1]), Float(gb[2])) }
+    P.gu0 = Float(sh["u0"] as! Double); P.gu1 = Float(sh["u1"] as! Double); P.geps = Float(sh["eps"] as! Double)
+    P.gcc = Float(sh["clip_code"] as! Double); P.gsoft = Float(sh["clip_soft"] as! Double); P.gdesat = Float(sh["clip_desat"] as! Double)
+}
 do {   // chroma taps
     let de: [Double] = [2.75, 1.75, 0.75, 0.25, 1.25, 2.25].map { lanczos3($0) }; let se = de.reduce(0, +)
     let e = de.map { Float($0 / se) }; P.ec = (e[0], e[1], e[2], e[3], e[4], e[5])
@@ -639,6 +655,10 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
         let rel = tsec - ss
         let n = min(max(Int(floor((rel + 0.004) * fps + 1e-9)), 0), ws.count - 1)
         setW(&P, ws[n])
+    }
+    if let gs = gains {     // [exactgain] the same frame index as the weights
+        let n = min(max(Int(floor((tsec - ss + 0.004) * fps + 1e-9)), 0), gs.count - 1)
+        P.gmul = Float(pow(2.0, gs[n]))
     }
     P.frame = UInt32(max(Int((tsec - ss) * fps + 0.5), 0))
     var outPB: CVPixelBuffer?

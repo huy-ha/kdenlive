@@ -428,6 +428,16 @@ class Ingest:
             if r:
                 c['analysis']['rtmd'] = r
                 self.done(c, 'rtmd')
+        # [exposuretrack] where the camera's exposure moved, every frame is measured once (96x54): the hold is built
+        # from the record AND the picture (a hold from the record alone puts a jump at every 1/3-stop rounding flip)
+        rr = (c['analysis'].get('rtmd') or {})
+        if rr.get('path') and not self.is_done(c, 'perframe'):
+            def pf():
+                return colour.perframe(c, self.root, self.ffmpeg, hw=not self.a.no_hw)
+            r2 = self.unit('perframe', c, pf)
+            if r2 is not None:
+                c['analysis']['perframe'] = r2
+                self.done(c, 'perframe')
 
     # ------------------------------------------------------------------------------------------------ library-level
     def live(self):

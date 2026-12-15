@@ -146,10 +146,11 @@ def e_at(track, t):
     return v if np.ndim(t) else float(v)
 
 
-def to_nodes(track, exposure=0.0, flare=0.0, extra=None, spacing=NODE_SPACING, max_nodes=MAX_NODES):
+def to_nodes(track, exposure=0.0, flare=0.0, extra=None, spacing=NODE_SPACING, max_nodes=MAX_NODES, black=None):
     """The exporter's per-frame grade track for a hold: {'nodes': [{'exposure': .., 'flare': ..}], 'times', 'pos'}.
     exposure: the grade's own exposure (the nodes carry exposure + e); flare: the grade's flare, which sits in front of
-    the exposure, so each node scales it by 2^-e to keep the same veil on screen. extra: overrides for every node."""
+    the exposure, so each node scales it by 2^-e to keep the same veil on screen (black, the per-channel veil, alike).
+    extra: overrides for every node."""
     lo, hi = track['range'] if track.get('range') else (min(track['e']), max(track['e']))
     k = int(min(max_nodes, max(2, math.ceil((hi - lo) / spacing - 1e-9) + 1)))
     xs = np.linspace(hi, lo, k) if hi > lo else np.array([hi, hi])
@@ -159,6 +160,11 @@ def to_nodes(track, exposure=0.0, flare=0.0, extra=None, spacing=NODE_SPACING, m
         n['exposure'] = round(float(exposure) + float(x), 4)
         if flare:
             n['flare'] = round(float(flare) * 2.0 ** -float(x), 6)
+        if black is not None and any(float(b) for b in black):
+            # 'black' is the veil measured in the take's darkest pixels (grade.py), light through the lens: the iris
+            # that the hold undoes scaled it too. Unscaled, a 3-stop hold over-subtracts it 8x in the darkened part
+            # (C0049: the held picture still fell 1.2 stops on the exporter's output)
+            n['black'] = [round(float(b) * 2.0 ** -float(x), 6) for b in black]
         nodes.append(n)
     t = np.asarray(track['t'], float)
     e = np.asarray(track['e'], float)
@@ -187,6 +193,13 @@ def _xs(lo, hi, k):
     return [hi] if k == 1 else [float(v) for v in np.linspace(hi, lo, k)]
 
 
+def _black(grade):
+    b = grade.get('black')
+    if b is None:
+        return None
+    return list(b) if isinstance(b, (list, tuple)) else [b] * 3
+
+
 def grade_track(grade, spacing=NODE_SPACING, max_nodes=MAX_NODES):
     """The exporter's per-frame grade track for a grade that carries an exposure hold and / or a light change (a take
     that moves into another light: grade['light_change'] = {'fade': [t0, t1], 'after': {grade overrides}}). None when
@@ -197,7 +210,7 @@ def grade_track(grade, spacing=NODE_SPACING, max_nodes=MAX_NODES):
     lc = lc if lc and lc.get('on', True) and lc.get('after') else None
     e0, f0 = float(grade.get('exposure', 0.0) or 0.0), float(grade.get('flare', 0.0) or 0.0)
     if not lc:
-        return to_nodes(hold, e0, f0, spacing=spacing, max_nodes=max_nodes) if hold else None
+        return to_nodes(hold, e0, f0, spacing=spacing, max_nodes=max_nodes, black=_black(grade)) if hold else None
     ta, tb = (float(v) for v in lc['fade'])
     end = max(hold['t'][-1] if hold else 0.0, tb + 1.0)
     ts = set([0.0, ta, tb, end] + [float(v) for v in np.arange(ta, tb, 0.25)])
@@ -218,10 +231,13 @@ def grade_track(grade, spacing=NODE_SPACING, max_nodes=MAX_NODES):
     after = dict(lc['after'])
     ea0, fa0 = float(after.get('exposure', e0)), float(after.get('flare', 0.0) or 0.0)
     nodes = []
+    b0 = _black(grade)
     for x in xa:
         n = {'exposure': round(e0 + x, 4)}
         if f0:
             n['flare'] = round(f0 * 2.0 ** -x, 6)
+        if b0 and any(float(v) for v in b0):
+            n['black'] = [round(float(v) * 2.0 ** -x, 6) for v in b0]
         nodes.append(n)
     for x in xb:
         n = dict(after)

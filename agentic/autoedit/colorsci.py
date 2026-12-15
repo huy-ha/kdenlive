@@ -102,6 +102,8 @@ import os
 import sys
 import warnings
 
+import threading
+
 import numpy as np
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -780,6 +782,25 @@ def describe_grade(grade):
 # the transform
 
 
+_DESAT_OVERRIDE = threading.local()
+
+
+class fixed_clip_desat:
+    """with fixed_clip_desat(w): camera_to_working uses the weight clip_desat * w for every pixel (this thread only)
+    instead of the smoothstep on the code; for tables whose input is not the camera code (fastexport's exact gain)."""
+    def __init__(self, w):
+        self.w = w
+
+    def __enter__(self):
+        self.prev = getattr(_DESAT_OVERRIDE, 'w', None)
+        _DESAT_OVERRIDE.w = self.w
+        return self
+
+    def __exit__(self, *a):
+        _DESAT_OVERRIDE.w = self.prev
+        return False
+
+
 def camera_to_working(code, gamut='S-Gamut3', black=(0.0, 0.0, 0.0), flare=0.0, grade=None, prepared=False):
     """Layer A: camera code values (..., 3) in 0..1 -> scene-linear working-space RGB. With `grade`, also the neutral
     flare offset and the highlight desaturation near sensor clip (which needs the grade's white balance neutral)."""
@@ -792,7 +813,13 @@ def camera_to_working(code, gamut='S-Gamut3', black=(0.0, 0.0, 0.0), flare=0.0, 
     if grade is not None:
         g = _prep(grade, prepared)
         if g['clip_desat'] > 0.0:
-            w = g['clip_desat'] * _smoothstep(g['clip_code'] - g['clip_soft'], g['clip_code'], clip_norm(code))
+            fw = getattr(_DESAT_OVERRIDE, 'w', None)
+            if fw is not None:
+                # [exactgain] a table baked for the exporter's per-frame gain: the desaturation weight comes from the
+                # camera code BEFORE the gain (computed per pixel on the GPU), so the table is baked at a fixed weight
+                w = np.full(np.shape(code)[:-1], g['clip_desat'] * float(fw))
+            else:
+                w = g['clip_desat'] * _smoothstep(g['clip_code'] - g['clip_soft'], g['clip_code'], clip_norm(code))
             n = g.n_wb
             # brightness of the neutral target: luminance, but at least CLIP_TARGET_MIN x the largest channel, so that a
             # saturated blue (luminance near zero) is not blended towards black (keeps the ramp monotonic)

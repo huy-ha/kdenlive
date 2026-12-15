@@ -31,7 +31,50 @@ struct Params {
     float kEps;          // guided filter eps
     float klum[3];       // colorchannelmixer row (luminance of S-Log3 code)
     float ku[16];        // bicubic 4x upsampling taps, phase-major (4 phases x 4 taps, offsets -2..+1)
+    float gmul;          // [exactgain] scene-linear gain of this frame (exposure hold), applied to the camera light
+    float gpin0, gpin1;  // codes whose largest channel is above gpin1 keep their light (sensor clip), ramp from gpin0
+    uint  gainOn;        // 1: exact gain mode: luts[0] / luts[1] are indexed by the shaper u, not by the camera code
+    float gblack[3];     // the grade's per-channel camera black (scene linear): the gain scales the light above it
+    float gu0, gu1, geps;            // shaper: u = (log2(max(lin + geps, 0.05 geps)) - gu0) / (gu1 - gu0)
+    float gcc, gsoft, gdesat;        // the grade's clip desaturation, weighted per pixel from the camera code
 };
+
+// [exactgain] the exposure hold as an exact per-frame gain on the S-Log3 camera code (16-bit units), in front of the
+// LUT and of the Kelvin highlights stage: code -> scene linear -> x gmul -> code (Sony's S-Log3 formulas, as
+// colorsci.slog3_to_linear / linear_to_slog3); the sensor clip is pinned (smoothstep gpin0..gpin1 on the largest channel)
+static inline float3 slogLin(float3 c) {
+    float3 x = c * 1023.0f;
+    return select((x - 95.0f) * 0.01125f / (171.2102946929f - 95.0f), pow(10.0f, (x - 420.0f) / 261.5f) * 0.19f - 0.01f,
+                  x >= 171.2102946929f);
+}
+static inline float3 linSlog(float3 lin) {
+    float3 hi = (420.0f + log10(max(lin + 0.01f, 1e-12f) / 0.19f) * 261.5f) / 1023.0f;
+    float3 lo = (lin * (171.2102946929f - 95.0f) / 0.01125f + 95.0f) / 1023.0f;
+    return select(lo, hi, lin >= 0.01125f);
+}
+// the gained camera code (16-bit units, not clamped above: the shaper takes light beyond the camera's range)
+static inline float3 applyGain(float3 rgb, constant Params &p) {
+    if (p.gainOn == 0u) return rgb;
+    float3 c = rgb * (1.0f / 65535.0f);
+    float3 lin = slogLin(c);
+    // the whole light is scaled: the grade's black is the lens veil measured on the take (grade.py), which the iris
+    // scales with everything else (exposurehold.to_nodes scales black and flare by 2^-e for the same reason)
+    float3 lg = lin * p.gmul;
+    // only where the hold darkens (a burnt-out lamp would grey): brightening keeps it at least as white, and pinning
+    // there would put the clip under its brightened surroundings
+    float w = p.gmul < 1.0f ? smoothstep(p.gpin0, p.gpin1, max(c.x, max(c.y, c.z))) : 0.0f;
+    return max(linSlog(mix(lg, lin, w)) * 65535.0f, 0.0f);
+}
+static inline float3 shaperU(float3 code, constant Params &p) {
+    float3 blk = float3(p.gblack[0], p.gblack[1], p.gblack[2]);
+    float3 lin = slogLin(code) - blk;
+    return clamp((log2(max(lin + p.geps, 0.05f * p.geps)) - p.gu0) / (p.gu1 - p.gu0), 0.0f, 1.0f);
+}
+static inline float desatW(float3 c, constant Params &p) {    // colorsci clip_norm (p = 24) and its smoothstep
+    float3 m = pow(max(c, 0.0f), 24.0f);
+    float n = pow((m.x + m.y + m.z) / 3.0f, 1.0f / 24.0f);
+    return p.gdesat * smoothstep(p.gcc - p.gsoft, p.gcc, n);
+}
 
 static inline float3 tetra(device const float4 *lut, uint S, float3 rgb) {
     float3 s = clamp(rgb, 0.0f, 1.0f) * float(S - 1);
@@ -119,7 +162,7 @@ kernel void k_klum(texture2d<ushort, access::read> yT [[texture(0)]], texture2d<
     float s = 0;
     for (uint j = 0; j < 4; j++)
         for (uint i = 0; i < 4; i++) {
-            float3 c = decodeRGB(yT, cT, p, uint2(gid.x * 4 + i, gid.y * 4 + j));
+            float3 c = applyGain(decodeRGB(yT, cT, p, uint2(gid.x * 4 + i, gid.y * 4 + j)), p);
             s += clamp(rint(p.klum[0] * c.x) + rint(p.klum[1] * c.y) + rint(p.klum[2] * c.z), 0.0f, 65535.0f);
         }
     // swscale 'area' 4x: a 4x4 box, but its fixed-point path rounds like floor(mean * 1.000008 + 1.375) (fit: 82 % exact, mean 0)
@@ -183,7 +226,9 @@ kernel void k_main(texture2d<ushort, access::read> yT [[texture(0)]],
                    device const float *ktab [[buffer(5)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= p.W || gid.y >= p.H) return;
-    float3 rgb = decodeRGB(yT, cT, p, gid);
+    float3 cam0 = decodeRGB(yT, cT, p, gid);
+    float3 cam = cam0 * (1.0f / 65535.0f);     // the camera code before the gain (clip desaturation)
+    float3 rgb = applyGain(cam0, p);
     if (p.kOn) {   // Kelvin highlights: grainmerge of the offset table at the guided luminance (A + B - 32768)
         float off = ktab[uint(kUp(kg, p, gid))];
         rgb = clamp(rgb + off - 32768.0f, 0.0f, 65535.0f);
@@ -191,8 +236,14 @@ kernel void k_main(texture2d<ushort, access::read> yT [[texture(0)]],
     rgb *= (1.0f / 65535.0f);
     float3 o = 0;
     uint n3 = p.S * p.S * p.S;
+    if (p.gainOn != 0u) {
+        float3 u = shaperU(rgb, p);
+        float wd = desatW(cam, p);
+        o = (1.0f - wd) * tetra(luts, p.S, u) + (wd != 0.0f ? wd * tetra(luts + n3, p.S, u) : float3(0.0f));
+    } else {
     for (uint l = 0; l < p.nlut; l++) {
         if (p.w[l] != 0.0f) o += p.w[l] * tetra(luts + l * n3, p.S, rgb);
+    }
     }
     float3 a = clamp(floor(o * 65535.0f), 0.0f, 65535.0f);
     uint idx = gid.y * p.W + gid.x;
