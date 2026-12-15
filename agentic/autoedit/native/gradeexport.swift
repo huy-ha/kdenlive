@@ -87,6 +87,8 @@ func loadCube(_ path: String) -> (Int, [SIMD4<Float>]) {
 // ---------------------------------------------------------------- config
 let args = CommandLine.arguments
 if args.count < 2 { die("usage: gradeexport config.json") }
+// [slowmo] what this build can do, for fastexport.py (a config key the binary does not know would be ignored silently)
+if args[1] == "--caps" { print("{\"caps\": [\"out_fps\"]}"); exit(0) }
 guard let cdata = FileManager.default.contents(atPath: args[1]),
       let cfg = try? JSONSerialization.jsonObject(with: cdata) as? [String: Any] else { die("bad config") }
 let src = cfg["src"] as! String, outPath = cfg["out"] as! String
@@ -155,6 +157,19 @@ let W = Int(sz.width), H = Int(sz.height)
 // frame rate: from the config (fastexport.py passes the stream's exact rate), else the track's nominal rate. Frame
 // numbers (grain seed, white-balance weights) are counted at this rate from ss.
 let fps: Double = (cfg["fps"] as? Double) ?? Double(vtrack.nominalFrameRate > 0 ? vtrack.nominalFrameRate : 24000.0 / 1001.0)
+// [slowmo] "out_fps": [num, den] plays the frames at another rate (slow motion: every source frame kept, none blended or
+// dropped; frame n of the output is shown at n x den / num s). The encoder is told the rate it really plays at (its
+// rate control and expected frame rate), the files get that timescale. Without it the output keeps the source's times.
+let outRate: [Int]? = (cfg["out_fps"] as? [Int]).flatMap { $0.count == 2 && $0[0] > 0 && $0[1] > 0 ? $0 : nil }
+let retime = outRate != nil
+let outFps: Double = retime ? Double(outRate![0]) / Double(outRate![1]) : fps
+let tsOut: CMTimeScale = retime ? CMTimeScale(outRate![0]) : ts
+var nRetimed: Int64 = 0
+func outPts(_ srcPts: CMTime) -> CMTime {
+    if !retime { return srcPts }
+    defer { nRetimed += 1 }
+    return CMTime(value: CMTimeValue(nRetimed) * CMTimeValue(outRate![1]), timescale: tsOut)
+}
 func progress(_ n: Int) { FileHandle.standardOutput.write("{\"progress\": \(n)}\n".data(using: .utf8)!) }
 
 // ---------------------------------------------------------------- writer(s)
@@ -168,7 +183,7 @@ var compProps: [String: Any] = [AVVideoQualityKey: quality,
     AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
     AVVideoAllowFrameReorderingKey: false,
     AVVideoMaxKeyFrameIntervalKey: (cfg["gop"] as? Int) ?? 12,   // ffmpeg's default gop_size
-    AVVideoExpectedSourceFrameRateKey: Int(fps.rounded())]
+    AVVideoExpectedSourceFrameRateKey: Int(outFps.rounded())]
 for (k, v) in (cfg["vt_props"] as? [String: Any]) ?? [:] { compProps[k] = v }   // experiments
 var W2 = 0, H2 = 0
 var comp2: [String: Any] = [:]
@@ -177,7 +192,7 @@ if let o = out2C {
     if W2 % 2 != 0 || H2 % 2 != 0 { die("out2 size must be even") }
     comp2 = [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
         AVVideoAllowFrameReorderingKey: false, AVVideoMaxKeyFrameIntervalKey: (cfg["gop"] as? Int) ?? 12,
-        AVVideoExpectedSourceFrameRateKey: Int(fps.rounded())]
+        AVVideoExpectedSourceFrameRateKey: Int(outFps.rounded())]
     if let br = o["bitrate"] as? Int { comp2[AVVideoAverageBitRateKey] = br } else { comp2[AVVideoQualityKey] = (o["quality"] as? Double) ?? quality }
     for (k, v) in (o["vt_props"] as? [String: Any]) ?? ((cfg["vt_props"] as? [String: Any]) ?? [:]) { comp2[k] = v }
 } else if !primary && (cfg["ladder"] as? [[String: Any]]) == nil { die("primary false needs out2 or a ladder") }
@@ -199,14 +214,14 @@ final class Sink {
     init(_ path: String, _ ww: Int, _ hh: Int, _ props: [String: Any], hardware: Bool = false) {
         let u = URL(fileURLWithPath: path); try? FileManager.default.removeItem(at: u)
         w = try! AVAssetWriter(outputURL: u, fileType: .mov)
-        w.movieTimeScale = ts
+        w.movieTimeScale = tsOut
         var os: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: ww,
             AVVideoHeightKey: hh, AVVideoColorPropertiesKey: colour709, AVVideoCompressionPropertiesKey: props]
         // [sizecard] a ladder's encoders must be the hardware one: a software fallback measures another encoder (and is
         // many times slower); when the hardware has no session left the writer fails and the caller measures fewer at once
         if hardware { os[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true] }
         i = AVAssetWriterInput(mediaType: .video, outputSettings: os)
-        i.expectsMediaDataInRealTime = false; i.mediaTimeScale = ts
+        i.expectsMediaDataInRealTime = false; i.mediaTimeScale = tsOut
         a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: nil)
         w.add(i)
         if !w.startWriting() { die("writer: \(String(describing: w.error))") }
@@ -246,7 +261,7 @@ func closePart() {
 // restarted the encoder and cost ~1 s per file, notebook X5) with a forced keyframe at the first frame of each part;
 // its compressed frames are passed through (no re-encode) to one AVAssetWriter per part. The session gets exactly the
 // compression properties the AVAssetWriter path gives VideoToolbox (the AV keys are VT property names).
-let frameDur = CMTime(value: CMTimeValue((Double(ts) / fps).rounded()), timescale: ts)
+let frameDur = retime ? CMTime(value: CMTimeValue(outRate![1]), timescale: tsOut) : CMTime(value: CMTimeValue((Double(ts) / fps).rounded()), timescale: ts)
 final class PartEncoder {
     var session: VTCompressionSession!
     let paths: [String]
@@ -292,9 +307,9 @@ final class PartEncoder {
             close()
             let u = URL(fileURLWithPath: paths[part]); try? FileManager.default.removeItem(at: u)
             let w = try! AVAssetWriter(outputURL: u, fileType: .mov)
-            w.movieTimeScale = ts      // exact file durations: the concat demuxer offsets each file by its duration
+            w.movieTimeScale = tsOut   // exact file durations: the concat demuxer offsets each file by its duration
             let i = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: CMSampleBufferGetFormatDescription(sb))
-            i.expectsMediaDataInRealTime = false; i.mediaTimeScale = ts
+            i.expectsMediaDataInRealTime = false; i.mediaTimeScale = tsOut
             w.add(i)
             if !w.startWriting() { fail("writer: \(String(describing: w.error))"); return }
             w.startSession(atSourceTime: .zero)
@@ -455,11 +470,12 @@ func appendDone(_ f: Flight) {
     let a1 = Date(); tGpuWait += a1.timeIntervalSince(a0); tGpu += f.cb.gpuEndTime - f.cb.gpuStartTime
     if let e = f.cb.error { die("gpu: \(e)") }
     if nullEncode { return }
+    let fpts = outPts(f.pts)                                   // [slowmo] the time it is shown at
     if useParts {
         var first = nOutAppended == 0
         if partLeft == 0 && partIdx + 1 < parts.count { partIdx += 1; partLeft = parts[partIdx].frames; first = true }
-        enc1?.encode(f.out, f.pts, partIdx, first)
-        if let o2 = f.out2 { enc2?.encode(o2, f.pts, partIdx, first) }
+        enc1?.encode(f.out, fpts, partIdx, first)
+        if let o2 = f.out2 { enc2?.encode(o2, fpts, partIdx, first) }
         partLeft -= 1; nOutAppended += 1
         tEncWait += Date().timeIntervalSince(a1)
         return
@@ -469,8 +485,8 @@ func appendDone(_ f: Flight) {
         closePart(); let s1 = Date(); partIdx += 1; partLeft = parts[partIdx].frames; partStart = nil; openPart(partIdx)
         tClose += s1.timeIntervalSince(s0); tOpen += Date().timeIntervalSince(s1)
     }
-    if partStart == nil { partStart = f.pts }
-    let t = CMTimeSubtract(f.pts, partStart!)
+    if partStart == nil { partStart = fpts }
+    let t = CMTimeSubtract(fpts, partStart!)
     if let s1 = sink1 {
         while !s1.i.isReadyForMoreMediaData { usleep(300) }
         if !s1.a.append(f.out, withPresentationTime: t) { die("append: \(String(describing: s1.w.error))") }
