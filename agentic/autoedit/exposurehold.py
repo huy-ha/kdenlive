@@ -17,8 +17,12 @@ camera moves its gain in 1 dB steps over a few frames, so following the record i
 Stored in the grade dict as `exposure_hold` (colorsci ignores it: META_KEYS):
   {"v": 1, "on": true, "t": [s ...], "e": [stops ...], "reference": stops, "changes": [{"t": s, "stops": d}, ...],
    "basis": "gain" | "gain, shutter" | ...}
-fastexport turns it into its per-frame grade track (`to_nodes`: one LUT per 0.5 stop, mixed per frame, at most 8),
-exactly like a white-balance track; grade.py measures a held take through it (`e_at`).
+NOT SHIPPED FROM THE RECORD ALONE (item 16): the record's f-number is rounded to 1/3-stop names and a hold built from it
+puts a jump into the picture at every rounding flip. Ingest ships exposuretrack.track (record + every frame measured,
+format v2, one point per frame); hold_track here is its input and its comparison.
+fastexport renders a hold on the native engine as an exact per-frame gain (fastexport [exactgain]); on the ffmpeg chain
+as its per-frame grade track (`to_nodes`: one LUT per 0.5 stop, mixed per frame, at most 8; black and flare scaled with
+the hold, as they are light through the lens); grade.py measures a held take through it (`e_at`).
 
   exposurehold.py selftest
 """
