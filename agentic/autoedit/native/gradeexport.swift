@@ -724,9 +724,11 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
     enc.setBuffer(bufA, offset: 0, index: 2); enc.setBuffer(bufGlow, offset: 0, index: 3)
     enc.dispatchThreads(MTLSize(width: W, height: H, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
     cut("main")
-    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int) {
+    // [perf] tg: the threadgroup form (k_gblurTG) is used for the glow only: the grain is rounded to 8 bit after its blur,
+    // so a last-bit float difference can move a grain value by one 8-bit step = 4 ten-bit codes (journal K1b)
+    func blur(_ buf: MTLBuffer, _ bp: BlurP, _ bpv: BlurP?, _ planes: Int, tg: Bool = false) {
         var b = bp
-        if blurTG && bp.W <= 8000 && bp.H <= 8000 {     // [perf] one threadgroup per line (k_gblurTG)
+        if tg && blurTG && bp.W <= 8000 && bp.H <= 8000 {     // [perf] one threadgroup per line (k_gblurTG)
             var ax: UInt32 = 0
             enc.setComputePipelineState(pBTG); enc.setBuffer(buf, offset: 0, index: 0); enc.setBytes(&b, length: MemoryLayout<BlurP>.stride, index: 1)
             enc.setBytes(&ax, length: 4, index: 2); enc.setThreadgroupMemoryLength((Int(bp.W) * 4 + 15) / 16 * 16, index: 0)
@@ -750,7 +752,7 @@ func render(_ yIn: MTLTexture, _ cIn: MTLTexture, _ pts: CMTime, _ tsec: Double,
             enc.dispatchThreads(MTLSize(width: Int(gb.W), height: Int(gb.H), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
         cut("glowdown")
-        blur(bufGlow, gb, glowBlurV, 3)
+        blur(bufGlow, gb, glowBlurV, 3, tg: true)
     }
     cut("glow")
     if P.grainOn > 0 {

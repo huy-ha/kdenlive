@@ -11,7 +11,7 @@ For a caller that changes a grade value and wants to see it at once (the chat, a
           'seconds', 'stages': {...}, 'decoded_cached', 'luts_cached'}
       size (w, h): area-averaged for display (a sheet cell), computed AFTER the full-size grade, so the cell shows the
       graded picture itself, never a picture graded small (glow, highlights and steadying keep their full-size meaning).
-  sheet(cells, size=(480, 270), jobs=3, options=None) -> list of results (same order)
+  sheet(cells, size=(480, 270), jobs=6, options=None) -> list of results (same order)
       cells: [{'source', 'time_s', 'grade', 'look' (optional), 'look_strength' (optional)}]; a cell whose inputs did
       not change since the last call is returned from memory (nothing runs): after "one step darker on three takes"
       only those three are rendered.
@@ -187,8 +187,8 @@ def _cell_key(c, size, options):
                                     c.get('look_strength'), size, options], sort_keys=True, default=str).encode()).hexdigest()
 
 
-def sheet(cells, size=(480, 270), jobs=3, options=None):
-    """Graded cells for a contact sheet; unchanged cells come from memory. jobs: stills rendered at once (3 measured
+def sheet(cells, size=(480, 270), jobs=6, options=None):
+    """Graded cells for a contact sheet; unchanged cells come from memory. jobs: stills rendered at once (6 measured
     best on an M3 Max; the GPU pass is ~10 ms, the rest is process start, LUT bake and file reading)."""
     keys = [_cell_key(c, size, options) for c in cells]
 
