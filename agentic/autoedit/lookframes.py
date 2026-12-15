@@ -252,7 +252,7 @@ def _decode(source, time_s, out):
     tmp = '%s.%d.%d.part.png' % (out, os.getpid(), threading.get_ident())
     for hw in (True, False):
         cmd = [_ff('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-y'] + (['-hwaccel', 'videotoolbox'] if hw else []) + \
-              ['-ss', '%.3f' % time_s, '-noautorotate', '-i', source, '-frames:v', '1', '-an',
+              ['-ss', '%.3f' % time_s, '-i', source, '-frames:v', '1', '-an',
                '-vf', 'scale=out_range=full', '-pix_fmt', 'rgb48be', '-compression_level', '1', tmp]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode == 0 and os.path.exists(tmp):

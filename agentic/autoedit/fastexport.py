@@ -646,6 +646,14 @@ def plan_clip(source, grade, look=None, look_strength=None, wb=None, options=Non
     cfg = parse_graph(p.chain.replace('LUTPLACEHOLDER', '/x.cube'))
     if cfg is None:
         reasons.append('the chain uses a step the native path does not have')
+    # [rotation] (item 29) the native exporter reads the stored picture and never turns it; ingest, the ffmpeg chain and
+    # players obey the file's rotation flag. A flagged take goes the ffmpeg chain, so every half of the pipeline shows
+    # the same picture; a flag known to be wrong (a camera whose orientation sensor erred: C0121, upright but flagged
+    # 180) is declared with options['ignore_rotation'], and then nothing turns it (ffmpeg -noautorotate, native path)
+    p.rotation = R.rotation(source)
+    p.ignore_rotation = bool(o.get('ignore_rotation'))
+    if p.rotation and not p.ignore_rotation:
+        reasons.append('the file carries a %d-degree rotation flag (only the ffmpeg chain turns the picture)' % p.rotation)
     # [cutexport] a steadied shot from a source the native path does not take as it is (8-bit, 4:2:0, video range): the
     # exporter converts it on decode (VideoToolbox to 10-bit 4:2:2, the codes' range kept as stored, as the ffmpeg chain
     # reads them) so the artist's chosen crop is rendered, never ignored and never a reason to stop. Measured against the
@@ -772,7 +780,46 @@ def _bake_gain(p, work, cache):
     return out
 
 
+LUT_BUDGET_GB = float(os.environ.get('KDL_LUT_BUDGET_GB') or 1.0)   # baked tables kept in <work>/luts (item 14: 462 files,
+                                                                      # 3.2 GB after one grading job; they re-bake in about a second)
+
+
+def evict_luts(d, keep=(), budget_gb=None):
+    """Least recently used .cube files of a work folder's luts/ go until it is under budget (never the ones in keep)."""
+    budget = (LUT_BUDGET_GB if budget_gb is None else budget_gb) * 1e9
+    try:
+        files = [(os.stat(os.path.join(d, n)), os.path.join(d, n)) for n in os.listdir(d) if n.endswith('.cube')]
+    except OSError:
+        return 0
+    total = sum(st.st_size for st, _ in files)
+    keep = set(os.path.abspath(k) for k in keep)
+    gone = 0
+    for st, f in sorted(files, key=lambda x: max(x[0].st_atime, x[0].st_mtime)):
+        if total <= budget:
+            break
+        if os.path.abspath(f) in keep:
+            continue
+        try:
+            os.remove(f)
+            total -= st.st_size
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
 def _bake(p, work, cache):
+    luts = _bake_tables(p, work, cache)
+    evict_luts(os.path.join(work, 'luts'), keep=luts)
+    for f in luts:
+        try:
+            os.utime(f)          # just used: the last to go
+        except OSError:
+            pass
+    return luts
+
+
+def _bake_tables(p, work, cache):
     grade, look, strength, head, gid0 = p._grade_spec
     os.makedirs(os.path.join(work, 'luts'), exist_ok=True)
     if getattr(p, 'gains', None):
@@ -1029,7 +1076,7 @@ def _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel):
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-filter_threads', '4']
     if p.partial:
         cmd += ['-ss', '%.4f' % p.ss, '-t', '%.4f' % p.t]
-    cmd += ['-noautorotate', '-i', p.source, '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?',
+    cmd += (['-noautorotate'] if getattr(p, 'ignore_rotation', False) else []) + ['-i', p.source, '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?',
             '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-q:v', str(p.quality), '-tag:v', 'hvc1']
     if p.fast_encode:
         cmd += ['-prio_speed', '1']

@@ -15,8 +15,9 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
               shipped track's < 0.12; ingest's path (colour.perframe + rtmd_record) on a generated video file ships the
               picture-based track and never a record-only one (no measurement: no hold, with a note)
   flare       item 17: a veil switching on (sun into the lens) is told from an exposure step
-  rotation    item 29: a file whose rotation flag is wrong: ingest's decodes (thumbnail) ignore the flag like the
-              exporter, the flag is read and kept in the facts
+  rotation    item 29: ingest and the exporter agree on a flagged file: both obey the flag (a phone filming upright
+              needs it), the native exporter (which cannot turn a picture) hands such a take to the ffmpeg chain; a flag
+              declared wrong (options ignore_rotation) is obeyed by neither; the flag is read into the facts
   white       item 42/43: the file's white is measured through the grade and headroom (never 1.0); unclipped camera values
               taken to within 3 % of it are reported; item 33: a technical highlights lift survives a recipe look's
               technical base
@@ -24,6 +25,9 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
               of what the crop buys at the asked budget, the rolling-shutter threshold scaled with the frame rate (the
               same movement at 59.94p is fitted), and the self-check on the exporter's files by band-passed tremor
               (synthetic shaken / steadied clips)
+  plan        items 18/38/14: a held take plans an exact gain with two tables on the native engine (--tool or
+              KDL_GRADEEXPORT; skipped without), the node mix with the recipe look's Highlights per pixel on the ffmpeg
+              chain, and old baked tables are evicted beyond the budget
   gain        item 18/28: the exporter's exact per-frame gain: shaper tables against the grade's exact math at several
               hold exposures (mean < 0.8 ten-bit codes; the 8-LUT node mix is measured alongside); the clip pin is
               monotonic; a held take plans one gain track with two tables on the native engine
@@ -81,7 +85,8 @@ def t_clip(a):
 # ------------------------------------------------------------------------------------------------------------ track
 def _synth_video(path, frames, w=192, h=108):
     import subprocess
-    raw = b''.join((np.repeat(np.repeat(f.reshape(54, 96, 3), 2, 0), 2, 1) * 65535).astype('<u2').tobytes() for f in frames)
+    k = w // 96
+    raw = b''.join((np.repeat(np.repeat(f.reshape(54, 96, 3), k, 0), k, 1) * 65535).astype('<u2').tobytes() for f in frames)
     r = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-s', '%dx%d' % (w, h), '-r', '60000/1001',
                         '-i', '-', '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-color_range', 'pc', path],
                        input=raw, capture_output=True)
@@ -186,26 +191,38 @@ def t_exactgain(a):
 
 def t_rotation(a):
     import subprocess
+    import fastexport as fx
     from ingest import media, probe
-    src = os.path.join(a.out, 'rot.mp4')
-    # top half white, bottom half black; flagged as rotated 180 degrees
-    r = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=320x180:d=1,drawbox=x=0:y=0:w=320:h=90:color=white:t=fill',
-                        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', os.path.join(a.out, 'rot0.mp4')], capture_output=True)
-    r2 = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-display_rotation', '180', '-i', os.path.join(a.out, 'rot0.mp4'), '-c', 'copy', src],
-                        capture_output=True)
+    src = os.path.join(a.out, 'rot.mov')
+    base = os.path.join(a.out, 'rot0.mov')
+    # top half white, bottom half black, 10-bit 4:2:2 (the native path's format); flagged as rotated 180 degrees
+    r = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=320x184:d=1,drawbox=x=0:y=0:w=320:h=92:color=white:t=fill',
+                        '-c:v', 'prores_ks', '-pix_fmt', 'yuv422p10le', base], capture_output=True)
+    r2 = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-display_rotation', '180', '-i', base, '-c', 'copy', src], capture_output=True)
     if r.returncode or r2.returncode:
         check('rotation: test file', False, (r.stderr + r2.stderr).decode()[-300:])
         return
     info = probe.ffprobe(_ffmpeg().replace('ffmpeg', 'ffprobe'), src)
     v = [s_ for s_ in info['streams'] if s_.get('codec_type') == 'video'][0]
-    check('rotation: the flag is read', probe._rotation(v) == 180, str(probe._rotation(v)))
+    check('rotation: the flag is read into the facts', probe._rotation(v) == 180, str(probe._rotation(v)))
     os.makedirs(os.path.join(a.out, 'thumbs'), exist_ok=True)
-    media.thumbnail(_ffmpeg(), src, a.out, 'thumbs/rot.jpg', 1.0, 160, 90, at=0.5)
+    media.thumbnail(_ffmpeg(), src, a.out, 'thumbs/rot.jpg', 1.0, 160, 92, at=0.5)
     raw = subprocess.run([_ffmpeg(), '-v', 'error', '-i', os.path.join(a.out, 'thumbs', 'rot.jpg'), '-vf', 'format=gray', '-f', 'rawvideo', '-'],
                          capture_output=True).stdout
-    img = np.frombuffer(raw, np.uint8).reshape(90, 160).astype(float)
-    check('rotation: ingest shows the picture as recorded (top half white), not the flag', img[:40].mean() > 200 and img[50:].mean() < 50,
-          'top %.0f bottom %.0f' % (img[:40].mean(), img[50:].mean()))
+    img = np.frombuffer(raw, np.uint8).reshape(92, 160).astype(float)
+    check('rotation: ingest obeys the flag (picture turned: bottom white)', img[52:].mean() > 200 and img[:40].mean() < 50,
+          'top %.0f bottom %.0f' % (img[:40].mean(), img[52:].mean()))
+    real_probe = fx.probe
+    fx.probe = lambda path: dict(real_probe(path), color_range='pc')
+    try:
+        g = {'version': 2, 'gamma': 'S-Log3', 'gamut': 'S-Gamut3.Cine'}
+        p = fx.plan_clip(src, g, options={'work': os.path.join(a.out, 'work')})
+        check('rotation: the exporter turns a flagged take like ingest (ffmpeg chain, never the native path that ignores the flag)',
+              p.engine == 'ffmpeg' and any('rotation flag' in x for x in p.reasons), str(p.reasons))
+        p2 = fx.plan_clip(src, g, options={'work': os.path.join(a.out, 'work'), 'ignore_rotation': True})
+        check('rotation: a flag declared wrong is not obeyed by the exporter', not any('rotation flag' in x for x in p2.reasons), str(p2.reasons))
+    finally:
+        fx.probe = real_probe
 
 
 def t_white(a):
@@ -271,7 +288,54 @@ def t_steady(a):
     check('steady: the self-check sees the smaller shake on the files', c['ok'] and c['after'][0] < 0.5 * c['before'], str(c))
 
 
-TESTS = {'steady': t_steady, 'white': t_white, 'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
+def t_plan(a):
+    import exposuretrack as ET
+    import fastexport as fx
+    fps = 60000 / 1001.0
+    frames, rec, true = ET.synth(nfr=120, fps=fps)
+    src = os.path.join(a.out, 'plan.mov')
+    _synth_video(src, frames, 384, 216)
+    real_probe = fx.probe
+    fx.probe = lambda path: dict(real_probe(path), color_range='pc')    # the test file is tagged video range by the encoder
+    e = list(np.linspace(0, 1.5, 120))
+    hold = {'v': 2, 'on': True, 't': [i / fps for i in range(120)], 'e': e, 'range': [0.0, 1.5], 'reference': 0.0}
+    g = {'version': 2, 'gamma': 'S-Log3', 'gamut': 'S-Gamut3.Cine', 'exposure': -0.3, 'black': [0.01] * 3, 'exposure_hold': hold}
+    look = {'name': 'photo', 'type': 'recipe', 'version': 1, 'strength': 1.0, 'recipe': {'highlights': -40.0},
+            'spatial': {'local_highlights': {'amount': -0.4, 'radius': 0.0208, 'eps': 0.001}}}
+    work = os.path.join(a.out, 'work')
+    p = fx.plan_clip(src, g, options={'engine': 'ffmpeg', 'work': work})
+    check('plan: ffmpeg chain keeps the node mix for a hold', p.gains is None and p.wb_nodes >= 3, 'nodes %d' % p.wb_nodes)
+    p2 = fx.plan_clip(src, g, look=look, options={'engine': 'ffmpeg', 'work': work})
+    check('plan: a held take under a recipe look on the ffmpeg chain gets Highlights per pixel (item 38)',
+          getattr(p2, 'highlights_per_pixel', False) and 'guided=' not in p2.chain, p2.chain[:160])
+    p3 = fx.plan_clip(src, dict(g, exposure_hold=None), look=look, options={'engine': 'ffmpeg', 'work': work})
+    check('plan: without a hold the area-wise step stays', 'guided=' in p3.chain)
+    lk2 = fx.per_pixel_highlights(look)
+    check('plan: the per-pixel form of a recipe look has no area-wise step', lk2 and 'spatial' not in lk2 and lk2['recipe'] == look['recipe'])
+    tool = a.tool or os.environ.get('KDL_GRADEEXPORT')
+    if tool and os.path.exists(tool):
+        os.environ['KDL_GRADEEXPORT'] = tool
+        fx._NATIVE.clear()
+        p = fx.plan_clip(src, g, options={'work': work})
+        luts = fx._bake(p, work, {})
+        cfg = fx.metal_config(p, luts)
+        check('plan: native engine plans the exact gain (one track, two shaper tables)', p.engine == 'metal' and p.gains and len(luts) == 2
+              and len(cfg['gains']) >= p.frames and abs(cfg['gains'][-3] - e[-1]) < 0.05, '%s %s' % (p.engine, p.reasons))
+    else:
+        check('plan: native engine (skipped: no --tool)', True, 'skipped')
+    d = os.path.join(a.out, 'luts')
+    os.makedirs(d, exist_ok=True)
+    for i in range(6):
+        with open(os.path.join(d, 'x%d.cube' % i), 'wb') as f:
+            f.write(b'0' * 1000)
+        os.utime(os.path.join(d, 'x%d.cube' % i), (1000 + i, 1000 + i))
+    gone = fx.evict_luts(d, keep=[os.path.join(d, 'x0.cube')], budget_gb=3500 / 1e9)
+    left = sorted(os.listdir(d))
+    fx.probe = real_probe
+    check('plan: old tables evicted beyond the budget, the ones in use kept', gone == 3 and left == ['x0.cube', 'x4.cube', 'x5.cube'], str(left))
+
+
+TESTS = {'plan': t_plan, 'steady': t_steady, 'white': t_white, 'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
 
 
 def main():

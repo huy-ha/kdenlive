@@ -424,7 +424,7 @@ def main():
                      'steady': bool(track)})
         start_frame += nfr
         if not a.stills:
-            inputs += ['-ss', '%.3f' % s['in_s'], '-t', '%.3f' % (dur + 0.25), '-noautorotate', '-i', c['source_path']]
+            inputs += ['-ss', '%.3f' % s['in_s'], '-t', '%.3f' % (dur + 0.25), '-i', c['source_path']]
             chains.append('[%d:v]%s,setsar=1,fps=%s,trim=end_frame=%d,setpts=PTS-STARTPTS[v%d]' % (k, chain, FPS, nfr, k))
             vol = 'volume=0' if gain is None else 'volume=%.2fdB' % gain
             # a camera file without sound (a silent take): silence of the segment's length in its place
@@ -452,7 +452,7 @@ def main():
                 skip = int(round(pre * float(FPS_F)))
                 vf = p['_still'](t) + (",select='gte(n\\,%d)'" % skip if skip else '') + \
                     ',scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb48be'
-                r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-ss', '%.4f' % (t - pre), '-noautorotate', '-i', p['_src'], '-frames:v', '1',
+                r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-ss', '%.4f' % (t - pre), '-i', p['_src'], '-frames:v', '1',
                                     '-vf', vf, o], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if r.returncode != 0:
                     sys.exit('ffmpeg failed on %s:\n%s' % (o, r.stderr[-2000:]))

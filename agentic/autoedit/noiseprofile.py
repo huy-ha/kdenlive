@@ -18,7 +18,7 @@ MIN_BLOCKS = 300   # blocks a level needs to count as measured
 
 
 def _frames(ffmpeg, src, t, w, h, n=2):
-    r = subprocess.run([ffmpeg, '-v', 'error', '-ss', '%.3f' % t, '-noautorotate', '-i', src, '-frames:v', str(n), '-f', 'rawvideo',
+    r = subprocess.run([ffmpeg, '-v', 'error', '-ss', '%.3f' % t, '-i', src, '-frames:v', str(n), '-f', 'rawvideo',
                         '-pix_fmt', 'yuv422p10le', '-'], capture_output=True, check=True)
     a = np.frombuffer(r.stdout, '<u2')
     fs = w * h * 2

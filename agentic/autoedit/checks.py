@@ -137,12 +137,12 @@ def decode(path, start, dur, width, fps=None, grey=False, max_frames=None):
     vf = ['scale=%d:-2:flags=area' % width]
     if fps:
         vf.insert(0, 'fps=%g' % fps)
-    cmd = [FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % start, '-t', '%.3f' % max(dur, 0.05), '-noautorotate', '-i', path,
+    cmd = [FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % start, '-t', '%.3f' % max(dur, 0.05), '-i', path,
            '-an', '-vf', ','.join(vf), '-f', 'rawvideo', '-pix_fmt', 'gray' if grey else 'rgb24']
     if max_frames:
         cmd += ['-frames:v', str(max_frames)]
     cmd.append('-')
-    probe = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % start, '-noautorotate', '-i', path, '-an', '-vf',
+    probe = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % start, '-i', path, '-an', '-vf',
                             'scale=%d:-2:flags=area' % width, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
                            capture_output=True)
     n1 = len(probe.stdout)
@@ -326,7 +326,7 @@ def measure_motion(s, cache):
 
 def measure_sound(s, cache):
     dur = max(0.1, s['out_s'] - s['in_s'])
-    cmd = [FFMPEG, '-nostdin', '-hide_banner', '-nostats', '-ss', '%.3f' % s['in_s'], '-t', '%.3f' % dur, '-noautorotate', '-i', s['path'],
+    cmd = [FFMPEG, '-nostdin', '-hide_banner', '-nostats', '-ss', '%.3f' % s['in_s'], '-t', '%.3f' % dur, '-i', s['path'],
            '-vn', '-map', '0:a:0?', '-af', 'ebur128=peak=true:framelog=info', '-f', 'null', '-']
     t = subprocess.run(cmd, capture_output=True).stderr.decode('utf8', 'replace')
     if 'Summary:' not in t:
@@ -341,7 +341,7 @@ def measure_sound(s, cache):
             return None
     mom = [(-120.0 if m == '-inf' else float(m)) for m in re.findall(r'Parsed_ebur128.* M:\s*(-?[\d.]+|-inf)', t[:len(t) - len(summ)])]
     # clipped runs: three or more samples in a row at full scale (48 kHz mono float)
-    raw = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % s['in_s'], '-t', '%.3f' % min(dur, 600), '-noautorotate', '-i', s['path'],
+    raw = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-ss', '%.3f' % s['in_s'], '-t', '%.3f' % min(dur, 600), '-i', s['path'],
                           '-vn', '-map', '0:a:0?', '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'], capture_output=True).stdout
     x = np.abs(np.frombuffer(raw, np.float32)) if raw else np.zeros(0, np.float32)
     hot = x >= 0.999
@@ -553,7 +553,7 @@ def stabilise_preview(s, mo, ctx, smoothing, zoom):
         subprocess.run([MELT, '-loglevel', 'error', mlt, 'in=%d' % a, 'out=%d' % b, '-consumer', 'avformat:' + stab,
                         'vcodec=libx264', 'an=1', 'width=640', 'height=360'], capture_output=True, env=env, timeout=600)
         if os.path.exists(stab):
-            subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-y', '-ss', '%.3f' % mo['worst_start_s'], '-t', '2', '-noautorotate', '-i', s['path'],
+            subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-y', '-ss', '%.3f' % mo['worst_start_s'], '-t', '2', '-i', s['path'],
                             '-i', stab, '-filter_complex',
                             '[0:v]fps=10,scale=240:-2[a];[1:v]fps=10,scale=240:-2[b];[a][b]hstack=inputs=2,split[x][y];[x]palettegen[p];[y][p]paletteuse',
                             '-loop', '0', gif], capture_output=True, timeout=600)
