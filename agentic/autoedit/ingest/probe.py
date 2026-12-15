@@ -180,6 +180,20 @@ def fix_iso_series(series):
     return series
 
 
+def _rotation(v):
+    """The stream's rotation flag in degrees (display matrix side data, or the old 'rotate' tag), 0 when none."""
+    for sd in v.get('side_data_list') or []:
+        if 'rotation' in sd:
+            try:
+                return int(round(float(sd['rotation']))) % 360
+            except (TypeError, ValueError):
+                pass
+    try:
+        return int(round(float((v.get('tags') or {}).get('rotate', 0)))) % 360
+    except (TypeError, ValueError):
+        return 0
+
+
 def rtmd_stream_index(info):
     for s in info.get('streams', []):
         if s.get('codec_type') == 'data' and (s.get('codec_tag_string') == 'rtmd' or s.get('tags', {}).get('handler_name', '').lower().startswith('timed metadata')):
@@ -260,7 +274,7 @@ def facts(ffprobe_bin, ffmpeg_bin, path):
         'video': {'codec': v.get('codec_name'), 'profile': v.get('profile'), 'width': v.get('width'), 'height': v.get('height'),
                   'fps': round(fps, 4) if fps else None, 'fps_rational': v.get('r_frame_rate'),
                   'frames': int(v.get('nb_frames') or round(dur * (fps or 0))), 'pix_fmt': v.get('pix_fmt'),
-                  'sar': _ratio(v.get('sample_aspect_ratio')) or 1.0, 'field_order': v.get('field_order'),
+                  'rotation_flag': _rotation(v), 'sar': _ratio(v.get('sample_aspect_ratio')) or 1.0, 'field_order': v.get('field_order'),
                   'color': {k: v.get(k) for k in ('color_range', 'color_space', 'color_transfer', 'color_primaries')},
                   'bit_rate': int(v.get('bit_rate') or 0)},
         'audio': ({'codec': auds[0].get('codec_name'), 'channels': auds[0].get('channels'),

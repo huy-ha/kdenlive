@@ -90,7 +90,7 @@ def _frames(path, w, h, start=None, dur=None, hw=True):
         cmd += ['-hwaccel', 'videotoolbox']
     if start is not None:
         cmd += ['-ss', '%.3f' % start]
-    cmd += ['-i', path]
+    cmd += ['-noautorotate', '-i', path]
     if dur is not None:
         cmd += ['-t', '%.3f' % dur]
     cmd += ['-map', '0:v:0', '-vf', 'scale=%d:%d:flags=area' % (w, h), '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
@@ -170,7 +170,7 @@ def _batches(path, w, h, batch, hw=True):
     cmd = [scrubproxy.FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error']
     if hw:
         cmd += ['-hwaccel', 'videotoolbox']
-    cmd += ['-i', path, '-map', '0:v:0', '-vf', 'scale=%d:%d:flags=area' % (w, h), '-fps_mode', 'passthrough',
+    cmd += ['-noautorotate', '-i', path, '-map', '0:v:0', '-vf', 'scale=%d:%d:flags=area' % (w, h), '-fps_mode', 'passthrough',
             '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=w * h * 3 * batch)
     n = w * h * 3

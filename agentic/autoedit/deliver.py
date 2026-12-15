@@ -603,7 +603,7 @@ def _decode(path, t, scale=None, frame_index=None, w=None, h=None):
     cmd = [FFMPEG, '-v', 'error', '-y']
     if t is not None:
         cmd += ['-ss', '%.4f' % t]
-    cmd += ['-i', path, '-frames:v', '1'] + (['-vf', ','.join(vf)] if vf else []) + ['-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
+    cmd += ['-noautorotate', '-i', path, '-frames:v', '1'] + (['-vf', ','.join(vf)] if vf else []) + ['-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0 or not r.stdout:
         raise RuntimeError('could not read a frame: ' + r.stderr.decode()[-300:])
@@ -871,11 +871,11 @@ def _prores_size(src, canvas, it, job):
         dur = it['out_s'] - it['in_s']
         t = min(1.0, dur)
         t0 = time.time()
-        subprocess.run([FFMPEG, '-v', 'error', '-y', '-ss', '%.3f' % (it['in_s'] + max(0, dur / 2 - t / 2)), '-t', '%.3f' % t, '-i', src, '-an',
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-ss', '%.3f' % (it['in_s'] + max(0, dur / 2 - t / 2)), '-t', '%.3f' % t, '-noautorotate', '-i', src, '-an',
                         '-vf', 'scale=%d:%d' % tuple(canvas), '-c:v', 'prores_videotoolbox', '-profile:v', 'hq', tmp],
                        capture_output=True)
         if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
-            subprocess.run([FFMPEG, '-v', 'error', '-y', '-ss', '%.3f' % (it['in_s'] + max(0, dur / 2 - t / 2)), '-t', '%.3f' % t, '-i', src, '-an',
+            subprocess.run([FFMPEG, '-v', 'error', '-y', '-ss', '%.3f' % (it['in_s'] + max(0, dur / 2 - t / 2)), '-t', '%.3f' % t, '-noautorotate', '-i', src, '-an',
                             '-vf', 'scale=%d:%d' % tuple(canvas), '-c:v', 'prores_ks', '-profile:v', '3', tmp], capture_output=True)
         took = time.time() - t0
         b = os.path.getsize(tmp) if os.path.exists(tmp) else 0

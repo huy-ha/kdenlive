@@ -138,7 +138,7 @@ class Footage:
             return img, self.faces.get((clip, name), [])
         rec = self.clips[clip]
         t = min(max(t, 0.0), rec['duration_s'] - 1.0 / FPS)
-        cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-threads', '4', '-ss', '%.4f' % t, '-i', rec['source_path'], '-frames:v', '1',
+        cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-threads', '4', '-ss', '%.4f' % t, '-noautorotate', '-i', rec['source_path'], '-frames:v', '1',
                '-vf', 'scale=960:540:flags=area+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:in_range=pc:out_range=pc,format=rgb48le',
                '-f', 'rawvideo', '-']
         r = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL)

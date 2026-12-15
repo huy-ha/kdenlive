@@ -121,7 +121,7 @@ def grab_frame(video, t, width=None):
     the range is taken from the stream (full-range sources stay full range). 16 bit per channel."""
     vf = 'scale=%s:flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=bt709:out_range=pc,format=rgb48le' % (
         '%d:-2' % width if width else 'iw:ih')
-    p = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-threads', '4', '-ss', '%.3f' % t, '-i', video,
+    p = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-threads', '4', '-ss', '%.3f' % t, '-noautorotate', '-i', video,
                         '-frames:v', '1', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'], capture_output=True)
     if p.returncode or not p.stdout:
         raise RuntimeError('ffmpeg could not grab %s at %.3f s: %s' % (video, t, p.stderr.decode()[-400:]))

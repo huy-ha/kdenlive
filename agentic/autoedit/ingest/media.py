@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 huy-ha
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-"""Stage b (pictures) and stage e (sound): ffmpeg child processes, nothing decoded on the caller's thread.
+"""[rotation] Every decode here ignores a rotation flag (display matrix), as the exporter does: both halves of the
+pipeline show the picture as recorded. Sony cameras set the flag from an orientation sensor that is wrong after a
+shot pointed straight down (C0121); the flag is kept in facts.video.rotation_flag and reported, never applied.
+
+Stage b (pictures) and stage e (sound): ffmpeg child processes, nothing decoded on the caller's thread.
 
 thumbnail()   one representative frame: a fast keyframe seek to the middle of the clip, display-transformed, de-squeezed
 decode_pass() ONE decode of the clip feeding three outputs at once:
@@ -61,7 +65,7 @@ def thumbnail(ffmpeg_bin, src, root, out_rel, duration_s, w, h, lut=None, at=Non
     t = max(0.0, (duration_s * 0.5) if at is None else at)
     os.makedirs(os.path.join(root, os.path.dirname(out_rel)), exist_ok=True)
     tmp_rel = os.path.join(os.path.dirname(out_rel), '.%s.part.jpg' % uuid.uuid4().hex)
-    cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-ss', '%.3f' % t, '-i', src,
+    cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-ss', '%.3f' % t, '-noautorotate', '-i', src,
            '-frames:v', '1', '-an', '-vf', 'scale=%d:%d:flags=area%s' % (w, h, _lut_filter(lut)), '-q:v', '3', tmp_rel]
     rc, _, err = proc.run(cmd, timeout=60, cwd=root)
     tmp = os.path.join(root, tmp_rel)
@@ -168,7 +172,7 @@ def decode_pass(ffmpeg_bin, ffprobe_bin, src, duration_s, root, frames_rel, stri
             os.makedirs(d)
         cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y'] + (['-skip_frame', 'nokey'] if key else []) + \
               (['-hwaccel', 'videotoolbox'] if vt else ['-threads', '4']) + \
-              ['-i', src, '-filter_complex', graph(key), '-an',
+              ['-noautorotate', '-i', src, '-filter_complex', graph(key), '-an',
                '-map', '[lo]', '-q:v', '3', os.path.join(frames_rel, '%05d.jpg'),
                '-map', '[st]', '-q:v', '4', os.path.join(strip_tmp_rel, '%03d.jpg'),
                '-map', '[mo]', '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1']
@@ -212,8 +216,8 @@ def _ends(ffmpeg_bin, src, mo_h, hw):
     f = 'fps=%g,scale=%d:%d:flags=area,format=gray' % (MOTION_FPS, MOTION_W, mo_h)
     for vt in ([True] if hw else []) + [False]:
         acc = ['-hwaccel', 'videotoolbox'] if vt else ['-threads', '2']
-        cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y'] + acc + ['-t', '%g' % ENDS_S, '-i', src] + acc + \
-              ['-sseof', '-%g' % ENDS_S, '-i', src, '-filter_complex', '[0:v]%s[h];[1:v]%s[t]' % (f, f),
+        cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y'] + acc + ['-t', '%g' % ENDS_S, '-noautorotate', '-i', src] + acc + \
+              ['-sseof', '-%g' % ENDS_S, '-noautorotate', '-i', src, '-filter_complex', '[0:v]%s[h];[1:v]%s[t]' % (f, f),
                '-map', '[h]', '-f', 'rawvideo', hp, '-map', '[t]', '-f', 'rawvideo', tp]
         try:
             rc, _, _ = proc.run(cmd, timeout=120)

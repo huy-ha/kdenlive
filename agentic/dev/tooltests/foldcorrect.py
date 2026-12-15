@@ -15,6 +15,8 @@ skipped (not failed) when it is absent. Writes OUT/foldcorrect.json; exit code =
               shipped track's < 0.12; ingest's path (colour.perframe + rtmd_record) on a generated video file ships the
               picture-based track and never a record-only one (no measurement: no hold, with a note)
   flare       item 17: a veil switching on (sun into the lens) is told from an exposure step
+  rotation    item 29: a file whose rotation flag is wrong: ingest's decodes (thumbnail) ignore the flag like the
+              exporter, the flag is read and kept in the facts
   gain        item 18/28: the exporter's exact per-frame gain: shaper tables against the grade's exact math at several
               hold exposures (mean < 0.8 ten-bit codes; the 8-LUT node mix is measured alongside); the clip pin is
               monotonic; a held take plans one gain track with two tables on the native engine
@@ -175,7 +177,31 @@ def t_exactgain(a):
         check('gain: the clip pin is monotonic at gain %.2f and keeps the clip' % gm, bool(np.all(np.diff(out) >= -1e-12)) and abs(out[-1] - lin1[-1]) < 1e-9)
 
 
-TESTS = {'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
+def t_rotation(a):
+    import subprocess
+    from ingest import media, probe
+    src = os.path.join(a.out, 'rot.mp4')
+    # top half white, bottom half black; flagged as rotated 180 degrees
+    r = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=320x180:d=1,drawbox=x=0:y=0:w=320:h=90:color=white:t=fill',
+                        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', os.path.join(a.out, 'rot0.mp4')], capture_output=True)
+    r2 = subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-display_rotation', '180', '-i', os.path.join(a.out, 'rot0.mp4'), '-c', 'copy', src],
+                        capture_output=True)
+    if r.returncode or r2.returncode:
+        check('rotation: test file', False, (r.stderr + r2.stderr).decode()[-300:])
+        return
+    info = probe.ffprobe(_ffmpeg().replace('ffmpeg', 'ffprobe'), src)
+    v = [s_ for s_ in info['streams'] if s_.get('codec_type') == 'video'][0]
+    check('rotation: the flag is read', probe._rotation(v) == 180, str(probe._rotation(v)))
+    os.makedirs(os.path.join(a.out, 'thumbs'), exist_ok=True)
+    media.thumbnail(_ffmpeg(), src, a.out, 'thumbs/rot.jpg', 1.0, 160, 90, at=0.5)
+    raw = subprocess.run([_ffmpeg(), '-v', 'error', '-i', os.path.join(a.out, 'thumbs', 'rot.jpg'), '-vf', 'format=gray', '-f', 'rawvideo', '-'],
+                         capture_output=True).stdout
+    img = np.frombuffer(raw, np.uint8).reshape(90, 160).astype(float)
+    check('rotation: ingest shows the picture as recorded (top half white), not the flag', img[:40].mean() > 200 and img[50:].mean() < 50,
+          'top %.0f bottom %.0f' % (img[:40].mean(), img[50:].mean()))
+
+
+TESTS = {'rotation': t_rotation, 'gain': t_gain, 'clip': t_clip, 'track': t_track, 'flare': t_flare, 'exactgain': t_exactgain}
 
 
 def main():

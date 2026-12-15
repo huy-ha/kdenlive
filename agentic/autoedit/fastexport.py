@@ -1029,7 +1029,7 @@ def _run_ffmpeg(p, luts, work, part, counter, t0, progress, cancel):
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-filter_threads', '4']
     if p.partial:
         cmd += ['-ss', '%.4f' % p.ss, '-t', '%.4f' % p.t]
-    cmd += ['-i', p.source, '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?',
+    cmd += ['-noautorotate', '-i', p.source, '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?',
             '-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-q:v', str(p.quality), '-tag:v', 'hvc1']
     if p.fast_encode:
         cmd += ['-prio_speed', '1']

@@ -165,7 +165,7 @@ def make(src, cache=None, fmt=None, width=WIDTH, progress=None):
             vf = ['-vf', 'scale=%d:%d:flags=bilinear' % (w, h)]
             dec = ['-hwaccel', 'videotoolbox']
             e = enc
-        cmd = [FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error'] + dec + seek + ['-i', src, '-map', '0:v:0',
+        cmd = [FFMPEG, '-nostdin', '-y', '-hide_banner', '-loglevel', 'error'] + dec + seek + ['-noautorotate', '-i', src, '-map', '0:v:0',
                '-an', '-sn', '-dn'] + vf + ['-frames:v', str(b0 - a0), '-fps_mode', 'passthrough', '-map_metadata', '-1'] + e + ['-f', 'mov', part]
         procs.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
     errs = [p.communicate()[1] for p in procs]
