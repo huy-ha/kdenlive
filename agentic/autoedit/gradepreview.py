@@ -45,7 +45,7 @@ import numpy as np
 import fastexport as FX
 import render as R
 
-LUT_CACHE_BYTES = 300 << 20
+LUT_CACHE_BYTES = 600 << 20      # 65^3 tables 3.3 MB, the exact-gain pair 2 x 11 MB (97^3)
 _mem = {}
 _mem_lock = threading.Lock()
 
@@ -76,9 +76,53 @@ def _frame_key(source, frame):
     return hashlib.sha1(('%s|%d|%d|%d' % (os.path.abspath(source), st.st_size, int(st.st_mtime), frame)).encode()).hexdigest()[:24]
 
 
+def _bake_gain_raw(p, root):
+    """[exactgain] the plan's two shaper tables exactly as fastexport._bake_gain makes them (rounded to the .cube's 6
+    decimals), stored raw, baked in chunks on threads (each thread sets its own clip-desaturation override). The tables
+    depend on the grade, the look and the shaper (the hold's RANGE), not on the per-frame gains: editing the hold
+    inside its range re-bakes nothing. Sets p.gain_shaper's grade fields as _bake_gain does."""
+    from concurrent.futures import ThreadPoolExecutor
+    grade, look, strength, head, gid0 = p._grade_spec
+    _, g, lk = R.effective_grade({gid0: p.node_grades[0]}, {'clip': gid0}, look, strength, 2.4)
+    pg = R.cs.prepare_grade(g)
+    paths, hit = [], True
+    codes = None
+    for k in (0, 1):
+        # the hold itself is not in the tables (it is the per-frame gain): keyed without it, so editing the hold inside its
+        # range re-bakes nothing (perfbench checks this, and that the picture equals the export path's)
+        gk = {kk: v for kk, v in g.items() if kk not in ('exposure_hold',)}
+        key = hashlib.sha1(json.dumps([gk, p.gain_shaper, k, FX.GAIN_LUT, bool(head)], sort_keys=True, default=str).encode()).hexdigest()[:24]
+        path = os.path.join(root, 'luts', 'gain_' + key + '.f32')
+        if os.path.exists(path):
+            os.utime(path)
+        else:
+            hit = False
+            if codes is None:
+                codes = FX.shaper_codes(p.gain_shaper, pg['black'])
+            n = max(1, int(os.environ.get('KDL_BAKE_THREADS', R.cs.BAKE_THREADS)))
+
+            def part(a, k=k):
+                with R.cs.fixed_clip_desat(float(k)):
+                    return R.cs.grade_transform(a, g)
+            with ThreadPoolExecutor(n) as ex:
+                table = np.concatenate(list(ex.map(part, np.array_split(codes, n))))
+            table = R.headroom(table, head)
+            arr = np.round(np.asarray(table, dtype=np.float64), 6).astype('<f4')
+            tmp = '%s.%d.%d.part' % (path, os.getpid(), threading.get_ident())
+            arr.tofile(tmp)
+            os.replace(tmp, path)
+        paths.append(path)
+    p.gain_shaper = dict(p.gain_shaper, black=[float(x) for x in pg['black']], clip_code=float(pg['clip_code']),
+                         clip_soft=float(pg['clip_soft']), clip_desat=float(pg['clip_desat']))
+    _evict(os.path.join(root, 'luts'), LUT_CACHE_BYTES, keep=set(paths))
+    return paths, None, hit
+
+
 def _bake_raw(p, root):
     """The plan's LUT(s) exactly as fastexport._bake + render.lut_for make them (rounded to the .cube's 6 decimals),
     stored raw. Only the nodes whose weight on the (single) frame is not zero. Returns (paths, weights or None)."""
+    if getattr(p, 'gains', None):
+        return _bake_gain_raw(p, root)
     grade, look, strength, head, gid0 = p._grade_spec
     idx = list(range(len(p.node_grades)))
     w = None

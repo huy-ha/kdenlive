@@ -72,6 +72,8 @@ CHECKS = {
     'exportspeed':    ('self', [os.path.join(TT, 'exportspeed.py'), '--out', '{out}'], {}, ('ALONE',)),
     'filtertitles':   ('self', [os.path.join(TT, 'filtertitles.py'), '--out', '{out}'], {}, ()),
     'lutreuse':       ('self', [os.path.join(TT, 'lutreuse.py'), '--out', '{out}'], {}, ()),
+    # [perf] stills / sheet of the grading preview (gradepreview) against the export path, held and plain takes
+    'perfquick':      ('self', [os.path.join(HERE, '..', 'autoedit', 'perfbench.py'), '--quick', '--out', '{out}'], {}, ('ALONE',)),
     'testroots':      ('self', [os.path.join(TT, 'testroots.py'), '--out', '{out}'], {}, ()),
     'chatwincheck':   ('self', [os.path.join(CT, 'chatwin_check.py')], {}, ()),
     # ---- card checks (real input on synthetic media; each starts its own instance through the kit)

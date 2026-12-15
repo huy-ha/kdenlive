@@ -91,6 +91,7 @@ def load():
 
 
 ROWS = []
+FAILED = []
 
 
 def row(name, values, unit='s', extra=''):
@@ -114,8 +115,12 @@ def synthetic(out):
              'exposure_hold': {'v': 1, 'on': True, 't': [0.0, 2.0, 4.0, 6.0, 8.0], 'e': [0.0, 0.5, -0.4, 0.6, 0.0],
                                'reference': 0.0, 'changes': [], 'basis': 'iris', 'fraction': 1.0}}
     look = os.path.join(HERE, 'looks', 'warm-pastel.json')
-    return [{'name': 'synthetic', 'source': src, 'grade': grade, 'look': look, 'time_s': 3.0, 'piece': [1.0, 6.0]}], \
-        {'cells': [{'source': src, 'time_s': 0.2 + 0.25 * i, 'grade': dict(grade, exposure=0.3 + 0.01 * i), 'look': look} for i in range(30)]}
+    plain = {k: v for k, v in grade.items() if k != 'exposure_hold'}
+    # a held take (exposure track: the exporter's exact per-frame gain path) and a plain one; the still is inside a move
+    return [{'name': 'synthetic-held', 'source': src, 'grade': grade, 'look': look, 'time_s': 3.0, 'piece': [1.0, 6.0]},
+            {'name': 'synthetic-plain', 'source': src, 'grade': plain, 'look': look, 'time_s': 3.0, 'piece': [1.0, 6.0]}], \
+        {'cells': [{'source': src, 'time_s': 0.2 + 0.25 * i, 'grade': dict(grade if i % 2 else plain, exposure=0.3 + 0.01 * i), 'look': look}
+                   for i in range(30)]}
 
 
 def real_cases(path):
@@ -174,7 +179,7 @@ def bench_still(out, c, R, baseline=None):
     o = {'cache_dir': cache}
     if c.get('stab'):
         o['stab'] = c['stab']
-    res = {'cold': [], 'same': [], 'changed': []}
+    res = {'cold': [], 'same': [], 'changed': []}   # changed = base exposure -0.17 x k (re-bakes: flare / black are not a gain)
     ld = []
     for k in range(R):
         with lock4k():
@@ -184,10 +189,22 @@ def bench_still(out, c, R, baseline=None):
             res['same'].append(GP.still(c['source'], c['time_s'], g, c.get('look'), options=o)['seconds'])
             g['exposure'] = float(g.get('exposure', 0.0)) - 0.17 * (k + 1)
             res['changed'].append(GP.still(c['source'], c['time_s'], g, c.get('look'), options=o)['seconds'])
+            h = g.get('exposure_hold')
+            if h and h.get('e'):
+                # the hold edited inside its range (the tables depend on the range only): no re-bake expected
+                g2 = copy.deepcopy(g)
+                g2['exposure_hold']['range'] = list(h.get('range') or [min(h['e']), max(h['e'])])
+                g2['exposure_hold']['e'] = [x * (0.8 - 0.05 * k) for x in h['e']]
+                GP.still(c['source'], c['time_s'], dict(g, exposure_hold=dict(h, range=g2['exposure_hold']['range'])), c.get('look'), options=o)
+                r = GP.still(c['source'], c['time_s'], g2, c.get('look'), options=o)
+                res.setdefault('hold edited', []).append(r['seconds'])
+                if not r['luts_cached']:
+                    FAILED.append('%s: a hold edit inside its range re-baked' % c['name'])
             ld.append(load())
-    for k in ('cold', 'same', 'changed'):
+    for k in [x for x in ('cold', 'same', 'changed', 'hold edited') if x in res]:
         row('%s still %s' % (c['name'], k), res[k], 's', 'load %.1f..%.1f' % (min(ld), max(ld)))
-    if baseline:
+    if baseline is not False:
+        baseline = baseline or FX.native_tool()      # no baseline build given: the export path of THIS build
         with lock4k():
             a = GP.still(c['source'], c['time_s'], copy.deepcopy(c['grade']), c.get('look'), options=o, out='yuv')['image']
             tool = os.environ.get('KDL_GRADEEXPORT')
@@ -202,6 +219,8 @@ def bench_still(out, c, R, baseline=None):
                     os.environ['KDL_GRADEEXPORT'] = tool
         av = np.concatenate([a['y'].ravel(), a['cbcr'].ravel()]).astype(int)
         d = np.abs(av - b)
+        if d.max() > 2 or np.percentile(d, 99.9) > 1 or d.mean() > 0.01:
+            FAILED.append('%s picture guard' % c['name'])
         print('%-46s max %d  mean %.4f  p99.9 %.0f  (10-bit codes vs baseline build)' % (c['name'] + ' picture guard', d.max(), d.mean(),
                                                                                             np.percentile(d, 99.9)), flush=True)
     shutil.rmtree(cache, ignore_errors=True)
@@ -312,12 +331,16 @@ def main(argv=None):
     ap.add_argument('--only', default='bake,kernels,still,sheet,moving,export')
     ap.add_argument('--baseline-tool')
     ap.add_argument('--no-synthetic', action='store_true')
+    ap.add_argument('--quick', action='store_true', help='the self check: generated clip, stills (held and plain take) '
+                    'against the export path of this build, a 30-cell sheet; exit 1 on any failure')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='perfbench-'))
     os.makedirs(out, exist_ok=True)
     room(out)
     if FX.native_tool() is None:
         sys.exit('the native exporter is not built (native/build.sh); set KDL_GRADEEXPORT')
+    if a.quick:
+        a.repeat, a.only, a.real, a.no_synthetic = 1, 'still,sheet', None, False
     only = set(a.only.split(','))
     cases, sheets = [], []
     if not a.no_synthetic:
@@ -337,7 +360,7 @@ def main(argv=None):
         if 'kernels' in only:
             bench_kernels(out, c)
         if 'still' in only:
-            bench_still(out, c, a.repeat, a.baseline_tool)
+            bench_still(out, c, a.repeat, a.baseline_tool or None)
         if 'moving' in only:
             bench_moving(out, c, a.repeat)
         if 'export' in only:
@@ -346,6 +369,10 @@ def main(argv=None):
         for name, s in sheets:
             bench_sheet(out, s, a.repeat, name)
     shutil.rmtree(os.path.join(out, 'work'), ignore_errors=True)
+    if FAILED:
+        print('FAIL: ' + '; '.join(FAILED))
+        return 1
+    print('PASS perfbench%s' % (' quick' if a.quick else ''))
     return 0
 
 
