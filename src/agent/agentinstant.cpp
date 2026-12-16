@@ -123,6 +123,9 @@ View View::fromEditor()
                 continue;
             }
             ++seen;
+            if (seen == 1 && Layer::self() && !Layer::self()->lastStepReply().isEmpty() && m.value(QLatin1String("id")).toString() == Layer::self()->lastStepReply()) {
+                v.lastStepClip = Layer::self()->lastStepClip();
+            }
             const QString card = m.value(QLatin1String("card")).toString();
             if (kind == QLatin1String("card") && card == QLatin1String("task")) {
                 continue;
@@ -216,6 +219,7 @@ View View::fromJson(const QJsonObject &o)
     v.chatPending = o.value(QLatin1String("chatPending")).toBool();
     v.playing = o.value(QLatin1String("playing")).toBool();
     v.choiceOpen = o.value(QLatin1String("choiceOpen")).toBool();
+    v.lastStepClip = o.value(QLatin1String("lastStepClip")).toInt(-1);
     return v;
 }
 
@@ -713,11 +717,38 @@ Action gradeStep(const QString &t, const View &v)
 {
     static const QRegularExpression rx(QStringLiteral("^(?:(?:make|go|turn|grade) )?(?:(a (?:little |tiny )?bit|a little|slightly|a touch|a tad|much|a lot|way|quite a bit) )?"
                                                       "(brighter|darker|warmer|cooler)$"));
+    // "undo that" / "put it back" right after a direct step: that step (the editor's undo, one step)
+    static const QRegularExpression undoThat(QStringLiteral("^(?:undo (?:that|it|this)|put it back|take (?:that|it) back|go back)$"));
+    if (undoThat.match(t).hasMatch()) {
+        const int n = int(v.clips.indexOf(v.lastStepClip)) + 1;
+        if (v.lastStepClip < 0 || n < 1) {
+            return defer(QStringLiteral("not a grade step"));
+        }
+        if (v.chatPending || v.busy()) {
+            return defer(QStringLiteral("an earlier request is still being answered"));
+        }
+        Action a = direct(QStringLiteral("direct.undo"), QStringLiteral("project.undo_stack"), QJsonObject{{QStringLiteral("do"), QStringLiteral("undo")}},
+                          QStringLiteral("the change to ") + clipWords(n, v));
+        return a;
+    }
     static const QRegularExpression dirWord(QStringLiteral("\\b(?:brighter|darker|warmer|cooler)$"));
     if (!dirWord.match(t).hasMatch()) {
         return defer(QStringLiteral("not a grade step"));
     }
-    QString rest = t;
+    QString t2 = t;
+    // a pronoun with exactly one referent: the shot of the direct step just answered (the newest line)
+    static const QRegularExpression pron(QStringLiteral("^(?:make |go |turn )?(?:it|that|that one|this one|that shot) "));
+    bool viaPronoun = false;
+    if (pron.match(t2).hasMatch()) {
+        const int n = int(v.clips.indexOf(v.lastStepClip)) + 1;
+        if (v.lastStepClip < 0 || n < 1) {
+            return defer(QStringLiteral("a word that refers to the conversation"));
+        }
+        t2.replace(pron, QStringLiteral("make shot %1 ").arg(n));
+        viaPronoun = true;
+    }
+    Q_UNUSED(viaPronoun)
+    QString rest = t2;
     Target tg;
     QString why;
     if (!extractTarget(rest, v, &tg, &why)) {
@@ -1753,7 +1784,7 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                     });
                     return;
                 } else if (in == QLatin1String("direct.undo")) {
-                    reply = QStringLiteral("Undone.");
+                    reply = run.action.what.startsWith(QLatin1String("the change to ")) ? QStringLiteral("Put back %1.").arg(run.action.what) : QStringLiteral("Undone.");
                 } else if (in == QLatin1String("direct.redo")) {
                     reply = QStringLiteral("Redone.");
                 } else if (in == QLatin1String("direct.save")) {
@@ -1823,7 +1854,11 @@ void Layer::finish(const QString &key, bool ok, const QString &errorIn, const QS
     if (typed) {
         // the reply to the artist's message: after the tool succeeded, or the failure in a sentence
         if (!sentence.isEmpty()) {
-            chat->postMessage(QStringLiteral("agent"), sentence);
+            const QString rid = chat->postMessage(QStringLiteral("agent"), sentence);
+            if (ok && r.action.intent == QLatin1String("direct.grade")) {
+                m_lastStepReply = rid;
+                m_lastStepClip = r.action.args.value(QLatin1String("clipIds")).toArray().at(0).toInt(-1);
+            }
         }
         if (rt) {
             rt->instantMetric(r.messageId, QStringLiteral("first_text"));

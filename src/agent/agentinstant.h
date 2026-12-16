@@ -56,6 +56,7 @@ struct View
     bool taskRecently{false};   // a task is queued or ended in the last two minutes ("undo" could mean its work)
     bool chatPending{false};    // [review r1] an earlier message is still being answered by the chat agent, or a task is queued:
                                 // edits (undo, redo, mute, select) must not overtake it
+    int lastStepClip{-1};       // [latency] the newest line is the reply to a direct grade step on this clip
     bool choiceOpen{false};     // [latency] the last thing said was a choice of looks / options or a question: a bare
                                 // "warmer" may be about that choice, not about a shot (goes to the chat agent)
     bool playing{false};        // the timeline viewer plays (or a local "play" was just sent): a bare "stop" means playback
@@ -145,6 +146,14 @@ private:
     QString m_awaitingCard; // the run whose card is still to be posted
     quint64 m_counter{0};
     qint64 m_lastPlayMs{0};
+public:
+    /** [latency] the reply of the last direct grade step and its shot: "make it warmer" / "undo that" right after it
+        has exactly one referent (only while that reply is still the newest line) */
+    QString lastStepReply() const { return m_lastStepReply; }
+    int lastStepClip() const { return m_lastStepClip; }
+private:
+    QString m_lastStepReply;
+    int m_lastStepClip{-1};
     void traceRun(const QString &key);
 };
 

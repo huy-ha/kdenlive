@@ -61,6 +61,14 @@ def recogniser(ed):
     r = rec('warmer', choiceOpen=True)
     r2 = rec('make the second shot warmer', choiceOpen=True)
     check(r2.get('local') is True, 'a named shot is not ambiguous even with a choice open (%s)' % r2.get('reason'))
+    # [latency] a pronoun / "undo that" right after a direct step on one shot (lastStepClip): exactly one referent
+    r = rec('make it warmer', lastStepClip=10)
+    check(r.get('local') is True and r.get('args', {}).get('clipIds') == [10], '"make it warmer" right after a step on shot 1 is shot 1 (%s)' % r.get('args'))
+    r = rec('make it warmer')
+    check(r.get('local') is not True, '"make it warmer" with nothing just answered goes to the chat agent')
+    r = rec('undo that', lastStepClip=10)
+    check(r.get('local') is True and r.get('intent') == 'direct.undo', '"undo that" right after a step undoes it (%s)' % r.get('intent'))
+    check(rec('put it back').get('local') is not True, '"put it back" with nothing just answered goes to the chat agent')
     t = [rec('a bit warmer')['us'] for _ in range(5)]
     check(min(t) < 20000, 'recognised in %d us' % min(t))
 
@@ -84,6 +92,7 @@ def live(ed, out):
     ed.ok('ui.select', {'sequence': sid, 'clipIds': [clips[1]['id']]})
     exp = lambda cid: (ed.ok('grade.get', {'sequence': sid, 'clipId': cid})['grades'][0].get('grade') or {}).get('exposure', 0.0)  # noqa: E731
     e0, f0 = exp(clips[1]['id']), exp(clips[0]['id'])
+    g0 = ed.ok('grade.get', {'sequence': sid, 'clipId': clips[1]['id']})['grades'][0].get('grade') or {}
     undo0 = ed.ok('project.undo_stack', {'last': 3})['index']
     ed.call('chat.clear', {})
     time.sleep(0.5)
@@ -103,8 +112,34 @@ def live(ed, out):
     check(abs(exp(clips[1]['id']) - e0 - 0.15) < 1e-6, 'the selected shot is 0.15 stop brighter (%s -> %s)' % (e0, exp(clips[1]['id'])))
     check(abs(exp(clips[0]['id']) - f0) < 1e-9, 'the other shot is unchanged')
     check(not any(w in (m.get('reply_text') or '').lower() for w in ('file', 'lut', 'clip id', 'track')), 'the words: %r' % m.get('reply_text'))
-    ed.ok('project.undo_stack', {'do': 'undo'})
-    check(abs(exp(clips[1]['id']) - e0) < 1e-9 and ed.ok('project.undo_stack', {'last': 3})['index'] == undo0, 'one undo step puts it back')
+    full = lambda cid: ed.ok('grade.get', {'sequence': sid, 'clipId': cid})['grades'][0].get('grade') or {}  # noqa: E731
+    reply = m.get('reply_text') or ''
+    check('brighter' in reply and ('shot 2' in reply or 'shot (2)' in reply), 'the words say what changed: %r' % reply)
+    g1 = full(clips[1]['id'])
+    # "make it warmer" right after: the same shot, at once
+    mid = ed.ok('chat.send', {'text': 'make it warmer'}, ctx={'actor': 'user', 'origin': 'gradestep'})['id']
+    m2 = {}
+    t0 = time.time()
+    while time.time() - t0 < 20 and 'reply_complete' not in m2:
+        m2 = ed.ok('agent.metrics', {'message': mid})
+        time.sleep(0.1)
+    g2 = full(clips[1]['id'])
+    check(m2.get('route') == 'local' and abs(g2.get('temp', 0) - g1.get('temp', 0) - 6) < 1e-6, '"make it warmer" warms that shot by one step (%s)' % m2.get('reply_text'))
+    # "undo that" in the chat puts back exactly the step before (the whole grade, not only the moved value)
+    mid = ed.ok('chat.send', {'text': 'undo that'}, ctx={'actor': 'user', 'origin': 'gradestep'})['id']
+    m3 = {}
+    t0 = time.time()
+    while time.time() - t0 < 20 and 'reply_complete' not in m3:
+        m3 = ed.ok('agent.metrics', {'message': mid})
+        time.sleep(0.1)
+    check(m3.get('route') == 'local' and full(clips[1]['id']) == g1, '"undo that" in the chat puts the grade back exactly (%r)' % m3.get('reply_text'))
+    check('put back' in (m3.get('reply_text') or '').lower(), 'and says what it put back: %r' % m3.get('reply_text'))
+    # the key: the chat window's Edit > Undo (Command-Z) calls project.undo_stack undo as the artist (chatwindow.cpp);
+    # a synthetic key press does not reach a hidden window's menu shortcut, so the same call is made here
+    ed.ok('project.undo_stack', {'do': 'undo'}, ctx={'actor': 'user', 'origin': 'gradestep:key'})
+    time.sleep(0.5)
+    check(full(clips[1]['id']) == g0 and abs(exp(clips[1]['id']) - e0) < 1e-9, 'one Command-Z (Edit > Undo) puts the first step back exactly')
+    check(ed.ok('project.undo_stack', {'last': 3})['index'] == undo0, 'and the undo history is where it was')
 
 
 def main():
