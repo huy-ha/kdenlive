@@ -56,6 +56,8 @@ struct View
     bool taskRecently{false};   // a task is queued or ended in the last two minutes ("undo" could mean its work)
     bool chatPending{false};    // [review r1] an earlier message is still being answered by the chat agent, or a task is queued:
                                 // edits (undo, redo, mute, select) must not overtake it
+    bool choiceOpen{false};     // [latency] the last thing said was a choice of looks / options or a question: a bare
+                                // "warmer" may be about that choice, not about a shot (goes to the chat agent)
     bool playing{false};        // the timeline viewer plays (or a local "play" was just sent): a bare "stop" means playback
 
     int n() const { return int(clips.size()); }

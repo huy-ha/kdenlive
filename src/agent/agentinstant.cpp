@@ -114,6 +114,25 @@ View View::fromEditor()
             v.playing = true;
         }
     }
+    if (ChatController *chat = ChatController::self()) {
+        // [latency] the newest non-artist line: a looks / options card or a question keeps a bare direction ambiguous
+        for (int row = chat->model()->rowCount() - 1, seen = 0; row >= 0 && seen < 3; --row) {
+            const QJsonObject m = chat->model()->get(row);
+            const QString kind = m.value(QLatin1String("kind")).toString();
+            if (kind == QLatin1String("user")) {
+                continue;
+            }
+            ++seen;
+            const QString card = m.value(QLatin1String("card")).toString();
+            if (kind == QLatin1String("card") && card == QLatin1String("task")) {
+                continue;
+            }
+            static const QSet<QString> choices{QStringLiteral("grade-options"), QStringLiteral("look-compare"), QStringLiteral("looks"),
+                                               QStringLiteral("choice"), QStringLiteral("recipe"), QStringLiteral("quality-choice")};
+            v.choiceOpen = choices.contains(card) || (kind == QLatin1String("agent") && m.value(QLatin1String("text")).toString().trimmed().endsWith(QLatin1Char('?')));
+            break;
+        }
+    }
     if (!pCore || !pCore->currentDoc()) {
         return v;
     }
@@ -196,6 +215,7 @@ View View::fromJson(const QJsonObject &o)
     v.taskRecently = o.value(QLatin1String("taskRecently")).toBool() || v.busy();
     v.chatPending = o.value(QLatin1String("chatPending")).toBool();
     v.playing = o.value(QLatin1String("playing")).toBool();
+    v.choiceOpen = o.value(QLatin1String("choiceOpen")).toBool();
     return v;
 }
 
@@ -684,6 +704,72 @@ int sequenceEnd(const View &v)
     return qMax(0, end - 1);
 }
 
+/** [latency] "brighter", "a bit warmer", "make the second shot a little darker": one plain grade step on ONE shot, done at
+ *  once with its picture (the colour card on that shot), the words after. Only the literal request: exposure +-0.3 stop,
+ *  white balance +-6 (the same steps as grade.refine and the colour card's buttons); "a bit" halves, "much" doubles. No
+ *  target named: the one selected shot, else the shot under the playhead. Anything else (two shots, the whole cut, "it",
+ *  a running task or an earlier message still being answered, a typo) goes to the chat agent. */
+Action gradeStep(const QString &t, const View &v)
+{
+    static const QRegularExpression rx(QStringLiteral("^(?:(?:make|go|turn|grade) )?(?:(a (?:little |tiny )?bit|a little|slightly|a touch|a tad|much|a lot|way|quite a bit) )?"
+                                                      "(brighter|darker|warmer|cooler)$"));
+    static const QRegularExpression dirWord(QStringLiteral("\\b(?:brighter|darker|warmer|cooler)$"));
+    if (!dirWord.match(t).hasMatch()) {
+        return defer(QStringLiteral("not a grade step"));
+    }
+    QString rest = t;
+    Target tg;
+    QString why;
+    if (!extractTarget(rest, v, &tg, &why)) {
+        return defer(why);
+    }
+    const QRegularExpressionMatch m = rx.match(rest.simplified());
+    if (!m.hasMatch()) {
+        return defer(QStringLiteral("not a grade step"));
+    }
+    if (v.chatPending || v.busy()) {
+        return defer(QStringLiteral("an earlier request is still being answered: this change waits its turn"));
+    }
+    if (!v.hasSequence || v.n() == 0) {
+        return defer(QStringLiteral("there's no cut open yet"));
+    }
+    if (tg.kind.isEmpty() && v.choiceOpen) {
+        return defer(QStringLiteral("a choice or a question is open: the direction may be about it"));
+    }
+    int n = 0;
+    if (tg.kind == QLatin1String("clip") && tg.n.size() == 1) {
+        n = tg.n.first();
+    } else if (tg.kind == QLatin1String("selection")) {
+        n = v.selected.size() == 1 && !v.selectionOther ? v.selected.first() : 0;
+    } else if (tg.kind == QLatin1String("playhead")) {
+        n = v.under();
+    } else if (tg.kind.isEmpty()) {
+        n = v.selected.size() == 1 && !v.selectionOther ? v.selected.first() : (v.selected.isEmpty() && !v.selectionOther ? v.under() : 0);
+    } else {
+        return defer(QStringLiteral("a grade step on more than one shot"));
+    }
+    if (n < 1 || n > v.n()) {
+        return defer(QStringLiteral("it isn't clear which shot"));
+    }
+    const QString amount = m.captured(1);
+    const double k = amount.isEmpty() ? 1.0 : (amount == QLatin1String("much") || amount == QLatin1String("a lot") || amount == QLatin1String("way") ? 2.0 : 0.5);
+    const QString dir = m.captured(2);
+    QJsonObject offset;
+    if (dir == QLatin1String("brighter") || dir == QLatin1String("darker")) {
+        offset.insert(QStringLiteral("exposure"), (dir == QLatin1String("brighter") ? 0.3 : -0.3) * k);
+    } else {
+        offset.insert(QStringLiteral("temp"), (dir == QLatin1String("warmer") ? 6.0 : -6.0) * k);
+    }
+    const QString word = (amount.isEmpty() ? QString() : (k > 1 ? QStringLiteral("much ") : QStringLiteral("a bit "))) + dir;
+    Action a = direct(QStringLiteral("direct.grade"), QStringLiteral("grade.set"),
+                      QJsonObject{{QStringLiteral("clipIds"), QJsonArray{v.clips.at(n - 1)}}, {QStringLiteral("offset"), offset},
+                                  {QStringLiteral("label"), QString(QString(word.at(0).toUpper()) + word.mid(1))}},
+                      clipWords(n, v));
+    a.target = QStringLiteral("clip:%1").arg(n);
+    a.reason = word; // what was done, in the artist's own words (the reply)
+    return a;
+}
+
 /** a card for @p kind on target @p tg; defer when the target does not suit the card */
 Action cardFor(const QString &kind, const Target &tg, const View &v)
 {
@@ -1073,6 +1159,19 @@ Action recognise(const QString &textIn, const View &v)
     };
     for (const auto &j : lookPhrases) {
         t.replace(j.first, j.second);
+    }
+    // [latency] a plain grade step ("a bit warmer", "make the second shot brighter"): before the word check, so only
+    // these exact forms are taken (gradeStep's own pattern); a typo or any other word keeps the old path
+    {
+        static const QRegularExpression lead0(QStringLiteral("^(?:(?:ok|okay|hey|so|now|please)\\s+)+"));
+        static const QRegularExpression trail0(QStringLiteral("(?:\\s+(?:please|now|thanks|thank you))+$"));
+        QString g = t.simplified();
+        g.replace(lead0, QString());
+        g.replace(trail0, QString());
+        const Action a = gradeStep(g.simplified(), v);
+        if (a.local || a.reason != QLatin1String("not a grade step")) {
+            return a;
+        }
     }
     // typos (at most one, only toward a domain word, only when the word is not English)
     QStringList toks = t.split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -1638,6 +1737,21 @@ void Layer::execute(const Action &a, const QString &origin, const QString &typed
                     reply = QStringLiteral("Here's your footage.");
                 } else if (in == QLatin1String("card.share")) {
                     reply = QStringLiteral("Here's how %1 will be shared; press Export when it suits you.").arg(run.action.what);
+                } else if (in == QLatin1String("direct.grade")) {
+                    // [latency] the picture first: the colour card on that shot shows the new grade; the words follow
+                    reply = QStringLiteral("%1 is %2 now. The colour controls are open if you want to take it further.")
+                                .arg(QString(QString(run.action.what.at(0).toUpper()) + run.action.what.mid(1)), run.action.reason);
+                    m_awaitingCard = key;
+                    run.expectCard = true;
+                    ToolContext cctx;
+                    cctx.actor = QStringLiteral("user");
+                    cctx.origin = QStringLiteral("instant:") + run.origin;
+                    const QJsonObject panelArgs{{QStringLiteral("panel"), QStringLiteral("color")}, {QStringLiteral("target"), run.action.target}};
+                    ToolRegistry::self()->call(QStringLiteral("ui.open_panel"), panelArgs, cctx, [this, key, reply](bool pok, const QJsonObject &, const QString &perr) {
+                        finish(key, true, QString(), pok ? reply : reply.section(QLatin1Char('.'), 0, 0) + QLatin1Char('.'));
+                        Q_UNUSED(perr)
+                    });
+                    return;
                 } else if (in == QLatin1String("direct.undo")) {
                     reply = QStringLiteral("Undone.");
                 } else if (in == QLatin1String("direct.redo")) {

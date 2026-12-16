@@ -44,6 +44,7 @@ CHECKS = {
     'filmswitch':     ('sock', [os.path.join(TT, 'filmswitch.py')], {}, ()),
     'footagearrival': ('sock', [os.path.join(TT, 'footagearrival.py')], {}, ()),
     'holdprobe':      ('sock', [os.path.join(TT, 'holdprobe.py')], {}, ()),
+    'gradestep':      ('sock', [os.path.join(TT, 'gradestep.py')], {}, ()),     # [latency] a plain grade step without the model
     'integration':    ('sock', [os.path.join(TT, 'integration.py')], {}, ()),
     'keepcost':       ('sock', [os.path.join(TT, 'keepcost.py')], {'KDL_KEEP_INTERVAL_MS': '3000', 'KDL_KEEP_IDLE_MS': '1500'}, ()),
     'longtasks':      ('sock', [os.path.join(TT, 'longtasks.py'), '--sink', '{out}/notify-sink.jsonl'],
