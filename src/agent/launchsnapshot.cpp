@@ -42,6 +42,7 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent);
         setWindowTitle(QCoreApplication::applicationName());
         setFocusPolicy(Qt::NoFocus);
+        setObjectName(QStringLiteral("launchStill"));
     }
 
 protected:
@@ -146,12 +147,9 @@ void handOver()
     }
     QPointer<QWidget> w = s_window;
     s_window.clear();
-    // one beat after the live view: it is on screen at the same place before the still one goes
-    QTimer::singleShot(120, qApp, [w]() {
-        if (w) {
-            w->close();
-        }
-    });
+    // the live window is already at the same place (shown before this is called): the still one goes at once
+    w->hide();
+    w->close();
 }
 
 void save(const QString &filmId)

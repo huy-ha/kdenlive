@@ -754,6 +754,8 @@ int main(int argc, char *argv[])
             sigemptyset(&sa.sa_mask);
             sigaction(SIGTERM, &sa, nullptr);
         }
+        // [latency] the live window is up: the still screen goes even if the chat view reported ready before it
+        QTimer::singleShot(0, qApp, []() { LaunchSnapshot::handOver(); });
         result = app.exec();
     }
     Core::clean();
