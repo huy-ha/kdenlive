@@ -11,7 +11,8 @@ For a caller that changes a grade value and wants to see it at once (the chat, a
           'seconds', 'stages': {...}, 'decoded_cached', 'luts_cached'}
       size (w, h): area-averaged for display (a sheet cell), computed AFTER the full-size grade, so the cell shows the
       graded picture itself, never a picture graded small (glow, highlights and steadying keep their full-size meaning).
-  sheet(cells, size=(480, 270), jobs=6, options=None) -> list of results (same order)
+  sheet(cells, size=(480, 270), jobs=6, options=None, on_cell=None, first=None) -> list of results (same order);
+      on_cell(i, result) as each cell is ready (the sheet fills in take by take), first = the cells on screen go first
       cells: [{'source', 'time_s', 'grade', 'look' (optional), 'look_strength' (optional)}]; a cell whose inputs did
       not change since the last call is returned from memory (nothing runs): after "one step darker on three takes"
       only those three are rendered.
@@ -235,15 +236,30 @@ def _cell_key(c, size, options):
                                     c.get('look_strength'), size, options], sort_keys=True, default=str).encode()).hexdigest()
 
 
-def sheet(cells, size=(480, 270), jobs=6, options=None):
+def sheet(cells, size=(480, 270), jobs=6, options=None, on_cell=None, first=None):
     """Graded cells for a contact sheet; unchanged cells come from memory. jobs: stills rendered at once (6 measured
-    best on an M3 Max; the GPU pass is ~10 ms, the rest is process start, LUT bake and file reading)."""
+    best on an M3 Max; the GPU pass is ~10 ms, the rest is process start, LUT bake and file reading).
+    [latency] on_cell(i, result) is called as each cell is ready (from a worker thread; cells from memory first), so a
+    caller can show the sheet filling in take by take instead of all at once. first: indices of the cells on screen,
+    rendered before the others (visible first). The returned list keeps the cells' order; the pictures are the same."""
     keys = [_cell_key(c, size, options) for c in cells]
+    order = []
+    for i in list(first or []) + list(range(len(cells))):
+        if 0 <= i < len(cells) and i not in order:
+            order.append(i)
+    results = [None] * len(cells)
+    todo = []
+    for i in order:
+        with _mem_lock:
+            hit = _mem.get(keys[i])
+        if hit is not None:
+            results[i] = dict(hit, seconds=0.0, reused=True)
+            if on_cell:
+                on_cell(i, results[i])
+        else:
+            todo.append(i)
 
     def one(i):
-        with _mem_lock:
-            if keys[i] in _mem:
-                return dict(_mem[keys[i]], seconds=0.0, reused=True)
         c = cells[i]
         res = still(c['source'], c['time_s'], c['grade'], c.get('look'), c.get('look_strength'), options=options, size=size)
         res['reused'] = False
@@ -251,9 +267,14 @@ def sheet(cells, size=(480, 270), jobs=6, options=None):
             _mem[keys[i]] = res
             while len(_mem) > 512:
                 _mem.pop(next(iter(_mem)))
+        results[i] = res
+        if on_cell:
+            on_cell(i, res)
         return res
-    with ThreadPoolExecutor(max(1, jobs)) as ex:
-        return list(ex.map(one, range(len(cells))))
+    if todo:
+        with ThreadPoolExecutor(max(1, jobs)) as ex:
+            list(ex.map(one, todo))       # the pool starts them in this order: visible cells first
+    return results
 
 
 def clear():

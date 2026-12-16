@@ -246,7 +246,7 @@ def _export_frame(out, p, tool):
 def bench_sheet(out, sheet, R, name):
     cache = os.path.join(out, 'pcache')
     cells = sheet['cells']
-    res = {'cold': [], 'changed': [], 'cached': []}
+    res = {'cold': [], 'first': [], 'changed': [], 'cached': []}
     ld = []
     for k in range(R):
         shutil.rmtree(cache, ignore_errors=True)
@@ -254,8 +254,10 @@ def bench_sheet(out, sheet, R, name):
         o = {'cache_dir': cache}
         with lock4k():
             t0 = time.perf_counter()
-            GP.sheet(cells, options=o)
+            seen = []    # [latency] the sheet fills in cell by cell: when the first cell is ready
+            cold = GP.sheet(cells, options=o, on_cell=lambda i, r: seen.append(time.perf_counter() - t0), first=[0, 1, 2, 3])
             res['cold'].append(time.perf_counter() - t0)
+            res['first'].append(min(seen) if seen else float('nan'))
             ch = copy.deepcopy(cells)
             for c in ch[3:6]:
                 c['grade']['exposure'] = float(c['grade'].get('exposure', 0.0)) - 0.17 * (k + 1)
@@ -264,11 +266,15 @@ def bench_sheet(out, sheet, R, name):
             res['changed'].append(time.perf_counter() - t0)
             GP.clear()
             t0 = time.perf_counter()
-            GP.sheet(cells, options=o)
+            again = GP.sheet(cells, options=o)
             res['cached'].append(time.perf_counter() - t0)
+            same = all(np.array_equal(x['image'], y['image']) for x, y in zip(cold, again))
+            if not same:
+                FAILED.append('%s sheet: cells delivered one by one differ from the same cells again' % name)
             ld.append(load())
     n = len(cells)
     row('%s sheet %d cells cold' % (name, n), res['cold'], 's', 'load %.1f..%.1f' % (min(ld), max(ld)))
+    row('%s sheet %d cold, first cell shown' % (name, n), res['first'], 's')
     row('%s sheet 3 of %d changed' % (name, n), res['changed'], 's')
     row('%s sheet %d, frames cached, new process' % (name, n), res['cached'], 's')
     shutil.rmtree(cache, ignore_errors=True)
