@@ -52,6 +52,18 @@
 #include <QThread>
 #include <QTimer>
 
+// [latency] grade.set applies in call order (see grade.set)
+static quint64 s_gradeTicket = 0;
+static quint64 s_gradeApplied = 0;
+static void applyInOrder(quint64 ticket, const std::function<void()> &apply)
+{
+    static QMap<quint64, std::function<void()>> ready;
+    ready.insert(ticket, apply);
+    while (ready.contains(s_gradeApplied + 1)) {
+        ToolRegistry::self()->defer(ready.take(++s_gradeApplied));
+    }
+}
+
 namespace AgentTools {
 
 namespace {
@@ -1119,17 +1131,23 @@ void registerGradeTools()
                      }
                  }
                  *remaining = paths.size();
+                 // [latency] grade.set calls apply in the order they were made, whichever table finishes baking first (a
+                 // cached table answers at once, a new one after ~0.1-0.7 s): two card grades of one clip, the newer wins
+                 const quint64 ticket = ++s_gradeTicket;
+                 if (paths.isEmpty()) {
+                     applyInOrder(ticket, apply);
+                 }
                  for (const Job &j : std::as_const(*jobs)) {
                      if (!paths.removeOne(j.path)) {
                          continue;
                      }
-                     bakeCube(lutPart(j.grade), j.path, size, [remaining, failed, apply](const QString &err) {
+                     bakeCube(lutPart(j.grade), j.path, size, [remaining, failed, apply, ticket](const QString &err) {
                          if (!err.isEmpty() && failed->isEmpty()) {
                              *failed = err;
                          }
                          if (--*remaining == 0) {
                              // apply through the registry queue so that it never runs inside another call
-                             ToolRegistry::self()->defer(apply);
+                             applyInOrder(ticket, apply);
                          }
                      });
                  }
