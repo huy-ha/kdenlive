@@ -34,8 +34,9 @@ REQUESTS = {
     'warmer':    'a bit warmer',
     'sheet':     'show me the sheet',
     'nexttake':  'next take',
+    'twoshots':  'make shots 1 and 2 a bit brighter',    # refused by the direct path: the model + an editor task
 }
-STAGES = ('taken', 'first_text', 'card', 'picture', 'picture_drawn', 'landed', 'reply_complete')
+STAGES = ('taken', 'first_text', 'card', 'picture', 'picture_drawn', 'landed', 'reply_complete', 'task_start', 'deep_started', 'deep_message', 'task_finished')
 
 
 def start(out, name):
