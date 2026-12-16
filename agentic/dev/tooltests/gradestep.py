@@ -142,6 +142,14 @@ def live(ed, out):
     check(ed.ok('project.undo_stack', {'last': 3})['index'] == undo0, 'and the undo history is where it was')
 
 
+def stale_ids(ed):
+    """[latency] an effect on a clip id the active sequence does not hold (a version's copy, a stale id) is refused in
+    words; it used to abort the application (seen twice under an editor task, 3 of 3 with this call)"""
+    r = ed.call('sequence.add_effect', {'clipId': 99999, 'effect': 'avfilter.lut3d'}, timeout=20)
+    check(r.get('ok') is False and 'no clip' in str(r.get('error')), 'an effect on a missing clip is refused (%s)' % r.get('error'))
+    check(ed.call('project.info', {}, timeout=20).get('ok') is True, 'and the application is still there')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--socket', required=True)
@@ -151,6 +159,7 @@ def main():
     ed = Editor(a.socket)
     recogniser(ed)
     live(ed, os.path.abspath(a.out))
+    stale_ids(ed)
     print('%d failed' % len(FAILS))
     return 1 if FAILS else 0
 

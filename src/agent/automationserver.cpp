@@ -775,7 +775,8 @@ void AutomationServer::registerTools()
                 return TR::error(QStringLiteral("no document"));
             }
             auto timeline = pCore->currentDoc()->getTimeline(pCore->currentTimelineId(), true);
-            auto stack = timeline ? timeline->getClipEffectStackModel(a.value(QLatin1String("clipId")).toInt(-1)) : nullptr;
+            const int cid = a.value(QLatin1String("clipId")).toInt(-1);
+            auto stack = timeline && timeline->isClip(cid) ? timeline->getClipEffectStackModel(cid) : nullptr;
             auto model = stack ? stack->getAssetModelById(a.value(QLatin1String("effect")).toString()) : nullptr;
             if (!model) {
                 return TR::error(QStringLiteral("no such clip or effect in the active sequence"));
@@ -2079,6 +2080,10 @@ QJsonObject AutomationServer::cmdEffectAdd(const QJsonObject &args)
         return fail(QStringLiteral("no active timeline"));
     }
     const int clipId = args.value(QLatin1String("clipId")).toInt(-1);
+    // a clip id of another sequence (a version's copy, a stale id) aborted the application here (assert in the model)
+    if (!timeline->isClip(clipId)) {
+        return fail(QStringLiteral("no clip %1 in the active sequence (sequence.get lists the clip ids)").arg(clipId));
+    }
     auto stack = timeline->getClipEffectStackModel(clipId);
     if (!stack) {
         return fail(QStringLiteral("no effect stack for timeline clip %1").arg(clipId));
