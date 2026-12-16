@@ -140,6 +140,7 @@ def live(ed, out):
     time.sleep(0.5)
     check(full(clips[1]['id']) == g0 and abs(exp(clips[1]['id']) - e0) < 1e-9, 'one Command-Z (Edit > Undo) puts the first step back exactly')
     check(ed.ok('project.undo_stack', {'last': 3})['index'] == undo0, 'and the undo history is where it was')
+    return sid, clips[1]['id']
 
 
 def stale_ids(ed):
@@ -150,6 +151,49 @@ def stale_ids(ed):
     check(ed.call('project.info', {}, timeout=20).get('ok') is True, 'and the application is still there')
 
 
+def helper_dies(ed, sid, cid, app_pid):
+    """[latency] the table bake of a step dies mid-way: the artist is told in plain words, nothing changes, and the next
+    step still lands (grade changes apply in call order; a failed bake must not hold the ones behind it)"""
+    import threading
+    full = lambda: ed.ok('grade.get', {'sequence': sid, 'clipId': cid})['grades'][0].get('grade') or {}  # noqa: E731
+    g0 = full()
+    killed = []
+
+    def killer():
+        t0 = time.time()
+        while time.time() - t0 < 10 and not killed:
+            # only this instance's own children whose command line is the table bake
+            out = subprocess.run(['pgrep', '-P', str(app_pid), '-f', 'colorsci'], capture_output=True, text=True).stdout.split()
+            for pid in out:
+                if pid:
+                    subprocess.run(['kill', '-9', pid])
+                    killed.append(pid)
+            time.sleep(0.005)
+    th = threading.Thread(target=killer)
+    th.start()
+    time.sleep(0.05)
+    # a grade never baked before (odd step), so a helper must run
+    mid = ed.ok('chat.send', {'text': 'much darker'}, ctx={'actor': 'user', 'origin': 'gradestep'})['id']
+    th.join()
+    m = {}
+    t0 = time.time()
+    while time.time() - t0 < 20 and 'reply_complete' not in m:
+        m = ed.ok('agent.metrics', {'message': mid})
+        time.sleep(0.1)
+    said = m.get('reply_text') or ''
+    check(bool(killed), 'the table bake was stopped mid-way (%d helper)' % len(killed))
+    check(full() == g0 and "didn't" in said and not any(w in said.lower() for w in ('lut', 'python', 'exit', 'process', 'file')),
+          'nothing changed and the artist is told plainly: %r' % said)
+    mid = ed.ok('chat.send', {'text': 'a bit warmer'}, ctx={'actor': 'user', 'origin': 'gradestep'})['id']
+    m = {}
+    t0 = time.time()
+    while time.time() - t0 < 20 and 'reply_complete' not in m:
+        m = ed.ok('agent.metrics', {'message': mid})
+        time.sleep(0.1)
+    check(abs(full().get('temp', 0) - g0.get('temp', 0) - 3) < 1e-6, 'the next step still lands (%r)' % m.get('reply_text'))
+    ed.ok('project.undo_stack', {'do': 'undo'})
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--socket', required=True)
@@ -158,7 +202,12 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     ed = Editor(a.socket)
     recogniser(ed)
-    live(ed, os.path.abspath(a.out))
+    sid, cid = live(ed, os.path.abspath(a.out))
+    pidfile = a.socket[:-5] + '/pid' if a.socket.endswith('.sock') else ''
+    if pidfile and os.path.exists(pidfile):
+        helper_dies(ed, sid, cid, int(open(pidfile).read().strip()))
+    else:
+        check(False, 'the instance pid is known (run-dev.sh pid file)')
     stale_ids(ed)
     print('%d failed' % len(FAILS))
     return 1 if FAILS else 0

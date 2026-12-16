@@ -250,6 +250,14 @@ void bakeCube(const QJsonObject &grade, const QString &path, int size, const std
             done(QStringLiteral("could not start %1 to bake the LUT (set KDL_GRADE_PYTHON)").arg(proc->program()));
         }
     });
+    // [latency] a bake that hangs must not hold the grade changes queued behind it (they apply in call order): killed
+    // after KDL_BAKE_TIMEOUT_MS (default 30 s); the kill ends in finished() above, which reports the failure
+    const int limit = qEnvironmentVariableIsSet("KDL_BAKE_TIMEOUT_MS") ? qEnvironmentVariableIntValue("KDL_BAKE_TIMEOUT_MS") : 30000;
+    QTimer::singleShot(limit, proc, [proc]() {
+        if (proc->state() != QProcess::NotRunning) {
+            proc->kill();
+        }
+    });
     proc->start(python(), {QStringLiteral("-I"), QStringLiteral("-c"), code, dir, path, QString::number(size)});
     proc->write(canonical(grade).toUtf8());
     proc->closeWriteChannel();
