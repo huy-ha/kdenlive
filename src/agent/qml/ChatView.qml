@@ -182,6 +182,7 @@ Rectangle {
         }
     }
     Component.onCompleted: {
+        if (typeof chat !== "undefined" && chat && chat.viewReady) chat.viewReady() // [latency]
         try { paneShare = JSON.parse(paneStore.value("shares", "{}")) } catch (e) { paneShare = {} }
         if (typeof chat !== "undefined" && chat && !Theme.chatRef) Theme.chatRef = chat
         scanPinned()

@@ -35,7 +35,7 @@ REQUESTS = {
     'sheet':     'show me the sheet',
     'nexttake':  'next take',
 }
-STAGES = ('taken', 'first_text', 'card', 'picture', 'landed', 'reply_complete')
+STAGES = ('taken', 'first_text', 'card', 'picture', 'picture_drawn', 'landed', 'reply_complete')
 
 
 def start(out, name):
@@ -45,6 +45,7 @@ def start(out, name):
     sock = run + '.sock'
     subprocess.run([regression.RUN_DEV, 'stop'], env=env, capture_output=True)
     t0 = time.monotonic()
+    env['KDL_BENCH_SPAWN_MS'] = str(int(time.time() * 1000))
     subprocess.run([regression.RUN_DEV, 'start'], env=env, capture_output=True, timeout=120)
     while not os.path.exists(sock) and time.monotonic() - t0 < 120:
         time.sleep(0.05)
@@ -94,13 +95,15 @@ def main():
         env, ed, t0, ready = start(os.path.join(a.out, 'inst'), a.name)
         try:
             rec = {'run': run, 'socket_s': round(ready, 3)}
-            st = ed.call('latency.state', {}, timeout=10)
-            rec['launch_state'] = st
+            spawn = int(env['KDL_BENCH_SPAWN_MS'])
+            st = ed.call('chat.latency', {}, timeout=10).get('result') or {}
+            rec['view_ready_s'] = round((st.get('viewReadyAt', 0) - spawn) / 1000.0, 3) if st.get('viewReadyAt') else None
+            rec['picture_at_launch_s'] = round((st.get('firstPictureAt', 0) - spawn) / 1000.0, 3) if st.get('firstPictureAt') else None
             t1 = time.monotonic()
             words.open_fixture(ed.sock, fixdir)
             rec['film_open_s'] = round(time.monotonic() - t1, 3)
-            st = ed.call('latency.state', {}, timeout=10)
-            rec['open_state'] = st
+            st = ed.call('chat.latency', {}, timeout=10).get('result') or {}
+            rec['first_picture_s'] = round((st.get('firstPictureAt', 0) - spawn) / 1000.0, 3) if st.get('firstPictureAt') else None
             launches.append(rec)
             for key in a.requests.split(','):
                 words_prepare(ed)

@@ -79,6 +79,10 @@ Item {
     onWantedWidthChanged: if (wantedWidth > decodeWidth) decodeTimer.restart()
     Timer { id: decodeTimer; interval: 50; onTriggered: root.decodeWidth = Math.max(root.decodeWidth, root.wantedWidth) }
     property bool everReady: false
+    // [latency] tell the chat when a graded picture is really on screen (tests time it; nothing else listens)
+    property bool _reported: false
+    readonly property bool _drawn: ready && graded && visible && width > 0
+    on_DrawnChanged: if (_drawn && !_reported) { _reported = true; if (typeof chat !== "undefined" && chat && chat.pictureShown) chat.pictureShown() }
     // [scrub] a picture made after its (shared) ScrubSource already shows a frame gets no shownChanged until the next
     // frame: it must count as ready now, or it stays hidden (the colour card's Before, opened on a source the graded
     // picture had already filled, showed nothing)

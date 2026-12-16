@@ -514,6 +514,14 @@ void AgentRuntime::init()
             }
         }
     });
+    // [latency] the first graded picture actually drawn after an artist message (not only the card posted)
+    connect(chat, &ChatController::pictureDrawn, rt, [rt]() {
+        const QString msg = rt->m_metricOrder.isEmpty() ? QString() : rt->m_metricOrder.constLast();
+        if (!msg.isEmpty() && rt->m_metrics.contains(msg) && !rt->m_metrics.value(msg).contains(QLatin1String("picture_drawn"))) {
+            QJsonObject &mm = rt->m_metrics[msg];
+            mm.insert(QStringLiteral("picture_drawn"), double(rt->m_clock.elapsed() - mm.value(QLatin1String("t0")).toDouble()));
+        }
+    });
     rt->registerTools();
     AgentModels::registerTools(); // [model]
     Instant::Layer::init(); // [instant] launchers, slash commands, the local recogniser (README 10)

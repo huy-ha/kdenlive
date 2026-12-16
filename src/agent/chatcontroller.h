@@ -151,6 +151,9 @@ public:
     /** @brief Persist a card's own UI state (shallow merge); restored as the "ui" role after a restart. */
     Q_INVOKABLE bool setCardUi(const QString &id, const QVariantMap &ui);
     Q_INVOKABLE QJsonObject message(const QString &id) const;
+    /** [latency] a graded picture finished loading on screen (GradedFrame ready with its table) / the chat view is built */
+    Q_INVOKABLE void pictureShown();
+    Q_INVOKABLE void viewReady();
     Q_INVOKABLE bool remove(const QString &id);
     Q_INVOKABLE void clear();
     /** @brief A card tells the agent about something the artist did in it (a choice, a selection). Traced. */
@@ -196,6 +199,7 @@ Q_SIGNALS:
     void filesDropped(const QStringList &paths);
     void taskCancelRequested(const QString &taskId);
     void cardEventEmitted(const QString &id, const QString &name, const QVariantMap &data);
+    void pictureDrawn();
     void busyChanged();
     void libraryChanged();
     void statusChanged();
@@ -256,4 +260,6 @@ private:
     QVariantList m_librarySelection;
     QString m_sequenceFingerprint;
     void repairGradeFiles();
+    qint64 m_firstPictureAt{0};
+    qint64 m_viewReadyAt{0};
 };

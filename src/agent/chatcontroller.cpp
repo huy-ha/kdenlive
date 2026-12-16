@@ -1528,6 +1528,18 @@ void ChatController::registerTools()
     };
     r->add(view);
 
+    ToolSpec lat;
+    lat.name = QStringLiteral("chat.latency");
+    lat.description = QStringLiteral("Tests: wall-clock ms (since the epoch) when the chat view was built and the first graded picture was drawn; 0 = not yet.");
+    lat.schema = TR::obj({});
+    lat.effect = ToolSpec::Read;
+    lat.agent = false;
+    lat.run = [self](const QJsonObject &, const ToolContext &) -> QJsonObject {
+        return QJsonObject{{QStringLiteral("viewReadyAt"), double(self->m_viewReadyAt)}, {QStringLiteral("firstPictureAt"), double(self->m_firstPictureAt)},
+                           {QStringLiteral("now"), double(QDateTime::currentMSecsSinceEpoch())}};
+    };
+    r->add(lat);
+
     ToolSpec send;
     send.name = QStringLiteral("chat.send");
     send.aliases = {QStringLiteral("chat_send")};
@@ -1765,4 +1777,19 @@ bool ChatController::eventFilter(QObject *watched, QEvent *event)
         Q_EMIT keyboardFocusChanged();
     }
     return QObject::eventFilter(watched, event);
+}
+
+void ChatController::pictureShown()
+{
+    if (m_firstPictureAt == 0) {
+        m_firstPictureAt = QDateTime::currentMSecsSinceEpoch();
+    }
+    Q_EMIT pictureDrawn();
+}
+
+void ChatController::viewReady()
+{
+    if (m_viewReadyAt == 0) {
+        m_viewReadyAt = QDateTime::currentMSecsSinceEpoch();
+    }
 }
