@@ -4,6 +4,7 @@
 */
 
 #include "chatcontroller.h"
+#include "launchsnapshot.h"
 #include <QApplication>
 #include <QKeyEvent>
 #include <QQuickItem>
@@ -285,6 +286,7 @@ ChatController::ChatController(QObject *parent)
 
 void ChatController::flushStore()
 {
+    LaunchSnapshot::save(m_library.value(QStringLiteral("id")).toString()); // [latency] the screen the next launch opens with
     if (m_saveTimer.isActive()) {
         save();
     }
@@ -1536,6 +1538,7 @@ void ChatController::registerTools()
     lat.agent = false;
     lat.run = [self](const QJsonObject &, const ToolContext &) -> QJsonObject {
         return QJsonObject{{QStringLiteral("viewReadyAt"), double(self->m_viewReadyAt)}, {QStringLiteral("firstPictureAt"), double(self->m_firstPictureAt)},
+                           {QStringLiteral("stillShownAt"), double(LaunchSnapshot::shownAt())}, {QStringLiteral("stillUp"), LaunchSnapshot::active()},
                            {QStringLiteral("now"), double(QDateTime::currentMSecsSinceEpoch())}};
     };
     r->add(lat);
@@ -1792,4 +1795,5 @@ void ChatController::viewReady()
     if (m_viewReadyAt == 0) {
         m_viewReadyAt = QDateTime::currentMSecsSinceEpoch();
     }
+    LaunchSnapshot::handOver(); // [latency] the still window of the last screen goes
 }

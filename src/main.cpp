@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "agent/automationserver.h"
 #include "agent/chatdock.h"
 #include "agent/chatwindow.h"
+#include "agent/launchsnapshot.h"
 #include <memory>
 #include <QStandardPaths>
 #include <QLockFile>
@@ -711,6 +712,12 @@ int main(int argc, char *argv[])
         }
     }
 
+    // [latency] the film's last screen at once, before the engine (MLT, its plugins, the editor) starts; the editor's
+    // own splash is not shown in the chat window (src/agent/launchsnapshot.h)
+    if (ChatWindow::chatOnly()) {
+        qApp->setProperty("kdlNoSplash", true);
+        LaunchSnapshot::showEarly();
+    }
     if (!Core::build(packageType, false, parser.isSet(debugOption), app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome))) {
         // App is crashing, delete config files and restart
         result = EXIT_CLEAN_RESTART;

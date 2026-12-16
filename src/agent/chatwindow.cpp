@@ -8,6 +8,9 @@
 #include "chatwindow.h"
 
 #include "agent/chatcontroller.h"
+#include "agent/launchsnapshot.h"
+#include "monitor/monitor.h"
+#include "monitor/monitormanager.h"
 #include "agent/toolregistry.h"
 #include "core.h"
 #include "mainwindow.h"
@@ -97,6 +100,17 @@ ChatWindow::ChatWindow(QWidget *panel)
         }
     });
     title->start();
+    // [latency] the last screen, kept for the next launch: every minute, never while the viewer plays (scrubbing first)
+    auto *keep = new QTimer(this);
+    keep->setInterval(qEnvironmentVariableIsSet("KDL_SNAPSHOT_MS") ? qEnvironmentVariableIntValue("KDL_SNAPSHOT_MS") : 60000);
+    connect(keep, &QTimer::timeout, this, []() {
+        Monitor *pm = pCore && pCore->monitorManager() ? pCore->getMonitor(Kdenlive::ProjectMonitor) : nullptr;
+        if (pm && pm->isPlaying()) {
+            return;
+        }
+        LaunchSnapshot::save(ChatController::self() ? ChatController::self()->library().value(QStringLiteral("id")).toString() : QString());
+    });
+    keep->start();
 }
 
 void ChatWindow::restoreSize()

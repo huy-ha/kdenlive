@@ -42,6 +42,7 @@ set(kdenlive_SRCS
   agent/longtasks.cpp
   agent/notifier.cpp
   agent/chatwindow.cpp
+  agent/launchsnapshot.cpp
   agent/scrub/scrubdecoder.cpp
   agent/scrub/scrubsource.cpp
   agent/scrub/scrubaudio.cpp

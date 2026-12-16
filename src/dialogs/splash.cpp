@@ -56,6 +56,11 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
     } else {
         m_engine->setInitialProperties({{"version", version}, {"crashRecovery", m_hasCrashRecovery}, {"wasUpgraded", m_wasUpgraded}});
     }
+    // [latency] the chat window shows the film's last screen instead of the plain splash (agent/launchsnapshot.h)
+    if (!showWelcome && !m_hasCrashRecovery && !m_wasUpgraded && qApp->property("kdlNoSplash").toBool()) {
+        m_datesCheck = QtConcurrent::run(&Splash::calculateDates, this, QStringList());
+        return;
+    }
     m_engine->load(showWelcome ? QUrl(QStringLiteral("qrc:/qt/qml/org/kde/kdenlive/Splash.qml"))
                                : QUrl(QStringLiteral("qrc:/qt/qml/org/kde/kdenlive/Simplesplash.qml")));
     m_rootObject = m_engine->rootObjects().at(0);
@@ -149,12 +154,19 @@ void Splash::updateWelcomeDisplay(bool show)
 
 void Splash::hideSplash()
 {
+    if (!m_rootObject) {
+        return;
+    }
     QMetaObject::invokeMethod(m_rootObject, "hideWindow");
     m_datesCheck.cancel();
 }
 
 void Splash::fadeOutAndDelete()
 {
+    if (!m_rootObject) {
+        QTimer::singleShot(0, this, &Splash::deleteLater);
+        return;
+    }
     QMetaObject::invokeMethod(m_rootObject, "close");
     // Plan deletion
     QTimer::singleShot(100, this, &Splash::deleteLater);
@@ -162,11 +174,17 @@ void Splash::fadeOutAndDelete()
 
 void Splash::fadeOut()
 {
+    if (!m_rootObject) {
+        return;
+    }
     QMetaObject::invokeMethod(m_rootObject, "fade");
 }
 
 void Splash::setReady()
 {
+    if (!m_rootObject) {
+        return;
+    }
     QMetaObject::invokeMethod(m_rootObject, "enableActions");
 }
 
@@ -177,6 +195,9 @@ void Splash::switchPalette(bool dark)
 
 void Splash::showProgressMessage(const QString &message, int)
 {
+    if (!m_rootObject) {
+        return;
+    }
     QMetaObject::invokeMethod(m_rootObject, "displayProgress", Qt::DirectConnection, Q_ARG(QVariant, message));
     qApp->processEvents();
 }

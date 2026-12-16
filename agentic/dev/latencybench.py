@@ -99,6 +99,7 @@ def main():
             spawn = int(env['KDL_BENCH_SPAWN_MS'])
             st = ed.call('chat.latency', {}, timeout=10).get('result') or {}
             rec['view_ready_s'] = round((st.get('viewReadyAt', 0) - spawn) / 1000.0, 3) if st.get('viewReadyAt') else None
+            rec['still_shown_s'] = round((st.get('stillShownAt', 0) - spawn) / 1000.0, 3) if st.get('stillShownAt') else None
             rec['picture_at_launch_s'] = round((st.get('firstPictureAt', 0) - spawn) / 1000.0, 3) if st.get('firstPictureAt') else None
             t1 = time.monotonic()
             words.open_fixture(ed.sock, fixdir)
